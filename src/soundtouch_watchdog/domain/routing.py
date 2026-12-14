@@ -11,7 +11,8 @@ nor counted as sent, so they stay owed for the notifier's next message.
 
 Repair reports ride after a notifier's digest where its ``repairs`` switch is on: the clock
 repair's (:mod:`.clock_report`), each named by its attempt (device id, start time), and the
-account repair's (:mod:`.account_report`), each named by its repair (account, start time), so a
+account repair's (:mod:`.account_report`), each named by its repair (account, start time), and the
+wedge repair's (:mod:`.wedge_report`), each named by its press (device id, start time), so a
 delivery settles exactly the reports it carried.
 """
 
@@ -27,6 +28,7 @@ from .digest import compose_digest
 from .findings import FindingKind
 from .message_part import MessagePart
 from .self_report import SelfNotes, Start, compose_start, with_self_notes
+from .wedge_report import with_wedge_reports
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping
@@ -37,6 +39,7 @@ if TYPE_CHECKING:
     from .digest import DigestContext, Message
     from .policy import Folded
     from .watch import AlertKey, Baseline
+    from .wedge_report import WedgeRepairKey, WedgeReport
 
 __all__ = [
     "DueParts",
@@ -171,6 +174,7 @@ class Routed:
         recovered: It carries "passes complete again".
         clock_repairs: The clock repair reports in it, by attempt.
         account_repairs: The account repair reports in it, by repair.
+        wedge_repairs: The wedge repair reports in it, by press.
     """
 
     message: Message | None
@@ -181,6 +185,7 @@ class Routed:
     recovered: bool = False
     clock_repairs: tuple[RepairKey, ...] = ()
     account_repairs: tuple[AccountRepairKey, ...] = ()
+    wedge_repairs: tuple[WedgeRepairKey, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -196,6 +201,7 @@ class DueParts:
         recovered: "Passes complete again" was due.
         clock_repairs: The owed clock repair reports, by attempt.
         account_repairs: The owed account repair reports, by repair.
+        wedge_repairs: The owed wedge repair reports, by press.
     """
 
     recoveries: frozenset[AlertKey] = frozenset()
@@ -204,6 +210,7 @@ class DueParts:
     recovered: bool = False
     clock_repairs: frozenset[RepairKey] = frozenset()
     account_repairs: frozenset[AccountRepairKey] = frozenset()
+    wedge_repairs: frozenset[WedgeRepairKey] = frozenset()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -218,6 +225,7 @@ class Settled:
         recovered: "Passes complete again" is settled.
         clock_repairs: Clock repair reports one carrier took, and those no notifier carries.
         account_repairs: Account repair reports one carrier took, and those no notifier carries.
+        wedge_repairs: Wedge repair reports one carrier took, and those no notifier carries.
         complete: Every part that was sent reached at least one notifier.
     """
 
@@ -229,6 +237,7 @@ class Settled:
     clock_repairs: frozenset[RepairKey]
     account_repairs: frozenset[AccountRepairKey]
     complete: bool
+    wedge_repairs: frozenset[WedgeRepairKey] = frozenset()
 
     @property
     def anything(self) -> bool:
@@ -248,6 +257,7 @@ class Settled:
             or self.recovered
             or self.clock_repairs
             or self.account_repairs
+            or self.wedge_repairs
         )
 
 
@@ -258,10 +268,12 @@ class RepairReports:
     Attributes:
         clock: The owed clock repair reports.
         account: The owed account repair reports.
+        wedge: The owed wedge repair reports.
     """
 
     clock: tuple[ClockReport, ...] = ()
     account: tuple[AccountReport, ...] = ()
+    wedge: tuple[WedgeReport, ...] = ()
 
 
 def route_digest(
@@ -333,7 +345,7 @@ def with_routed_repairs(
 ) -> Routed:
     """``routed`` with the repair reports after its digest, where this notifier carries ``repairs``.
 
-    The clock repair reports come first, then the account repair reports.
+    The clock repair reports come first, then the account repair reports, then the wedge repair reports.
 
     Args:
         routed: The notifier's digest.
@@ -348,14 +360,17 @@ def with_routed_repairs(
     carries = switches.carries(MessagePart.REPAIRS)
     clock = reports.clock if carries else ()
     account = reports.account if carries else ()
+    wedge = reports.wedge if carries else ()
     message = with_clock_reports(routed.message, clock, site=site, tz=tz)
     # A digest says why account repair is latched off in its latch line; a report after it need not.
     message = with_account_reports(message, account, site=site, tz=tz, latch_said=routed.message is not None)
+    message = with_wedge_reports(message, wedge, site=site, tz=tz)
     return replace(
         routed,
         message=message,
         clock_repairs=tuple(report.key for report in clock),
         account_repairs=tuple(report.key for report in account),
+        wedge_repairs=tuple(report.key for report in wedge),
     )
 
 
@@ -385,10 +400,11 @@ def settle(
     recoveries = sides.keys(lambda r: r.recoveries, due=due.recoveries)
     clock_repairs = sides.keys(lambda r: r.clock_repairs, due=due.clock_repairs)
     account_repairs = sides.keys(lambda r: r.account_repairs, due=due.account_repairs)
+    wedge_repairs = sides.keys(lambda r: r.wedge_repairs, due=due.wedge_repairs)
     first_pass = sides.part(lambda r: r.first_pass, was_due=due.first_pass)
     corrupt = sides.part(lambda r: r.corrupt, was_due=due.corrupt)
     recovered = sides.part(lambda r: r.recovered, was_due=due.recovered)
-    parts = (alerts, recoveries, clock_repairs, account_repairs, first_pass, corrupt, recovered)
+    parts = (alerts, recoveries, clock_repairs, account_repairs, wedge_repairs, first_pass, corrupt, recovered)
     return Settled(
         alerts=alerts.settled,
         recoveries=recoveries.settled,
@@ -398,6 +414,7 @@ def settle(
         clock_repairs=clock_repairs.settled,
         account_repairs=account_repairs.settled,
         complete=all(part.reached for part in parts),
+        wedge_repairs=wedge_repairs.settled,
     )
 
 

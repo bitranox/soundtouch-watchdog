@@ -47,6 +47,8 @@ from ..domain.self_report import (
     with_self_notes,
 )
 from ..domain.watch import AlertKey, Baseline, KeyState
+from ..domain.wedge_repair import AfterPress, WedgeRecord, WedgeResult
+from ..domain.wedge_report import WedgeReport, owed_wedge_reports, with_wedge_reports
 
 if TYPE_CHECKING:
     from datetime import tzinfo
@@ -180,6 +182,7 @@ def sample_messages(context: PreviewContext) -> tuple[Sample, ...]:
         "repairs": with_clock_reports(None, _repairs(now), site=site, tz=tz),
         "dry-run-repair": with_clock_reports(None, _dry_run_repairs(now), site=site, tz=tz),
         "preset-repairs": with_account_reports(None, _preset_repairs(context), site=site, tz=tz),
+        "power-presses": with_wedge_reports(None, _power_presses(now), site=site, tz=tz),
         "site-unreachable": compose_digest(_site_unreachable(now), _context(context)),
         "held-back": with_held_note(None, _held_floor(now, site=site), site=site, interval_s=_FLOOR_INTERVAL_S, tz=tz),
         "test-alert": compose_test_alert(site=site, host=context.host, notifier="email", at=now, tz=tz),
@@ -205,7 +208,8 @@ def worst_case(context: PreviewContext) -> Message:
         The message: the hourly floor's note of two held-back messages, every alerting fault kind
         across eight speakers and the site, recoveries, the version-change remark, the accept hint,
         the first-pass summary, the watchdog's notes, three clock repair reports (held, refused,
-        a dry run) and two preset repair reports (held, spread).
+        a dry run), two preset repair reports (held, spread) and two POWER press reports (held,
+        woke into the zone).
     """
     now, tz = context.now, context.tz
     alerting = tuple(kind for kind in FindingKind if kind.alerts)
@@ -217,6 +221,7 @@ def worst_case(context: PreviewContext) -> Message:
     )
     repaired = with_clock_reports(noted, (*_repairs(now), *_dry_run_repairs(now)), site=context.site, tz=tz)
     repaired = with_account_reports(repaired, _preset_repairs(context), site=context.site, tz=tz)
+    repaired = with_wedge_reports(repaired, _power_presses(now), site=context.site, tz=tz)
     message = with_held_note(
         repaired, _held_floor(now, site=context.site), site=context.site, interval_s=_FLOOR_INTERVAL_S, tz=tz
     )
@@ -345,6 +350,35 @@ def _dry_run_repairs(now: int) -> tuple[ClockReport, ...]:
     )
     device_id, name, _ = _SPEAKERS[2]
     return owed_reports({device_id: dry}, names={device_id: name}, window_s=21_600)
+
+
+def _power_presses(now: int) -> tuple[WedgeReport, ...]:
+    # One press held; one woke its speaker into the house zone, which makes the section urgent.
+    (kitchen, _, account), (_, _, _), (bathroom, bath_name, _), (hall, hall_name, other) = _SPEAKERS[:4]
+    taken = "POWER pressed (press and release taken); 5 s later the speaker"
+    standby = f"{taken} reads standby"
+    zone = f"{taken} plays another speaker's stream: the house zone ({kitchen})"
+    pressed = {
+        bathroom: WedgeRecord(
+            at=now - 900,
+            name=bath_name,
+            account=account or "",
+            result=WedgeResult.HELD,
+            after=AfterPress.STANDBY,
+            detail=standby,
+        ),
+        hall: WedgeRecord(
+            at=now - 300,
+            name=hall_name,
+            account=other or "",
+            result=WedgeResult.WOKE,
+            after=AfterPress.ZONE,
+            playing_device=kitchen,
+            detail=zone,
+        ),
+    }
+    repairs = replace(AccountRepairs.empty(), wedges=pressed)
+    return owed_wedge_reports(repairs, names={device_id: name for device_id, name, _ in _SPEAKERS})
 
 
 def _preset_repairs(context: PreviewContext) -> tuple[AccountReport, ...]:

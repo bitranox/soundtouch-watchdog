@@ -150,6 +150,7 @@ from ..domain.repair_types import repair_modes_text
 from ..domain.routing import DueParts, Routed, Settled, route_start, settle, with_routed_notes
 from ..domain.self_report import CorruptReport, SelfNotes, Start, compose_failing
 from ..domain.text import describe_exception, scrubbed_traceback, without_url_secrets
+from ..domain.wedge_report import mark_wedge_reported
 from .account_repair import AccountRepairPorts
 from .clock_repair import ClockRepairPorts
 from .delivery import deliver_each
@@ -331,6 +332,7 @@ def _due(outcome: PassOutcome, carried: Carried) -> DueParts:
         recovered=carried.recovery,
         clock_repairs=frozenset(report.key for report in outcome.clock_reports),
         account_repairs=frozenset(report.key for report in outcome.account_reports),
+        wedge_repairs=frozenset(report.key for report in outcome.wedge_reports),
     )
 
 
@@ -437,6 +439,9 @@ def recorded_state(
         state = dataclasses.replace(state, clock_repairs=mark_reported(state.clock_repairs, settled.clock_repairs))
     if settled.account_repairs:
         marked = mark_account_reported(state.account_repairs, settled.account_repairs)
+        state = dataclasses.replace(state, account_repairs=marked)
+    if settled.wedge_repairs:
+        marked = mark_wedge_reported(state.account_repairs, settled.wedge_repairs)
         state = dataclasses.replace(state, account_repairs=marked)
     return state
 
@@ -782,6 +787,8 @@ class ServeLoop:
         _warn_unsent("clock repair", "clock_reports_unsent", clock)
         account = [f"account {r.shown} at {r.record.at}: {r.record.result.value}" for r in outcome.account_reports]
         _warn_unsent("preset repair", "account_reports_unsent", account)
+        wedge = [f"{r.device_id} at {r.record.at}: {r.record.result.value}" for r in outcome.wedge_reports]
+        _warn_unsent("wedge repair", "wedge_reports_unsent", wedge)
 
     def _record_start(
         self, delivery: Delivery | None, settled: Settled, notice: CorruptNotice | None, guard: PassGuard

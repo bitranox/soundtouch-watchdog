@@ -126,6 +126,37 @@ def test_a_confirmed_wedge_is_pressed_once_and_judged_by_a_later_pass(tmp_path: 
     assert _wedge(rig).result is WedgeResult.HELD
     assert KEY not in judged.folded.alerts
     assert rig.site.keys == PRESS
+    # The verdict owes a report; the pass's mail carries it.
+    assert [r.record.result for r in judged.wedge_reports] == [WedgeResult.HELD]
+    message = judged.routed["email"].message
+    assert message is not None
+    assert f"{TARGET.name} ({TARGET.device_id}): POWER press at " in message.body
+    assert judged.routed["email"].wedge_repairs == (judged.wedge_reports[0].key,)
+
+
+def test_a_press_still_awaiting_its_verdict_is_not_reported(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    outcomes = [rig.run(at=NOW + n * STEP_S) for n in range(3)]
+    assert _wedge(rig).result is WedgeResult.PRESSED
+    assert outcomes[-1].wedge_reports == ()
+
+
+def test_a_speaker_that_woke_is_reported_urgently_and_latches(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    master = "F0F000000009"
+    rig.site.speakers[TARGET.ip].after_press = (
+        200,
+        f'<nowPlaying deviceID="{master}" source="LOCAL_INTERNET_RADIO"/>'.encode(),
+    )
+    outcomes = [rig.run(at=NOW + n * STEP_S) for n in range(3)]
+    assert _wedge(rig).result is WedgeResult.WOKE
+    message = outcomes[-1].routed["email"].message
+    assert message is not None
+    assert message.urgent
+    assert f"the house zone ({master})" in message.body
+    latch = rig.repairs().latch
+    assert latch is not None
+    assert latch.reason is LatchReason.WOKE_AFTER_PRESS
 
 
 def test_a_recheck_does_not_judge_a_press(tmp_path: Path) -> None:

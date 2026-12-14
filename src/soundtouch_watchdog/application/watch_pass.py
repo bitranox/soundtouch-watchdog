@@ -27,7 +27,8 @@ anything about a notifier. Every pass writes one structured log line (decision 1
 Every clock repair record not yet reported rides in the pass's messages where a notifier carries
 ``repairs`` (:mod:`~soundtouch_watchdog.domain.clock_report`), its own pass's attempts included:
 :attr:`PassOutcome.clock_reports` names them, and the delivery record marks the ones a carrier took.
-Account repair reports ride the same way (:attr:`PassOutcome.account_reports`).
+Account repair reports ride the same way (:attr:`PassOutcome.account_reports`), and so do the
+wedge repair reports (:attr:`PassOutcome.wedge_reports`).
 
 After the clock step, the account step: every regular pass judges the speakers a repair left
 pending with its own readings and releases the held alert of every repair old enough to judge;
@@ -69,6 +70,7 @@ from ..domain.routing import RepairReports, route_digest, with_routed_repairs
 from ..domain.watch import AlertKey, WatchState
 from ..domain.wedge_choice import choose_press
 from ..domain.wedge_repair import WedgePolicy
+from ..domain.wedge_report import owed_wedge_reports
 from .account_repair import AccountRepairRun, repair_first_account
 from .clock_repair import ClockRepairRun, repair_clocks
 from .site import read_site
@@ -88,6 +90,7 @@ if TYPE_CHECKING:
     from ..domain.repair import RepairPlan
     from ..domain.routing import MessageRouting, Routed
     from ..domain.watch import Baseline, KeyState
+    from ..domain.wedge_report import WedgeReport
     from .account_repair import AccountRepairPorts, AccountRepairResult
     from .clock_repair import ClockRepairPorts
     from .pass_guard import PassGuard
@@ -219,6 +222,7 @@ class PassOutcome:
             carries it; the delivery record marks each one a carrier took, and settles at once
             those no notifier carries.
         account_reports: Every account repair report owed after the pass, settled the same way.
+        wedge_reports: Every wedge repair report owed after the pass, settled the same way.
     """
 
     kind: PassKind
@@ -232,6 +236,7 @@ class PassOutcome:
     first_pass_summary_since: int | None = None
     clock_reports: tuple[ClockReport, ...] = ()
     account_reports: tuple[AccountReport, ...] = ()
+    wedge_reports: tuple[WedgeReport, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -371,6 +376,7 @@ def run_pass(
         first_pass_summary_since=_summary_carried(judged.state),
         clock_reports=judged.reports.clock,
         account_reports=judged.reports.account,
+        wedge_reports=judged.reports.wedge,
     )
 
 
@@ -776,7 +782,8 @@ def _judge(repaired: _Repaired, findings: tuple[Finding, ...], this: _Pass) -> _
     account = owed_account_reports(
         state.account_repairs, names=names, window_s=this.config.account_repair.policy.window_s, ending_chars=width
     )
-    reports = RepairReports(clock=clock, account=account)
+    wedge = owed_wedge_reports(state.account_repairs, names=names)
+    reports = RepairReports(clock=clock, account=account, wedge=wedge)
     notes = repair_notes(
         state.account_repairs,
         repaired.refused,

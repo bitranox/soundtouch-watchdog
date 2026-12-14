@@ -50,6 +50,7 @@ KINDS = [
     "repairs",
     "dry-run-repair",
     "preset-repairs",
+    "power-presses",
     "site-unreachable",
     "held-back",
     "test-alert",
