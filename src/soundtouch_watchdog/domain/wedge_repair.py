@@ -5,14 +5,42 @@ nothing until its state machine is moved on. The front-panel POWER key moves it 
 toggle, so the repair presses only a speaker that read wedged twice, never a second time in one
 window. The key is sent as the button sends it, a press and then its release: a press whose release
 was never taken leaves the key held down, and the firmware acts on neither.
+
+What the speaker does with the key is read right after it (:func:`after_press`) and judged again by
+the next regular pass old enough (:func:`judge_wedge`). A speaker that woke into playback, on its
+own station or in the house zone, was most likely not wedged in the way the reads said, and turns
+automatic repair off until a person resets it (:attr:`WedgeRecord.latches`).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
+from typing import TYPE_CHECKING, Final
 
-__all__ = ["PressAttempt", "PressFailure"]
+from .findings import FindingKind
+from .readings import RADIO_SOURCE
+from .repair_types import Refusal, RefusalReason
+from .watch import AlertKey
+
+if TYPE_CHECKING:
+    from .readings import SpeakerReading
+
+__all__ = [
+    "STANDBY_SOURCE",
+    "AfterPress",
+    "PressAttempt",
+    "PressFailure",
+    "WedgePolicy",
+    "WedgeRecord",
+    "WedgeResult",
+    "after_press",
+    "judge_wedge",
+    "wedge_alert_key",
+]
+
+#: The source a speaker that is switched off names: what a cleared wedge reads after its press.
+STANDBY_SOURCE: Final = "STANDBY"
 
 
 class PressFailure(StrEnum):
@@ -59,3 +87,250 @@ class PressAttempt:
     def may_have_pressed(self) -> bool:
         """The speaker may have acted on the key: anything but a press that provably never landed."""
         return self.failure not in (PressFailure.NOT_SENT, PressFailure.REFUSED)
+
+
+class AfterPress(StrEnum):
+    """What the speaker read right after its POWER press."""
+
+    UNREAD = "unread"
+    """The speaker did not answer the read, or named nothing."""
+    STILL_WEDGED = "still-wedged"
+    """It still reads wedged: the press did not take."""
+    STANDBY = "standby"
+    """It reads standby: what a cleared wedge reads."""
+    PLAYING = "playing"
+    """It woke into playback on a source of its own (its station, AUX, Bluetooth)."""
+    ZONE = "zone"
+    """It plays another speaker's internet radio stream: it joined the house zone."""
+
+    @property
+    def latches(self) -> bool:
+        """The speaker woke into playback: the press most likely met no wedge, so repair stops.
+
+        Examples:
+            >>> sorted(after.value for after in AfterPress if after.latches)
+            ['playing', 'zone']
+        """
+        return self in (AfterPress.PLAYING, AfterPress.ZONE)
+
+
+def after_press(reading: SpeakerReading | None) -> AfterPress:
+    """Classify the read made right after a press.
+
+    A speaker playing internet radio under another speaker's device id plays that speaker's stream:
+    the house zone took it in on its wake. Any other source but standby is playback of its own.
+
+    Args:
+        reading: The read after the settle; ``None`` when none was made.
+
+    Returns:
+        What it showed.
+
+    Examples:
+        >>> from soundtouch_watchdog.domain.readings import DeviceRef, NowPlaying, SpeakerReading
+        >>> device = DeviceRef("192.0.2.11", "F0F000000001", "Speaker 1")
+        >>> zone = NowPlaying(RADIO_SOURCE, "F0F000000009")
+        >>> after_press(SpeakerReading(device, reachable=True, info=None, playing=zone)).value
+        'unread'
+    """
+    if reading is None or not reading.reachable or reading.info is None:
+        return AfterPress.UNREAD
+    if reading.wedged:
+        return AfterPress.STILL_WEDGED
+    playing = reading.playing
+    if playing is None:
+        return AfterPress.UNREAD
+    if playing.source == STANDBY_SOURCE:
+        return AfterPress.STANDBY
+    own = reading.info.device_id or reading.device.device_id
+    if playing.source == RADIO_SOURCE and playing.device_id and playing.device_id != own:
+        return AfterPress.ZONE
+    return AfterPress.PLAYING
+
+
+class WedgeResult(StrEnum):
+    """How a wedge repair ended, as its record and its report name it."""
+
+    IN_PROGRESS = "in-progress"
+    """Both reads were wedged and the press is about to be sent: the write-ahead record."""
+    CLEARED = "cleared"
+    """A read before the press was not wedged: nothing was sent."""
+    DRY_RUN = "dry-run"
+    """Both reads were wedged; a dry run sends no key."""
+    PRESS_FAILED = "press-failed"
+    """The press provably never landed (not sent, or refused): nothing was pressed."""
+    PRESSED = "pressed"
+    """Pressed; the next regular pass old enough judges it."""
+    WOKE = "woke"
+    """Pressed, and the speaker woke into playback: automatic repair is off until a reset."""
+    HELD = "held"
+    """A later pass read the speaker answering, radio ready and not wedged."""
+    DID_NOT_HOLD = "did-not-hold"
+    """A later pass read the speaker still wedged."""
+    NOT_VERIFIED = "not-verified"
+    """No regular pass read the speaker well enough to judge before it was given up."""
+    INTERRUPTED = "interrupted"
+    """The watchdog stopped between the write-ahead record and the press's end: it may have pressed."""
+
+
+#: The results of a repair that may have pressed: their window stands, whatever the policy.
+_MAY_HAVE_PRESSED: Final = frozenset(
+    {
+        WedgeResult.PRESSED,
+        WedgeResult.WOKE,
+        WedgeResult.HELD,
+        WedgeResult.DID_NOT_HOLD,
+        WedgeResult.NOT_VERIFIED,
+        WedgeResult.INTERRUPTED,
+    }
+)
+
+#: The results that end a repair and owe the owner a report; a cleared wedge sent nothing and says
+#: so only in the pass's log line.
+_REPORTED: Final = _MAY_HAVE_PRESSED - {WedgeResult.PRESSED} | {WedgeResult.DRY_RUN, WedgeResult.PRESS_FAILED}
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WedgePolicy:
+    """What the owner switched on for the wedge repair.
+
+    Attributes:
+        enabled: The wedge repair may run at all: repair enabled with ``wedged`` listed.
+        dry_run: Read twice, but send no key.
+        window_s: Seconds after a press before the same speaker may be pressed again.
+        settle_s: Seconds between the two reads, and between the press and the read after it.
+    """
+
+    enabled: bool
+    dry_run: bool
+    window_s: int
+    settle_s: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WedgeRecord:
+    """One speaker's last wedge repair, as the state keeps it.
+
+    Attributes:
+        at: Epoch seconds the repair started.
+        name: The speaker's name, for its report.
+        account: The speaker's account; empty when it reported none.
+        result: How it ended, so far.
+        after: What the read right after the press showed; ``None`` before a press.
+        playing_device: The device id the read after the press named as playing, when not its own.
+        detail: One line: what happened.
+        reported: A notifier took its report.
+    """
+
+    at: int
+    name: str
+    account: str
+    result: WedgeResult
+    after: AfterPress | None = None
+    playing_device: str = ""
+    detail: str = ""
+    reported: bool = False
+
+    @property
+    def latches(self) -> bool:
+        """The repair turns automatic repair off until a reset: the speaker woke, or the press was cut off.
+
+        Examples:
+            >>> sorted(r.value for r in WedgeResult if WedgeRecord(at=0, name="", account="", result=r).latches)
+            ['interrupted', 'woke']
+        """
+        return self.result in (WedgeResult.WOKE, WedgeResult.INTERRUPTED)
+
+    @property
+    def holds_alert(self) -> bool:
+        """The speaker's ``wedged`` alert waits for this press's verdict."""
+        return self.result is WedgeResult.PRESSED
+
+    @property
+    def owes_report(self) -> bool:
+        """The repair ended in a result the owner is told, and no notifier took it yet."""
+        return not self.reported and self.result in _REPORTED
+
+    def window_problem(self, subject: str, *, now: int, policy: WedgePolicy) -> Refusal | None:
+        """Why the speaker may not be pressed now because of this record: its window, or its report owed.
+
+        A press still to be judged keeps the window open however old it is; a dry run's window
+        counts only for another dry run, as the account repair's does.
+
+        Args:
+            subject: The speaker's device id, as the finding names it.
+            now: Epoch seconds of this pass.
+            policy: The window and whether this is a dry run.
+
+        Returns:
+            ``IN_WINDOW`` or ``REPORT_OWED``; ``None`` when this record does not stop a press.
+
+        Examples:
+            >>> policy = WedgePolicy(enabled=True, dry_run=False, window_s=600, settle_s=5)
+            >>> record = WedgeRecord(at=0, name="Speaker 1", account="", result=WedgeResult.HELD, reported=True)
+            >>> record.window_problem("F0F000000001", now=599, policy=policy).reason.value
+            'in-window'
+            >>> record.window_problem("F0F000000001", now=600, policy=policy) is None
+            True
+        """
+        windowed = self.result in _MAY_HAVE_PRESSED or (self.result is WedgeResult.DRY_RUN and policy.dry_run)
+        if self.result is WedgeResult.PRESSED:
+            return Refusal(RefusalReason.IN_WINDOW, subject, f"the press {now - self.at} s ago is not judged yet")
+        if windowed and self.at + policy.window_s > now:
+            detail = f"the {self.result.value} wedge repair was {now - self.at} s ago"
+            return Refusal(RefusalReason.IN_WINDOW, subject, detail)
+        if self.owes_report:
+            detail = f"the {self.result.value} wedge repair is not reported yet"
+            return Refusal(RefusalReason.REPORT_OWED, subject, detail)
+        return None
+
+
+def judge_wedge(
+    record: WedgeRecord, reading: SpeakerReading | None, *, now: int, min_age_s: int, give_up_after_s: int
+) -> WedgeRecord:
+    """Judge a press awaiting its verdict by a regular pass's reading of the speaker.
+
+    Only a press at least ``min_age_s`` old is judged. ``held`` when the speaker answers with its
+    radio source ready and not wedged; ``did-not-hold`` when it answers wedged. A speaker that was
+    not read, or answered with its radio not ready, is waited for, and given up ``not-verified``
+    once the press is ``give_up_after_s`` old.
+
+    Args:
+        record: The speaker's record; anything but ``pressed`` is returned unchanged.
+        reading: The pass's reading of the speaker; ``None`` when it was not read.
+        now: Epoch seconds of the pass.
+        min_age_s: How old a press must be before a reading judges it: the last ``verify_after_s``.
+        give_up_after_s: How old a press is when its speaker stops being waited for.
+
+    Returns:
+        The record after the judgement.
+
+    Examples:
+        >>> pressed = WedgeRecord(at=0, name="Speaker 1", account="", result=WedgeResult.PRESSED)
+        >>> judge_wedge(pressed, None, now=3600, min_age_s=70, give_up_after_s=3600).result.value
+        'not-verified'
+        >>> judge_wedge(pressed, None, now=3599, min_age_s=70, give_up_after_s=3600).result.value
+        'pressed'
+    """
+    if record.result is not WedgeResult.PRESSED or now - record.at < min_age_s:
+        return record
+    if reading is not None and reading.reachable and reading.info is not None:
+        if reading.wedged:
+            return replace(record, result=WedgeResult.DID_NOT_HOLD, detail="the speaker still reads wedged")
+        if reading.radio_ready:
+            detail = "the speaker answers with its radio source ready and not wedged"
+            return replace(record, result=WedgeResult.HELD, detail=detail)
+    if now - record.at >= give_up_after_s:
+        detail = f"the speaker was not read well enough to judge within {give_up_after_s} s"
+        return replace(record, result=WedgeResult.NOT_VERIFIED, detail=detail)
+    return record
+
+
+def wedge_alert_key(device_id: str) -> AlertKey:
+    """The alert a press on ``device_id`` holds until its verdict, and whose report it carries.
+
+    Examples:
+        >>> wedge_alert_key("F0F000000001").kind.value
+        'wedged'
+    """
+    return AlertKey(FindingKind.WEDGED, device_id)

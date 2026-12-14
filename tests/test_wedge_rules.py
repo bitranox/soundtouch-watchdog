@@ -1,0 +1,161 @@
+"""The wedge repair's pure rules: what a read after the press shows, the window, the verdict.
+
+Each table is a hand-written oracle over every member of the enum it covers, so a rule that
+starts or stops applying to a result shows up as a row that no longer matches.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from soundtouch_watchdog.domain.readings import RADIO_SOURCE, DeviceRef, NowPlaying, SpeakerInfo, SpeakerReading
+from soundtouch_watchdog.domain.repair_types import RefusalReason
+from soundtouch_watchdog.domain.wedge_repair import (
+    AfterPress,
+    WedgePolicy,
+    WedgeRecord,
+    WedgeResult,
+    after_press,
+    judge_wedge,
+)
+
+OWN = "F0F000000001"
+MASTER = "F0F000000009"
+DEVICE = DeviceRef("192.0.2.11", OWN, "Speaker 1")
+INFO = SpeakerInfo(OWN, "Speaker 1", "1000001", "http://192.0.2.10:8000")
+ANSWERS = SpeakerReading(DEVICE, reachable=True, info=INFO, radio_ready=True, playing=NowPlaying("STANDBY", OWN))
+LIVE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, settle_s=5)
+DRY = replace(LIVE, dry_run=True)
+MIN_AGE_S = 70
+GIVE_UP_S = 3600
+
+
+def _record(result: WedgeResult, *, at: int = 0, reported: bool = False) -> WedgeRecord:
+    return WedgeRecord(at=at, name="Speaker 1", account="1000001", result=result, reported=reported)
+
+
+@pytest.mark.parametrize(
+    ("reading", "expected"),
+    [
+        pytest.param(None, AfterPress.UNREAD, id="no-read"),
+        pytest.param(SpeakerReading(DEVICE, reachable=False), AfterPress.UNREAD, id="unreachable"),
+        pytest.param(replace(ANSWERS, info=None), AfterPress.UNREAD, id="no-info"),
+        pytest.param(replace(ANSWERS, playing=None), AfterPress.UNREAD, id="named-nothing"),
+        pytest.param(replace(ANSWERS, wedged=True, playing=None), AfterPress.STILL_WEDGED, id="event-in-wrong-state"),
+        pytest.param(
+            replace(ANSWERS, wedged=True, playing=NowPlaying("SETUP", OWN)), AfterPress.STILL_WEDGED, id="setup"
+        ),
+        pytest.param(ANSWERS, AfterPress.STANDBY, id="standby"),
+        pytest.param(replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, OWN)), AfterPress.PLAYING, id="own-station"),
+        pytest.param(replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, "")), AfterPress.PLAYING, id="radio-no-id"),
+        pytest.param(replace(ANSWERS, playing=NowPlaying("AUX", OWN)), AfterPress.PLAYING, id="aux"),
+        pytest.param(replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, MASTER)), AfterPress.ZONE, id="house-zone"),
+        pytest.param(replace(ANSWERS, playing=NowPlaying("AUX", MASTER)), AfterPress.PLAYING, id="aux-other-id"),
+    ],
+)
+def test_the_read_after_the_press_is_classified(reading: SpeakerReading | None, expected: AfterPress) -> None:
+    assert after_press(reading) is expected
+
+
+def test_a_box_read_under_its_address_is_judged_by_its_own_id() -> None:
+    # The device list can name a speaker by its address; /info then gives its own id.
+    by_address = replace(ANSWERS, device=DeviceRef(DEVICE.ip, DEVICE.ip, DEVICE.ip))
+    assert after_press(replace(by_address, playing=NowPlaying(RADIO_SOURCE, OWN))) is AfterPress.PLAYING
+
+
+#: result: (latches, holds_alert, owes_report while unreported)
+RULES = {
+    WedgeResult.IN_PROGRESS: (False, False, False),
+    WedgeResult.CLEARED: (False, False, False),
+    WedgeResult.DRY_RUN: (False, False, True),
+    WedgeResult.PRESS_FAILED: (False, False, True),
+    WedgeResult.PRESSED: (False, True, False),
+    WedgeResult.WOKE: (True, False, True),
+    WedgeResult.HELD: (False, False, True),
+    WedgeResult.DID_NOT_HOLD: (False, False, True),
+    WedgeResult.NOT_VERIFIED: (False, False, True),
+    WedgeResult.INTERRUPTED: (True, False, True),
+}
+
+
+def test_the_rules_table_covers_every_result() -> None:
+    assert set(RULES) == set(WedgeResult)
+
+
+@pytest.mark.parametrize("result", list(WedgeResult))
+def test_what_each_result_latches_holds_and_owes(result: WedgeResult) -> None:
+    record = _record(result)
+    assert (record.latches, record.holds_alert, record.owes_report) == RULES[result]
+    assert not replace(record, reported=True).owes_report
+
+
+#: result: does its window stand for a live press, and for a dry run
+WINDOWED = {
+    WedgeResult.IN_PROGRESS: (False, False),
+    WedgeResult.CLEARED: (False, False),
+    WedgeResult.DRY_RUN: (False, True),
+    WedgeResult.PRESS_FAILED: (False, False),
+    WedgeResult.PRESSED: (True, True),
+    WedgeResult.WOKE: (True, True),
+    WedgeResult.HELD: (True, True),
+    WedgeResult.DID_NOT_HOLD: (True, True),
+    WedgeResult.NOT_VERIFIED: (True, True),
+    WedgeResult.INTERRUPTED: (True, True),
+}
+
+
+@pytest.mark.parametrize("result", list(WedgeResult))
+def test_a_window_stands_for_what_may_have_pressed(result: WedgeResult) -> None:
+    record = _record(result, reported=True)
+    inside = LIVE.window_s - 1
+    live, dry = WINDOWED[result]
+    assert (record.window_problem(OWN, now=inside, policy=LIVE) is not None) is live
+    assert (record.window_problem(OWN, now=inside, policy=DRY) is not None) is dry
+
+
+def test_a_window_ends_after_window_s() -> None:
+    record = _record(WedgeResult.HELD, reported=True)
+    assert record.window_problem(OWN, now=LIVE.window_s - 1, policy=LIVE) is not None
+    assert record.window_problem(OWN, now=LIVE.window_s, policy=LIVE) is None
+
+
+def test_a_press_not_judged_yet_keeps_its_window_however_old() -> None:
+    refusal = _record(WedgeResult.PRESSED).window_problem(OWN, now=10 * LIVE.window_s, policy=LIVE)
+    assert refusal is not None
+    assert refusal.reason is RefusalReason.IN_WINDOW
+
+
+def test_an_owed_report_refuses_once_the_window_ended() -> None:
+    refusal = _record(WedgeResult.PRESS_FAILED).window_problem(OWN, now=0, policy=LIVE)
+    assert refusal is not None
+    assert refusal.reason is RefusalReason.REPORT_OWED
+
+
+@pytest.mark.parametrize(
+    ("reading", "age", "expected"),
+    [
+        pytest.param(ANSWERS, MIN_AGE_S - 1, WedgeResult.PRESSED, id="too-young"),
+        pytest.param(ANSWERS, MIN_AGE_S, WedgeResult.HELD, id="held"),
+        pytest.param(replace(ANSWERS, wedged=True), MIN_AGE_S, WedgeResult.DID_NOT_HOLD, id="still-wedged"),
+        pytest.param(replace(ANSWERS, radio_ready=False), MIN_AGE_S, WedgeResult.PRESSED, id="radio-not-ready"),
+        pytest.param(replace(ANSWERS, radio_ready=False), GIVE_UP_S, WedgeResult.NOT_VERIFIED, id="ready-never"),
+        pytest.param(SpeakerReading(DEVICE, reachable=False), GIVE_UP_S - 1, WedgeResult.PRESSED, id="unread"),
+        pytest.param(SpeakerReading(DEVICE, reachable=False), GIVE_UP_S, WedgeResult.NOT_VERIFIED, id="given-up"),
+        pytest.param(None, GIVE_UP_S, WedgeResult.NOT_VERIFIED, id="not-read-given-up"),
+        pytest.param(replace(ANSWERS, info=None), MIN_AGE_S, WedgeResult.PRESSED, id="no-info"),
+    ],
+)
+def test_a_press_is_judged_by_a_later_reading(reading: SpeakerReading | None, age: int, expected: WedgeResult) -> None:
+    judged = judge_wedge(
+        _record(WedgeResult.PRESSED, at=1000), reading, now=1000 + age, min_age_s=MIN_AGE_S, give_up_after_s=GIVE_UP_S
+    )
+    assert judged.result is expected
+
+
+@pytest.mark.parametrize("result", [r for r in WedgeResult if r is not WedgeResult.PRESSED])
+def test_only_a_press_awaiting_its_verdict_is_judged(result: WedgeResult) -> None:
+    record = _record(result)
+    reading = replace(ANSWERS, wedged=True)
+    assert judge_wedge(record, reading, now=GIVE_UP_S, min_age_s=MIN_AGE_S, give_up_after_s=GIVE_UP_S) == record
