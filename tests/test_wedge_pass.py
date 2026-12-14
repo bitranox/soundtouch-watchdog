@@ -1,0 +1,176 @@
+"""The wedge step inside a watched pass: the real adapters, the in-process site and the real state file.
+
+Every pass runs through ``run_pass`` with the ``FakeSite`` (whose wedged speaker wakes to standby
+only on a press and its release), a fixed clock per pass, the file state store in ``tmp_path`` and
+the production key presser. ``wedged`` alerts at its default threshold of 2 with a 300 s confirm
+hold, so the third pass, ten minutes apart, is the first that may press.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
+
+from soundtouch_watchdog.adapters.config.watchdog import (
+    AlertSettings,
+    Intervals,
+    RepairSettings,
+    StateSettings,
+    WatchdogSettings,
+    pass_config,
+)
+from soundtouch_watchdog.adapters.memory.account_fixtures import (
+    ACCOUNT,
+    PEER,
+    SERVICE,
+    TARGET,
+    account_site,
+    orion_rows,
+    stored_body,
+)
+from soundtouch_watchdog.adapters.memory.site import FakeSite, FixedClock, ManualMonotonic
+from soundtouch_watchdog.adapters.site_access import site_opener
+from soundtouch_watchdog.adapters.speaker.key_presser import HttpKeyPresser
+from soundtouch_watchdog.adapters.state import state_store_opener
+from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
+from soundtouch_watchdog.application.wedge_repair import WedgePorts
+from soundtouch_watchdog.domain.account_repair import AccountRepairs, LatchReason
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.watch import AlertKey
+from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgePolicy, WedgeRecord, WedgeResult
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
+
+    from soundtouch_watchdog.application.ports import StateStore
+
+NOW = 1_790_519_400
+STEP_S = 600
+WEDGE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, settle_s=5)
+KEY = AlertKey(FindingKind.WEDGED, TARGET.device_id)
+SETUP = f'<nowPlaying deviceID="{TARGET.device_id}" source="SETUP"/>'.encode()
+STANDBY = f'<nowPlaying deviceID="{TARGET.device_id}" source="STANDBY"/>'.encode()
+PRESS = [(TARGET.ip, "press", "POWER"), (TARGET.ip, "release", "POWER")]
+STEP_LOGGER = "soundtouch_watchdog.application.watch_pass"
+
+
+@dataclass
+class Rig:
+    """The account site with its target wedged, the settings, and every settle the step waited."""
+
+    site: FakeSite
+    settings: WatchdogSettings
+    policy: WedgePolicy = WEDGE
+    waited: list[float] = field(default_factory=list[float])
+
+    def store(self) -> StateStore:
+        return state_store_opener(clock=FixedClock(NOW))(self.settings, create=True)
+
+    def run(self, *, at: int, kind: PassKind = PassKind.SITE) -> PassOutcome:
+        opener = site_opener(transport=self.site.transport(), clock=FixedClock(at))
+        presser = HttpKeyPresser(timeout_s=8.0, budget_s=30.0, transport=self.site.transport())
+        ports = WedgePorts(presser=presser, wait=self.waited.append, monotonic=ManualMonotonic())
+        config = replace(pass_config(self.settings, notifiers=("email",)), wedge_repair=self.policy)
+        with opener(self.settings) as access:
+            return run_pass(access, self.store(), kind=kind, config=config, wedge_repair=ports)
+
+    def repairs(self) -> AccountRepairs:
+        store = self.store()
+        with store.lock():
+            return store.load().account_repairs
+
+    def save(self, repairs: AccountRepairs) -> None:
+        store = self.store()
+        with store.lock():
+            store.save(replace(store.load(), account_repairs=repairs))
+
+
+def _rig(tmp_path: Path, *, repair: RepairSettings | None = None, whole: bool = True) -> Rig:
+    site = account_site()
+    if whole:
+        site.stored.update(dict.fromkeys(site.stored, stored_body(orion_rows())))
+    speaker = site.speakers[TARGET.ip]
+    speaker.now_playing = SETUP
+    speaker.after_press = (200, STANDBY)
+    settings = WatchdogSettings(
+        service_url=SERVICE,
+        intervals=Intervals(site_pass_s=STEP_S, pass_deadline_s=441),
+        alerts=AlertSettings(site="home", confirm_hold_s=300),
+        state=StateSettings(directory=str(tmp_path / "state")),
+        repair=RepairSettings() if repair is None else repair,
+    )
+    return Rig(site=site, settings=settings)
+
+
+def _wedge(rig: Rig) -> WedgeRecord:
+    wedges = rig.repairs().wedges
+    assert TARGET.device_id in wedges, "the state keeps no wedge record of the target"
+    return wedges[TARGET.device_id]
+
+
+def test_a_confirmed_wedge_is_pressed_once_and_judged_by_a_later_pass(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.run(at=NOW)
+    rig.run(at=NOW + STEP_S)
+    assert rig.site.keys == []
+    pressed = rig.run(at=NOW + 2 * STEP_S)
+    assert rig.site.keys == PRESS
+    assert rig.waited == [WEDGE.settle_s, WEDGE.settle_s]
+    assert (_wedge(rig).result, _wedge(rig).after) == (WedgeResult.PRESSED, AfterPress.STANDBY)
+    # The alert waits for the press's verdict.
+    assert KEY not in pressed.folded.alerts
+    judged = rig.run(at=NOW + 3 * STEP_S)
+    assert _wedge(rig).result is WedgeResult.HELD
+    assert KEY not in judged.folded.alerts
+    assert rig.site.keys == PRESS
+
+
+def test_a_recheck_does_not_judge_a_press(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    for n in range(3):
+        rig.run(at=NOW + n * STEP_S)
+    rig.run(at=NOW + 2 * STEP_S + 300, kind=PassKind.RECHECK)
+    assert _wedge(rig).result is WedgeResult.PRESSED
+
+
+def test_a_press_left_in_progress_latches_at_the_next_load_and_nothing_is_pressed(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    left = WedgeRecord(at=NOW - 60, name=TARGET.name, account=ACCOUNT, result=WedgeResult.IN_PROGRESS)
+    rig.save(AccountRepairs.empty().wedge_recorded(TARGET.device_id, left))
+    for n in range(3):
+        rig.run(at=NOW + n * STEP_S)
+    repairs = rig.repairs()
+    assert _wedge(rig).result is WedgeResult.INTERRUPTED
+    assert repairs.latch is not None
+    assert repairs.latch.reason is LatchReason.INTERRUPTED
+    assert rig.site.keys == []
+
+
+def test_a_dry_run_reads_twice_and_presses_nothing(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.policy = replace(WEDGE, dry_run=True)
+    for n in range(3):
+        rig.run(at=NOW + n * STEP_S)
+    assert rig.site.keys == []
+    assert _wedge(rig).result is WedgeResult.DRY_RUN
+    assert rig.waited == [WEDGE.settle_s]
+
+
+def test_a_pass_that_read_for_a_press_repairs_no_account(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    # The peer's copy lacks button 3 while it holds it: account-short, confirmed with the wedge.
+    repair = RepairSettings(enabled=True, speaker_service_url=SERVICE, repair_budget_s=245)
+    rig = _rig(tmp_path, repair=repair, whole=False)
+    caplog.set_level(logging.INFO, logger=STEP_LOGGER)
+    for n in range(3):
+        rig.run(at=NOW + n * STEP_S)
+    assert rig.site.keys == PRESS
+    assert rig.site.adopted == []
+    assert rig.repairs().records == {}
+    refused = [r.getMessage() for r in caplog.records if "account repair refused (one-per-pass)" in r.getMessage()]
+    assert refused == [
+        f"account repair refused (one-per-pass) for {PEER.device_id}: "
+        f"one repair per pass: {TARGET.name} is read for a POWER press on this one"
+    ]

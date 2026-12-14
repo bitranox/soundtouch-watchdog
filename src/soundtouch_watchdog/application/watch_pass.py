@@ -64,11 +64,15 @@ from ..domain.observe import last_seen_presets, observe
 from ..domain.policy import confirm, fold, withheld
 from ..domain.readings import DeviceListing, ServiceStatus
 from ..domain.repair_choice import choose_repair
+from ..domain.repair_types import Refusal, RefusalReason
 from ..domain.routing import RepairReports, route_digest, with_routed_repairs
 from ..domain.watch import AlertKey, WatchState
+from ..domain.wedge_choice import choose_press
+from ..domain.wedge_repair import WedgePolicy
 from .account_repair import AccountRepairRun, repair_first_account
 from .clock_repair import ClockRepairRun, repair_clocks
 from .site import read_site
+from .wedge_repair import WedgePorts, WedgeRepairRun, run_press
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -82,7 +86,6 @@ if TYPE_CHECKING:
     from ..domain.policy import AlertPolicy, Folded
     from ..domain.readings import DeviceRef, SiteReading
     from ..domain.repair import RepairPlan
-    from ..domain.repair_types import Refusal
     from ..domain.routing import MessageRouting, Routed
     from ..domain.watch import Baseline, KeyState
     from .account_repair import AccountRepairPorts, AccountRepairResult
@@ -93,6 +96,7 @@ if TYPE_CHECKING:
     from .state import FirstPassSummary, StoredState
 
 __all__ = [
+    "NO_WEDGE_REPAIR",
     "AccountRepairConfig",
     "AccountStep",
     "PassConfig",
@@ -150,6 +154,10 @@ class AccountRepairConfig:
     budget_advice: Callable[[float], str]
 
 
+#: The wedge repair of a pass configured without one: switched off, a dry run.
+NO_WEDGE_REPAIR = WedgePolicy(enabled=False, dry_run=True, window_s=21_600, settle_s=5)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PassConfig:
     """What a pass runs on, taken from the settings once.
@@ -169,6 +177,8 @@ class PassConfig:
         clock_read_budget_s: The longest one read of a speaker takes (its speaker budget); each
             repair step reserves it before each read.
         account_repair: What the owner switched on for the account repair, and its schedule.
+        wedge_repair: What the owner switched on for the wedge repair; its step runs before the
+            account step, on what the clock step left of the repair budget.
     """
 
     policy: AlertPolicy
@@ -182,6 +192,7 @@ class PassConfig:
     clock_read_budget_s: float
     account_repair: AccountRepairConfig
     tz: tzinfo | None = None
+    wedge_repair: WedgePolicy = NO_WEDGE_REPAIR
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -262,6 +273,7 @@ def run_pass(
     guard: PassGuard | None = None,
     clock_repair: ClockRepairPorts | None = None,
     account_repair: AccountRepairPorts | None = None,
+    wedge_repair: WedgePorts | None = None,
 ) -> PassOutcome:
     """Run one watched pass under the state lock and save its state.
 
@@ -275,8 +287,10 @@ def run_pass(
     Between the read and the judgement it repairs reset clocks (:mod:`.clock_repair`): a clock
     whose repair held is judged by its verify read and raises no ``clock-reset``; one that did not
     hold keeps its finding. A clock repair record left ``in-progress`` by a pass that was killed
-    is marked ``interrupted`` first, keeping its window; an account repair record left so is
-    marked ``interrupted`` once the site is read, and latches account repair off.
+    is marked ``interrupted`` first, keeping its window; an account repair record or a press left
+    so is marked ``interrupted`` once the site is read, and latches account and wedge repair off.
+    The wedge step (:mod:`.wedge_repair`) runs before the account step; a pass whose wedge step
+    ran repairs no account: one repair per pass, site-wide.
 
     Args:
         access: Open connections for this pass; its clock supplies the pass's time.
@@ -287,6 +301,8 @@ def run_pass(
         clock_repair: The clock setter ``serve`` repairs through; ``None`` runs dry runs only.
         account_repair: The writer ``serve`` adopts presets through, with the settle's wait;
             ``None`` runs dry runs only.
+        wedge_repair: The presser ``serve`` presses POWER through, with the settle's wait (a dry
+            run waits its settle too); ``None`` runs dry runs only, waiting with ``time.sleep``.
 
     Returns:
         What the pass read, found and made due, and the state it saved. Nothing is delivered and
@@ -314,9 +330,17 @@ def run_pass(
         run = _clock_repair_run(access, this, ports=clock_repair, save=_saver(store, prior))
         clocked = _repaired(site, prior, this=this, run=run)
         findings = _findings(clocked.site, clocked.state, this)
+        pressed = _wedge_step(
+            clocked,
+            findings,
+            this=this,
+            access=access,
+            ports=WedgePorts() if wedge_repair is None else wedge_repair,
+            save=account_saver(store, clocked.state),
+        )
         repaired = _account_step(
             clocked.site,
-            clocked.state,
+            pressed.state,
             findings,
             this=this,
             run=dataclasses.replace(
@@ -325,11 +349,12 @@ def run_pass(
                     config=config,
                     ending_width=this.ending_width,
                     ports=account_repair,
-                    save=account_saver(store, clocked.state),
+                    save=account_saver(store, pressed.state),
                 ),
-                # The pass repairs with what its clock step left of the repair budget.
-                budget_s=clocked.left_s,
+                # The account step repairs with what the clock and wedge steps left of the budget.
+                budget_s=pressed.left_s,
             ),
+            pressed=pressed.name,
         )
         judged = _judge(repaired, findings, this)
         store.save(judged.state)
@@ -425,6 +450,58 @@ def _repaired(site: SiteReading, prior: StoredState, *, this: _Pass, run: ClockR
     return _Clocked(_with_verified(site, repaired.held), state, repaired.left_s)
 
 
+@dataclass(frozen=True, slots=True)
+class _Pressed:
+    """The pass after its wedge step, the repair budget it left, and whom it read for a press."""
+
+    state: StoredState
+    left_s: float
+    #: The speaker the step ran for; ``None`` when it planned none or the budget refused it.
+    name: str | None = None
+
+
+def _wedge_step(
+    clocked: _Clocked,
+    findings: tuple[Finding, ...],
+    *,
+    this: _Pass,
+    access: SiteAccess,
+    ports: WedgePorts,
+    save: Callable[[AccountRepairs], None],
+) -> _Pressed:
+    # Refusals are logged only: an alert's repair notes name the account repair's refusals.
+    prior = clocked.state
+    repairs = prior.account_repairs.with_future_times_reset(now=this.now)
+    inputs = RepairInputs(findings=findings, site=clocked.site, watch=prior.watch, repairs=repairs, now=this.now)
+    choice = choose_press(inputs, policy=this.config.wedge_repair, alerts=this.config.policy)
+    for refusal in choice.refused:
+        if refusal.reason is not RefusalReason.DISABLED:
+            logger.info("wedge repair refused (%s) for %s: %s", refusal.reason.value, refusal.subject, refusal.detail)
+    if choice.plan is None:
+        return _Pressed(prior, clocked.left_s)
+    run = WedgeRepairRun(
+        policy=this.config.wedge_repair,
+        budget_s=clocked.left_s,
+        read_budget_s=this.config.clock_read_budget_s,
+        reader=access.speakers,
+        clock=access.clock,
+        ports=ports,
+        save=save,
+    )
+    result = run_press(choice.plan, repairs, run=run)
+    state = dataclasses.replace(prior, account_repairs=result.repairs)
+    if result.record is None:
+        refused = result.refused
+        if refused is not None:
+            logger.warning(
+                "wedge repair refused (%s) for %s: %s", refused.reason.value, refused.subject, refused.detail
+            )
+        return _Pressed(state, result.left_s)
+    record = result.record
+    logger.info("wedge repair of %s: %s, %s", record.name, record.result.value, record.detail)
+    return _Pressed(state, result.left_s, record.name)
+
+
 def account_repair_run(
     access: SiteAccess,
     *,
@@ -488,7 +565,13 @@ def account_saver(store: StateStore, prior: StoredState) -> Callable[[AccountRep
 
 
 def _account_step(
-    site: SiteReading, prior: StoredState, findings: tuple[Finding, ...], *, this: _Pass, run: AccountRepairRun
+    site: SiteReading,
+    prior: StoredState,
+    findings: tuple[Finding, ...],
+    *,
+    this: _Pass,
+    run: AccountRepairRun,
+    pressed: str | None = None,
 ) -> _Repaired:
     # Judging and releasing run on every regular pass, account repair on or off: a record left
     # from before is still owed its verdict, and a held alert must never stay held. A time ahead of
@@ -505,7 +588,9 @@ def _account_step(
             account_readings(site), now=this.now, min_age_s=min_age_s, ending_chars=run.ending_width
         )
     refused: tuple[Refusal, ...] = ()
-    if run.policy.enabled:
+    if run.policy.enabled and pressed is not None:
+        refused = _one_per_pass(findings, pressed)
+    elif run.policy.enabled:
         inputs = RepairInputs(findings=findings, site=site, watch=prior.watch, repairs=repairs, now=this.now)
         step = repair_accounts(inputs, run=run, alerts=this.config.policy)
         repairs, refused = step.repairs, step.refused
@@ -519,6 +604,14 @@ def _account_step(
     known = {account for account in _accounts(site, prior.watch.baselines).values() if account}
     repairs = repairs.pruned(accounts=known, now=this.now, window_s=run.policy.window_s)
     return _Repaired(site, dataclasses.replace(prior, account_repairs=repairs), refused, released)
+
+
+def _one_per_pass(findings: tuple[Finding, ...], pressed: str) -> tuple[Refusal, ...]:
+    detail = f"one repair per pass: {pressed} is read for a POWER press on this one"
+    short = sorted(f.subject for f in findings if f.kind is FindingKind.ACCOUNT_SHORT)
+    for subject in short:
+        logger.info("account repair refused (%s) for %s: %s", RefusalReason.ONE_PER_PASS.value, subject, detail)
+    return tuple(Refusal(RefusalReason.ONE_PER_PASS, subject, detail) for subject in short)
 
 
 def _released(before: AccountRepairs, after: AccountRepairs) -> frozenset[str]:
