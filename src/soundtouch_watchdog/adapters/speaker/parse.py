@@ -13,7 +13,7 @@ import re
 from lxml import etree
 
 from soundtouch_watchdog.domain.locations import decode_stream
-from soundtouch_watchdog.domain.readings import RADIO_SOURCE, Preset, SpeakerInfo
+from soundtouch_watchdog.domain.readings import RADIO_SOURCE, NowPlaying, Preset, SpeakerInfo
 from soundtouch_watchdog.domain.text import exception_text
 
 __all__ = [
@@ -21,6 +21,7 @@ __all__ = [
     "SpeakerBodyError",
     "parse_clock",
     "parse_info",
+    "parse_now_playing",
     "parse_presets",
     "parse_radio_ready",
     "parse_wedged",
@@ -105,6 +106,25 @@ def parse_wedged(body: bytes) -> bool:
     if b"EVENT_IN_WRONG_STATE" in body:
         return True
     return _parse(body, "nowPlaying").get("source") == "SETUP"
+
+
+def parse_now_playing(body: bytes) -> NowPlaying | None:
+    """Read ``/now_playing``: the source the speaker plays from and the device id it names.
+
+    ``None`` for the ``EVENT_IN_WRONG_STATE`` answer, which names no source; :func:`parse_wedged`
+    reads that answer as wedged. Like it, the size check runs first.
+
+    Examples:
+        >>> parse_now_playing(b'<nowPlaying deviceID="F0F000000001" source="STANDBY"/>')
+        NowPlaying(source='STANDBY', device_id='F0F000000001')
+        >>> parse_now_playing(b"<errors><error>EVENT_IN_WRONG_STATE</error></errors>") is None
+        True
+    """
+    _refuse_oversized(body)
+    if b"EVENT_IN_WRONG_STATE" in body:
+        return None
+    root = _parse(body, "nowPlaying")
+    return NowPlaying(source=root.get("source", ""), device_id=root.get("deviceID", ""))
 
 
 def parse_clock(body: bytes) -> int | None:

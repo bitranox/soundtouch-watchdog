@@ -14,6 +14,7 @@ __all__ = [
     "BmxService",
     "DeviceListing",
     "DeviceRef",
+    "NowPlaying",
     "Preset",
     "RowVerdict",
     "ServiceReading",
@@ -115,6 +116,24 @@ class StoredRow:
 
 
 @dataclass(frozen=True, slots=True)
+class NowPlaying:
+    """What a speaker's ``/now_playing`` names: the source it plays from, and whose stream that is.
+
+    A speaker playing its own internet radio names its own device id. One taken into the house
+    zone names the zone master's, though its source reads ``LOCAL_INTERNET_RADIO`` all the same
+    (soundtouch-zonemaster's membership notes). A wedged answer (``EVENT_IN_WRONG_STATE``, sent
+    with HTTP 500) names neither and is read as no ``NowPlaying`` at all.
+
+    Attributes:
+        source: The ``source`` attribute, such as ``STANDBY``, ``SETUP`` or ``LOCAL_INTERNET_RADIO``.
+        device_id: The ``deviceID`` attribute; empty when the answer names none.
+    """
+
+    source: str
+    device_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class SpeakerReading:
     """One speaker at one moment.
 
@@ -122,7 +141,8 @@ class SpeakerReading:
     empty tuple (the service was asked and stores nothing). ``clock_read_at`` is the watchdog's
     own wall time when ``clock_epoch`` was read: a pass reads speaker after speaker, so its start
     can lie minutes before this read, and a clock judged against that start would show the delay
-    as drift.
+    as drift. ``playing`` is what ``/now_playing`` named; ``None`` when it named nothing (a wedged
+    answer) or the speaker was not read.
     """
 
     device: DeviceRef
@@ -131,6 +151,7 @@ class SpeakerReading:
     presets: tuple[Preset, ...] = ()
     radio_ready: bool = False
     wedged: bool = False
+    playing: NowPlaying | None = None
     clock_epoch: int | None = None
     clock_read_at: int | None = None
     stored_rows: tuple[StoredRow, ...] | None = None
