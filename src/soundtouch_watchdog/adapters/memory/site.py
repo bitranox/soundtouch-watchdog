@@ -3,11 +3,16 @@
 Test support that lives in ``src`` by ADR 0001. It serves the captured bodies through the real
 HTTP adapters, so an end-to-end test exercises parsing, error mapping and the use case together.
 Every request is recorded in ``requests`` as ``"GET http://host:port/path"``.
+
+A speaker takes a POWER key at ``POST /key`` (recorded in ``FakeSite.keys``) and can be scripted
+to answer ``/now_playing`` differently read after read, and once a press and its release were both
+taken.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -34,7 +39,12 @@ _SPEAKER_PATHS = {"/info": "info", "/presets": "presets", "/sources": "sources",
 
 
 class FakeSpeaker:
-    """One speaker's bodies. Set ``reachable = False`` to make every request to it refuse."""
+    """One speaker's bodies. Set ``reachable = False`` to make every request to it refuse.
+
+    ``now_playing_next`` holds ``(status, body)`` answers ``/now_playing`` gives first, one per
+    read, before it falls back to ``now_playing``; ``after_press`` is the answer it gives from then
+    on once a POWER press and its release were both taken (``None`` leaves it unchanged).
+    """
 
     def __init__(
         self,
@@ -59,6 +69,8 @@ class FakeSpeaker:
         self.clock_time = clock_time
         self.now_playing_status = now_playing_status
         self.reachable = reachable
+        self.now_playing_next: list[tuple[int, bytes]] = []
+        self.after_press: tuple[int, bytes] | None = None
 
 
 class FakeStream:
@@ -156,6 +168,17 @@ class ManualMonotonic:
         self._now += seconds
 
 
+@dataclass(slots=True)
+class _KeyScript:
+    """What a speaker answers a key press and its release; ``None`` refuses the connection."""
+
+    press: int | None = 200
+    release: int | None = 200
+
+
+_KEY_BODY = re.compile(r'<key state="(press|release)" sender="[^"]*">([A-Z_]+)</key>')
+
+
 @dataclass(frozen=True, slots=True)
 class _AdoptScript:
     """What an adopt for one speaker does: the status it answers, and the copies the service then keeps."""
@@ -191,6 +214,8 @@ class FakeSite:
         self.registry: bytes | None = _registry_body(self.service_base)
         self.adopted: list[tuple[str, int]] = []
         self._adopts: dict[str, _AdoptScript] = {}
+        self.keys: list[tuple[str, str, str]] = []
+        self._keys: dict[str, _KeyScript] = {}
 
     def adopt(self, ip: str, *, then: Mapping[str, bytes] | None = None, status: int = 200) -> None:
         """Script what an adopt for the speaker at ``ip`` does; one never scripted answers 404.
@@ -204,6 +229,20 @@ class FakeSite:
             status: What the service answers; nothing is kept unless it is 200.
         """
         self._adopts[ip] = _AdoptScript(status=status, then=dict(then or {}))
+
+    def key_answers(self, ip: str, *, press: int | None = 200, release: int | None = 200) -> None:
+        """Script what the speaker at ``ip`` answers a key press and its release.
+
+        Every key request that reaches a speaker is recorded in ``keys`` as ``(ip, state, key)``;
+        one refused (``None``) is not, since nothing reached the speaker. Unscripted, both are
+        answered 200.
+
+        Args:
+            ip: The speaker.
+            press: The status a press is answered with; ``None`` refuses the connection.
+            release: The status a release is answered with; ``None`` refuses the connection.
+        """
+        self._keys[ip] = _KeyScript(press=press, release=release)
 
     def add_speaker(self, ip: str, speaker: FakeSpeaker) -> None:
         """Register a speaker; it appears in the player's device list under its IP.
@@ -323,12 +362,34 @@ class FakeSite:
         if speaker is None or not speaker.reachable:
             raise httpx2.ConnectError("connection refused", request=request)
         if request.url.path == "/now_playing":
+            if speaker.now_playing_next:
+                status, body = speaker.now_playing_next.pop(0)
+                return httpx2.Response(status, content=body)
             return httpx2.Response(speaker.now_playing_status, content=speaker.now_playing)
+        if request.method == "POST" and request.url.path == "/key":
+            return self._key(request, speaker)
         attribute = _SPEAKER_PATHS.get(request.url.path)
         if attribute is None:
             return httpx2.Response(404)
         body: bytes = getattr(speaker, attribute)
         return httpx2.Response(200, content=body)
+
+    def _key(self, request: httpx2.Request, speaker: FakeSpeaker) -> httpx2.Response:
+        ip = request.url.host
+        matched = _KEY_BODY.fullmatch(request.content.decode())
+        if matched is None:
+            return httpx2.Response(400)
+        state, key = matched.groups()
+        script = self._keys.get(ip, _KeyScript())
+        status = script.press if state == "press" else script.release
+        if status is None:
+            raise httpx2.ConnectError("connection refused", request=request)
+        self.keys.append((ip, state, key))
+        # The firmware acts on the pair: a release wakes the box only after a press it took.
+        taken = script.press == 200 and status == 200  # noqa: PLR2004 - HTTP OK
+        if state == "release" and taken and speaker.after_press is not None:
+            speaker.now_playing_status, speaker.now_playing = speaker.after_press
+        return httpx2.Response(status)
 
     def _device_list(self, ips: tuple[str, ...] | None = None) -> bytes:
         listed = self.speakers.items() if ips is None else ((ip, self.speakers[ip]) for ip in ips)

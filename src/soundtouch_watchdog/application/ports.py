@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from ..domain.notify import SendOutcome
     from ..domain.readings import BmxService, DeviceListing, DeviceRef, SpeakerReading, StoredRow, StreamProbe
     from ..domain.repair_types import AdoptAttempt, RepairWrite
+    from ..domain.wedge_repair import PressAttempt
     from .accept import AcceptOutcome, AcceptRequest
     from .install_ports import InstallPorts
     from .repair_command import RepairCommandOutcome, RepairCommandRequest
@@ -186,6 +187,23 @@ class RepairWriter(Protocol):
 
     def adopt(self, write: RepairWrite) -> AdoptAttempt:
         """Send ``write`` to the service once, within :attr:`call_budget_s`."""
+        ...
+
+
+class KeyPresser(Protocol):
+    """Presses a speaker's POWER key, press then release: the one wedge repair action.
+
+    An attempt never raises for a failure: a refusal, an HTTP error, a speaker that cannot be
+    reached or a deadline that passes is an attempt that did not succeed, with one line saying why.
+    """
+
+    @property
+    def call_budget_s(self) -> float:
+        """The longest one :meth:`press_power` takes, press and release included."""
+        ...
+
+    def press_power(self, device: DeviceRef) -> PressAttempt:
+        """Press POWER on ``device`` once, within :attr:`call_budget_s`."""
         ...
 
 
@@ -497,6 +515,7 @@ __all__ = [
     "GetDefaultConfigPath",
     "Heartbeat",
     "InitLogging",
+    "KeyPresser",
     "LoadEmailConfigFromDict",
     "LoadWatchdogSettings",
     "MakeClockSetter",
