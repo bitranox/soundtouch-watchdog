@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from .readings import SpeakerReading
     from .repair_types import AccountView
 
-__all__ = ["RepairChoice", "choose_repair"]
+__all__ = ["RepairChoice", "choose_repair", "confirmed_problem"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +137,7 @@ def _ready(
     window = inputs.repairs.window_problem(finding, account, now=inputs.now, policy=policy)
     if window is not None:
         return window
-    unconfirmed = _confirmed_problem(finding, inputs, alerts=alerts)
+    unconfirmed = confirmed_problem(finding, inputs, alerts=alerts)
     if unconfirmed is not None:
         return unconfirmed
     view = inputs.repairs.views.get(account)
@@ -159,7 +159,17 @@ def _not_read_whole(finding: Finding, account: str, inputs: RepairInputs) -> Ref
     return Refusal(RefusalReason.NOT_QUIET, finding.subject, f"the account was not read whole since the fault{named}")
 
 
-def _confirmed_problem(finding: Finding, inputs: RepairInputs, *, alerts: AlertPolicy) -> Refusal | None:
+def confirmed_problem(finding: Finding, inputs: RepairInputs, *, alerts: AlertPolicy) -> Refusal | None:
+    """Why ``finding`` is not one a repair may act on now: the fold does not confirm its key on this pass.
+
+    Args:
+        finding: The repairable finding.
+        inputs: What the pass knows; its streaks decide.
+        alerts: The alert policy the fold confirms by.
+
+    Returns:
+        ``IN_COOLDOWN`` (naming when the cooldown ends) or ``NOT_CONFIRMED``; ``None`` when confirmed.
+    """
     prior = inputs.watch.keys.get(AlertKey.of(finding))
     if is_confirmed(prior, finding, now=inputs.now, policy=alerts):
         return None

@@ -154,7 +154,7 @@ class WedgeResult(StrEnum):
     IN_PROGRESS = "in-progress"
     """Both reads were wedged and the press is about to be sent: the write-ahead record."""
     CLEARED = "cleared"
-    """A read before the press was not wedged: nothing was sent."""
+    """A read before the press did not read wedged, or got no answer: nothing was sent."""
     DRY_RUN = "dry-run"
     """Both reads were wedged; a dry run sends no key."""
     PRESS_FAILED = "press-failed"
