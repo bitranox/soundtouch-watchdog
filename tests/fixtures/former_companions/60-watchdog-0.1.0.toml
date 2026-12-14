@@ -1,0 +1,212 @@
+# config-deploy writes this file with every value commented out, each with its default, as an
+# example. Set your values in this layer's own file, beside this config.d directory (config.toml
+# for the app and user layers, hosts/<hostname>.toml for a host layer): a value set here would be
+# merged AFTER it and win over it.
+
+# ==============================================================================
+# Watchdog Configuration - the AfterTouch service and the read-only check pass
+# ==============================================================================
+#
+# Settings are loaded via lib_layered_config and can be overridden via:
+#   - Host/User config files (see precedence list in defaultconfig.toml)
+#   - Environment variables (see below)
+#
+# Environment Variable Naming
+# ---------------------------
+# Use lib_layered_config format for all environment variable overrides:
+#
+#   Format: <SLUG>___<SECTION>__<KEY>=<VALUE>
+#
+#   Example:
+#     SOUNDTOUCH_WATCHDOG___WATCHDOG__SERVICE_URL=http://aftertouch.lan:8000
+#
+# .env File Support
+# -----------------
+# In .env files (no prefix needed), use double underscore for nesting:
+#
+#   WATCHDOG__SERVICE_URL=http://aftertouch.lan:8000
+#
+# Precedence (lowest to highest):
+#   defaults -> app config -> host config -> user config -> .env file -> env vars
+#
+# IMPORTANT: Never commit .env files containing secrets to version control
+#
+#
+[watchdog]
+
+# Purpose: Base URL of the AfterTouch service, as THIS host reaches it
+# The registry-foreign check takes this host:port, or any speaker's margeURL, as the service's
+# own address when it judges the hosts the service's BMX registry advertises.
+# Type: string, http:// or https://; required
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__SERVICE_URL=http://aftertouch.lan:8000
+# .env: WATCHDOG__SERVICE_URL=http://aftertouch.lan:8000
+# service_url = ""
+
+# Purpose: Largest speaker clock offset, in seconds, that is not reported as a reset
+# Type: integer >= 60
+# clock_tolerance_s = 3600
+
+[watchdog.timeouts]
+# Purpose: httpx timeouts, in seconds, for ONE connect or read; each restarts on every byte
+# Type: float > 0 (speaker_s and stream_s <= 120, service_s <= 300)
+# speaker_s = 8.0
+# service_s = 15.0
+# stream_s = 10.0
+
+# Purpose: Overall deadlines, in seconds, that stop a peer trickling bytes inside the timeouts
+#          above: one speaker's whole read, one service call, one stream probe (its redirects
+#          and playlist included). Connecting (to every address a name has, together), headers
+#          and body all count. A slow name lookup is not interrupted, but its time counts.
+# Type: float > 0 (speaker and service <= 600, stream <= 120)
+# speaker_budget_s = 30.0
+# service_call_budget_s = 30.0
+# stream_budget_s = 15.0
+
+# Purpose: Longest one email notification may take, in seconds: every SMTP host and every
+#          recipient together ([email] timeout bounds one SMTP step only). A pass with a message
+#          may work this plus ntfy's timeout_s past pass_deadline_s, and the heartbeat's
+#          timeout_s on top when it pings.
+# Type: float, > 0 and <= 600
+# email_budget_s = 60.0
+
+# stream_max_bytes = 4096
+# max_parallel = 8
+
+[watchdog.admin]
+# Only needed when AfterTouch's admin area is gated (admin_area_auth enabled); used to read the
+# service version and nothing else. Put the password in the environment or a 0600 file:
+#   SOUNDTOUCH_WATCHDOG___WATCHDOG__ADMIN__PASSWORD=...
+# username = ""
+# password = ""
+
+[watchdog.intervals]
+# Purpose: How often the site is read (speakers, service, clocks), in seconds
+# Type: integer, 60..86400
+# site_pass_s = 600
+
+# Purpose: How often every preset's stream is probed, in seconds; not more often than the site
+# Type: integer, site_pass_s..604800
+# station_pass_s = 86400
+
+# Purpose: Longest one pass may take; a pass that outlives it ends the process (exit 70) so the
+#          service manager restarts it and the start message reports the gap. A pass with a
+#          message gets the notifiers' budgets on top (timeouts.email_budget_s + ntfy.timeout_s),
+#          and a pass that pings the heartbeat gets heartbeat.timeout_s on top.
+# Type: integer, 30..3600; longer than one slow read (5 service calls, a speaker read and a
+#       stream probe at their budgets: 195 at the defaults); plus the notifiers' budgets, and the
+#       heartbeat's timeout when heartbeat.secret_url is set, shorter than site_pass_s
+# pass_deadline_s = 300
+
+[watchdog.thresholds]
+# Consecutive passes that must find a fault before its alert is sent, one key per kind. A single
+# bad reading is not a fault (a speaker asleep, booting, on flaky WiFi). unreachable 18 was
+# measured against an existing guard's journal: it clears a sleeping WiFi speaker. The others are
+# provisional until the read-only week beside that guard. unregistered and absolute-location
+# have no key: the first is expected (firmware 20), the second only informational (the preset
+# still plays), and neither ever alerts.
+# Type: integer, 1..1000
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__THRESHOLDS__UNREACHABLE=24
+# short = 1
+# account_short = 1
+# disagrees = 2
+# wedged = 2
+# unreachable = 18
+# fell_off = 2
+# clock_reset = 2
+# station_dead = 2
+# service_down = 3
+# device_entry_unreadable = 1
+# notifier_failing counts failed DELIVERIES in a row, not passes: a notifier (email, ntfy) that
+# failed this many is reported through the notifiers that still work.
+# notifier_failing = 3
+# registry_foreign: the service's BMX registry advertises a host that neither service_url nor any
+# answering speaker's margeURL names. 2 is provisional: the registry is a stored setting, which
+# does not change from one pass to the next on its own, so like unregistered it could alert at 1;
+# 2 only guards against one pass that hears fewer speakers than usual. A pass that hears no
+# speaker judges the registry only when it names service_url (then it is not foreign), and holds
+# the key otherwise instead of guessing, so this threshold buys less than it looks like it does.
+# registry_foreign = 2
+# no_speakers: the service is up and lists no speaker, and no last-known-good names one (a wrong
+# service_url, or speakers never redirected to it). 3, provisional like the rest, as service_down:
+# it is the service failing at its job, and an AfterTouch restart can leave the list empty for one
+# pass, which must not alert. A stored fact's 1 does not fit a list that refills on its own.
+# no_speakers = 3
+
+[watchdog.alerts]
+# Purpose: After an alert, the same fault is not sent again for this long, in seconds, even if it
+#          clears and returns in between. Below site_pass_s a lasting fault is sent on every pass.
+# Type: integer, 0..604800
+# cooldown_s = 21600
+
+# Purpose: A due alert waits this long, in seconds, and is sent only if a recheck still finds it
+# Type: integer, 0..3600 (0 sends at once)
+# confirm_hold_s = 300
+
+# Purpose: The site's name in every message subject; empty = this host's name
+# Type: string, one line, at most 64 characters
+# site = ""
+
+# Purpose: The time zone message times are shown in; empty = this host's own (in a container that
+#          is UTC unless TZ is set or /etc/localtime is mounted, so name the zone there)
+# Type: string, an IANA zone name such as Europe/Vienna
+# timezone = ""
+
+[watchdog.heartbeat]
+# Purpose: On start, say how long the watchdog was not running (from its last completed pass).
+#          serve exits 75 when no notifier takes this message: a watchdog that cannot alert does
+#          not run. A corrupt state file moved aside is reported on start even when this is off.
+# Type: boolean
+# start_message = true
+
+# Purpose: Optional dead-man URL, fetched (GET) after every completed pass whose message, if it
+#          had one, reached at least one notifier and was recorded, so a monitoring service
+#          notices when the watchdog stops or can no longer alert. It usually holds a token: put
+#          it in the environment or a 0600 file, not in a shared config. The secret_ prefix makes
+#          `config` show it redacted; it never appears in a log line or a message.
+# Type: string, http:// or https://; empty = off
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__HEARTBEAT__SECRET_URL=https://hc-ping.example/<token>
+# secret_url = ""
+
+# Purpose: Timeout of that GET, in seconds, everything included; the pass gets this much more
+#          working time before it pings (see intervals.pass_deadline_s)
+# Type: float, > 0 and <= 60
+# timeout_s = 10.0
+
+[watchdog.ntfy]
+# Push notifications through ntfy (https://ntfy.sh or a self-hosted server), beside or instead of
+# email ([email] section). Off while topic is empty. serve refuses to start with neither
+# configured. A topic on a public server is readable by anyone who guesses it: choose a long,
+# unguessable one, or protect it with a token.
+
+# Purpose: The ntfy server's base URL; messages are published (JSON) to its root
+# Type: string, http:// or https://, without credentials, a query or a fragment in it
+# server = "https://ntfy.sh"
+
+# Purpose: The topic to publish to; empty = ntfy off
+# Type: string, 1..64 characters of A-Z, a-z, 0-9, '-' and '_'
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__NTFY__TOPIC=soundtouch-watchdog-7f3a9c
+# topic = ""
+
+# Purpose: Access token for a protected topic, sent as "Authorization: Bearer <token>"; empty =
+#          none. Put it in the environment or a 0600 file, not in a shared config; `config` shows
+#          it redacted.
+# Type: string, printable ASCII without blanks
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__NTFY__TOKEN=tk_...
+# token = ""
+
+# Purpose: Longest one publish may take, in seconds, connecting and the server's reply included
+# Type: float, > 0 and <= 60
+# timeout_s = 10.0
+
+[watchdog.state]
+# Purpose: Directory of the state file (state.json); every command must see the same one.
+#          Empty = this user's state directory (~/.local/state/soundtouch-watchdog on Linux,
+#          moved by XDG_STATE_HOME; %LOCALAPPDATA% on Windows). An environment variable
+#          (SOUNDTOUCH_WATCHDOG___WATCHDOG__STATE__DIRECTORY) or XDG_STATE_HOME that one command
+#          sees and another does not points them at different files. So install-service writes
+#          the service's directory here, which every command reads unless it sets that
+#          environment variable itself (the environment outranks this file), and the compose
+#          example sets that environment variable for the container, which every command run in
+#          it sees unless it sets the variable to another value.
+# Type: string, an absolute path
+# directory = ""

@@ -1,0 +1,373 @@
+"""Deciding whether and how to repair a speaker's reset clock over ssh.
+
+Pure: nothing here reads a clock, a speaker or the state. The first faulty reading is repaired
+(no streak threshold), once per window, and an attempt whose ssh never got in starts no window:
+only an attempt where ssh got in and ntpd ran on some source starts one. A speaker whose last
+attempt is still owed its report is not tried again until a notifier took that report: the state
+keeps one record per speaker, and a new attempt would replace the report before it was sent. A
+speaker ssh keeps failing to reach is retried every pass but reported at most once per window
+(:func:`quiet_repeat`): every attempt is logged, every result reported.
+The adapter that runs ssh and the pass step that records results are elsewhere; this module only
+plans, checks the re-read and judges the outcome.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
+from .findings import FindingKind
+from .repair_types import Refusal, RefusalReason
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping, Sequence
+
+    from .findings import Finding
+
+__all__ = [
+    "ClockPlan",
+    "ClockReading",
+    "ClockRepairPolicy",
+    "ClockRepairRecord",
+    "ClockRepairResult",
+    "ClockSetAttempt",
+    "clock_candidates",
+    "interrupt_stale",
+    "judge_budget_stop",
+    "judge_clock",
+    "plan_clock_repair",
+    "precondition",
+    "quiet_repeat",
+    "report_owed",
+    "starts_window",
+]
+
+#: ssh's own exit status when it could not connect or authenticate.
+_SSH_FAILED = 255
+#: ``timeout``'s exit status when the command ran out of time.
+_TIMED_OUT = 124
+#: The local ssh could not be started (a directory, no execute bit, an execve refusal): the
+#: setter's own code for an ``OSError`` when it runs ssh (``CANNOT_EXECUTE`` in
+#: ``adapters/speaker/ssh_clock.py``).
+_SSH_NOT_STARTABLE = 126
+#: The local ssh binary does not exist: the command runner's code when it cannot find the program
+#: (``NOT_FOUND`` in ``adapters/process.py``).
+_SSH_NOT_FOUND = 127
+#: The exit statuses of an attempt where ssh never got in, so ntpd never ran on the speaker.
+_NEVER_GOT_IN = frozenset({_SSH_FAILED, _TIMED_OUT, _SSH_NOT_STARTABLE, _SSH_NOT_FOUND})
+
+
+class ClockRepairResult(StrEnum):
+    """How a clock repair ended, as its record and its message name it."""
+
+    HELD = "held"
+    DID_NOT_HOLD = "did-not-hold"
+    NOT_VERIFIED = "not-verified"
+    NO_SOURCE_ANSWERED = "no-source-answered"
+    NOT_CONNECTED = "not-connected"
+    IN_PROGRESS = "in-progress"
+    INTERRUPTED = "interrupted"
+    DRY_RUN = "dry-run"
+    NO_TIME = "no-time"
+
+
+@dataclass(frozen=True, slots=True)
+class ClockReading:
+    """A speaker's clock and the watchdog's wall time when it was read.
+
+    Attributes:
+        epoch: The speaker's clock in epoch seconds, ``None`` when none was read.
+        read_at: The watchdog's wall time in epoch seconds when the read finished.
+    """
+
+    epoch: int | None
+    read_at: int
+
+
+@dataclass(frozen=True, slots=True)
+class ClockSetAttempt:
+    """One time source tried over ssh.
+
+    Attributes:
+        source: The time server asked.
+        returncode: The command's exit status.
+        detail: What it printed, in one line.
+        fix: What the owner can run to clear the failure, ``None`` when there is nothing to run;
+            kept apart from ``detail`` so a report can show it whole however many sources failed.
+    """
+
+    source: str
+    returncode: int
+    detail: str
+    fix: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        """Did the command succeed?"""
+        return self.returncode == 0
+
+
+@dataclass(frozen=True, slots=True)
+class ClockRepairRecord:
+    """The last clock repair of one speaker, kept in the state.
+
+    Attributes:
+        at: Epoch seconds the repair was started.
+        result: How it ended.
+        clock_before: The speaker's clock before the repair, ``None`` if unread.
+        source: The time source that held, ``None`` if none did.
+        clock_after: The speaker's clock on the verify read, ``None`` if unread.
+        detail: One line of what happened.
+        reported: Has an owner been told how it ended, or is there nothing to tell (a
+            ``not-connected`` repeat :func:`quiet_repeat` only logs)?
+        fix: What the owner can run to clear the failure (the first fix an attempt named),
+            ``None`` when no attempt named one.
+        not_connected_reported_at: For a ``not-connected`` attempt, the start of the last one in
+            the speaker's current row of them whose report went out (this one's own when it is
+            reported); ``None`` for every other result.
+    """
+
+    at: int
+    result: ClockRepairResult
+    clock_before: int | None
+    source: str | None
+    clock_after: int | None
+    detail: str
+    reported: bool
+    fix: str | None = None
+    not_connected_reported_at: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ClockRepairPolicy:
+    """What the owner switched on.
+
+    Attributes:
+        enabled: The master switch for repair.
+        dry_run: Plan and record, but do not set any clock.
+        kinds: The finding kinds repair is on for.
+        window_s: Seconds after an attempt before the same speaker is tried again.
+        tolerance_s: How far from the watchdog's wall time a clock may be and count as right.
+    """
+
+    enabled: bool
+    dry_run: bool
+    kinds: frozenset[FindingKind]
+    window_s: int
+    tolerance_s: int
+
+
+@dataclass(frozen=True, slots=True)
+class ClockPlan:
+    """A clock repair that may go ahead.
+
+    Attributes:
+        finding: The clock-reset finding it repairs.
+        dry_run: Whether to stop short of setting the clock.
+        clock_before: The clock reading the plan was made from.
+    """
+
+    finding: Finding
+    dry_run: bool
+    clock_before: ClockReading
+
+
+def clock_candidates(findings: Iterable[Finding]) -> list[Finding]:
+    """Every clock-reset finding of this pass, ordered by subject.
+
+    The first faulty reading is repaired: no streak threshold applies.
+
+    Args:
+        findings: All findings of the pass.
+
+    Returns:
+        The clock-reset ones, sorted by subject.
+    """
+    return sorted((f for f in findings if f.kind is FindingKind.CLOCK_RESET), key=lambda f: f.subject)
+
+
+def plan_clock_repair(
+    finding: Finding,
+    reading: ClockReading,
+    *,
+    record: ClockRepairRecord | None,
+    policy: ClockRepairPolicy,
+    now: int,
+) -> ClockPlan | Refusal:
+    """Plan a clock repair, or say why there is none.
+
+    The checks run in order: ``DISABLED``, ``KIND_NOT_ENABLED``, ``IN_WINDOW``, ``REPORT_OWED``.
+    An attempt whose ssh never got in (``not-connected``) starts no window. An attempt whose report
+    is still owed (:func:`report_owed`) holds the speaker back until a notifier took the report; it
+    is judged last, so ``report-owed`` names a speaker that only the owed report holds back.
+
+    Args:
+        finding: The clock-reset finding.
+        reading: The clock reading the finding came from.
+        record: The speaker's last repair record, ``None`` if it never had one.
+        policy: What the owner switched on.
+        now: The watchdog's wall time in epoch seconds.
+
+    Returns:
+        The plan, or the refusal.
+    """
+    if not policy.enabled:
+        return _refuse(RefusalReason.DISABLED, finding, "repair is switched off")
+    if finding.kind not in policy.kinds:
+        return _refuse(RefusalReason.KIND_NOT_ENABLED, finding, f"{finding.kind.value} is not repaired")
+    if record is not None and starts_window(record) and record.at + policy.window_s > now:
+        return _refuse(RefusalReason.IN_WINDOW, finding, f"the last attempt was {now - record.at} s ago")
+    if record is not None and report_owed(record):
+        return _refuse(RefusalReason.REPORT_OWED, finding, f"the {record.result.value} attempt is not reported yet")
+    return ClockPlan(finding=finding, dry_run=policy.dry_run, clock_before=reading)
+
+
+def precondition(plan: ClockPlan, fresh: ClockReading, *, tolerance_s: int) -> Refusal | None:
+    """Check a fresh re-read still calls for the repair.
+
+    Args:
+        plan: The plan about to run.
+        fresh: The speaker's clock read just before running it.
+        tolerance_s: How far from the wall time a clock may be and count as right.
+
+    Returns:
+        ``NOT_ANSWERING`` when no epoch was read, ``STATE_MOVED`` when the clock is already right,
+        else ``None``.
+    """
+    if fresh.epoch is None:
+        return _refuse(RefusalReason.NOT_ANSWERING, plan.finding, "the re-read returned no clock")
+    if _within(fresh, tolerance_s):
+        return _refuse(RefusalReason.STATE_MOVED, plan.finding, "the clock is already right")
+    return None
+
+
+def judge_clock(attempts: Sequence[ClockSetAttempt], verify: ClockReading, *, tolerance_s: int) -> ClockRepairResult:
+    """Judge how a repair ended from its attempts and the verify read.
+
+    Args:
+        attempts: The sources tried, in order; never empty.
+        verify: The clock read after the attempts.
+        tolerance_s: How far from the wall time a clock may be and count as right.
+
+    Returns:
+        ``HELD``, ``DID_NOT_HOLD`` or ``NOT_VERIFIED`` when a source succeeded; otherwise
+        ``NOT_CONNECTED`` when ssh never got in on any source, else ``NO_SOURCE_ANSWERED``.
+
+    Raises:
+        ValueError: ``attempts`` is empty, which is a broken caller, not an outcome.
+    """
+    if not attempts:
+        msg = "a clock repair judged without any attempt"
+        raise ValueError(msg)
+    if any(a.ok for a in attempts):
+        return _judge_verify(verify, tolerance_s)
+    if _never_got_in(attempts):
+        return ClockRepairResult.NOT_CONNECTED
+    return ClockRepairResult.NO_SOURCE_ANSWERED
+
+
+def judge_budget_stop(attempts: Sequence[ClockSetAttempt]) -> ClockRepairResult:
+    """Judge a repair the budget stopped before every source was tried.
+
+    None of the attempts succeeded (the first success ends the tries). Only an attempt where ssh got
+    in and ntpd ran keeps the speaker's window; one where ssh never got in leaves it to the next pass.
+
+    Args:
+        attempts: The sources tried before the budget ran out, in order; never empty.
+
+    Returns:
+        ``NOT_CONNECTED`` when ssh never got in on any of them, else ``NO_TIME``.
+
+    Raises:
+        ValueError: ``attempts`` is empty: a speaker the budget cannot reach gets no record at all.
+    """
+    if not attempts:
+        msg = "a budget stop judged without any attempt"
+        raise ValueError(msg)
+    return ClockRepairResult.NOT_CONNECTED if _never_got_in(attempts) else ClockRepairResult.NO_TIME
+
+
+def interrupt_stale(records: Mapping[str, ClockRepairRecord]) -> dict[str, ClockRepairRecord]:
+    """Turn every ``in-progress`` record into ``interrupted``, keeping its time (and so its window).
+
+    Args:
+        records: The records by device id.
+
+    Returns:
+        A new mapping; the input is untouched.
+    """
+    return {
+        key: replace(rec, result=ClockRepairResult.INTERRUPTED) if rec.result is ClockRepairResult.IN_PROGRESS else rec
+        for key, rec in records.items()
+    }
+
+
+def starts_window(record: ClockRepairRecord) -> bool:
+    """Whether ``record`` starts its speaker's window: every attempt but one where ssh never got in.
+
+    Args:
+        record: A speaker's last clock repair.
+
+    Returns:
+        ``False`` for ``not-connected`` (retried on the next pass), else ``True``.
+    """
+    return record.result is not ClockRepairResult.NOT_CONNECTED
+
+
+def quiet_repeat(record: ClockRepairRecord, *, prior: ClockRepairRecord | None, window_s: int) -> ClockRepairRecord:
+    """``record`` as it is to be reported: a ``not-connected`` repeat inside the window is only logged.
+
+    A speaker ssh never reaches is retried every pass, and reporting each attempt would send the
+    same report every pass. So a ``not-connected`` attempt that follows another one is reported only
+    once ``window_s`` passed since the start of the last one reported in that row; until then it is
+    marked reported at once (nothing owed) and keeps that time. Any other result is reported as
+    usual and ends the row, so a later ``not-connected`` attempt is reported at once.
+
+    Args:
+        record: The attempt just made, not yet reported.
+        prior: The speaker's record before this attempt, ``None`` if it had none.
+        window_s: The quiet period, the speaker's window.
+
+    Returns:
+        A new record; the input is untouched.
+    """
+    if record.result is not ClockRepairResult.NOT_CONNECTED:
+        return replace(record, not_connected_reported_at=None)
+    last = prior.not_connected_reported_at if prior is not None and prior.result is record.result else None
+    if last is not None and record.at < last + window_s:
+        return replace(record, reported=True, not_connected_reported_at=last)
+    return replace(record, not_connected_reported_at=record.at)
+
+
+def report_owed(record: ClockRepairRecord) -> bool:
+    """Whether the owner is still owed a report of ``record``: not yet reported and no longer running.
+
+    An ``in-progress`` record is never owed: its step may still be running, and the next pass turns
+    one a killed step left into ``interrupted``, which is owed.
+
+    Args:
+        record: A speaker's last clock repair.
+
+    Returns:
+        ``True`` while a report of it has still to be taken by a notifier that carries it.
+    """
+    return not record.reported and record.result is not ClockRepairResult.IN_PROGRESS
+
+
+def _never_got_in(attempts: Sequence[ClockSetAttempt]) -> bool:
+    return all(a.returncode in _NEVER_GOT_IN for a in attempts)
+
+
+def _judge_verify(verify: ClockReading, tolerance_s: int) -> ClockRepairResult:
+    if verify.epoch is None:
+        return ClockRepairResult.NOT_VERIFIED
+    return ClockRepairResult.HELD if _within(verify, tolerance_s) else ClockRepairResult.DID_NOT_HOLD
+
+
+def _within(reading: ClockReading, tolerance_s: int) -> bool:
+    return reading.epoch is not None and abs(reading.epoch - reading.read_at) <= tolerance_s
+
+
+def _refuse(reason: RefusalReason, finding: Finding, detail: str) -> Refusal:
+    return Refusal(reason=reason, subject=finding.subject, detail=detail)

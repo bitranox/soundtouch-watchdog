@@ -1,0 +1,192 @@
+"""What a command that writes the state file shares: the check that it may use the file, the lock-wait line,
+and what a refused run exits with and says."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import TYPE_CHECKING, NoReturn
+
+from soundtouch_watchdog.application.check import CheckVerdict
+from soundtouch_watchdog.domain.errors import (
+    StateFileCorruptError,
+    StateFileForeignOwnerError,
+    StateFileMissingError,
+    StateFileUnreadableError,
+    StateLockBusyError,
+    StateLockWaitStoppedError,
+)
+from soundtouch_watchdog.domain.text import describe_exception, exception_text
+
+from . import safe_console
+from .exit_codes import ExitCode
+from .refusal import ERROR_KIND_INTERNAL, refuse, refuse_crash
+from .watchdog_settings import ERROR_KIND_CONFIG
+
+if TYPE_CHECKING:
+    import logging
+    from pathlib import Path
+
+    import rich_click as click
+
+    from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+    from soundtouch_watchdog.application.ports import StateStore
+
+    from .context import CLIContext
+
+__all__ = [
+    "CONFIG_REFUSALS",
+    "ErrorKind",
+    "StateFileCheck",
+    "StateRefusal",
+    "refuse_state",
+    "say_waiting",
+    "state_error_refusal",
+]
+
+#: The state refusals that are a configuration to fix (run as serve's user, or point at serve's
+#: state directory): exit 78, the same whether found before the run or under the state lock.
+CONFIG_REFUSALS = (StateFileMissingError, StateFileForeignOwnerError, StateFileUnreadableError)
+
+
+class ErrorKind(StrEnum):
+    """The ``error.kind`` of a refused run of a command that writes the state file; the value is the envelope's word.
+
+    ``CONFIG``: a configuration to fix (exit 78). ``STATE``: a state file that is there but cannot
+    be read. ``LOCK``: a state lock that was not taken (held past the bound, or stopped).
+    ``INTERNAL``: a failure of the command itself, reported as a crash.
+    """
+
+    CONFIG = ERROR_KIND_CONFIG
+    STATE = "state"
+    LOCK = "lock"
+    INTERNAL = ERROR_KIND_INTERNAL
+
+
+class StateFileCheck:
+    """A command's own settings check: a state file it could never use (missing, another user's, out of reach).
+
+    Looked at without the lock, touching nothing, and judged with the settings, so it is named
+    beside a name lookup that could not be answered rather than hidden behind a 75. The store it
+    opened is the one the run uses (one store per run), which checks again under the lock.
+
+    Args:
+        cli_ctx: The command's context, whose services open the store.
+        command: The command's name, for the error when the check never ran.
+    """
+
+    def __init__(self, cli_ctx: CLIContext, *, command: str) -> None:
+        self._cli_ctx = cli_ctx
+        self._command = command
+        self._store: StateStore | None = None
+
+    def __call__(self, settings: WatchdogSettings) -> tuple[str, ...]:
+        """One line naming the refusal, or none."""
+        self._store = self._cli_ctx.services.open_state_store(settings, create=False)
+        try:
+            self._store.check_path()
+        except CONFIG_REFUSALS as exc:
+            return (exception_text(exc),)
+        return ()
+
+    def opened(self) -> StateStore:
+        """The store the check opened.
+
+        Raises:
+            RuntimeError: The check never ran, so the settings were never checked for this run.
+        """
+        if self._store is None:
+            raise RuntimeError(f"{self._command}'s state check never ran")
+        return self._store
+
+
+def say_waiting(lock_path: Path) -> None:
+    """Tell the caller on stderr, once, that the command waits for the state lock another process holds.
+
+    Every writer of the state file takes the lock (a serve pass, ``accept``, ``repair``,
+    ``repair-reset``), and the lock file does not say which one holds it.
+    """
+    said = (
+        f"waiting for the state lock {lock_path}: another process holds it (a serve pass or another watchdog command)"
+    )
+    safe_console.echo(safe_console.strip_control_characters(said), err=True)
+
+
+@dataclass(frozen=True, slots=True)
+class StateRefusal:
+    """Why a run that writes the state file changed nothing: its exit code, envelope kind and message.
+
+    Attributes:
+        code: The exit code: 78 for a configuration to fix, else 2 (could not tell).
+        kind: The envelope's ``error.kind``; :attr:`ErrorKind.INTERNAL` for a failure of the command itself.
+        message: The sentence printed on stderr and carried by the envelope.
+    """
+
+    code: int
+    kind: ErrorKind
+    message: str
+
+
+def state_error_refusal(exc: Exception, *, unchanged: str) -> StateRefusal:
+    """What a run of a command that writes the state file exits with and says, refused by ``exc``.
+
+    A missing state file, one another user owns, or one this user may not reach is a configuration
+    to fix (run as serve's user, or point at serve's state directory); everything else that stopped
+    the run is "could not tell".
+
+    Args:
+        exc: What stopped the run.
+        unchanged: What the lock refusals add after "; ": what the command left as it was.
+
+    Returns:
+        The refusal.
+
+    Examples:
+        >>> state_error_refusal(RuntimeError("boom"), unchanged="nothing was changed").kind.value
+        'internal'
+    """
+    if isinstance(exc, CONFIG_REFUSALS):
+        return StateRefusal(ExitCode.CONFIG_ERROR, ErrorKind.CONFIG, exception_text(exc))
+    if isinstance(exc, StateFileCorruptError):
+        return StateRefusal(CheckVerdict.UNKNOWN, ErrorKind.STATE, exception_text(exc))
+    if isinstance(exc, StateLockBusyError):
+        held = f"the state lock {exc.lock_path} stayed held for {exc.timeout_s:g} s"
+        return StateRefusal(CheckVerdict.UNKNOWN, ErrorKind.LOCK, f"{held}; {unchanged}")
+    if isinstance(exc, StateLockWaitStoppedError):
+        stopped = f"stopped while waiting for the state lock {exc.lock_path}"
+        return StateRefusal(CheckVerdict.UNKNOWN, ErrorKind.LOCK, f"{stopped}; {unchanged}")
+    return StateRefusal(CheckVerdict.UNKNOWN, ErrorKind.INTERNAL, describe_exception(exc))
+
+
+def refuse_state(
+    ctx: click.Context,
+    exc: Exception,
+    *,
+    command: str,
+    unchanged: str,
+    as_json: bool,
+    show_traceback: bool,
+    log: logging.Logger,
+) -> NoReturn:
+    """Say why a command that writes the state file changed nothing, on stderr (and as an ok:false envelope), and exit.
+
+    A failure of the command itself is a crash (:func:`~.refusal.refuse_crash`, exit 2); every
+    other refusal is logged as ``<command> refused`` and reported with its own kind and exit code.
+
+    Args:
+        ctx: The command's click context.
+        exc: What stopped the run.
+        command: The command's name, for the log line and the envelope.
+        unchanged: What the lock refusals add after "; ": what the command left as it was.
+        as_json: Also print the ok:false envelope on stdout.
+        show_traceback: Print a crash's traceback on stderr.
+        log: The command's own logger, which writes the refusal's log line.
+
+    Raises:
+        click.exceptions.Exit: Always; it carries the refusal's exit code.
+    """
+    refusal = state_error_refusal(exc, unchanged=unchanged)
+    if refusal.kind is ErrorKind.INTERNAL:
+        refuse_crash(ctx, exc, command=command, as_json=as_json, show_traceback=show_traceback)
+    log.error("%s refused", command, extra={"error": refusal.message})
+    refuse(ctx, refusal.message, kind=refusal.kind.value, code=refusal.code, as_json=as_json, command=command)

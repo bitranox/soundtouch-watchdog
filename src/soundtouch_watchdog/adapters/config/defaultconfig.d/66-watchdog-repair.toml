@@ -1,0 +1,153 @@
+# ==============================================================================
+# Watchdog repair - what the watchdog may set right, and how
+# ==============================================================================
+#
+# Environment variables and .env keys are named as in 60-watchdog-site.toml, e.g.
+#   SOUNDTOUCH_WATCHDOG___WATCHDOG__REPAIR__ENABLED=true
+#
+[watchdog.repair]
+# Two kinds can be repaired, each only when kinds lists it. account-short (the default: a slot the
+# account's stored preset copy lost while every speaker of the account still holds it) is repaired
+# by adopting the speaker's own preset into the account's copy, at most one account per pass, once
+# the fault is confirmed and the account has stood unchanged quiet_s; a later regular pass judges
+# whether it held. A clock-reset is set right over ssh on the first pass that finds it (a fresh
+# re-read confirms it first), as [watchdog.repair.clock] says. Each kind has its own dry_run beside
+# the one below and runs live only when neither says dry run: no clock is set unless enabled = true
+# AND dry_run = false (and [watchdog.repair.clock] dry_run is false, its default); no preset is
+# written unless enabled = true AND dry_run = false AND [watchdog.repair.account] dry_run = false.
+# serve names each listed kind as live or dry run in its start line and its start message, and
+# self-check lists them too. A preset repair that did not hold, spread to another speaker or was
+# interrupted latches automatic account repair off until `soundtouch-watchdog repair-reset`;
+# `soundtouch-watchdog repair --speaker <id|ip>` repairs one speaker's account on demand. While
+# account-short is listed with repair enabled (a dry run included), a state file that has to be
+# replaced starts with automatic account repair latched off (state-replaced): the file moved aside
+# may have held a latch or a repair in progress.
+
+# Purpose: Switch repair on; with dry_run still true it only reports what it would do
+# Type: boolean
+enabled = false
+
+# Purpose: Re-read and decide as a live repair would, report "would run ntpd -q -n over ssh" for
+#          each clock-reset, and run no ssh. Set it to false only after a dry run has planned
+#          nothing on a healthy site. false makes the clock repair live; the account repair stays
+#          a dry run until [watchdog.repair.account] dry_run is false too.
+# Type: boolean
+dry_run = true
+
+# Purpose: The kinds repair may act on. Only account-short and clock-reset are accepted: short
+#          repair was cut, and disagrees is a person's choice that a wrong write would spread
+#          account-wide. List "clock-reset" for the clock repair. A list without account-short
+#          (a clock-only repair) needs no speaker_service_url and no alerts.confirm_hold_s above 0;
+#          with account-short listed, repair enabled requires both, and one configured notifier
+#          that carries both the account-short alert and the repair reports (a dry run included).
+# Type: list of strings, each "account-short" or "clock-reset"
+kinds = ["account-short"]
+
+# Purpose: The clock repair tries each speaker at most once in this many seconds, a dry run
+#          included; an attempt where ssh never got in starts no window
+# Type: integer, 3600..604800
+window_s = 21600
+
+# Purpose: How long the load waits, in seconds, for speaker_service_url's name to resolve; no
+#          answer by then counts as a lookup the resolver could not answer (exit 75, restarted).
+#          Below about 10 s one lost DNS query already makes a start exit 75.
+# Type: float, > 0 and <= 60
+resolve_budget_s = 12.0
+
+# Purpose: The AfterTouch service as the SPEAKERS reach it; can differ from service_url, which
+#          is how THIS host reaches it (a watchdog beside AfterTouch may use loopback). Required
+#          while enabled with account-short in kinds: a preset repair writes only a preset that
+#          points at this service. Only the origin, written exactly as http(s)://host[:port]: no
+#          credentials, path, query, fragment or other spelling of it (such as an address as one
+#          number, a port with a leading zero or a dot after the host name). Never loopback (any
+#          127.x.y.z or ::1, also a name resolving to one, such as a Debian host's own name on
+#          127.0.1.1), link-local, localhost or a Bose host; a name is resolved once at load and
+#          must resolve. A lookup the resolver cannot answer then (no answer in time, or a
+#          temporary failure within resolve_budget_s) exits 75, which the service manager
+#          restarts, unless something else is wrong too (exit 78).
+# Type: string, http(s)://host[:port]
+speaker_service_url = ""
+
+# settle_s, verify_after_s and quiet_s are the account-short repair's schedule.
+
+# Purpose: For account-short: after the last write, the repair waits this many seconds before
+#          its phase ends
+# Type: integer, 0..300
+settle_s = 5
+
+# Purpose: For account-short: the last value is the minimum age of a repair before a later
+#          regular pass judges what it wrote from its own readings; it outlasts preset sharing
+#          (about 10 s) and the player's cache (about 60 s), which may serve the copy from
+#          before the write until then. Nothing is verified inside the repair's own pass.
+# Type: list of 1..5 integers, rising, each 1..600
+verify_after_s = [10, 70]
+
+# Purpose: For account-short: a confirmed fault is to be repaired only after the account's
+#          readings stood unchanged for this many seconds, so a deliberate delete still on its way
+#          to every speaker is never reverted. alerts.confirm_hold_s must be above 0 while repair
+#          is enabled with account-short in kinds.
+# Type: integer, 30..3600, longer than the last verify_after_s
+quiet_s = 180
+
+# Purpose: The repair phase's share of the pass, as wall time from its start: for a clock-reset
+#          every clock read, gateway lookup and ssh call. While repair is enabled,
+#          intervals.pass_deadline_s must be longer than one slow pass (195 s at the default
+#          timeouts) plus this, so the default deadline must be raised to at least 346.
+#          A live clock repair needs room for one speaker: 2 x timeouts.speaker_budget_s, 5 s and
+#          clock.ssh_timeout_s (95 s at the defaults). A live account repair needs room for a
+#          repair of all 6 preset buttons (the re-read, 6 adopt calls and settle_s): 245 s at the
+#          default timeouts, with intervals.pass_deadline_s at least 441; beside a dry-run clock
+#          repair 275 s (deadline 471); beside a live clock repair 340 s (deadline 536,
+#          intervals.site_pass_s at least 607).
+#          The 150 s default refuses all three (exit 78). A dry-run account repair reserves the
+#          same: serve warns at start when the budget cannot carry it, and each pass refuses such
+#          a plan no-time. The bound on settle_s plus the last
+#          verify_after_s is wider than the account repair's phase needs (it waits only settle_s);
+#          it stays so that an existing configuration loads, or is refused, as before.
+# Type: integer, 30..1800, longer than settle_s plus the last verify_after_s
+repair_budget_s = 150
+
+[watchdog.repair.account]
+# The account-short repair's own switch beside [watchdog.repair] dry_run. Its repair writes to the
+# service account-wide, so it stays a dry run until this is false as well: a live account repair
+# needs [watchdog.repair] enabled = true, [watchdog.repair] dry_run = false and this false.
+
+# Purpose: Hold the account repair dry even while [watchdog.repair] dry_run is false
+# Type: boolean
+dry_run = true
+
+[watchdog.repair.clock]
+# A clock-reset repair: the watchdog logs in to the speaker over ssh and has its ntpd set the clock
+# once. Repair acts on it only when [watchdog.repair] kinds lists "clock-reset". A site replacing
+# the old soundtouch-clock keeper sets clock_tolerance_s = 60 in [watchdog], which matches that
+# keeper; the default 3600 reports only a clock far off.
+
+# Purpose: Hold the clock repair dry even while [watchdog.repair] dry_run is false; false (the
+#          default) lets the master switch alone make it live
+# Type: boolean
+dry_run = false
+
+# Purpose: NTP servers the speaker's ntpd is told to ask first, in order; after them it tries
+#          this host's default gateway, then fallback_server. Each is passed to a shell on the
+#          speaker, so it must be an IP address (no IPv6 zone) or a host name of letters, digits,
+#          '.' and '-', not starting with '-'.
+# Type: list of strings
+ntp_servers = []
+
+# Purpose: The time server tried last, after ntp_servers and this host's default gateway; empty =
+#          none (a site whose speakers must not reach the internet). Empty needs at least one
+#          entry in ntp_servers: the gateway may be absent at repair time, so list it there
+# Type: string, empty, an IP address or a host name of letters, digits, '.' and '-'
+fallback_server = "pool.ntp.org"
+
+# Purpose: The longest one ssh call to a speaker may take, in seconds, one call per server tried
+# Type: integer, 5..120
+ssh_timeout_s = 30
+
+# Purpose: The user ssh logs in to the speaker as
+# Type: string of letters, digits, '.' and '-', not starting with '-'
+ssh_user = "root"
+
+# Purpose: The ssh client program, a name found on PATH or an absolute path
+# Type: string
+ssh_binary = "ssh"

@@ -1,0 +1,1037 @@
+# Configuration System
+
+This project uses [`lib_layered_config`](https://github.com/bitranox/lib_layered_config) to manage configuration through a layered merging system. Configuration values are loaded from multiple sources and merged in a defined order, allowing flexible overrides from system-wide defaults down to individual command-line arguments.
+
+## Key Concepts
+
+- **Layered merging**: Configuration is assembled from multiple files and sources, with later layers overriding earlier ones
+- **Linux paths**: Follows the XDG conventions (the watchdog runs on Linux only)
+- **Profile support**: Named profiles allow environment-specific configurations (e.g., `production`, `staging`, `test`)
+- **TOML format**: All configuration files use TOML syntax
+- **Runtime overrides**: Values can be overridden via environment variables or CLI flags without modifying files
+
+---
+
+## Configuration Layers
+
+Configuration is loaded and merged in the following order (lowest to highest precedence):
+
+| Priority | Layer        | Description                                     |
+|:--------:|--------------|-------------------------------------------------|
+| 1        | **defaults** | Bundled with the package (`defaultconfig.toml`) |
+| 2        | **app**      | System-wide settings for all machines           |
+| 3        | **host**     | Machine-specific overrides                      |
+| 4        | **user**     | User's personal settings                        |
+| 5        | **.env**     | First `.env` found upward, else per-user `.env` |
+| 6        | **env vars** | Environment variables                           |
+| 7        | **CLI**      | Command-line `--set` flags (highest priority)   |
+
+**Merge behavior**: Each layer only needs to specify values it wants to override. Unspecified values inherit from lower layers.
+
+---
+
+## File Locations
+
+### Paths
+
+| Layer    | Path                                    |
+|----------|-----------------------------------------|
+| defaults | (bundled with package)                  |
+| app      | `/etc/xdg/{slug}/config.toml`           |
+| host     | `/etc/xdg/{slug}/hosts/{hostname}.toml` |
+| user     | `~/.config/{slug}/config.toml`          |
+| .env     | `~/.config/{slug}/.env` (fallback)      |
+
+Every layer reads `config.toml` first and then the files in the `config.d/` directory next to it
+(for the host layer: `hosts/{hostname}.d/`), in lexical order; a `config.d/` file may be TOML, YAML
+or JSON. The app and host layers are read from `/etc/xdg/{slug}/` and then from
+`/etc/{slug}/`, and `$XDG_CONFIG_HOME` replaces `~/.config` when it is set. The `.env` row is a
+fallback: it is read only when no `.env` is found in the working directory or one of its parents.
+
+### Path Placeholders
+
+| Placeholder  | Value                 |
+|--------------|-----------------------|
+| `{slug}`     | `soundtouch-watchdog` |
+| `{hostname}` | System hostname       |
+
+### Concrete Examples
+
+- User config: `~/.config/soundtouch-watchdog/config.toml`
+- App config: `/etc/xdg/soundtouch-watchdog/config.toml`
+- Host config: `/etc/xdg/soundtouch-watchdog/hosts/myserver.toml`
+
+---
+
+## CLI Commands
+
+### Global Options
+
+These options apply to all commands and must be specified **before** the command name:
+
+| Option                    | Description                                                               |
+|---------------------------|---------------------------------------------------------------------------|
+| `--version`               | Show version and exit.                                                    |
+| `--profile NAME`          | Load configuration from a named profile (e.g., `production`, `test`).     |
+| `--set SECTION.KEY=VALUE` | Override a configuration setting. Can be repeated for multiple overrides. |
+| `--env-file PATH`         | Explicit `.env` file path. Skips the default upward directory search.     |
+| `--traceback`             | Show full Python traceback on errors (useful for debugging).              |
+| `--no-traceback`          | Hide traceback, show only error message (default).                        |
+
+**Example usage:**
+
+```bash
+# Use a specific profile
+soundtouch-watchdog --profile production config
+
+# Override settings at runtime (repeatable)
+soundtouch-watchdog --set lib_log_rich.console_level=DEBUG config
+soundtouch-watchdog --set email.from_address=test@example.com --set email.smtp_hosts='["smtp.example.com:587"]' send-email ...
+
+# Load configuration from an explicit .env file
+soundtouch-watchdog --env-file /etc/myapp/.env config
+soundtouch-watchdog --env-file ./environments/production.env send-notification ...
+
+# Show full traceback for debugging
+soundtouch-watchdog --traceback config-deploy --target user
+```
+
+---
+
+### View Configuration
+
+Display the merged configuration from all sources (defaults -> app -> host -> user -> .env -> env vars).
+
+#### Options Reference
+
+| Option           | Required | Description                                                   |
+|------------------|:--------:|---------------------------------------------------------------|
+| `--format`       | No       | Output format: `human` (default) or `json`.                   |
+| `--section NAME` | No       | Show only a specific section (e.g., `lib_log_rich`, `email`). |
+| `--profile NAME` | No       | Load configuration for a specific profile.                    |
+
+#### Examples
+
+```bash
+# Show merged configuration from all sources
+soundtouch-watchdog config
+
+# Output as JSON (useful for scripting)
+soundtouch-watchdog config --format json
+
+# Show specific section only
+soundtouch-watchdog config --section lib_log_rich
+
+# Load configuration for a specific profile
+soundtouch-watchdog config --profile production
+
+# Combine options
+soundtouch-watchdog config --profile staging --format json --section email
+```
+
+### Deploy Configuration Files
+
+Deploy bundled default configuration to platform-specific directories.
+
+Each target gets its `config.toml`, and beside it a `config.d` directory with the companion files
+(`40-layered-config.toml`, `50-mail.toml`, `60-watchdog-site.toml` through `67-watchdog-service-manager.toml`,
+`90-logging.toml`), every value in them commented out as an example with its default. Set your
+values in `config.toml`: a layer's `config.d` files are merged after its `config.toml`, so a value
+uncommented there would win over the one in `config.toml`.
+
+An earlier release shipped every `[watchdog]` table in one `60-watchdog.toml`. `config-deploy`
+removes that file from each `config.d` it deploys to while it is exactly as an earlier
+`config-deploy` wrote it; one that differs (a key uncommented in it, which still applies) is left
+in place and named in a warning, for you to move the key to `config.toml` and delete the file.
+
+#### Options Reference
+
+| Option             | Required | Description                                                                                                                   |
+|--------------------|:--------:|-------------------------------------------------------------------------------------------------------------------------------|
+| `--target`         | Yes      | Target layer: `app`, `host`, or `user`. Can be specified multiple times.                                                      |
+| `--force`          | No       | Replace existing files whose content differs; the old file is kept as `<name>.bak`. Without this, existing files are skipped. |
+| `--profile NAME`   | No       | Deploy to a profile-specific subdirectory (e.g., `profile/production/`).                                                      |
+| `--permissions`    | No       | Set Unix permissions even when the configured `enabled` is false.                                                             |
+| `--no-permissions` | No       | Disable permission setting; use system umask instead. Not combinable with a mode option.                                      |
+| `--dir-mode MODE`  | No       | Override directory permissions (octal: `750` or `0o750`).                                                                     |
+| `--file-mode MODE` | No       | Override file permissions (octal: `640` or `0o640`).                                                                          |
+
+#### Basic Examples
+
+```bash
+# Create user configuration file
+soundtouch-watchdog config-deploy --target user
+
+# Deploy to system-wide location (requires privileges)
+sudo soundtouch-watchdog config-deploy --target app
+
+# Deploy host-specific configuration
+sudo soundtouch-watchdog config-deploy --target host
+
+# Deploy to multiple locations at once
+soundtouch-watchdog config-deploy --target user --target host
+
+# Overwrite existing configuration
+soundtouch-watchdog config-deploy --target user --force
+
+# Deploy to a specific profile directory
+soundtouch-watchdog config-deploy --target user --profile production
+
+# Deploy production profile and overwrite if exists
+soundtouch-watchdog config-deploy --target user --profile production --force
+```
+
+Every target receives `config.toml` plus `config.d/40-layered-config.toml`, `config.d/50-mail.toml`,
+`config.d/60-watchdog-site.toml` through `config.d/67-watchdog-service-manager.toml` (see "Where each setting
+lives") and `config.d/90-logging.toml` (the host target writes `hosts/{hostname}.toml` and `hosts/{hostname}.d/`). With `--force`, a file whose content differs from the bundled one is
+replaced and the old file is kept as `<name>.bak` (numbered, `<name>.bak.1` and so on, when a
+backup already exists); a file whose content is already identical is left as it is, mode
+included. When nothing differs, `config-deploy --force` writes nothing and says so.
+
+#### Deploying for Other Users
+
+To deploy user-level configuration for a different user account, use `sudo -u`:
+
+```bash
+# Deploy user config for 'serviceaccount' user
+sudo -u serviceaccount soundtouch-watchdog config-deploy --target user
+
+# Deploy with a specific profile
+sudo -u serviceaccount soundtouch-watchdog config-deploy --target user --profile production
+
+# The config will be created at that user's home directory:
+# /home/serviceaccount/.config/soundtouch-watchdog/config.toml
+```
+
+**Important notes:**
+
+- Using `sudo` alone (without `-u`) deploys to root's home directory, not the target user's
+- Always use `sudo -u <username>` when deploying for service accounts or other users
+- Files are created with ownership of the target user (correct behavior)
+- File permissions are set according to the `user` layer's configured modes (built in: `0o700`/`0o600` = private)
+
+**Common deployment scenarios:**
+
+```bash
+# System admin deploying app-wide config (all users)
+sudo soundtouch-watchdog config-deploy --target app
+
+# System admin deploying for a service account
+sudo -u myservice soundtouch-watchdog config-deploy --target user
+
+# System admin deploying host-specific config
+sudo soundtouch-watchdog config-deploy --target host
+
+# Regular user deploying their own config (no sudo needed)
+soundtouch-watchdog config-deploy --target user
+```
+
+#### File Permissions
+
+`config-deploy` sets Unix file permissions based on the target layer.
+
+| Target | Directory Mode      | File Mode           | Description                             |
+|--------|:-------------------:|:-------------------:|-----------------------------------------|
+| `app`  | `0o755` (rwxr-xr-x) | `0o644` (rw-r--r--) | World-readable for system-wide config   |
+| `host` | `0o755` (rwxr-xr-x) | `0o644` (rw-r--r--) | World-readable for host-specific config |
+| `user` | `0o700` (rwx------) | `0o600` (rw-------) | Private to user only                    |
+
+**Permission options:**
+
+```bash
+# Skip permission setting entirely (use system umask)
+soundtouch-watchdog config-deploy --target user --no-permissions
+
+# Override directory mode (octal)
+soundtouch-watchdog config-deploy --target user --dir-mode 750
+
+# Override file mode (octal)
+soundtouch-watchdog config-deploy --target user --file-mode 640
+
+# Both overrides together
+soundtouch-watchdog config-deploy --target user --dir-mode 750 --file-mode 640
+
+# Octal formats: both "750" and "0o750" are accepted
+soundtouch-watchdog config-deploy --target user --dir-mode 0o750
+```
+
+A mode must be a plain octal literal (`750` or `0o750`; no sign, whitespace, `_` or other base)
+within `0`..`0o7777`. Because the deployed files can hold credentials, a mode is also refused when
+it sets the setuid, setgid or sticky bit, grants group or world write, puts an execute bit on a
+file, or takes the owner's access away (a directory needs owner `rwx`, a file owner `rw`). Group
+write is refused like world write because a group can hold every local account, and a
+configuration file never needs `x`. A refused mode is a usage error
+(exit 2) that names the offending bits, and nothing is written.
+
+**Configurable defaults:**
+
+Permission defaults can be customized in `[lib_layered_config.default_permissions]`:
+
+```toml
+[lib_layered_config.default_permissions]
+# Values: octal strings ("0o755", "755"); a bare integer is refused (see below)
+app_directory = "0o755"
+app_file = "0o644"
+host_directory = "0o755"
+host_file = "0o644"
+user_directory = "0o700"
+user_file = "0o600"
+
+# Set to false to disable permission setting by default
+enabled = true
+```
+
+`config-deploy` decides none of this itself: it passes its options and any `--set` of this
+section to lib_layered_config, which applies each target's own layer modes. The library reads the
+section from the bundled defaults, the configuration files this deploy does not target (with or
+without `--force`) and the environment, with the `--set` values laid over them. A user file decides
+only the `user_*` keys and `enabled`: its `app_*`/`host_*` keys are dropped with a
+`deploy_setting_ignored` warning, valid or not, so a user cannot widen what a system-wide deploy
+writes. It never reads `.env` for it (neither one found from the working directory nor an explicit
+`--env-file`), so a `.env` can neither change a deployed mode nor block a deploy.
+`--dir-mode`/`--file-mode` override the configured modes for every target, and a key left out falls
+back to the layer default in the table above. Without `--permissions`/`--no-permissions`, `enabled`
+decides; `enabled = false` behaves like `--no-permissions`, and `--permissions` sets the modes
+anyway.
+
+A configured mode follows the same rules as `--dir-mode`/`--file-mode`: a plain octal STRING
+(`"0o750"`, `"750"`) in 0..0o7777, never setuid/setgid/sticky, group or world write, an execute bit
+on a file, or a directory without owner `rwx` / a file without owner `rw`. A bare integer is refused
+rather than reinterpreted: TOML `user_file = 400`, `--set ...user_file=400` and an environment value
+`400` all arrive as the DECIMAL integer 400, which is `0o620`, not the owner-read-only mode the
+digits suggest. Quote it in TOML (`user_file = "640"`); in an environment variable or `--set`, use
+the `0o` prefix (`0o640`), which is never read as a number. `enabled` must be a real boolean
+(`true`/`false` in TOML, an environment variable or `--set`); `"no"`, `"off"`, `0` or `1` are
+refused rather than read as one. An unknown key in the section is refused rather than ignored.
+Any violation in a setting the deploy reads stops `config-deploy` before it writes anything, with
+exit 78, one line per problem naming the key and where it was set, and a hint, for example:
+
+```text
+Error: lib_layered_config.default_permissions.user_file: a bare integer is read as decimal (400 = 0o620); write the mode as an octal string: "0o640" (quoted) in a file, 0o640 in the environment or a runtime override (such as an application's --set) (source: env)
+Hint: to deploy anyway, pass both --dir-mode and --file-mode (the built-in modes are 700 and 600 for user, 755 and 644 for app and host); --no-permissions also deploys, but leaves every mode to the umask, which can make a user file that holds secrets readable by other accounts.
+```
+
+The same refusal applies when a file the library reads cannot be loaded: `config-deploy` never
+falls back to the layer defaults, which may be wider than what was configured. A refused `--set`
+of the section names `(source: override)` and has no hint, since no option gets past it: fix or
+drop the `--set`. The files a deploy writes are never read for it, so `config-deploy --force`
+replaces a destination that carries a bad value, or does not parse at all, without further options.
+
+### Generate Example Configuration Files
+
+Create example TOML files showing all available options with default values and documentation comments. Useful for learning the configuration structure or creating initial configuration files.
+
+#### Options Reference
+
+| Option              | Required | Description                                                         |
+|---------------------|:--------:|---------------------------------------------------------------------|
+| `--destination DIR` | Yes      | Directory to write example files.                                   |
+| `--force`           | No       | Overwrite existing files. Without this, existing files are skipped. |
+
+#### Examples
+
+```bash
+# Generate examples in a specific directory
+soundtouch-watchdog config-generate-examples --destination ./examples
+
+# Overwrite existing example files
+soundtouch-watchdog config-generate-examples --destination ./examples --force
+
+# Generate examples in current directory
+soundtouch-watchdog config-generate-examples --destination .
+```
+
+#### Generated Files
+
+| File              | Description                                        |
+|-------------------|----------------------------------------------------|
+| `config.toml`     | Main configuration file with all sections          |
+| `config.d/*.toml` | Modular configuration files (email, logging, etc.) |
+
+Each file contains commented documentation explaining available options and their default values.
+
+### Runtime Overrides
+
+Use `--set` to override configuration values without modifying files. This option:
+- Has the **highest precedence** among the configuration layers; for logging, lib_log_rich's own `LOG_*` variables still override it
+- Can be **repeated** to set multiple values
+- Must appear **before** the command name
+
+#### Syntax
+
+```
+--set SECTION.KEY=VALUE
+--set SECTION.SUBSECTION.KEY=VALUE
+```
+
+#### Examples
+
+```bash
+# Override a single value
+soundtouch-watchdog --set lib_log_rich.console_level=DEBUG config
+
+# Override multiple values
+soundtouch-watchdog --set lib_log_rich.console_level=DEBUG --set lib_log_rich.console_format_preset=short config
+
+# Override nested values
+soundtouch-watchdog --set email.attachments.max_size_bytes=10485760 config
+
+# Override with JSON arrays/objects (use single quotes around the value)
+soundtouch-watchdog --set email.smtp_hosts='["smtp.example.com:587"]' config
+soundtouch-watchdog --set email.recipients='["admin@example.com", "ops@example.com"]' config
+
+# Combine with profile
+soundtouch-watchdog --profile production --set lib_log_rich.console_level=DEBUG config
+```
+
+#### Supported Value Types
+
+| Type        | Example                                                       |
+|-------------|---------------------------------------------------------------|
+| String      | `--set section.key=value`                                     |
+| Integer     | `--set section.timeout=30`                                    |
+| Float       | `--set section.ratio=0.5`                                     |
+| Boolean     | `--set section.enabled=true` or `--set section.enabled=false` |
+| JSON Array  | `--set section.hosts='["a.com", "b.com"]'`                    |
+| JSON Object | `--set section.metadata='{"key": "value"}'`                   |
+
+---
+
+## Profiles
+
+Profiles provide isolated configuration namespaces for different environments (e.g., `production`, `staging`, `test`).
+
+### Profile Name Requirements
+
+Profile names are validated for security and cross-platform compatibility:
+
+| Rule                   | Description                                                                               |
+|------------------------|-------------------------------------------------------------------------------------------|
+| **Maximum length**     | 64 characters                                                                             |
+| **Allowed characters** | ASCII letters (`a-z`, `A-Z`), digits (`0-9`), hyphens (`-`), underscores (`_`)            |
+| **Start character**    | Must start with a letter or digit (not `-` or `_`)                                        |
+| **Reserved names**     | Windows reserved names rejected: `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9` |
+| **Path safety**        | No path separators (`/`, `\`) or traversal sequences (`..`)                               |
+
+**Valid examples:** `production`, `staging-v2`, `test_env`, `dev01`
+
+**Invalid examples:** `../etc` (path traversal), `-invalid` (starts with hyphen), `CON` (Windows reserved)
+
+### Which Layers Are Affected?
+
+| Layer    | Affected by Profile? | Notes                                                                        |
+|----------|:--------------------:|------------------------------------------------------------------------------|
+| defaults | No                   | Always loaded from package                                                   |
+| app      | Yes                  | Uses `profile/<name>/` subdirectory                                          |
+| host     | Yes                  | Uses `profile/<name>/` subdirectory                                          |
+| user     | Yes                  | Uses `profile/<name>/` subdirectory                                          |
+| .env     | Fallback only        | The per-user fallback `.env` uses `profile/<name>/`; one found upward is not |
+| env vars | No                   | Environment                                                                  |
+| CLI      | No                   | Command line                                                                 |
+
+### Profile Path Examples
+
+**Without profile:**
+- `~/.config/soundtouch-watchdog/config.toml`
+
+**With profile `production`:**
+- `~/.config/soundtouch-watchdog/profile/production/config.toml`
+
+### Reading Behavior
+
+Profile directories are **separate namespaces**. Configuration deployed with a profile is only visible when reading with that same profile.
+
+| Command                       | Sees `app` layer?                  | Sees `user` layer?                 |
+|-------------------------------|------------------------------------|------------------------------------|
+| `config` (no profile)         | Only if deployed without profile   | Only if deployed without profile   |
+| `config --profile production` | Only if deployed with `production` | Only if deployed with `production` |
+
+**Example**: If you deploy `app` with `--profile production` but `user` without a profile:
+
+| Command                       | app layer | user layer |
+|-------------------------------|:---------:|:----------:|
+| `config`                      | No        | Yes        |
+| `config --profile production` | Yes       | No         |
+
+---
+
+## Environment Variables
+
+Configuration can be overridden via environment variables using two methods:
+
+### Method 1: Native lib_log_rich Variables
+
+For logging configuration, use the native `LOG_*` variables (highest precedence):
+
+```bash
+LOG_CONSOLE_LEVEL=DEBUG soundtouch-watchdog check
+LOG_ENABLE_GRAYLOG=true LOG_GRAYLOG_ENDPOINT="logs.example.com:12201" soundtouch-watchdog check
+```
+
+### Method 2: Application-Prefixed Variables
+
+For any configuration section, use the format: `<PREFIX>___<SECTION>__<KEY>=value`
+
+```bash
+SOUNDTOUCH_WATCHDOG___LIB_LOG_RICH__CONSOLE_LEVEL=DEBUG soundtouch-watchdog check
+SOUNDTOUCH_WATCHDOG___EMAIL__SMTP_HOSTS='["smtp.example.com:587"]' soundtouch-watchdog config --section email
+```
+
+**Separator reference:**
+- `___` (triple underscore) - separates prefix from section
+- `__` (double underscore) - separates section from key
+
+---
+
+## .env File Support
+
+Create a `.env` file in your project directory for local development overrides:
+
+```bash
+# .env
+LOG_CONSOLE_LEVEL=DEBUG
+LOG_CONSOLE_FORMAT_PRESET=short
+LOG_ENABLE_GRAYLOG=false
+```
+
+By default, the application searches upward from the current directory to discover `.env` files.
+
+Logging takes only the `LOG_*` lines of a `.env` into the process environment, with no
+`${VAR}` expansion and never over a variable that is already set; every other line is read as
+configuration only. With `--env-file`, that file is the one both read, so a refused `LOG_*` value
+in it stops every command with exit 78, as one set in the environment does. Without it, the two
+searches can pick different files: logging's stops at the project root (a directory holding
+`pyproject.toml` or `.git`), passes over a directory it cannot enter, and never reads the
+per-user fallback (`$XDG_CONFIG_HOME/soundtouch-watchdog/.env`) that the configuration loader
+also tries. For logging settings that must apply
+wherever the command runs, use `--env-file`, the environment, or the `[lib_log_rich]` section.
+
+An unquoted `.env` value is converted the same way an environment variable is: `true`/`false`
+become a boolean, a number becomes a number only when it converts back to the same text (`007`
+and `1.50` stay text), a JSON list or object becomes one, and
+`null`/`none` become empty - except for a secret key (a password, a token, a `secret_*` key),
+where an unquoted `null`/`none` stays the text written. A text field that is not meant to be any
+of those (`watchdog.admin.username`, `watchdog.admin.password`, `watchdog.ntfy.token`,
+`watchdog.ntfy.topic`, `watchdog.alerts.site`, `email.smtp_username`, `email.smtp_password`) reads
+an unquoted all-digit `.env` or environment value back as the digits it was written as. Every
+other conversion of one of those fields is refused with exit 78 by the commands that read its
+section, naming the key: an unquoted `true`/`false`, list, object or `null`/`none`, a number that
+is not a plain integer (`3.5`, `1e3`, also inside a JSON object; a JSON integer is read as its
+digits, so a member written `-0` reads as `0`), and any number from a TOML file
+or `--set` (`password = 1e3`, `--set watchdog.admin.password=1.50`), because the text written
+(`1e3`, `0x1F`, `1_000`, `1.50`) cannot be recovered from the number. Write the value quoted
+(`EMAIL__SMTP_PASSWORD="12345678"`, `password = "1e3"`, and on a command line
+`--set 'watchdog.admin.password="1.50"'` - the outer single quotes keep the shell from removing
+the inner ones) to keep it text in every case; an environment variable cannot be quoted that way,
+so set such a value in `.env` or a TOML file instead:
+
+```bash
+# An all-digit password is read as the digits written; quoting it works too and is clearer.
+EMAIL__SMTP_PASSWORD=12345678
+EMAIL__SMTP_PASSWORD="12345678"
+```
+
+To load a specific `.env` file instead, use `--env-file`:
+
+```bash
+# Load from an explicit path (skips upward directory search)
+soundtouch-watchdog --env-file /opt/myapp/config/.env config
+soundtouch-watchdog --env-file ./environments/staging.env send-notification ...
+```
+
+The file must exist and be readable; Click validates this before the command runs.
+
+---
+
+## Default Configuration
+
+The `defaultconfig.toml` and files in `defaultconfig.d/` (bundled with the package) provide baseline values. These serve as the fallback when no external configuration files are deployed.
+
+## Where each setting lives
+
+| Shipped file                       | Tables                                                                      |
+|------------------------------------|-----------------------------------------------------------------------------|
+| `60-watchdog-site.toml`            | `[watchdog]`, `[watchdog.admin]`, `[watchdog.state]`                        |
+| `61-watchdog-intervals.toml`       | `[watchdog.intervals]`                                                      |
+| `62-watchdog-timeouts.toml`        | `[watchdog.timeouts]`                                                       |
+| `63-watchdog-alerting.toml`        | `[watchdog.thresholds]`, `[watchdog.alerts]`                                |
+| `64-watchdog-messages.toml`        | `[watchdog.messages.email]`, `[watchdog.messages.ntfy]`                     |
+| `65-watchdog-notifiers.toml`       | `[watchdog.ntfy]`, `[watchdog.heartbeat]`                                   |
+| `66-watchdog-repair.toml`          | `[watchdog.repair]`, `[watchdog.repair.clock]`, `[watchdog.repair.account]` |
+| `67-watchdog-service-manager.toml` | `[watchdog.service_manager]`                                                |
+
+The file names group the settings; the table names are what a configuration, an environment
+variable or `--set` addresses, so a value set in `config.toml` works whichever file ships it.
+
+---
+
+## Logging: HTTP client noise and the traceback extra cap
+
+### httpx/httpx2 and httpcore/httpcore2 stay at WARNING
+
+`[lib_log_rich]` settings (`console_level`, `backend_level`, `graylog_level`) are each one floor
+applied to everything; there is no per-named-logger level in `lib_log_rich.RuntimeConfig` to set
+only `httpx2` or `httpcore2` lower or higher than the rest. So this project sets a floor on those
+four stdlib logger names itself, in `adapters/logging/setup.py`, right after it wires stdlib
+logging into `lib_log_rich`: `httpx`, `httpx2`, `httpcore`, `httpcore2` never log below `WARNING`,
+whatever `console_level`/`backend_level` are set to (including `DEBUG`). This matters because:
+
+- `httpx`/`httpx2` log every request at `INFO` with its **full URL**, which can carry a secret
+  token in the query string or path (the ntfy publish URL, the heartbeat's secret ping URL).
+- `httpcore`/`httpcore2` log the response at `DEBUG`, **response headers included**.
+
+Setting `--set lib_log_rich.console_level=DEBUG` (see "Environment Variables" above) to debug a
+stuck pass does not lower this floor: it is a separate, fixed floor on those four loggers only,
+and no setting moves it.
+
+### The failing-pass traceback is capped by `extra_max_value_chars`
+
+A pass that fails sends its traceback as the `pass_traceback` extra on the ERROR log line (every
+URL in it cut to its host first), not as `exc_info`, which `lib_log_rich` would render on every sink
+without scrubbing it. The send commands do the same: an unexpected error in `send-email` or
+`send-notification` logs `send_traceback`, and a failed SMTP delivery logs `smtp_traceback` at
+DEBUG. `lib_log_rich`'s `[lib_log_rich.payload_limits] extra_max_value_chars` (default `512`, see
+`defaultconfig.d/90-logging.toml`) caps **every** extra value after it is stringified, these
+tracebacks included. A traceback longer than that is truncated in the journal/console/Graylog
+line. To see a longer traceback, raise the cap:
+
+```bash
+soundtouch-watchdog --set lib_log_rich.payload_limits.extra_max_value_chars=4096 serve
+# or
+SOUNDTOUCH_WATCHDOG___LIB_LOG_RICH__PAYLOAD_LIMITS__EXTRA_MAX_VALUE_CHARS=4096 soundtouch-watchdog serve
+```
+
+---
+
+## Alerting through a proxy: ntfy and the heartbeat ignore it
+
+Neither the ntfy notifier nor the dead-man heartbeat GET honours `HTTPS_PROXY`/`HTTP_PROXY` (or
+their lowercase forms): both avoid every `httpx2.Client` convenience that would quote a secret
+(the full URL, including the ntfy token or the heartbeat's secret ping URL) in a log line or an
+exception message, and that is also what reads those environment variables.
+
+- The ntfy notifier builds its `httpx2.Client` with an explicit `transport=`, which makes
+  `httpx2` set `allow_env_proxies=False` for that client.
+- The heartbeat calls its transport directly (`transport.handle_request(...)`), bypassing
+  `httpx2.Client` entirely, so there is no client there to read the proxy variables at all.
+
+A host that reaches the internet only through a proxy therefore **cannot** alert through ntfy or
+ping the heartbeat URL. Email follows the SMTP host(s) configured under `[email] smtp_hosts`
+instead: `btx_lib_mail`/`smtplib` connect to them directly over TCP and have no
+`HTTPS_PROXY`/`HTTP_PROXY` support to begin with, so email keeps working on a site that still has
+direct SMTP egress even while ntfy and the heartbeat go dark.
+
+---
+
+## Messages: which notifier is sent what
+
+Each configured notifier has its own table of switches, `[watchdog.messages.email]` and
+`[watchdog.messages.ntfy]`. Every switch defaults to `true`, so with no change each notifier is
+sent exactly what it was before. A switch turned off leaves that part out of that notifier's
+message only; the other notifier still gets it. A table for a notifier that is not configured has
+no effect. The shipped file is `64-watchdog-messages.toml`.
+
+| Key                     | Type    | What it switches                                                                                                   |
+|-------------------------|---------|--------------------------------------------------------------------------------------------------------------------|
+| `start`                 | boolean | The start message: how long the watchdog was not running                                                           |
+| `corrupt_state`         | boolean | The notice that a corrupt state file was moved aside (with `start` on, the start message's gap line still says so) |
+| `alerts`                | boolean | Faults that passed their threshold and confirm hold                                                                |
+| `recoveries`            | boolean | An alerted fault has cleared                                                                                       |
+| `first_pass_summary`    | boolean | What is held so far, until every speaker has a last-known-good                                                     |
+| `failing_passes`        | boolean | Several passes in a row failed (the watchdog itself is in trouble)                                                 |
+| `passes_complete_again` | boolean | Passes complete again after that report                                                                            |
+| `repairs`               | boolean | Every clock repair result, dry runs included (see "Repair: the speaker clock")                                     |
+| `muted_kinds`           | list    | Alert kinds this notifier never sends, nor their recoveries (`"unreachable"`)                                      |
+
+How serve routes by these switches:
+
+- A recovery goes only where its alert goes: a notifier that does not carry a fault's alert is
+  not sent its recovery either. A switch changed between an alert and its recovery moves the
+  recovery with it (as the switches are now).
+- "Passes complete again" goes only where the failing-passes report goes.
+- A clock repair report stays owed until a notifier whose `repairs` is on took it, so it can be
+  sent twice but is never lost; while it is owed, that speaker's clock is not repaired again. With
+  `repairs` off everywhere, a report is settled at once and logged as a warning.
+- A part no notifier carries is settled at once, so it is not held back or sent later. The pass's
+  log line counts the recoveries settled that way; a corrupt notice no notifier carries is logged as
+  a warning naming where the corrupt file was moved. An alert kind that no notifier carries is still
+  found and logged, but never held, alerted or recovered.
+- The start message goes to each notifier whose `start` is on, and the corrupt-state notice to each
+  whose `corrupt_state` is on, alone when `start` is off. With `corrupt_state` off but `start` on,
+  the start message still says in its gap line that the state file was corrupt. serve exits 75 when
+  no notifier it sent the start message to took it.
+- `muted_kinds` is spelt with the finding kinds, as `[watchdog.repair] kinds` spells them. It
+  refuses a kind that never alerts: the configuration is refused (exit 78).
+  `notifier-failing` is reported through the other notifiers, so muting it on the only working
+  one silences it.
+- A notifier with every switch off is not watched for health: it is never sent anything, so its
+  failing streak could never end. Its `repairs` switch counts only while `[watchdog.repair]` is
+  enabled with `clock-reset` in its kinds (a dry run too): with the clock repair off, a notifier
+  with every other switch off counts as one with every switch off. Its streak is dropped at the
+  next start or pass, and no `notifier-failing` alert or `self-check` problem is raised for it.
+  Turn a switch back on and it starts fresh: if it still fails, it alerts again after 3 failed
+  deliveries in a row (`notifier_failing = 3`). An earlier `notifier-failing` alert for it is
+  closed with a "fine again" recovery through the other notifier, as for a removed notifier. A
+  notifier that carries some parts keeps its streak in a pass that sends it nothing: it learns
+  nothing from that pass.
+- `test-alert` ignores these switches: it always sends its test message through each notifier.
+  So does `mail-preview --send`, which sends its worst case through the email notifier.
+
+The old `[watchdog.heartbeat] start_message` key is refused (exit 78) with a message naming
+`start` in the two tables above.
+
+When every message is switched off for every configured notifier, serve would send nothing:
+`self-check` lists a `sends-nothing` problem (exit 1), and `serve` logs one warning at its start
+and keeps running.
+
+```toml
+# email gets no recoveries and never hears about "unreachable"; ntfy keeps every message
+[watchdog.messages.email]
+recoveries = false
+muted_kinds = ["unreachable"]
+```
+
+---
+
+## The hourly floor: at most one message an hour per notifier
+
+`[watchdog.alerts] min_interval_s` (default `3600`, `0..86400`, in `63-watchdog-alerting.toml`) is the least
+time between two messages to one notifier, whatever is due. The cooldown bounds each fault on its
+own; the floor bounds their sum, so a speaker that drops off and comes back every pass, passes that
+fail and complete in turn, or a service manager restarting serve every minute reach each notifier
+at most once per interval. `0` sends every message at once.
+
+A message the floor holds back is not lost:
+
+- What a pass's message carried stays owed in the state, and the notifier's next message carries
+  whatever of it is still true. An alert that fell due stays owed even when its fault clears before
+  the floor opens; it then goes out together with its recovery ("fine again") in one message. A
+  recovery whose fault came back before it went out is not sent, as without the floor: the owner
+  still holds the alert.
+- A held start message or failing-passes report is named (its subject and time) at the top of the
+  notifier's next message. When nothing else is due once the floor opens, that note goes out on its
+  own, with the subject `[<site>] soundtouch-watchdog: <n> message(s) held back`.
+- A held message does not stop the dead-man heartbeat: nothing that was sent went missing.
+- The floor is kept in the state file, so a restart does not reopen it; a notifier that failed to
+  take a message keeps its floor as it was, so the next message may go at once.
+- A start message the floor holds back is not checked for delivery: serve exits 75 only when a start
+  message it sent was taken by no notifier.
+
+---
+
+## Unreachable speakers: one alert per speaker, or one for the site
+
+`[watchdog.alerts] unreachable_scope` (default `"speaker"`, in `63-watchdog-alerting.toml`) says
+what one `unreachable` streak, alert and cooldown belong to:
+
+- `"speaker"`: each speaker has its own. Two speakers that go away an hour apart send two alerts,
+  each after its own `thresholds.unreachable` passes, each with its own cooldown.
+- `"site"`: the site has one, as a preset guard keeps it. Every pass that finds at least one speaker
+  unreachable grows it, whichever speaker that is, so two speakers taking turns make one streak.
+  At `thresholds.unreachable` passes (18 by default) the alert is held for `confirm_hold_s` and sent
+  if the recheck still finds any speaker unreachable. It names every speaker unreachable in the
+  pass that sends it, under "Site", as `Speakers: <names> (<what each one did>)`. It clears on a
+  pass that read every expected speaker and found none unreachable, which sends one recovery,
+  `Speakers: unreachable, fine again`; a pass that could not read every expected speaker holds it.
+  After an alert, `cooldown_s` holds back the next one for the whole site, whichever speaker it is.
+
+Changing the setting drops the `unreachable` streaks kept under the other scope, without a message:
+a lasting outage starts a new streak under the new scope and alerts again once it reaches the
+threshold. `check` is not affected: it reports every unreachable speaker on its own.
+
+---
+
+## Repair: the account (presets)
+
+With repair enabled and `account-short` in `[watchdog.repair] kinds` (the default), every regular
+pass keeps a view of each account it found short and repairs at most one account per pass. For each
+button the account's stored preset copy lost while every speaker of the account still holds it, the
+repair adopts the speaker's own preset into that copy (one adopt call per button). It runs only once
+the finding is confirmed (`alerts.confirm_hold_s`, which must be above 0), every speaker of the
+account holds the button with the same station, the preset points at `speaker_service_url`, and the
+account has stood unchanged for `quiet_s`. Its record is saved before the first write, so a process
+stopped during the repair leaves it behind. A later regular pass at least the last `verify_after_s`
+old judges what it wrote from its own readings: `held` (the account's `account-short` alert is not
+sent; the repair's report replaces it), `did-not-hold`, `spread` (another speaker lost a button) or
+`not-verified`. A repair that did not hold, spread, or was interrupted latches automatic account
+repair off: every message and the start message say so, and `self-check` shows it, until
+`soundtouch-watchdog repair-reset` clears it. Each account is repaired at most once per
+`[watchdog.repair] window_s` (6 hours by default); a dry run's window keeps only another dry run
+from planning the same account again. Every outcome, a dry run's "would adopt" included, is sent
+as the account's preset repair report under the `repairs` message switch.
+
+What it needs, each refused at load or at start (exit 78) otherwise:
+
+- `speaker_service_url` set, and `alerts.confirm_hold_s` above 0.
+- One configured notifier that carries both the `account-short` alert and the repair reports, a
+  dry run included. `serve`, `self-check` and `repair` refuse otherwise with: "repair.enabled with
+  account-short in repair.kinds needs one configured notifier that carries both the account-short
+  alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, account-short not in
+  muted_kinds, and repairs on): no account is repaired without an alert, and a repair that held
+  replaces that alert by its report, so without both on one notifier a preset could change
+  unreported".
+- A live account repair (`[watchdog.repair] dry_run = false` and `[watchdog.repair.account]
+  dry_run = false`) needs `repair.repair_budget_s` to cover a repair of all 6 preset buttons (the
+  re-read, 60 s; 6 adopt calls, 180 s; `settle_s`, 5 s): 245 s at the default timeouts, with
+  `intervals.pass_deadline_s` at least 441; beside a dry-run clock repair 275 s (deadline 471);
+  beside a live clock repair 340 s (deadline 536, `intervals.site_pass_s` at least 607). The 150 s
+  default refuses all three. A dry-run account repair reserves the same figure, so
+  it never reports a plan the live repair would be refused for: `serve` warns at start when the
+  budget cannot carry it, and each pass refuses such a plan `no-time`. An account read in more than
+  one wave of `timeouts.max_parallel` speakers needs more: a plan the whole `repair_budget_s` can
+  never carry is refused `budget-too-small` on every pass, and the account's alert names the
+  budget and deadline to raise.
+
+`soundtouch-watchdog repair --speaker <id|ip> [--dry-run] [--json]` repairs one speaker's account
+now, with the code a pass repairs with. It reads the site, then waits without the state lock, and
+only when waiting can let the repair be made: until `quiet_s` from that read and every faulty
+button's confirm hold have passed. A fault only a `serve` pass can confirm (no pass has found it
+yet, or none has armed its confirm hold) is not waited for: the run refuses it `not-confirmed` at
+once, saying a serve pass confirms it and `repair` can be run after that. A fault back inside its
+alert cooldown is not waited for either: the run refuses it `in-cooldown` at once, saying when the
+cooldown ends, that a serve pass after that confirms the fault, and that `repair` can be run after
+that pass. Then it takes the state lock, waiting for another process that holds it, and under the
+pass deadline reads again and judges the latch and the account's window. What a pass saved of the
+account during the wait counts as it would for a pass: a button a pass saw healthy and that was
+deleted again waits its own confirm hold. A speaker the read under the lock finds in another
+account is refused ("the speaker moved to another account during the wait; run repair again").
+The speaker is named by its device id (in any case) or its address, among the speakers the service
+lists, those read and every last-known-good; an address more than one speaker answers to is
+refused, naming each, and a speaker found that names no account is said apart from one not found;
+a name is not matched ("not found: ... (name a speaker by its device id or its IP address)"). The output names the speaker found. No repair is verified inside the run that made
+it: a live run ends `not-verified`, leaves its record for the next regular pass to judge and report,
+and prints the time from which that pass judges it (the repair's time plus the last
+`verify_after_s`); `--dry-run` writes and saves nothing. While account repair runs dry, `serve`'s
+own dry-run record of the account refuses `repair --dry-run` as it refuses a pass's dry run:
+`in-window` inside its `window_s`, `report-owed` until its report is sent. It refuses (exit 78)
+while account repair is off, `--dry-run` included, and without `--dry-run` while the account repair
+runs dry. Exit 0 a repair made (not verified yet) or, with `--dry-run`, planned, or nothing to
+repair (the read under the state lock saw the account whole and found no account-short fault on
+it: `result: nothing to repair`, `nothing-to-repair` in `--json`); 1 not repaired (refused, or the
+speaker not found, not told apart, naming no account or moved to another account during the wait);
+2 could not tell, among it a read under the state lock that found no fault but did not see the
+account whole (`result: could not tell: the read under the lock did not see the account whole`,
+naming the speakers it could not judge; `could-not-tell` in `--json`, with them in `unseen`); 70
+past the deadline; 78 configuration.
+
+`soundtouch-watchdog repair-reset [--json]` clears only the latch that stood when it started and
+removes no repair record, so an account a repair touched keeps its window and a speaker still
+to be judged is judged by the next pass. It takes the state lock like `repair`. A repair it finds
+left in progress is turned interrupted and named, and, as when a pass finds one, its interruption
+latches account repair off again: that repair may have written and was never judged. The output
+says so and exits 1; read the interrupted repair's report (the next pass sends it), then run
+`repair-reset` again. So after a crash in the middle of a repair it takes two runs, and a reset run
+to clear another latch never clears that one by accident. It logs and prints who ran it and when:
+the name is `SUDO_USER`, else the login name, else `uid N` when neither names the user (a
+container run as a bare user id), with control characters taken out; anyone can set the first
+two, so it is a name, not proof of identity, and a missing name never fails the reset. Exit 0 reset or nothing latched off, 1 latched off
+again by a repair found in progress, 2 could not tell, 70 past the deadline, 78 configuration. Run
+both as the user `serve` runs as: they use the state file `serve` created. While one of them, a
+`serve` pass or `accept` holds the state lock, the others wait and say once "waiting for the state
+lock <path>: another process holds it (a serve pass or another watchdog command)".
+
+A state file that has to be replaced (it could not be read and was moved aside) starts with
+automatic account repair latched off (`state-replaced`) while account repair is on, a dry run
+included: the file moved aside may have held a latch or a repair in progress. The choice is made by
+the configuration at the moment the file is replaced: a file replaced while account repair is off
+starts unlatched, and switching account repair on later starts without the latch or the record the
+moved-aside file may have held.
+
+---
+
+## Repair: the speaker clock
+
+Repair is off by default and acts only on the kinds `[watchdog.repair] kinds` lists:
+`account-short` (the default) and `clock-reset` are the only kinds it accepts; the clock repair
+needs `kinds` to list `clock-reset`. Each kind has
+its own `dry_run` beside `[watchdog.repair] dry_run` and runs live only when neither says dry run:
+`[watchdog.repair.clock] dry_run` defaults to `false`, so the master switch alone makes the clock
+repair live, while `[watchdog.repair.account] dry_run` defaults to `true`, so the account repair,
+which writes account-wide, stays a dry run until it is set to `false` as well. `serve` names each
+listed kind as live or dry run in the text of its start line, for example
+`serve started; repair: account-short dry run, clock-reset live`; its start message and `self-check`
+list the same. The `[watchdog.repair]` keys `settle_s`, `verify_after_s` and `quiet_s` belong to
+the account repair: `quiet_s` is how long an account must stand unchanged before
+it is repaired, `settle_s` how long the repair waits after its writes, and the last
+`verify_after_s` the minimum age of a repair before a later regular pass judges what it wrote
+(nothing is verified inside the repair's own pass). Only the last entry of `verify_after_s` is
+used; the earlier ones are accepted and not read. A speaker that answers as itself with its
+radio source READY and not wedged, and lost a button it held before the write, makes the repair
+"spread" even while the service's copy cannot be read; whether the written buttons held waits for
+the copy. A speaker still not judged an hour after the repair is no longer waited for, whether it
+never answered or answered without a reading a pass could judge (radio source not READY, wedged,
+or its copy in the service unread), but only once a regular pass has looked at the repair at the
+minimum age or later: the first such pass judges however late it comes (a long `site_pass_s`, a
+watchdog that was down, a clock that stepped forward), so the account can stay held past the hour
+until then. A speaker given up ends the repair "not verified" with the detail
+`<ids> not judged within 3600 s of the repair: given up`; it latches nothing, and the account's window from the
+repair is all that holds it. A repair none of whose writes can have reached the service (never
+sent, refused, or asking for credentials) keeps nothing: no window, and the next pass may try
+again; its log line is a warning when the service itself refused or asked for credentials, which
+repeats every pass until a person acts.
+
+`[watchdog.repair.account]` (shipped in `66-watchdog-repair.toml`) holds the account repair's own
+switch:
+
+| Key       | Type    | Default | What it sets                                                           |
+|-----------|---------|---------|------------------------------------------------------------------------|
+| `dry_run` | boolean | `true`  | Hold the account repair dry while `[watchdog.repair] dry_run` is false |
+
+A `clock-reset` is set right over ssh on the first pass that finds it: the watchdog reads the
+speaker's clock again, and if it is still off, logs in to the speaker and runs `ntpd -q -n -p <source>` there, one
+source after the other until one succeeds, then reads the clock once more to see that it held. It
+does so as `[watchdog.repair.clock]` says (shipped in `66-watchdog-repair.toml`). The sources are the
+`ntp_servers` in order, then this host's default gateway (from `ip route show default`; skipped
+when there is no `ip` or no default route), then `fallback_server` (`pool.ntp.org` by default; empty
+for none), each tried once.
+
+| Key               | Type    | Default          | What it sets                                                                          |
+|-------------------|---------|------------------|---------------------------------------------------------------------------------------|
+| `dry_run`         | boolean | `false`          | Hold the clock repair dry while `[watchdog.repair] dry_run` is false                  |
+| `ntp_servers`     | list    | `[]`             | Servers tried first, in order, before this host's default gateway and fallback_server |
+| `fallback_server` | string  | `"pool.ntp.org"` | The server tried last; empty for none, which needs at least one `ntp_servers` entry   |
+| `ssh_timeout_s`   | integer | `30`             | The longest one ssh call to a speaker may take, 5..120 seconds                        |
+| `ssh_user`        | string  | `"root"`         | The user ssh logs in to the speaker as                                                |
+| `ssh_binary`      | string  | `"ssh"`          | The ssh client program: a name found on `PATH`, or an absolute path                   |
+
+- Each `ntp_servers` entry, `fallback_server` and `ssh_user` reach a shell on the speaker, so they
+  are refused (exit 78) unless each is an IP address (no IPv6 zone) or a name of letters, digits,
+  `.` and `-` that does not start with `-` (`fallback_server` may also be empty).
+- A clock-only repair (`kinds = ["clock-reset"]`) writes nothing to the service, so it needs no
+  `speaker_service_url` and no `alerts.confirm_hold_s` above 0. With `account-short` in `kinds`
+  both are required again.
+  `intervals.pass_deadline_s` must cover the repair phase either way.
+- `[watchdog.repair] repair_budget_s` is wall time from the start of the repair step: every clock
+  read (a dry run's too), the gateway lookup and every ssh call count, and the step starts each one
+  only while what is left covers it. A live clock repair is refused (exit 78) unless the budget
+  covers one speaker: its re-read and verify read (2 x `timeouts.speaker_budget_s`), the 5 s
+  gateway lookup and one ssh call (`ssh_timeout_s`), 95 s at the defaults. It must also be longer
+  than `settle_s` plus the last `verify_after_s`, which is more than the account repair's phase
+  needs (it waits only `settle_s` after its writes); the check stays so that an existing
+  configuration loads, or is refused, as before. A speaker the budget
+  can no longer reach in a pass gets no record and is tried on the next pass; the step logs one
+  warning naming it.
+- A site replacing the old soundtouch-clock keeper sets `clock_tolerance_s = 60` in `[watchdog]`,
+  which matches that keeper; the default `3600` reports only a clock far off.
+- Each speaker is tried at most once per `[watchdog.repair] window_s` (6 hours by default), a dry
+  run included. An attempt where ssh never got in (it could not connect, ran out of time, or could
+  not be started) starts no window and is tried again on the next pass. A speaker whose last
+  report no notifier has taken yet waits for that report.
+- Every attempt is logged, and every result reported under the `repairs` message switch: the
+  clock before, each source tried with its exit status, the source used, the clock after, the
+  result and when the speaker may be tried again. A speaker ssh never gets in to is tried on every
+  pass, so a `not-connected` attempt that follows one already reported is only logged until
+  `window_s` has passed since the reported one started; then the next one is reported again. A
+  success or any other result is reported at once. A report on its own is not urgent; a repair
+  that did not hold leaves the speaker's `clock-reset` finding, which alerts as usual.
+
+Switching it on, step by step:
+
+1. Install an ssh client and `ip` on the host that runs `serve` (on Debian and Ubuntu, the
+   `openssh-client` and `iproute2` packages). The systemd route (`install-service`) is the
+   supported one; the Compose image has neither, see the derived-image recipe in
+   `docs/examples/compose.yaml`.
+2. Start with a dry run: `enabled = true` and `kinds = ["clock-reset"]` in `[watchdog.repair]`,
+   `dry_run` left `true`, and `intervals.pass_deadline_s` raised to cover the repair phase (the
+   example below). A dry run reads and plans as a live run would and reports "would run ntpd -q
+   -n over ssh", but runs no ssh.
+3. Watch the dry-run reports for a week, then set `dry_run = false`. The dry-run week shows
+   which clocks the watchdog would set, and nothing about ssh: a dry run never runs it.
+4. Run `self-check` as the user `serve` runs as: while the clock repair is live it reports an
+   `ssh-missing` problem (exit 1) when that user finds no program by the `ssh_binary` name. It
+   only looks the program up; it does not log in to a speaker.
+5. Only a live report from `serve` itself shows that ssh works where `serve` runs (its user, its
+   `PATH`, its service sandbox). Before relying on the repair, for example before retiring a
+   clock keeper (INSTALL.md), get one: power-cycle one speaker and read the report of the next
+   site pass, which must say `held`.
+6. The first ssh to a speaker learns its host key into `known_hosts` in the state directory
+   (beside the state file) and checks it from then on. ssh reads that path from its options, so
+   while the repair is live a state directory holding `"`, `%`, `${`, or a backslash before a
+   backslash or a quote is refused (exit 78): ssh would read it as another path.
+
+**Resetting `known_hosts`.** A speaker reset to factory settings gets a new ssh host key, and the
+next attempt fails. Its report then says, on its own `Fix:` line: "the speaker's ssh host key
+changed; if it was reset, run: ssh-keygen -R <ip> -f <known_hosts>", with the speaker's address
+and the path to the state directory's `known_hosts`, each quoted for a POSIX shell where it needs
+to be. Run that only if you know the speaker was reset: a key that changed for no reason you know of
+may be another machine answering on its address. Run it as the user `serve` runs as, for example
+`sudo -u soundtouch-watchdog ssh-keygen -R 192.0.2.21 -f /var/lib/soundtouch-watchdog/known_hosts`
+on the systemd route, so the file keeps its owner; the next attempt learns the new key.
+
+```toml
+# A clock-only repair, still a dry run: it says what it would do until dry_run = false
+[watchdog]
+clock_tolerance_s = 60
+
+[watchdog.intervals]
+pass_deadline_s = 346
+
+[watchdog.repair]
+enabled = true
+kinds = ["clock-reset"]
+
+[watchdog.repair.clock]
+ntp_servers = ["192.0.2.123"]
+```
+
+---
+
+## Customization Best Practices
+
+**Do NOT modify deployed configuration files directly.** `config-deploy --force` replaces them
+(keeping the old file as `<name>.bak`).
+
+Instead, create your own override file in the layer's `config.d/` directory using a high-numbered
+prefix (a file beside `config.toml` instead of in `config.d/` is not read at all):
+
+```bash
+# User-level customization (Linux)
+~/.config/soundtouch-watchdog/config.d/999-myconfig.toml
+
+# System-wide customization (Linux)
+/etc/xdg/soundtouch-watchdog/config.d/999-myconfig.toml
+
+# Host-specific customization (Linux)
+/etc/xdg/soundtouch-watchdog/hosts/{hostname}.d/999-myconfig.toml
+```
+
+A file placed directly next to `config.toml` (outside `config.d/`) is never read: each layer reads
+only `config.toml` plus its `config.d/` files.
+
+**Why this works:**
+- Files in each layer's `config.d/` directory are loaded in lexical order after `config.toml`
+- Higher-numbered files (e.g., `999-`) load last and override earlier values, including the
+  deployed `40-`, `50-`, `60-` and `90-` files
+- `config-deploy` never writes a `999-myconfig.toml`, so a redeploy leaves your file alone
+
+**Example `999-myconfig.toml`:**
+
+```toml
+# My custom overrides - survives a redeploy
+
+[lib_log_rich]
+console_level = "DEBUG"
+
+[email]
+smtp_hosts = ["smtp.mycompany.com:587"]
+```
+
+This approach keeps your customizations separate and safe from updates while still benefiting from new default values added in future versions.
+
+---
+
+## Library Use
+
+You can import the configuration system directly in Python:
+
+```python
+import soundtouch_watchdog as btcli
+
+# Get the merged configuration object
+config = btcli.get_config()
+print(config.as_dict())
+
+# Access specific sections
+log_config = config.get("lib_log_rich", default={})
+email_config = config.get("email", default={})
+```

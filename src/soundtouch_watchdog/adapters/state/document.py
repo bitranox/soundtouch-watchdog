@@ -1,0 +1,632 @@
+"""The state file's schema v1, and its mapping to and from the state the application runs on.
+
+Every scalar is strict and nothing unknown is accepted: a document this watchdog did not write
+the way it writes it is corrupt, not guessed at. Enum members are stored by value, times as epoch
+seconds, and "never alerted" or "never read" as ``null``, never as 0 or ``""``. Keys are a list
+(an ``AlertKey`` is two fields), sorted, so the same state always writes the same bytes.
+
+Growing schema v1: a field added to it carries a default, so a file written before the field
+existed still loads rather than being moved aside as corrupt (and last-known-good lost with it).
+The fields without a default are the ones every v1 file has. A change an old file cannot be read
+under by a default is schema v2.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr, model_validator
+
+from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses, FirstPassSummary, StoredState
+from soundtouch_watchdog.domain.account_repair import (
+    AccountRepairRecord,
+    AccountRepairs,
+    LatchReason,
+    RepairLatch,
+    WrittenSlot,
+)
+from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
+from soundtouch_watchdog.domain.digest import VersionChange
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.floor import HELD_SHOWN, HeldMessage, MessageFloor
+from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
+from soundtouch_watchdog.domain.readings import DeviceRef, Preset, RowVerdict, StoredRow
+from soundtouch_watchdog.domain.repair_types import AccountView, RepairResult, SpeakerView, StationKey
+from soundtouch_watchdog.domain.watch import AlertKey, Baseline, KeyState, WatchState
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+__all__ = ["SCHEMA_VERSION", "StateDocument", "document_of", "state_of"]
+
+#: The schema this module reads and writes; any other is corrupt, never migrated in place.
+SCHEMA_VERSION: Literal[1] = 1
+
+
+class _Stored(BaseModel, frozen=True, extra="forbid"):
+    """A part of the state file: nothing unknown, nothing left out.
+
+    Each subclass repeats the class keywords: pyright reads them per class, not inherited.
+    """
+
+
+class DeviceDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``DeviceRef``."""
+
+    ip: StrictStr
+    device_id: StrictStr
+    name: StrictStr
+
+
+class PresetDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``Preset``."""
+
+    slot: StrictInt
+    name: StrictStr
+    source: StrictStr
+    location: StrictStr
+    stream: StrictStr
+
+
+class BaselineDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``Baseline``."""
+
+    device: DeviceDoc
+    account: StrictStr
+    presets: tuple[PresetDoc, ...]
+    taken_at: StrictInt
+
+
+class KeyDoc(_Stored, frozen=True, extra="forbid"):
+    """An ``AlertKey`` and its ``KeyState``, flattened into one record."""
+
+    kind: FindingKind
+    subject: StrictStr
+    streak: StrictInt
+    first_seen_at: StrictInt
+    last_seen_at: StrictInt
+    subject_name: StrictStr
+    detail: StrictStr
+    accept_may_fix: StrictBool
+    alerted: StrictBool
+    last_alert_at: StrictInt | None
+    confirm_at: StrictInt | None
+    cleared_at: StrictInt | None
+    # A key saved before owed alerts were kept has none: nothing was owed then.
+    due_at: StrictInt | None = None
+
+
+class VersionChangeDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``VersionChange``."""
+
+    old: StrictStr
+    new: StrictStr
+    at: StrictInt
+
+
+class FailingPassesDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``FailingPasses``; a count without the start of its streak, or the reverse, is corrupt."""
+
+    consecutive: StrictInt = Field(default=0, ge=0)
+    since: StrictInt | None = None
+    reported: StrictInt | None = None
+
+    @model_validator(mode="after")
+    def _a_streak_has_a_start(self) -> FailingPassesDoc:
+        if (self.consecutive == 0) != (self.since is None):
+            raise ValueError("failing_passes.since is set exactly while passes are failing")
+        return self
+
+
+class CorruptNoticeDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``CorruptNotice``."""
+
+    moved_to: StrictStr
+    found_at: StrictInt
+
+
+class FirstPassSummaryDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``FirstPassSummary``."""
+
+    due_since: StrictInt | None = None
+    delivered: StrictBool = False
+
+
+class NotifierStreakDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``NotifierStreak``; a streak of no failures is not one, so it is corrupt."""
+
+    failures: StrictInt = Field(ge=1)
+    last_reason: StrictStr
+
+
+class ClockRepairDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``ClockRepairRecord``; a result this watchdog does not name is corrupt."""
+
+    at: StrictInt
+    result: ClockRepairResult
+    clock_before: StrictInt | None
+    source: StrictStr | None
+    clock_after: StrictInt | None
+    detail: StrictStr
+    reported: StrictBool
+    # A record saved before a fix was kept apart has none.
+    fix: StrictStr | None = None
+    # A record saved before not-connected repeats were rate-limited has none: its next
+    # not-connected attempt is reported.
+    not_connected_reported_at: StrictInt | None = None
+
+
+class HeldMessageDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``HeldMessage``."""
+
+    at: StrictInt
+    subject: StrictStr
+
+
+class MessageFloorDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``MessageFloor``; a count that cannot be the messages it names is corrupt."""
+
+    last_sent_at: StrictInt | None = None
+    held_count: StrictInt = Field(default=0, ge=0)
+    held: tuple[HeldMessageDoc, ...] = Field(default=(), max_length=HELD_SHOWN)
+    last_held_at: StrictInt | None = None
+
+    @model_validator(mode="after")
+    def _a_count_covers_its_names(self) -> MessageFloorDoc:
+        if self.held_count < len(self.held) or (self.held_count == 0) != (self.last_held_at is None):
+            raise ValueError("message_floors: held_count, held and last_held_at disagree")
+        return self
+
+
+class StoredRowDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``StoredRow``; a verdict this watchdog does not name is corrupt."""
+
+    index: StrictInt
+    slot: StrictInt
+    verdict: RowVerdict
+    location: StrictStr
+    name: StrictStr
+
+
+class SlotSinceDoc(_Stored, frozen=True, extra="forbid"):
+    """Since when one speaker's slot has been faulty: a list, since a JSON key is a string."""
+
+    device_id: StrictStr
+    slot: StrictInt
+    since: StrictInt
+
+
+class AccountViewDoc(_Stored, frozen=True, extra="forbid"):
+    """An ``AccountView``; one the watchdog never writes is corrupt.
+
+    The watchdog writes each speaker's presets and stored rows together, and a slot's time once,
+    only for a speaker the view holds.
+    """
+
+    at: StrictInt
+    presets: dict[str, tuple[PresetDoc, ...]]
+    stored: dict[str, tuple[StoredRowDoc, ...]]
+    slot_since: tuple[SlotSinceDoc, ...]
+
+    @model_validator(mode="after")
+    def _as_written(self) -> AccountViewDoc:
+        if set(self.presets) != set(self.stored):
+            raise ValueError("an account view holds presets and stored rows for different speakers")
+        pairs = [(entry.device_id, entry.slot) for entry in self.slot_since]
+        if len(set(pairs)) != len(pairs):
+            raise ValueError("an account view holds a slot's time twice")
+        if not {device_id for device_id, _ in pairs} <= set(self.presets):
+            raise ValueError("an account view holds a slot's time for a speaker it does not hold")
+        return self
+
+
+class WrittenSlotDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``WrittenSlot``: the button, and its station as the name and what the location compares as."""
+
+    slot: StrictInt
+    name: StrictStr
+    compares_as: StrictStr
+
+
+class AccountRepairRecordDoc(_Stored, frozen=True, extra="forbid"):
+    """An ``AccountRepairRecord``; a result this watchdog does not name, or a record it never writes, is corrupt.
+
+    Never written: a refusal, and any shape ``AccountRepairRecord`` refuses to be built with (a
+    speaker pending twice, or pending without its presets from before the write; a speaker pending
+    after any result but ``not-verified``; writes on a dry run; presets before or after on a repair
+    still in progress; an alert held for a repair that wrote nothing). ``looked_at``, ``reported``,
+    ``holds_alert`` and ``account_speakers`` have defaults: records were written before they were
+    kept, and such a record loads as never looked at, its report owed, no alert held, and, for a
+    write-ahead record, no speakers named.
+    """
+
+    at: StrictInt
+    result: RepairResult
+    target: StrictStr
+    writes: tuple[WrittenSlotDoc, ...]
+    before: dict[str, tuple[PresetDoc, ...]]
+    after: dict[str, tuple[PresetDoc, ...]]
+    pending_verify: tuple[StrictStr, ...]
+    detail: StrictStr
+    looked_at: StrictInt | None = None
+    reported: StrictBool = False
+    holds_alert: StrictBool = False
+    account_speakers: tuple[StrictStr, ...] = ()
+
+    @model_validator(mode="after")
+    def _as_recorded(self) -> AccountRepairRecordDoc:
+        if self.result is RepairResult.REFUSED:
+            raise ValueError("a refused repair is never recorded")
+        # The record's own rules are the ones a stored record is held to: building it here turns a
+        # shape it refuses into this document's refusal, so the load moves the file aside instead
+        # of failing on the conversion after it.
+        _record(self)
+        return self
+
+
+class RepairLatchDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``RepairLatch``; a reason this watchdog does not name is corrupt."""
+
+    since: StrictInt
+    reason: LatchReason
+    detail: StrictStr
+
+
+class AccountRepairsDoc(_Stored, frozen=True, extra="forbid"):
+    """The ``AccountRepairs``: every account's last repair, every account view, and the latch."""
+
+    records: dict[str, AccountRepairRecordDoc] = Field(default_factory=lambda: {})
+    views: dict[str, AccountViewDoc] = Field(default_factory=lambda: {})
+    latch: RepairLatchDoc | None = None
+
+
+#: Nothing repaired, nothing seen, not latched: the default a file without the key loads with.
+_NO_ACCOUNT_REPAIRS = AccountRepairsDoc()
+
+
+class StateDocument(_Stored, frozen=True, extra="forbid"):
+    """The whole state file."""
+
+    schema_version: Literal[1]
+    last_pass_at: StrictInt | None
+    service_version: StrictStr | None
+    version_change: VersionChangeDoc | None
+    keys: tuple[KeyDoc, ...]
+    baselines: dict[str, BaselineDoc]
+    last_seen: dict[str, tuple[PresetDoc, ...]]
+    failing_passes: FailingPassesDoc = FailingPassesDoc()
+    corrupt_notice: CorruptNoticeDoc | None = None
+    first_pass_summary: FirstPassSummaryDoc = FirstPassSummaryDoc()
+    notifier_health: dict[str, NotifierStreakDoc] = Field(default_factory=lambda: {})
+    clock_repairs: dict[str, ClockRepairDoc] = Field(default_factory=lambda: {})
+    # A file saved before the hourly floor existed has none: every notifier's floor is open.
+    message_floors: dict[str, MessageFloorDoc] = Field(default_factory=lambda: {})
+    # A file saved before account repair existed has none: nothing repaired, nothing seen, not latched.
+    account_repairs: AccountRepairsDoc = _NO_ACCOUNT_REPAIRS
+
+    def saved_form(self) -> dict[str, Any]:
+        """The JSON object the state file holds for this document.
+
+        ``account_repairs`` is left out while it holds nothing. The build before account repair
+        reads the file with ``extra="forbid"``, so a file carrying the key, even empty, would be set
+        aside as corrupt after a rollback to it; loading supplies the empty default again. The key
+        is excluded by name: ``exclude_defaults`` would also drop the defaulted fields that build
+        always writes.
+
+        Returns:
+            The document dumped in JSON mode, without ``account_repairs`` while it is empty.
+
+        Examples:
+            >>> "account_repairs" in document_of(StoredState.fresh()).saved_form()
+            False
+            >>> sorted(document_of(StoredState.fresh()).saved_form())[:3]
+            ['baselines', 'clock_repairs', 'corrupt_notice']
+        """
+        if self.account_repairs == _NO_ACCOUNT_REPAIRS:
+            return self.model_dump(mode="json", exclude={"account_repairs"})
+        return self.model_dump(mode="json")
+
+    @model_validator(mode="after")
+    def _one_record_per_key(self) -> StateDocument:
+        keys = [(key.kind, key.subject) for key in self.keys]
+        if len(set(keys)) != len(keys):
+            raise ValueError("a key is recorded twice")
+        return self
+
+    @model_validator(mode="after")
+    def _each_baseline_under_its_own_speaker(self) -> StateDocument:
+        misfiled = sorted(device_id for device_id, doc in self.baselines.items() if doc.device.device_id != device_id)
+        if misfiled:
+            raise ValueError(f"a baseline is filed under another speaker's device id: {misfiled}")
+        return self
+
+
+def document_of(state: StoredState) -> StateDocument:
+    """The document that stores ``state``.
+
+    Examples:
+        >>> document_of(StoredState.fresh()).model_dump()["keys"]
+        ()
+    """
+    watch = state.watch
+    change = state.version_change
+    failing = state.failing_passes
+    summary = state.first_pass_summary
+    return StateDocument(
+        schema_version=SCHEMA_VERSION,
+        last_pass_at=watch.last_pass_at,
+        service_version=state.service_version,
+        version_change=None if change is None else VersionChangeDoc(old=change.old, new=change.new, at=change.at),
+        keys=tuple(_key_doc(key, watch.keys[key]) for key in sorted(watch.keys)),
+        baselines={device_id: _baseline_doc(watch.baselines[device_id]) for device_id in sorted(watch.baselines)},
+        last_seen={
+            device_id: tuple(_preset_doc(p) for p in watch.last_seen[device_id])
+            for device_id in sorted(watch.last_seen)
+        },
+        failing_passes=FailingPassesDoc(
+            consecutive=failing.consecutive, since=failing.since, reported=failing.reported
+        ),
+        corrupt_notice=_notice_doc(state.corrupt_notice),
+        first_pass_summary=FirstPassSummaryDoc(due_since=summary.due_since, delivered=summary.delivered),
+        notifier_health={
+            name: NotifierStreakDoc(failures=streak.failures, last_reason=streak.last_reason)
+            for name, streak in state.notifier_health.streaks.items()
+        },
+        clock_repairs={
+            device_id: _clock_repair_doc(state.clock_repairs[device_id]) for device_id in sorted(state.clock_repairs)
+        },
+        message_floors={name: _floor_doc(state.message_floors[name]) for name in sorted(state.message_floors)},
+        account_repairs=_account_repairs_doc(state.account_repairs),
+    )
+
+
+def state_of(document: StateDocument) -> StoredState:
+    """The state ``document`` stores.
+
+    Examples:
+        >>> state_of(document_of(StoredState.fresh())) == StoredState.fresh()
+        True
+    """
+    change = document.version_change
+    failing = document.failing_passes
+    summary = document.first_pass_summary
+    watch = WatchState(
+        keys={AlertKey(doc.kind, doc.subject): _key_state(doc) for doc in document.keys},
+        baselines={device_id: _baseline(doc) for device_id, doc in document.baselines.items()},
+        last_seen={device_id: tuple(_preset(p) for p in presets) for device_id, presets in document.last_seen.items()},
+        last_pass_at=document.last_pass_at,
+    )
+    return StoredState(
+        watch=watch,
+        service_version=document.service_version,
+        version_change=None if change is None else VersionChange(old=change.old, new=change.new, at=change.at),
+        failing_passes=FailingPasses(consecutive=failing.consecutive, since=failing.since, reported=failing.reported),
+        corrupt_notice=_notice(document.corrupt_notice),
+        first_pass_summary=FirstPassSummary(due_since=summary.due_since, delivered=summary.delivered),
+        notifier_health=NotifierHealth(
+            streaks={
+                name: NotifierStreak(failures=doc.failures, last_reason=doc.last_reason)
+                for name, doc in document.notifier_health.items()
+            }
+        ),
+        clock_repairs={device_id: _clock_repair(doc) for device_id, doc in document.clock_repairs.items()},
+        message_floors={name: _floor(doc) for name, doc in document.message_floors.items()},
+        account_repairs=_account_repairs(document.account_repairs),
+    )
+
+
+def _key_doc(key: AlertKey, state: KeyState) -> KeyDoc:
+    return KeyDoc(
+        kind=key.kind,
+        subject=key.subject,
+        streak=state.streak,
+        first_seen_at=state.first_seen_at,
+        last_seen_at=state.last_seen_at,
+        subject_name=state.subject_name,
+        detail=state.detail,
+        accept_may_fix=state.accept_may_fix,
+        alerted=state.alerted,
+        last_alert_at=state.last_alert_at,
+        confirm_at=state.confirm_at,
+        cleared_at=state.cleared_at,
+        due_at=state.due_at,
+    )
+
+
+def _key_state(doc: KeyDoc) -> KeyState:
+    return KeyState(
+        streak=doc.streak,
+        first_seen_at=doc.first_seen_at,
+        last_seen_at=doc.last_seen_at,
+        subject_name=doc.subject_name,
+        detail=doc.detail,
+        accept_may_fix=doc.accept_may_fix,
+        alerted=doc.alerted,
+        last_alert_at=doc.last_alert_at,
+        confirm_at=doc.confirm_at,
+        cleared_at=doc.cleared_at,
+        due_at=doc.due_at,
+    )
+
+
+def _baseline_doc(baseline: Baseline) -> BaselineDoc:
+    device = baseline.device
+    return BaselineDoc(
+        device=DeviceDoc(ip=device.ip, device_id=device.device_id, name=device.name),
+        account=baseline.account,
+        presets=tuple(_preset_doc(p) for p in baseline.presets),
+        taken_at=baseline.taken_at,
+    )
+
+
+def _baseline(doc: BaselineDoc) -> Baseline:
+    device = DeviceRef(ip=doc.device.ip, device_id=doc.device.device_id, name=doc.device.name)
+    return Baseline(
+        device=device, account=doc.account, presets=tuple(_preset(p) for p in doc.presets), taken_at=doc.taken_at
+    )
+
+
+def _preset_doc(preset: Preset) -> PresetDoc:
+    return PresetDoc(
+        slot=preset.slot, name=preset.name, source=preset.source, location=preset.location, stream=preset.stream
+    )
+
+
+def _preset(doc: PresetDoc) -> Preset:
+    return Preset(slot=doc.slot, name=doc.name, source=doc.source, location=doc.location, stream=doc.stream)
+
+
+def _clock_repair_doc(record: ClockRepairRecord) -> ClockRepairDoc:
+    return ClockRepairDoc(
+        at=record.at,
+        result=record.result,
+        clock_before=record.clock_before,
+        source=record.source,
+        clock_after=record.clock_after,
+        detail=record.detail,
+        reported=record.reported,
+        fix=record.fix,
+        not_connected_reported_at=record.not_connected_reported_at,
+    )
+
+
+def _clock_repair(doc: ClockRepairDoc) -> ClockRepairRecord:
+    return ClockRepairRecord(
+        at=doc.at,
+        result=doc.result,
+        clock_before=doc.clock_before,
+        source=doc.source,
+        clock_after=doc.clock_after,
+        detail=doc.detail,
+        reported=doc.reported,
+        fix=doc.fix,
+        not_connected_reported_at=doc.not_connected_reported_at,
+    )
+
+
+def _floor_doc(floor: MessageFloor) -> MessageFloorDoc:
+    return MessageFloorDoc(
+        last_sent_at=floor.last_sent_at,
+        held_count=floor.held_count,
+        held=tuple(HeldMessageDoc(at=h.at, subject=h.subject) for h in floor.held),
+        last_held_at=floor.last_held_at,
+    )
+
+
+def _floor(doc: MessageFloorDoc) -> MessageFloor:
+    return MessageFloor(
+        last_sent_at=doc.last_sent_at,
+        held_count=doc.held_count,
+        held=tuple(HeldMessage(at=h.at, subject=h.subject) for h in doc.held),
+        last_held_at=doc.last_held_at,
+    )
+
+
+def _notice_doc(notice: CorruptNotice | None) -> CorruptNoticeDoc | None:
+    return None if notice is None else CorruptNoticeDoc(moved_to=str(notice.moved_to), found_at=notice.found_at)
+
+
+def _notice(doc: CorruptNoticeDoc | None) -> CorruptNotice | None:
+    return None if doc is None else CorruptNotice(moved_to=Path(doc.moved_to), found_at=doc.found_at)
+
+
+def _account_repairs_doc(repairs: AccountRepairs) -> AccountRepairsDoc:
+    latch = repairs.latch
+    return AccountRepairsDoc(
+        records={account: _record_doc(record) for account, record in repairs.records.items()},
+        views={account: _view_doc(view) for account, view in repairs.views.items()},
+        latch=None if latch is None else RepairLatchDoc(since=latch.since, reason=latch.reason, detail=latch.detail),
+    )
+
+
+def _account_repairs(doc: AccountRepairsDoc) -> AccountRepairs:
+    latch = doc.latch
+    return AccountRepairs(
+        records={account: _record(record) for account, record in doc.records.items()},
+        views={account: _view(view) for account, view in doc.views.items()},
+        latch=None if latch is None else RepairLatch(since=latch.since, reason=latch.reason, detail=latch.detail),
+    )
+
+
+def _record_doc(record: AccountRepairRecord) -> AccountRepairRecordDoc:
+    return AccountRepairRecordDoc(
+        at=record.at,
+        result=record.result,
+        target=record.target,
+        writes=tuple(
+            WrittenSlotDoc(slot=w.slot, name=w.station.name, compares_as=w.station.compares_as) for w in record.writes
+        ),
+        before=_presets_doc(record.before),
+        after=_presets_doc(record.after),
+        pending_verify=record.pending_verify,
+        detail=record.detail,
+        looked_at=record.looked_at,
+        reported=record.reported,
+        holds_alert=record.holds_alert,
+        account_speakers=record.account_speakers,
+    )
+
+
+def _record(doc: AccountRepairRecordDoc) -> AccountRepairRecord:
+    return AccountRepairRecord(
+        at=doc.at,
+        result=doc.result,
+        target=doc.target,
+        writes=tuple(
+            WrittenSlot(slot=w.slot, station=StationKey(compares_as=w.compares_as, name=w.name)) for w in doc.writes
+        ),
+        before=_presets(doc.before),
+        after=_presets(doc.after),
+        pending_verify=doc.pending_verify,
+        detail=doc.detail,
+        looked_at=doc.looked_at,
+        reported=doc.reported,
+        holds_alert=doc.holds_alert,
+        account_speakers=doc.account_speakers,
+    )
+
+
+def _presets_doc(presets: Mapping[str, tuple[Preset, ...]]) -> dict[str, tuple[PresetDoc, ...]]:
+    return {device_id: tuple(_preset_doc(p) for p in presets[device_id]) for device_id in sorted(presets)}
+
+
+def _presets(docs: Mapping[str, tuple[PresetDoc, ...]]) -> dict[str, tuple[Preset, ...]]:
+    return {device_id: tuple(_preset(p) for p in presets) for device_id, presets in docs.items()}
+
+
+def _view_doc(view: AccountView) -> AccountViewDoc:
+    speakers = view.speakers
+    return AccountViewDoc(
+        at=view.at,
+        presets={device_id: tuple(_preset_doc(p) for p in speaker.presets) for device_id, speaker in speakers.items()},
+        stored={device_id: tuple(_row_doc(r) for r in speaker.stored) for device_id, speaker in speakers.items()},
+        slot_since=tuple(
+            SlotSinceDoc(device_id=device_id, slot=slot, since=since)
+            for device_id, speaker in speakers.items()
+            for slot, since in speaker.slot_since.items()
+        ),
+    )
+
+
+def _view(doc: AccountViewDoc) -> AccountView:
+    slot_since: dict[str, dict[int, int]] = {}
+    for entry in doc.slot_since:
+        slot_since.setdefault(entry.device_id, {})[entry.slot] = entry.since
+    speakers = {
+        device_id: SpeakerView(
+            presets=tuple(_preset(p) for p in presets),
+            stored=tuple(_row(r) for r in doc.stored[device_id]),
+            slot_since=slot_since.get(device_id, {}),
+        )
+        for device_id, presets in doc.presets.items()
+    }
+    return AccountView(at=doc.at, speakers=speakers)
+
+
+def _row_doc(row: StoredRow) -> StoredRowDoc:
+    return StoredRowDoc(index=row.index, slot=row.slot, verdict=row.verdict, location=row.location, name=row.name)
+
+
+def _row(doc: StoredRowDoc) -> StoredRow:
+    return StoredRow(index=doc.index, slot=doc.slot, verdict=doc.verdict, location=doc.location, name=doc.name)

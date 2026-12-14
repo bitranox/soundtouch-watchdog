@@ -1,0 +1,1 @@
+{"bmx_services":[{"id":{"name":"TUNEIN"},"baseUrl":"http://198.51.100.20:8000/bmx/tunein"},{"id":{"name":"LOCAL_INTERNET_RADIO"},"baseUrl":"http://198.51.100.20:8000/core02/svc-bmx-adapter-orion/prod/orion"},{"id":{"name":"SIRIUSXM"},"baseUrl":"http://198.51.100.20:8000/bmx/siriusxm"}]}

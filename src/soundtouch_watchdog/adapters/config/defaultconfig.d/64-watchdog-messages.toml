@@ -1,0 +1,70 @@
+# ==============================================================================
+# Watchdog messages - which messages each notifier is sent
+# ==============================================================================
+#
+# One table per notifier. A switch turned off leaves that part out of that notifier's message
+# only; the other notifier still gets it. When no notifier carries a part, it is settled at once:
+# the pass's log line counts the recoveries settled that way, and a corrupt notice no notifier
+# carries is logged as a warning. An alert kind no notifier carries is still found and logged
+# but never held, alerted or recovered. test-alert ignores these switches.
+#
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__MESSAGES__EMAIL__RECOVERIES=false
+# .env: WATCHDOG__MESSAGES__EMAIL__RECOVERIES=false
+#
+[watchdog.messages.email]
+# Purpose: On serve's start, say how long the watchdog was not running. serve exits 75 when no
+#          notifier it sent the start message to took it; with start off everywhere, no start
+#          message is sent; a corrupt state is still reported where corrupt_state is on, and
+#          serve exits 75 when no notifier it was sent to took it.
+# Type: boolean
+start = true
+
+# Purpose: A corrupt state file was moved aside and every last-known-good is taken anew
+# Type: boolean
+corrupt_state = true
+
+# Purpose: Faults that passed their threshold and confirm hold
+# Type: boolean
+alerts = true
+
+# Purpose: An alerted fault has cleared; sent only where its alert would be sent
+# Type: boolean
+recoveries = true
+
+# Purpose: Until every speaker has a last-known-good, what is held so far
+# Type: boolean
+first_pass_summary = true
+
+# Purpose: Several passes in a row failed (the watchdog itself is in trouble)
+# Type: boolean
+failing_passes = true
+
+# Purpose: Passes complete again after that report; sent only where the report would be sent
+# Type: boolean
+passes_complete_again = true
+
+# Purpose: Every clock repair result, dry runs included: the speaker, its clock before and
+#          after, each time source tried with its exit code, the result and when it may be tried
+#          again. A report stays owed until a notifier that carries it takes it; with repairs off
+#          everywhere it is settled at once and logged as a warning. While the clock repair is off,
+#          this switch alone does not count: a notifier with every other switch off is silent.
+# Type: boolean
+repairs = true
+
+# Purpose: Alert kinds this notifier never sends, nor their recoveries. notifier-failing is
+#          reported through the OTHER notifiers; muting it on the only working one silences it.
+# Type: list of finding kinds such as "unreachable", "clock-reset"; not unregistered or
+#       absolute-location, which never alert
+muted_kinds = []
+
+[watchdog.messages.ntfy]
+# The same switches for ntfy; see [watchdog.messages.email] above.
+start = true
+corrupt_state = true
+alerts = true
+recoveries = true
+first_pass_summary = true
+failing_passes = true
+passes_complete_again = true
+repairs = true
+muted_kinds = []

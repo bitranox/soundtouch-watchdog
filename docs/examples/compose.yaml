@@ -1,0 +1,175 @@
+# Runs `serve` without systemd. For a host where install-service's systemd unit (see INSTALL.md,
+# "Running as a service", in the repository) is not an option, Docker Compose is the other
+# supported route; both end up running the same `soundtouch-watchdog serve`.
+#
+# Do not run Compose on this file inside the checkout. Copy it, the env example beside it, and
+# (before the first release) compose.prerelease.yaml to a deployment directory OUTSIDE the
+# checkout, such as /opt/soundtouch-watchdog, and run every `docker compose` command there:
+# Compose resolves `./soundtouch-watchdog.env` and `./config` below against the directory this
+# file sits in, and the filled-in env file holds secrets that must never sit in a repository.
+#
+# Design correction 8 (docs/plans/2026-09-27-soundtouch-watchdog-implementation.md, "Compose as
+# designed cannot start"): stock python:3.15-slim has no uv/uvx, so this uses the uv-maintained
+# image instead and ships no image of its own.
+#
+# Before the first `docker compose up`, create the two named volumes and give them to the
+# container's non-root UID/GID (Docker creates a volume root-owned, and `user:` below is not
+# root). They are declared `external`, so `up` refuses with "external volume ... not found" when
+# this step was skipped, instead of starting with volumes the service cannot write:
+#   docker volume create soundtouch-watchdog-state
+#   docker volume create soundtouch-watchdog-uv-cache
+#   docker run --rm --user 0 \
+#     -v soundtouch-watchdog-state:/state -v soundtouch-watchdog-uv-cache:/cache \
+#     ghcr.io/astral-sh/uv:0.13.15-python3.15-trixie-slim@sha256:13f26d88c3acd9b155db42e52d4d6e5620d94f5f6617dee5461dfdf550fb4df6 \
+#     chown -R 10001:10001 /state /cache
+#
+# Validate without starting anything, from the deployment directory: `docker compose config -q`
+# (exits 0 and prints nothing on a valid file).
+#
+# Needs Compose v2.23.1 or newer (`docker compose version`): the `configs:` block below uses
+# inline `content:`, which that release added. Before it, `configs:` could only mount a file from
+# the host.
+#
+# The ssh clock repair ([watchdog.repair] kinds listing "clock-reset" with dry_run = false, see
+# CONFIG.md, "Repair: the speaker clock") is supported on the systemd route in this release, not
+# on this image: it has no ssh client and no `ip`, and its bare UID 10001 has no passwd entry,
+# without which ssh refuses to run. `self-check` reports `ssh-missing` (exit 1) for a live clock
+# repair here. To run it under Compose anyway, build a derived image and name it in `image:`
+# below. A recipe (a Dockerfile in the deployment directory; this project ships no image):
+#
+#   FROM ghcr.io/astral-sh/uv:0.13.15-python3.15-trixie-slim@sha256:13f26d88c3acd9b155db42e52d4d6e5620d94f5f6617dee5461dfdf550fb4df6
+#   RUN apt-get update \
+#    && apt-get install -y --no-install-recommends openssh-client iproute2 \
+#    && rm -rf /var/lib/apt/lists/* \
+#    && groupadd --system --gid 10001 soundtouch-watchdog \
+#    && useradd --system --uid 10001 --gid 10001 --no-create-home \
+#         --home-dir /var/lib/soundtouch-watchdog --shell /usr/sbin/nologin soundtouch-watchdog
+#
+# then `docker build -t soundtouch-watchdog-ssh:local .` and `image: soundtouch-watchdog-ssh:local`.
+# openssh-client is the ssh the repair runs, iproute2 the `ip` it asks for this host's default
+# gateway (a time source); the home is the state volume, which that UID already owns. A local
+# tag has no digest: rebuild it whenever the FROM line's tag and digest are raised.
+
+services:
+  soundtouch-watchdog:
+    # The tag names the uv version (0.13.15), the Python (3.15) and the base (Debian trixie slim),
+    # and the digest fixes the exact image behind that tag: a tag can be pushed again, a digest
+    # cannot, so a recreated container never runs an image nobody tested. Raise both together.
+    image: ghcr.io/astral-sh/uv:0.13.15-python3.15-trixie-slim@sha256:13f26d88c3acd9b155db42e52d4d6e5620d94f5f6617dee5461dfdf550fb4df6
+    # After the v1 release: the exact version from PyPI. A floating spec ("soundtouch-watchdog",
+    # ">=...", "@latest") would let a restart install an untested release without anyone choosing
+    # to upgrade. uvx downloads this version into the cache volume below the first time it runs.
+    # Before the first release the package is not on PyPI: compose.prerelease.yaml replaces this
+    # command with the locally built wheel (INSTALL.md, "Before the first release").
+    #
+    # No uv resolution flags here: every uv invocation in this container, this `command:` and every
+    # `docker compose exec ... uvx` line documented in INSTALL.md ("Route B") alike, reads the same
+    # settings from the `uv_resolution` config mounted below (UV_CONFIG_FILE in `environment:`
+    # points uv at it). That is the one place to change the resolution instant or the
+    # soundtouch-watchdog exemption; neither needs to be repeated per command.
+    command: ["uvx", "soundtouch-watchdog==0.2.0", "serve"]
+    # tini (via Docker's own --init) as PID 1: it forwards SIGTERM/SIGINT to serve and reaps
+    # zombies, whatever uvx itself does with them.
+    init: true
+    # Non-root. Must own the two named volumes below (see the chown step above); nothing in this
+    # image provides that account, so it is a bare UID:GID with no name inside the container.
+    user: "10001:10001"
+    environment:
+      # The layered-config spelling for [watchdog.state] directory = "...", documented in
+      # CONFIG.md's "Environment Variables" section
+      # (SOUNDTOUCH_WATCHDOG___<SECTION>__<KEY>=value): nothing in a container's environment
+      # moves the state file on its own, so this is how the compose route points it at the named
+      # volume below, the same thing install-service's systemd route does with a config drop-in
+      # instead.
+      SOUNDTOUCH_WATCHDOG___WATCHDOG__STATE__DIRECTORY: /var/lib/soundtouch-watchdog
+      # uv's own download/build cache and its tool directory, on a volume-backed path the
+      # container's user owns. Left unset, uv derives both from HOME, and Docker sets HOME=/ for a
+      # UID with no /etc/passwd entry (as above), so uv would use /.cache/uv and
+      # /.local/share/uv/tools, which that UID cannot create: uvx exits 2 ("Failed to initialize
+      # cache at `/.cache/uv`", then "failed to create directory `/.local/share/uv/tools`") before
+      # serve starts. On the volume, a restart also reuses what is already downloaded.
+      UV_CACHE_DIR: /var/cache/uv
+      UV_TOOL_DIR: /var/cache/uv/tools
+      # Points every `uv`/`uvx` invocation in this container at the `uv_resolution` config mounted
+      # below, so `command:` above and a `docker compose exec ... uvx ...` run later (INSTALL.md,
+      # "Route B: Docker Compose") resolve dependencies from the same instant and give
+      # soundtouch-watchdog itself the same exemption; see that config's own content for what it
+      # sets and why.
+      UV_CONFIG_FILE: /etc/uv/resolution.toml
+    env_file:
+      # The SMTP password, the ntfy token, the heartbeat's secret URL and the admin password:
+      # never inline them here or in the config below. Copy soundtouch-watchdog.env.example to
+      # soundtouch-watchdog.env in the deployment directory (mode 0600), fill in what you use;
+      # `docker compose secrets:` is the alternative if your setup already uses it, by the same
+      # rule (a file outside the repository, never a literal in this file).
+      - ./soundtouch-watchdog.env
+    volumes:
+      - soundtouch-watchdog-state:/var/lib/soundtouch-watchdog
+      - soundtouch-watchdog-uv-cache:/var/cache/uv
+      # The app layer (watchdog.service_url, thresholds, the notifier settings other than their
+      # secrets): read-only, since nothing the container runs ever writes configuration. The
+      # container's UID must be able to read config/config.toml (it holds no secret, so 0644).
+      - ./config:/etc/xdg/soundtouch-watchdog:ro
+    configs:
+      # Mounted read-only at the path UV_CONFIG_FILE above names, so `uv`/`uvx` reads it on every
+      # invocation in the container, `command:` and a later `docker compose exec` alike.
+      - source: uv_resolution
+        target: /etc/uv/resolution.toml
+    # The longest stop of serve under its default configuration: 381 s
+    # (src/soundtouch_watchdog/adapters/config/watchdog.py's serve_stop_latency_s(), the figure
+    # install-service sizes its unit's TimeoutStopSec from; it already counts
+    # watchdog.heartbeat.timeout_s whether or not a heartbeat URL is set) plus
+    # watchdog.service_manager.stop_margin_s (60 s by default), the margin install-service also
+    # adds for a name lookup no budget interrupts, giving 441 s. A changed
+    # watchdog.intervals.pass_deadline_s, a larger watchdog.heartbeat.timeout_s,
+    # watchdog.ntfy.timeout_s or watchdog.timeouts.email_budget_s, or a larger site (more speakers
+    # or streams than one wave of watchdog.timeouts.max_parallel each) grows it: re-derive it with
+    # `soundtouch-watchdog self-check --speakers N --streams M --json` and set
+    # stop_grace_period to data.stop_latency.seconds + stop_margin_s, rounded up, the same number
+    # install-service would set as the unit's TimeoutStopSec.
+    stop_grace_period: 441s
+    # Restart on crash and after the Docker host reboots. Unlike the systemd unit's
+    # RestartPreventExitStatus=78, Compose has no way to exclude one exit code from a restart
+    # policy, so a persistent configuration error (exit 78) is retried forever instead of being
+    # left stopped. Docker's own backoff between restart attempts is the only throttle on that;
+    # watch `docker compose logs` for a repeating exit 78 rather than relying on the container
+    # staying down the way the systemd route's RestartPreventExitStatus does.
+    restart: unless-stopped
+
+volumes:
+  soundtouch-watchdog-state:
+    name: soundtouch-watchdog-state
+    external: true
+  soundtouch-watchdog-uv-cache:
+    name: soundtouch-watchdog-uv-cache
+    external: true
+
+configs:
+  uv_resolution:
+    # The single source of uv's resolution settings for this container: `docker compose config`
+    # materializes this content into a file Compose mounts at the service's `configs:` target
+    # above, so every `uv`/`uvx` call that reads UV_CONFIG_FILE gets exactly this.
+    #
+    # exclude-newer resolves every third-party dependency as PyPI served it at this instant, so a
+    # recreated container or a new host gets the same versions instead of whatever was released
+    # since: each dependency's own pin in soundtouch-watchdog's pyproject.toml is a floor, not an
+    # exact version. Raise it whenever a dependency floor moves past it (INSTALL.md,
+    # "Route B: Docker Compose", names the failure and the fix); `make testintegration` fails
+    # when it has fallen behind, and so does `make test` whenever the dependencies differ from
+    # the commit that last moved this instant, committed or not (tests/test_compose_example.py
+    # resolves the floors at it). Move it in the same commit as the floor that needs it.
+    #
+    # exclude-newer-package exempts soundtouch-watchdog's own pin from the instant above (probed
+    # on uv 0.12.21: the UV_EXCLUDE_NEWER_PACKAGE environment variable is not read, only this
+    # config key or the equivalent CLI flag; the pinned image's uv 0.13.15 still names no
+    # environment variable for it in `uv help tool run`). Without it, this exact pin would be
+    # unresolvable in any compose.yaml written before its own release upload, since the pin is
+    # always older than exclude-newer's instant: uv would report "soundtouch-watchdog was filtered
+    # by exclude-newer" and the container would restart-loop forever. The far-future date here
+    # only widens the window soundtouch-watchdog itself may resolve from; every other dependency
+    # stays bounded by exclude-newer above.
+    content: |
+      exclude-newer = "2026-12-14T20:00:00Z"
+
+      [exclude-newer-package]
+      soundtouch-watchdog = "2099-01-01T00:00:00Z"

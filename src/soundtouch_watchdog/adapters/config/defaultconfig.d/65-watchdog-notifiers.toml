@@ -1,0 +1,61 @@
+# ==============================================================================
+# Watchdog notifiers - the ntfy channel and the dead-man heartbeat
+# ==============================================================================
+#
+# Environment variables and .env keys are named as in 60-watchdog-site.toml, e.g.
+#   SOUNDTOUCH_WATCHDOG___WATCHDOG__NTFY__TIMEOUT_S=20
+#
+[watchdog.ntfy]
+# Push notifications through ntfy (https://ntfy.sh or a self-hosted server), beside or instead of
+# email ([email] section). Off while topic is empty. serve refuses to start with neither
+# configured. A topic on a public server is readable by anyone who guesses it: choose a long,
+# unguessable one, or protect it with a token.
+
+# Purpose: The ntfy server's base URL; messages are published (JSON) to its root
+# Type: string, http:// or https://, without credentials, a query or a fragment in it
+server = "https://ntfy.sh"
+
+# Purpose: The topic to publish to; empty = ntfy off
+# Type: string, 1..64 characters of A-Z, a-z, 0-9, '-' and '_'
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__NTFY__TOPIC=soundtouch-watchdog-7f3a9c
+topic = ""
+
+# Purpose: Access token for a protected topic, sent as "Authorization: Bearer <token>"; empty =
+#          none. Put it in the environment or a 0600 file, not in a shared config; `config` shows
+#          it redacted.
+# Type: string, printable ASCII without blanks
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__NTFY__TOKEN=tk_...
+token = ""
+
+# Purpose: Longest one publish may take, in seconds, connecting and the server's reply included
+# Type: float, > 0 and <= 60
+timeout_s = 10.0
+
+# Purpose: ntfy priority of an alert or another urgent message (1 min .. 5 max; 4 "high" makes a
+#          phone sound), and of every other message (3 "default")
+# Type: integer, 1..5
+urgent_priority = 4
+default_priority = 3
+
+# Purpose: ntfy tags of an urgent message and of every other one: an emoji short code such as
+#          "warning" shows as that emoji, any other word as text
+# Type: list of at most 5 strings, each 1..64 characters of A-Z, a-z, 0-9, '_', '+' and '-'
+urgent_tags = ["warning"]
+default_tags = ["information_source"]
+
+[watchdog.heartbeat]
+# The start message moved to [watchdog.messages.<notifier>] start (64-watchdog-messages.toml).
+
+# Purpose: Optional dead-man URL, fetched (GET) after every completed pass whose message, if it
+#          had one, reached at least one notifier and was recorded, so a monitoring service
+#          notices when the watchdog stops or can no longer alert. It usually holds a token: put
+#          it in the environment or a 0600 file, not in a shared config. The secret_ prefix makes
+#          `config` show it redacted; it never appears in a log line or a message.
+# Type: string, http:// or https://; empty = off
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__HEARTBEAT__SECRET_URL=https://hc-ping.example/<token>
+secret_url = ""
+
+# Purpose: Timeout of that GET, in seconds, everything included; the pass gets this much more
+#          working time before it pings (see intervals.pass_deadline_s)
+# Type: float, > 0 and <= 60
+timeout_s = 10.0

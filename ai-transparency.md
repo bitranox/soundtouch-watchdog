@@ -1,0 +1,61 @@
+# AI transparency
+
+The author and owner of this project is the human, [@bitranox](https://github.com/bitranox).
+Every design and engineering decision is theirs, and they answer for everything published here.
+An AI assistant (Claude, run through the Claude Code CLI) was used as a tool along the way,
+mostly for the typing and the legwork under that direction. This page says where, plainly, so
+you can weigh the work on its merits. The reasoning behind working this way is in
+[ai-stance.md](ai-stance.md).
+
+## The human's work
+
+The shape of this software is the human's, start to finish. They set the problem and made every
+call.
+
+- The problem is theirs: Bose SoundTouch speakers moved off Bose's shut-down cloud onto a
+  self-hosted AfterTouch service keep working only as long as somebody notices what breaks
+  (presets that vanish, a station that goes off the air, a speaker that slips back to the dead
+  Bose servers, a clock reset by a power cut), and an owner should be told without having to ask.
+- Every design decision was the human's: which faults to check, what to compare a speaker with
+  (the service's own copy of its presets and a last-known-good state), email and ntfy push as
+  the alert channels, read-only by default, and the one repair it can make, the speaker clock,
+  off unless the owner switches it on. The design was settled with the human section by section,
+  and where a later choice came up, the options went to the human and the human picked.
+- The human reviewed and corrected the work at each step; what ships is what they signed off on.
+- Every commit went out under the human's name and authority, with no AI co-author line. The
+  human is responsible for what is published.
+
+## Where the AI was used
+
+As a tool, under the human's direction, it did the mechanical parts: typing the modules, the
+CLI commands, the tests and the docs to the human's design; laying out options at each fork for
+the human to choose from; reviewing the work in separate passes and fixing what the reviews
+found; and checking the prose against the code so the docs describe what the code does now.
+None of the decisions, and none of the accountability, were the AI's. The human directed and
+approved every action and owns the result.
+
+## What's been checked
+
+The project's gate is `make test`: Ruff (lint and format), Pyright in strict mode, the
+import-linter layer contracts, Bandit, pip-audit, and Pytest with coverage, including the
+doctests in the source modules, on Linux with Python 3.15. The repository is not public yet, so nothing here has run on a CI service.
+Beyond the tests, the watchdog runs as a service against the author's own speakers.
+
+## Checking it yourself
+
+You do not have to take any of this on faith.
+
+- Read the source in `src/soundtouch_watchdog/`; the module-by-module map is in
+  [docs/systemdesign/module_reference.md](docs/systemdesign/module_reference.md).
+- The tests live in `tests/` and the doctests in the modules. Run `make test` and see.
+
+## What this isn't
+
+It isn't a Bose product, and it isn't part of the AfterTouch project. It has not been published
+yet: there is no public repository and no PyPI release, so it has run only where the author
+installed it.
+
+## License and attribution
+
+The text and code here are under the MIT License (see [LICENSE](LICENSE)). Anthropic's terms put
+ownership of model output with the user, so the human owns this and answers for it.

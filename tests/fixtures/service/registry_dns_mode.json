@@ -1,0 +1,1 @@
+{"bmx_services":[{"id":{"name":"TUNEIN"},"baseUrl":"https://content.api.bose.io/bmx/tunein"},{"id":{"name":"LOCAL_INTERNET_RADIO"},"baseUrl":"https://content.api.bose.io/core02/svc-bmx-adapter-orion/prod/orion"}]}

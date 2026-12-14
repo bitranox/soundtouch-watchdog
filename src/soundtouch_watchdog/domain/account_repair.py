@@ -1,0 +1,1022 @@
+"""What the watchdog remembers about account repairs between passes: their windows and the latch.
+
+Pure, like :mod:`.clock_repair`, whose shape it follows with one record per ACCOUNT instead of
+per speaker: one adopt changes the account's stored copy, and preset sharing carries it to every
+speaker of the account, so the window and the record belong to the account. Unlike the clock
+repair, a repair that did not hold, that left another speaker of the account worse, or that was
+interrupted latches automatic account repair off for the whole site until a person resets it, and
+a dry run never starts or extends a window for a live repair: it only keeps a dry run from
+planning the same account again within the window. A record keeps what a later pass needs to judge
+a speaker still to verify and to report how the repair went: the target, the slots written, and
+every speaker's presets before and after. An account id in a latch is shown by its ending only.
+"""
+
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
+
+from .account_view import seen_unchanged
+from .baseline import shortened_account
+from .findings import FindingKind
+from .readings import RowVerdict
+from .repair import judgeable, presets_trusted
+from .repair_types import AccountView, Refusal, RefusalReason, RepairResult, StationKey
+from .watch import AlertKey
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Mapping
+
+    from .findings import Finding
+    from .readings import DeviceRef, Preset, SpeakerReading
+    from .repair import RepairOutcome, RepairPlan
+    from .repair_types import RepairPlanSettings, RepairWrite
+
+__all__ = [
+    "GIVE_UP_AFTER_S",
+    "AccountRepairPolicy",
+    "AccountRepairRecord",
+    "AccountRepairs",
+    "LatchReason",
+    "OpenRepair",
+    "RepairLatch",
+    "WrittenSlot",
+    "judge_repair",
+    "judged_latch",
+    "latches",
+    "outcome_line",
+    "precondition",
+    "read_whole",
+    "repair_alert_key",
+    "spread_speakers",
+]
+
+
+class LatchReason(StrEnum):
+    """Why automatic account repair is off until ``repair-reset``."""
+
+    DID_NOT_HOLD = "did-not-hold"
+    SPREAD = "spread"
+    INTERRUPTED = "interrupted"
+    STATE_REPLACED = "state-replaced"
+
+
+#: How old a repair is when the speakers still pending stop being waited for: about six regular
+#: passes at the 600 s default. Fixed, not a setting.
+GIVE_UP_AFTER_S: Final = 3600
+
+#: What a repair that held says: its verdict's detail and its outcome line alike.
+_HELD_SAID: Final = "every speaker of the account holds the written buttons"
+
+#: What each result says on its own; ``None`` where the record's speakers are named (spread, not verified).
+_SAID: Final[Mapping[RepairResult, str | None]] = MappingProxyType(
+    {
+        RepairResult.HELD: _HELD_SAID,
+        RepairResult.DID_NOT_HOLD: "the service's copy does not hold every written button",
+        RepairResult.SPREAD: None,
+        RepairResult.NOT_VERIFIED: None,
+        RepairResult.IN_PROGRESS: "the repair is still in progress",
+        RepairResult.INTERRUPTED: (
+            "the watchdog stopped during the repair; any button it set out to write may be written"
+        ),
+        RepairResult.REFUSED: "the repair was refused",
+        RepairResult.DRY_RUN: "nothing was written",
+    }
+)
+
+#: Every result, and the reason its latch names when it turns automatic account repair off until a
+#: person resets it (``None``: it does not latch). Total over :class:`RepairResult` and read by
+#: index, so a result added later without a row here fails loudly instead of silently latching
+#: nothing; ``AccountRepairs.recorded``'s example pins that every member has its row.
+_LATCHING: Final[Mapping[RepairResult, LatchReason | None]] = MappingProxyType(
+    {
+        RepairResult.HELD: None,
+        RepairResult.DID_NOT_HOLD: LatchReason.DID_NOT_HOLD,
+        RepairResult.SPREAD: LatchReason.SPREAD,
+        RepairResult.NOT_VERIFIED: None,
+        RepairResult.IN_PROGRESS: None,
+        RepairResult.INTERRUPTED: LatchReason.INTERRUPTED,
+        RepairResult.REFUSED: None,
+        RepairResult.DRY_RUN: None,
+    }
+)
+
+
+def latches(result: RepairResult) -> bool:
+    """Whether a repair that ended ``result`` latches automatic account repair off until a reset.
+
+    The one statement of which results ask a person to act: their report makes its message urgent
+    and its card an alert, and every later alert of a speaker of the account names the repair that
+    did not put the fault right. Read from the latching table, so a result that starts or stops
+    latching changes all of them at once.
+
+    Examples:
+        >>> sorted(result.value for result in RepairResult if latches(result))
+        ['did-not-hold', 'interrupted', 'spread']
+    """
+    return _LATCHING[result] is not None
+
+
+@dataclass(frozen=True, slots=True)
+class WrittenSlot:
+    """One slot a repair adopted into the account's copy, as a later verify read looks for it.
+
+    Attributes:
+        slot: The button.
+        station: The station the adopt wrote, compared as the re-read before the write compared
+            it: by what the location compares as, never by a decoded stream field beside it.
+    """
+
+    slot: int
+    station: StationKey
+
+    @classmethod
+    def of(cls, write: RepairWrite) -> WrittenSlot:
+        """The slot ``write`` adopts and the station it puts there."""
+        return cls(slot=write.slot, station=StationKey.of_write(write))
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AccountRepairRecord:
+    """The last account repair of one account: what a later pass judges and the report tells.
+
+    Attributes:
+        at: Epoch seconds read once the precondition re-read had answered, before any write; the
+            window, the minimum age before a judgement and ``GIVE_UP_AFTER_S`` run from here.
+        result: How it ended (``in-progress`` while it runs).
+        target: The device id of the speaker whose own presets were adopted.
+        writes: The slots whose adopt may have reached the service, in order (one the service
+            refused, or that was never sent, wrote nothing and is left out); while
+            ``in-progress`` or ``interrupted``, the slots it set out to send, any of which may
+            have been sent. A dry run sends none.
+        before: Every speaker of the account at the precondition re-read, its presets by device
+            id; empty until the repair ends.
+        after: Every speaker a later regular pass has judged (:func:`judge_repair`), its presets
+            by device id; empty when the repair ends, since nothing is verified inside the
+            repair's own pass.
+        pending_verify: The speakers a later regular pass is still to judge, in device id order:
+            every speaker of the account once a write may have reached the service. Their presets
+            before the write are in ``before``. While any is pending the window does not end,
+            until the repair is ``GIVE_UP_AFTER_S`` old and a regular pass has looked at it, and
+            they are given up.
+        detail: One line of how it ended; empty while it runs.
+        looked_at: Epoch seconds of the first regular pass that judged the record while a speaker
+            was pending, at least the minimum age after the repair, whether or not any speaker
+            could be judged; ``None`` until then. A record written before this was kept loads
+            with ``None``.
+        reported: A notifier that carries repair reports took this record's report, or none
+            carries them; it is owed until then (:attr:`owes_report`).
+        holds_alert: The repair may have written, and the alert of the account's speakers waits
+            for its judgement; the first regular pass old enough to judge it releases it, whatever
+            it judges (:meth:`AccountRepairs.released`).
+        account_speakers: Every speaker of the account the plan was made for, by device id, as the
+            write-ahead record keeps them: a repair interrupted before it ended has nothing in
+            ``before``, and its alert notes and report name its speakers from here
+            (:attr:`speakers`). Empty on a record a repair ended, whose ``before`` names them, and
+            on a write-ahead record saved before this was kept, which then names none.
+    """
+
+    at: int
+    result: RepairResult
+    target: str
+    writes: tuple[WrittenSlot, ...]
+    before: Mapping[str, tuple[Preset, ...]]
+    after: Mapping[str, tuple[Preset, ...]]
+    pending_verify: tuple[str, ...]
+    detail: str
+    looked_at: int | None = None
+    reported: bool = False
+    holds_alert: bool = False
+    account_speakers: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Keep read-only copies, so a caller's dict edited later cannot change the record.
+
+        The record holds the rules the state document holds, so a record the document would
+        refuse as never written cannot be built and fail the save after it.
+
+        Raises:
+            ValueError: A shape no repair records: a speaker pending twice, or pending without its
+                presets from before the write, which a later pass needs to judge it; a speaker
+                pending after any result but ``not-verified``; writes on a dry run, which sends
+                nothing; presets before or after on a repair still in progress, which has read
+                neither yet; an alert held for a repair that wrote nothing.
+        """
+        if len(set(self.pending_verify)) != len(self.pending_verify):
+            raise ValueError(f"a speaker is pending twice: {', '.join(self.pending_verify)}")
+        if not set(self.pending_verify) <= set(self.before):
+            raise ValueError("a pending speaker has no presets from before the write")
+        if self.pending_verify and self.result is not RepairResult.NOT_VERIFIED:
+            raise ValueError("only a not-verified repair leaves speakers to verify")
+        if self.writes and self.result is RepairResult.DRY_RUN:
+            raise ValueError("a dry run sends nothing")
+        if (self.before or self.after) and self.result is RepairResult.IN_PROGRESS:
+            raise ValueError("a repair in progress has read nothing before or after its write yet")
+        if self.holds_alert and not self.writes:
+            raise ValueError("only a repair that may have written holds an alert")
+        object.__setattr__(self, "before", MappingProxyType(dict(sorted(self.before.items()))))
+        object.__setattr__(self, "after", MappingProxyType(dict(sorted(self.after.items()))))
+        object.__setattr__(self, "pending_verify", tuple(sorted(self.pending_verify)))
+        object.__setattr__(self, "account_speakers", tuple(sorted(set(self.account_speakers))))
+
+    @property
+    def speakers(self) -> tuple[str, ...]:
+        """Every speaker of the account this repair was made on, in device id order.
+
+        The speakers ``before`` holds once the repair ended; else, the write-ahead record's.
+
+        Examples:
+            >>> record = AccountRepairRecord(
+            ...     at=0, result=RepairResult.INTERRUPTED, target="T", writes=(), before={}, after={},
+            ...     pending_verify=(), detail="", account_speakers=("T", "P"),
+            ... )
+            >>> record.speakers
+            ('P', 'T')
+        """
+        return tuple(self.before) or self.account_speakers
+
+    def awaits_verify(self, *, now: int) -> bool:
+        """Whether a speaker is still pending and still waited for.
+
+        It is, while the repair is under ``GIVE_UP_AFTER_S`` old, and past that until a regular
+        pass has looked at it: however late the first look comes (a long pass interval, a watchdog
+        that was down, a clock stepped forward), it judges, so no repair goes unchecked.
+
+        Examples:
+            >>> record = AccountRepairRecord(
+            ...     at=0, result=RepairResult.NOT_VERIFIED, target="T", writes=(), before={"P": ()},
+            ...     after={}, pending_verify=("P",), detail="", looked_at=600,
+            ... )
+            >>> record.awaits_verify(now=GIVE_UP_AFTER_S - 1), record.awaits_verify(now=GIVE_UP_AFTER_S)
+            (True, False)
+            >>> replace(record, looked_at=None).awaits_verify(now=GIVE_UP_AFTER_S)
+            True
+        """
+        if not self.pending_verify:
+            return False
+        return self.looked_at is None or now - self.at < GIVE_UP_AFTER_S
+
+    def judgeable_at(self, *, now: int, min_age_s: int) -> bool:
+        """Whether a reading taken at ``now`` can judge this repair: it is at least ``min_age_s`` old.
+
+        Younger, the player may still serve its copy from before the write, so a reading then says
+        nothing about the write.
+
+        Examples:
+            >>> record = AccountRepairRecord(
+            ...     at=600, result=RepairResult.NOT_VERIFIED, target="T", writes=(), before={"P": ()},
+            ...     after={}, pending_verify=("P",), detail="",
+            ... )
+            >>> record.judgeable_at(now=669, min_age_s=70), record.judgeable_at(now=670, min_age_s=70)
+            (False, True)
+        """
+        return now - self.at >= min_age_s
+
+    @property
+    def owes_report(self) -> bool:
+        """Whether this record's report is owed: it ended, and no notifier took its report yet.
+
+        A repair has ended when it is no longer in progress and no speaker is pending; a refusal
+        is never recorded.
+
+        Examples:
+            >>> record = AccountRepairRecord(
+            ...     at=0, result=RepairResult.HELD, target="T", writes=(), before={}, after={},
+            ...     pending_verify=(), detail="",
+            ... )
+            >>> record.owes_report, replace(record, reported=True).owes_report
+            (True, False)
+            >>> replace(record, result=RepairResult.IN_PROGRESS).owes_report
+            False
+        """
+        return not self.reported and self.result is not RepairResult.IN_PROGRESS and not self.pending_verify
+
+
+@dataclass(frozen=True, slots=True)
+class RepairLatch:
+    """Automatic account repair is off for the whole site.
+
+    Attributes:
+        since: Epoch seconds the latch was set.
+        reason: What set it.
+        detail: One line for the log and the messages.
+    """
+
+    since: int
+    reason: LatchReason
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class OpenRepair:
+    """An account repair the state holds as not ended.
+
+    Attributes:
+        account: The account's id.
+        at: Epoch seconds the repair started.
+        speakers: For a repair in progress, every speaker of the account it may reach; for one
+            waiting to be judged, the speakers not judged yet. Device ids.
+    """
+
+    account: str
+    at: int
+    speakers: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AccountRepairPolicy:
+    """What the owner switched on for the account repair.
+
+    Attributes:
+        enabled: The account repair may plan at all: repair enabled with ``account-short`` listed.
+        dry_run: Plan and re-read, but write nothing.
+        window_s: Seconds after a repair before the same account may be repaired again.
+        plan: What planning needs (the speaker-reachable service and the kinds); ``None`` while no
+            ``speaker_service_url`` is set, which plans nothing.
+        ending_chars: The fewest last characters of an account id a refusal shows
+            (``alerts.account_ending_chars``); messages may go to a public topic.
+    """
+
+    enabled: bool
+    dry_run: bool
+    window_s: int
+    plan: RepairPlanSettings | None
+    ending_chars: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AccountRepairs:
+    """Every account's last repair, the site latch, and every account view, as the state keeps them.
+
+    Attributes:
+        records: Each account's last repair, by account id; an account never repaired is absent.
+        views: Each account as last seen whole (:class:`.AccountView`), by account id; the quiet
+            period and the per-slot hold are measured from it.
+        latch: Why automatic account repair is off; ``None`` while it is on.
+    """
+
+    records: Mapping[str, AccountRepairRecord]
+    views: Mapping[str, AccountView]
+    latch: RepairLatch | None = None
+
+    def __post_init__(self) -> None:
+        """Keep read-only copies of the mappings, sorted, so equal states compare and save equal."""
+        object.__setattr__(self, "records", MappingProxyType(dict(sorted(self.records.items()))))
+        object.__setattr__(self, "views", MappingProxyType(dict(sorted(self.views.items()))))
+
+    @classmethod
+    def empty(cls) -> AccountRepairs:
+        """Nothing repaired, nothing seen, not latched."""
+        return cls(records={}, views={})
+
+    @classmethod
+    def replaced(cls, *, at: int) -> AccountRepairs:
+        """The repairs of a state file that had to be replaced: nothing known, and latched.
+
+        A replaced file may have held a latch, an interrupted repair or a window; none of that can
+        be read back, so automatic repair stays off until a person resets it.
+
+        Examples:
+            >>> AccountRepairs.replaced(at=60).latch.reason.value
+            'state-replaced'
+        """
+        latch = RepairLatch(since=at, reason=LatchReason.STATE_REPLACED, detail="the state file had to be replaced")
+        return cls(records={}, views={}, latch=latch)
+
+    def window_problem(
+        self, finding: Finding, account: str, *, now: int, policy: AccountRepairPolicy
+    ) -> Refusal | None:
+        """Why ``account`` may not be repaired now: the site latch, its window still open, or its report owed.
+
+        The latch (the account repair's own) first, then the clock repair's order: the window,
+        then the report. A record with speakers still to verify keeps its window open whatever the
+        window says, while :meth:`AccountRepairRecord.awaits_verify` (under ``GIVE_UP_AFTER_S``
+        old, or no regular pass has looked at it yet): then only the window counts, whether or not
+        a pass has given its speakers up yet. A ``dry-run`` record's window counts only for another
+        dry run, which it keeps from planning the same account again within the window; it never
+        delays a live repair. A record whose report is still owed refuses ``report-owed`` until a
+        notifier took it, a dry run's under a live policy included: a new repair would replace the
+        record the report is made from, and the report would be lost.
+
+        Args:
+            finding: The repairable finding the refusal would name.
+            account: The account the repair would write.
+            now: Epoch seconds of this pass.
+            policy: The window and whether this is a dry run.
+
+        Returns:
+            ``LATCHED``, ``REPORT_OWED`` or ``IN_WINDOW``; ``None`` when it may be repaired.
+        """
+        return self._held(account, subject=finding.subject, now=now, policy=policy)
+
+    def held_back(self, *, now: int, policy: AccountRepairPolicy) -> frozenset[str]:
+        """The accounts a record is kept for that a repair would be refused now, by :meth:`window_problem`'s rule.
+
+        The latch, the record's window (speakers still to verify included) or its owed report: what
+        keeps the account from a new repair. An alert's note of the record stands exactly while it
+        holds the account back (:func:`~.account_report.repair_notes`).
+
+        Args:
+            now: Epoch seconds of this pass.
+            policy: The window and whether this is a dry run.
+
+        Returns:
+            The accounts held back.
+
+        Examples:
+            >>> AccountRepairs.empty().held_back(now=0, policy=AccountRepairPolicy(
+            ...     enabled=True, dry_run=False, window_s=60, plan=None, ending_chars=4))
+            frozenset()
+        """
+        return frozenset(
+            account
+            for account in self.records
+            if self._held(account, subject=account, now=now, policy=policy) is not None
+        )
+
+    def _held(self, account: str, *, subject: str, now: int, policy: AccountRepairPolicy) -> Refusal | None:
+        if self.latch is not None:
+            return Refusal(RefusalReason.LATCHED, subject, f"repair is latched off: {self.latch.detail}")
+        record = self.records.get(account)
+        if record is None:
+            return None
+        windowed = record.result is not RepairResult.DRY_RUN or policy.dry_run
+        if windowed and record.awaits_verify(now=now):
+            names = ", ".join(record.pending_verify)
+            return Refusal(RefusalReason.IN_WINDOW, subject, f"speaker(s) {names} not verified yet")
+        if windowed and record.at + policy.window_s > now:
+            detail = f"the {record.result.value} repair was {now - record.at} s ago"
+            return Refusal(RefusalReason.IN_WINDOW, subject, detail)
+        if record.owes_report:
+            detail = f"the {record.result.value} repair is not reported yet"
+            return Refusal(RefusalReason.REPORT_OWED, subject, detail)
+        return None
+
+    def with_future_times_reset(self, *, now: int) -> AccountRepairs:
+        """These repairs with every time later than ``now`` set to ``now``.
+
+        A time ahead of the clock was taken while the host's clock ran ahead and was corrected
+        since; kept, it would hold a slot, the quiet period or a window for the length of the skew.
+        The fold re-arms a confirm hold armed ahead of the clock from now the same way. Covered: each
+        record's start and first look, each view's ``at`` and every slot time.
+
+        Args:
+            now: Epoch seconds of this pass.
+
+        Returns:
+            The repairs, with nothing later than ``now``.
+
+        Examples:
+            >>> repairs = AccountRepairs(records={}, views={"1000001": AccountView(at=900, speakers={})})
+            >>> repairs.with_future_times_reset(now=600).views["1000001"].at
+            600
+        """
+        records = {
+            account: replace(r, at=min(r.at, now), looked_at=None if r.looked_at is None else min(r.looked_at, now))
+            for account, r in self.records.items()
+        }
+        views = {
+            account: AccountView(
+                at=min(view.at, now),
+                speakers={
+                    device_id: replace(
+                        speaker, slot_since={slot: min(since, now) for slot, since in speaker.slot_since.items()}
+                    )
+                    for device_id, speaker in view.speakers.items()
+                },
+            )
+            for account, view in self.views.items()
+        }
+        return replace(self, records=records, views=views)
+
+    def begun(self, plan: RepairPlan, *, at: int) -> AccountRepairs:
+        """These repairs with ``plan``'s account recorded ``in-progress``: the write-ahead record.
+
+        It keeps the account's speakers, which a repair interrupted before it ended names.
+        """
+        record = AccountRepairRecord(
+            at=at,
+            result=RepairResult.IN_PROGRESS,
+            target=plan.target.device_id,
+            writes=tuple(WrittenSlot.of(write) for write in plan.writes),
+            before={},
+            after={},
+            pending_verify=(),
+            detail="",
+            account_speakers=tuple(device.device_id for device in plan.account_devices),
+        )
+        return replace(self, records={**self.records, plan.account: record})
+
+    def recorded(self, outcome: RepairOutcome) -> AccountRepairs:
+        """These repairs with ``outcome`` recorded, latched when it did not hold, spread or was interrupted.
+
+        A refusal, or an outcome with no plan, sent nothing and starts nothing: the repairs are
+        returned unchanged. The record keeps the target, the slots sent, every speaker's presets
+        before and after, and the detail. A ``not-verified`` outcome keeps every unverified speaker
+        that has a before, for a later pass to judge, and, when it sent anything, holds the alert of
+        the account's speakers until a regular pass can judge it. A latch already set is kept: it names
+        the first thing that went wrong.
+
+        Args:
+            outcome: How the attempt ended.
+
+        Returns:
+            The repairs after it.
+
+        Examples:
+            >>> set(_LATCHING) == set(RepairResult)
+            True
+        """
+        plan = outcome.plan
+        if plan is None or outcome.result is RepairResult.REFUSED:
+            return self
+        not_verified = outcome.result is RepairResult.NOT_VERIFIED
+        record = AccountRepairRecord(
+            at=outcome.at,
+            result=outcome.result,
+            target=plan.target.device_id,
+            writes=tuple(WrittenSlot.of(write) for write in outcome.sent),
+            before={device_id: reading.presets for device_id, reading in outcome.before.items()},
+            after={device_id: reading.presets for device_id, reading in outcome.after.items()},
+            pending_verify=tuple(d for d in outcome.unverified if not_verified and d in outcome.before),
+            detail=outcome.detail,
+            holds_alert=not_verified and bool(outcome.sent),
+        )
+        reason = _LATCHING[outcome.result]
+        latched = None if reason is None else RepairLatch(since=outcome.at, reason=reason, detail=outcome.detail)
+        return replace(self, records={**self.records, plan.account: record}, latch=_first_latch(self.latch, latched))
+
+    def interrupted(self, *, now: int, ending_chars: int) -> AccountRepairs:
+        """These repairs with every ``in-progress`` record turned ``interrupted``, and latched if any was.
+
+        Only a holder of the state lock calls this, right after its load: a record still
+        ``in-progress`` then belongs to a process that ended mid-repair, while a reader without the
+        lock may be looking at a repair that is running. The record keeps its start, so its window
+        stands, and the account's speakers, whom its notes and report name. The latch names each
+        account by its ending, as every message does.
+
+        Args:
+            now: Epoch seconds of the load.
+            ending_chars: How many last characters of an account id the latch shows: the pass's
+                one width for every account it names.
+
+        Returns:
+            The repairs after it; unchanged when nothing was in progress.
+        """
+        stale = [repair.account for repair in self.in_progress()]
+        if not stale:
+            return self
+        records = {**self.records}
+        for account in stale:
+            records[account] = replace(records[account], result=RepairResult.INTERRUPTED)
+        names = ", ".join(shortened_account(account, width=ending_chars) for account in stale)
+        detail = f"the repair of account(s) {names} was interrupted"
+        latched = RepairLatch(since=now, reason=LatchReason.INTERRUPTED, detail=detail)
+        return replace(self, records=records, latch=_first_latch(self.latch, latched))
+
+    def in_progress(self) -> tuple[OpenRepair, ...]:
+        """Every repair held as in progress, in account order, with every speaker of its account.
+
+        As loaded: ``self-check`` shows them, ``repair-reset`` names those it turns interrupted, and
+        :meth:`interrupted` turns exactly these.
+
+        Examples:
+            >>> AccountRepairs.empty().in_progress()
+            ()
+        """
+        return tuple(
+            OpenRepair(account, record.at, record.speakers)
+            for account, record in self.records.items()
+            if record.result is RepairResult.IN_PROGRESS
+        )
+
+    def latch_reset(self) -> AccountRepairs:
+        """These repairs with the latch cleared, and nothing else: every record and its window stays."""
+        return replace(self, latch=None)
+
+    def judged(
+        self, readings: Mapping[str, SpeakerReading], *, now: int, min_age_s: int, ending_chars: int
+    ) -> AccountRepairs:
+        """These repairs with every record's pending speakers judged by a regular pass's ``readings``.
+
+        Each record goes through :func:`judge_repair`; a record that comes out SPREAD or
+        did-not-hold latches the site (``_LATCHING``) from ``now``, its latch naming the account by
+        its ending, the verdict and its outcome (:func:`outcome_line`), the speakers by the names
+        ``readings`` give them. A latch already set is kept.
+
+        Args:
+            readings: The regular pass's readings, by device id.
+            now: Epoch seconds of the pass.
+            min_age_s: How old a repair must be before a reading judges it: the last ``verify_after_s``.
+            ending_chars: How many last characters of an account id the latch shows: the pass's
+                one width for every account it names.
+
+        Returns:
+            The repairs after the judgement.
+        """
+        records = {
+            account: judge_repair(record, readings, now=now, min_age_s=min_age_s)
+            for account, record in self.records.items()
+        }
+        latch = self.latch
+        names = {device_id: reading.device.name for device_id, reading in readings.items()}
+        for account, record in records.items():
+            if record != self.records[account]:
+                latch = _first_latch(latch, judged_latch(account, record, names, now=now, ending_width=ending_chars))
+        return replace(self, records=records, latch=latch)
+
+    def released(self, *, now: int, min_age_s: int) -> AccountRepairs:
+        """These repairs with the hold of every repair a reading at ``now`` can judge released.
+
+        A regular pass calls it after judging, whatever it judged: the alert then goes out with the
+        repair's outcome when the fault still stands. A repair younger than ``min_age_s`` could not
+        be judged (:meth:`AccountRepairRecord.judgeable_at`), so its hold stands until the first
+        regular pass old enough to judge it.
+
+        Args:
+            now: Epoch seconds of the regular pass.
+            min_age_s: How old a repair must be before a reading judges it: the last ``verify_after_s``.
+
+        Returns:
+            The repairs with those holds released.
+        """
+        records = {
+            account: replace(record, holds_alert=False)
+            if record.holds_alert and record.judgeable_at(now=now, min_age_s=min_age_s)
+            else record
+            for account, record in self.records.items()
+        }
+        return replace(self, records=records)
+
+    def held_keys(self) -> frozenset[AlertKey]:
+        """The alerts that wait for a repair's judgement: each speaker's of an account that holds one.
+
+        Examples:
+            >>> AccountRepairs.empty().held_keys()
+            frozenset()
+        """
+        return frozenset(
+            repair_alert_key(d) for record in self.records.values() if record.holds_alert for d in record.speakers
+        )
+
+    def pruned(self, *, accounts: Collection[str], now: int, window_s: int) -> AccountRepairs:
+        """These repairs without the records nothing needs any more.
+
+        A record is dropped once its report was taken, its window has ended, and its account has
+        no speaker left in ``accounts``: until then it is the only memory of a window and an owed
+        report.
+
+        Args:
+            accounts: Every account a speaker is known in, read or last-known-good.
+            now: Epoch seconds of the pass.
+            window_s: Seconds after a repair before the same account may be repaired again.
+
+        Returns:
+            The repairs without those records.
+        """
+        records = {
+            account: record
+            for account, record in self.records.items()
+            if account in accounts or not record.reported or record.at + window_s > now
+        }
+        return replace(self, records=records)
+
+
+def precondition(plan: RepairPlan, fresh: Mapping[str, SpeakerReading], *, now: int, quiet_s: int) -> Refusal | None:
+    """Refuse ``plan`` unless the re-read of its account says it may still write, checks in a fixed order.
+
+    In order, each with its own reason: the target answered as itself (``not-answering``); every
+    speaker of the account answered with its copy read (``account-not-read``); every speaker's
+    radio source is READY and none is wedged, as planning trusts presets (:func:`.presets_trusted`),
+    the target named first (``radio-not-ready``, ``wedged``); the target and the copy hold
+    each planned button as they did when the plan was made (``plan-stale``); every speaker holds
+    the station each write adopts (``account-diverges``); the account last changed at least
+    ``quiet_s`` ago and nothing changed since it was last seen whole (``not-quiet``).
+
+    Args:
+        plan: The plan about to be performed.
+        fresh: The re-read of every speaker of the account, by device id.
+        now: Epoch seconds of the re-read.
+        quiet_s: How long the account must have stood unchanged.
+
+    Returns:
+        The first check's refusal, or ``None`` when the plan may write.
+    """
+    for check in (_answered, _account_read, _radio_ready, _as_planned, _account_holds):
+        refusal = check(plan, fresh)
+        if refusal is not None:
+            return refusal
+    return _quiet(plan, fresh, now=now, quiet_s=quiet_s)
+
+
+def read_whole(plan: RepairPlan, fresh: Mapping[str, SpeakerReading]) -> bool:
+    """Whether ``fresh`` read every speaker of ``plan``'s account well enough to judge it.
+
+    Only such a re-read may stand for the account's view, and the view takes presets by the rule
+    planning takes them by (:func:`.judgeable`): answered as itself, radio source READY, not
+    wedged, its copy read. A re-read the precondition refuses as not answering, not read, not
+    READY or wedged fails it; one refused by a later check passes it.
+
+    Args:
+        plan: The plan whose account was re-read.
+        fresh: The re-read, by device id.
+
+    Returns:
+        ``True`` when every speaker of the account is judgeable in it.
+    """
+    return all(judgeable(device, fresh.get(device.device_id)) for device in plan.account_devices)
+
+
+def _refusal(plan: RepairPlan, reason: RefusalReason, detail: str) -> Refusal:
+    return Refusal(reason=reason, subject=plan.target.device_id, detail=detail)
+
+
+def _answering(device: DeviceRef, reading: SpeakerReading | None) -> SpeakerReading | None:
+    if reading is None:
+        return None
+    resolved = reading.resolved()
+    if not resolved.reachable or resolved.info is None or resolved.device.device_id != device.device_id:
+        return None
+    return resolved
+
+
+def _answered(plan: RepairPlan, fresh: Mapping[str, SpeakerReading]) -> Refusal | None:
+    if _answering(plan.target, fresh.get(plan.target.device_id)) is not None:
+        return None
+    return _refusal(plan, RefusalReason.NOT_ANSWERING, f"{plan.target.name} did not answer the re-read")
+
+
+def _account_read(plan: RepairPlan, fresh: Mapping[str, SpeakerReading]) -> Refusal | None:
+    for device in plan.account_devices:
+        reading = _answering(device, fresh.get(device.device_id))
+        if reading is None or reading.stored_rows is None:
+            detail = f"{device.name} ({device.device_id}) was not re-read with the service's copy"
+            return _refusal(plan, RefusalReason.ACCOUNT_NOT_READ, detail)
+    return None
+
+
+def _radio_ready(plan: RepairPlan, fresh: Mapping[str, SpeakerReading]) -> Refusal | None:
+    # Every speaker, not the target alone: sharing carries the adopt to each of them, and their
+    # presets decide _account_holds and become the record's before. Planning's own trust rule
+    # decides; the target is asked first, so it is the one named when both fail. The two checks
+    # before this one passed, so a speaker the rule does not trust is wedged or not READY, and
+    # only which of the two is told apart here.
+    peers = tuple(d for d in plan.account_devices if d.device_id != plan.target.device_id)
+    for device in (plan.target, *peers):
+        reading = fresh[device.device_id]
+        if presets_trusted(device, reading):
+            continue
+        if reading.resolved().wedged:
+            return _refusal(plan, RefusalReason.WEDGED, f"{device.name} is wedged")
+        return _refusal(plan, RefusalReason.RADIO_NOT_READY, f"{device.name}'s radio source is not READY")
+    return None
+
+
+def _as_planned(plan: RepairPlan, fresh: Mapping[str, SpeakerReading]) -> Refusal | None:
+    target = fresh[plan.target.device_id].resolved()
+    for write in plan.writes:
+        if _held(target.presets, write.slot) != _held(plan.planned_from.presets, write.slot):
+            return _refusal(plan, RefusalReason.PLAN_STALE, f"button {write.slot} changed since the plan was made")
+        if _copy_rows(target, write.slot) != _copy_rows(plan.planned_from, write.slot):
+            detail = f"the service's copy of button {write.slot} changed since the plan was made"
+            return _refusal(plan, RefusalReason.PLAN_STALE, detail)
+    return None
+
+
+def _account_holds(plan: RepairPlan, fresh: Mapping[str, SpeakerReading]) -> Refusal | None:
+    # Device-major, as the refusal names the first speaker that diverges.
+    for device, write in itertools.product(plan.account_devices, plan.writes):
+        if _held(fresh[device.device_id].resolved().presets, write.slot) != StationKey.of_write(write):
+            detail = f"{device.name} does not hold {write.name} on button {write.slot}"
+            return _refusal(plan, RefusalReason.ACCOUNT_DIVERGES, detail)
+    return None
+
+
+def _quiet(plan: RepairPlan, fresh: Mapping[str, SpeakerReading], *, now: int, quiet_s: int) -> Refusal | None:
+    still = now - plan.quiet_view.at
+    if still < quiet_s:
+        return _refusal(plan, RefusalReason.NOT_QUIET, f"the account changed {still} s ago, under {quiet_s} s")
+    for device in plan.account_devices:
+        if not seen_unchanged(plan.quiet_view, device.device_id, fresh[device.device_id].resolved()):
+            return _refusal(
+                plan, RefusalReason.NOT_QUIET, f"{device.name} changed since the account was last seen whole"
+            )
+    return None
+
+
+def _copy_rows(reading: SpeakerReading, slot: int) -> list[tuple[StationKey, RowVerdict]]:
+    rows = reading.stored_rows or ()
+    return sorted((StationKey.of_row(r), r.verdict) for r in rows if r.slot == slot)
+
+
+def judge_repair(
+    record: AccountRepairRecord, readings: Mapping[str, SpeakerReading], *, now: int, min_age_s: int
+) -> AccountRepairRecord:
+    """``record`` with each pending speaker that ``readings`` let judge, judged.
+
+    Only a ``not-verified`` record with speakers pending, at least ``min_age_s`` old, has
+    speakers to judge; any other comes back unchanged. Younger, the player may still serve its
+    copy from before the write, so a reading then says nothing about the write. A speaker whose
+    presets are trusted (answered as itself, READY, not wedged) that no longer holds a button it
+    held before the write makes the repair SPREAD, whether or not its copy was read; one whose
+    copy was read and lacks a row judged OK with each written station did not hold. A copy that
+    was not read never judges a write as not held. The worst of those wins and is final: the
+    speakers still pending are judged no more, and the site latches on this pass. With neither, a
+    speaker whose copy was read is done, the others stay pending, and the repair HELD once none
+    is. Every speaker no longer pending that this pass read with trusted presets goes into
+    ``after``.
+
+    Every such pass is a look at the repair, whether or not a speaker could be judged; the first
+    one's time is kept. Once the repair is ``GIVE_UP_AFTER_S`` old AND an earlier pass has looked,
+    the speakers still pending are given up, unread: the repair ends ``not-verified`` with nothing
+    pending, which latches nothing, and a reading taken later is never judged, since a button lost
+    by then is as likely a person's own edit as the repair's. The first look judges however late
+    it comes, so a long pass interval, a watchdog that was down or a clock stepped forward still
+    gets the repair checked once.
+
+    Args:
+        record: The account's last repair.
+        readings: A regular pass's readings, by device id.
+        now: Epoch seconds of the pass.
+        min_age_s: How old the repair must be before a reading judges it: the last
+            ``verify_after_s``.
+
+    Returns:
+        The record as judged.
+    """
+    # A record holds pending speakers only while it is not-verified (its own rules), so an empty
+    # pending list stands for every other result too.
+    if not record.pending_verify:
+        return record
+    if not record.awaits_verify(now=now):
+        # Cause-neutral: the speaker may never have answered, or answered without a reading a
+        # pass could judge (not READY, wedged, its copy unread).
+        names = ", ".join(record.pending_verify)
+        detail = f"{names} not judged within {GIVE_UP_AFTER_S} s of the repair: given up"
+        return replace(record, pending_verify=(), detail=detail)
+    if not record.judgeable_at(now=now, min_age_s=min_age_s):
+        return record
+    trusted = {
+        device_id: reading.resolved()
+        for device_id, reading in readings.items()
+        if device_id in record.pending_verify and _presets_trusted(device_id, reading)
+    }
+    copied = {d: reading for d, reading in trusted.items() if reading.stored_rows is not None}
+    spread = [d for d, reading in trusted.items() if _lost(record.before[d], reading.presets)]
+    not_held = [d for d, reading in copied.items() if not _holds(record.writes, reading)]
+    pending = tuple(d for d in record.pending_verify if d not in copied)
+    result, detail = _verdict(spread=spread, not_held=not_held, pending=pending)
+    done = copied
+    if result is not RepairResult.NOT_VERIFIED:
+        # A spread or a copy that did not hold decides the repair whatever the rest would show.
+        pending = ()
+        done = trusted
+    after = {**record.after, **{d: reading.presets for d, reading in done.items()}}
+    looked_at = now if record.looked_at is None else record.looked_at
+    return replace(record, result=result, after=after, pending_verify=pending, detail=detail, looked_at=looked_at)
+
+
+def spread_speakers(record: AccountRepairRecord) -> tuple[str, ...]:
+    """The speakers a judging pass read without a button they held before the write, in device id order.
+
+    The rule :func:`judge_repair` judges SPREAD by, applied to the presets the record kept: a
+    speaker in ``after`` that no longer holds a button it held in ``before``.
+
+    Examples:
+        >>> record = AccountRepairRecord(
+        ...     at=0, result=RepairResult.HELD, target="T", writes=(), before={"P": ()}, after={"P": ()},
+        ...     pending_verify=(), detail="",
+        ... )
+        >>> spread_speakers(record)
+        ()
+    """
+    return tuple(
+        device_id for device_id, presets in record.after.items() if _lost(record.before.get(device_id, ()), presets)
+    )
+
+
+def _first_latch(current: RepairLatch | None, candidate: RepairLatch | None) -> RepairLatch | None:
+    # A latch already set is kept: it names what first turned repair off, until a reset clears it.
+    return candidate if current is None else current
+
+
+def judged_latch(
+    account: str, record: AccountRepairRecord, names: Mapping[str, str], *, now: int, ending_width: int
+) -> RepairLatch | None:
+    """The latch a regular pass sets when its judgement leaves ``record`` with a latching result.
+
+    The latch names the account by its ending, the verdict and its outcome (:func:`outcome_line`),
+    the speakers by ``names``.
+
+    Args:
+        account: The repaired account.
+        record: Its record as the judgement left it.
+        names: Speaker names by device id.
+        now: Epoch seconds of the pass: when the latch is set.
+        ending_width: How many last characters of the account id the latch shows: the pass's one
+            width for every account it names.
+
+    Returns:
+        The latch; ``None`` for a result that does not latch.
+
+    Examples:
+        >>> record = AccountRepairRecord(
+        ...     at=0,
+        ...     result=RepairResult.DID_NOT_HOLD,
+        ...     target="A",
+        ...     writes=(),
+        ...     before={},
+        ...     after={},
+        ...     pending_verify=(),
+        ...     detail="",
+        ... )
+        >>> judged_latch("1000001", record, {}, now=60, ending_width=6).detail.split(":")[0]
+        'account ...000001, preset repair did-not-hold'
+        >>> judged_latch("1000001", replace(record, result=RepairResult.HELD), {}, now=60, ending_width=6) is None
+        True
+    """
+    reason = _LATCHING[record.result]
+    if reason is None:
+        return None
+    shown = shortened_account(account, width=ending_width)
+    said = f"account {shown}, preset repair {record.result.value}: {outcome_line(record, names)}"
+    return RepairLatch(since=now, reason=reason, detail=said)
+
+
+def outcome_line(record: AccountRepairRecord, names: Mapping[str, str]) -> str:
+    """What ``record``'s repair came to, in one line naming speakers by name.
+
+    The one wording of an outcome: the report, an alert's repair note and a latch all say it.
+
+    Args:
+        record: The account's last repair.
+        names: Speaker names by device id; a speaker missing here is named by its device id.
+
+    Returns:
+        The line, with the names as given: a caller that puts it into a message cleans it.
+
+    Examples:
+        >>> set(_SAID) == set(RepairResult)
+        True
+    """
+    said = _SAID[record.result]
+    if said is not None:
+        return said
+    if record.result is RepairResult.SPREAD:
+        lost = spread_speakers(record)
+        held = "it" if len(lost) == 1 else "they"
+        return f"{_named(lost, names)} lost a button {held} held before the write"
+    pending = record.pending_verify
+    if pending:
+        verb = "is" if len(pending) == 1 else "are"
+        return f"{_named(pending, names)} {verb} not judged yet: not read with the service's copy since the repair"
+    given_up = record.before.keys() - record.after.keys()
+    return f"{_named(given_up, names)} not judged within {GIVE_UP_AFTER_S} s of the repair: given up"
+
+
+def repair_alert_key(device_id: str) -> AlertKey:
+    """The alert an account repair answers for one speaker: the speaker's ``account-short`` key.
+
+    Examples:
+        >>> repair_alert_key("F0F000000001").kind.value
+        'account-short'
+    """
+    return AlertKey(FindingKind.ACCOUNT_SHORT, device_id)
+
+
+def _named(device_ids: Collection[str], names: Mapping[str, str]) -> str:
+    return ", ".join(sorted(names.get(device_id, device_id) for device_id in device_ids))
+
+
+def _held(presets: tuple[Preset, ...], slot: int) -> StationKey | None:
+    held = [StationKey.of_preset(preset) for preset in presets if preset.slot == slot]
+    return held[0] if len(held) == 1 else None
+
+
+def _presets_trusted(device_id: str, reading: SpeakerReading) -> bool:
+    return presets_trusted(replace(reading.device, device_id=device_id), reading)
+
+
+def _lost(before: tuple[Preset, ...], presets: tuple[Preset, ...]) -> bool:
+    # The one lost-button rule: judging reads it off a reading's presets, the report off the record's.
+    return any(_held(presets, preset.slot) != StationKey.of_preset(preset) for preset in before)
+
+
+def _holds(writes: tuple[WrittenSlot, ...], reading: SpeakerReading) -> bool:
+    kept = {(row.slot, StationKey.of_row(row)) for row in reading.stored_rows or () if row.verdict is RowVerdict.OK}
+    return all((write.slot, write.station) in kept for write in writes)
+
+
+def _verdict(*, spread: list[str], not_held: list[str], pending: tuple[str, ...]) -> tuple[RepairResult, str]:
+    if spread:
+        lost = "holds what it held" if len(spread) == 1 else "hold what they held"
+        return RepairResult.SPREAD, f"{', '.join(spread)} no longer {lost} before the write"
+    if not_held:
+        return RepairResult.DID_NOT_HOLD, f"the service's copy read by {', '.join(not_held)} lacks a written button"
+    if pending:
+        verb = "is" if len(pending) == 1 else "are"
+        return RepairResult.NOT_VERIFIED, f"{', '.join(pending)} {verb} still to judge"
+    return RepairResult.HELD, _HELD_SAID

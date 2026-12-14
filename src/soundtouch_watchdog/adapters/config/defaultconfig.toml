@@ -1,0 +1,51 @@
+# Default configuration for soundtouch_watchdog
+#
+# This file contains the default configuration that ships with the application.
+# Additional settings can be placed in defaultconfig.d/*.toml
+#
+# Settings can be overridden via (each layer reads config.toml, then the files in its
+# config.d/ directory in lexical order; a config.d/ file may be .toml, .yaml, .yml or .json):
+#   - Application-level config:
+#        /etc/xdg/soundtouch-watchdog/config.toml and config.d/*
+#        (then /etc/soundtouch-watchdog/config.toml and config.d/*)
+#   - Host-level config (<hostname> is this machine's host name):
+#        /etc/xdg/soundtouch-watchdog/hosts/<hostname>.toml and hosts/<hostname>.d/*
+#   - User-level config:
+#        ~/.config/soundtouch-watchdog/config.toml and config.d/*
+#        ($XDG_CONFIG_HOME replaces ~/.config when set)
+#   - .env file: the first .env found in the current directory or a parent directory; when
+#     there is none, $XDG_CONFIG_HOME/soundtouch-watchdog/.env (~/.config when unset)
+#   - Environment variables: Prefix with SOUNDTOUCH_WATCHDOG___
+#
+# Precedence (lowest to highest): defaults -> app -> host -> user -> dotenv -> env
+#
+# IMPORTANT: Naming Conventions for .env Files vs Environment Variables
+# ----------------------------------------------------------------------
+#
+# .env FILES (no prefix needed):
+#   Format: SECTION__KEY=value
+#   Uses double underscore (__) to create nested structures.
+#
+#   Examples in .env file:
+#     MY_SECTION__SOME_KEY=some_value
+#     MY_SECTION__TIMEOUT=60.0
+#     LIB_LOG_RICH__CONSOLE_LEVEL=DEBUG
+#     EMAIL__SMTP_USERNAME=user@example.com
+#
+# ENVIRONMENT VARIABLES (require prefix):
+#   Format: PREFIX___SECTION__KEY=value
+#   Uses triple underscore (___) to separate PREFIX from SECTION,
+#   and double underscore (__) to separate SECTION from KEY.
+#
+#   Examples as environment variables:
+#     SOUNDTOUCH_WATCHDOG___MY_SECTION__SOME_KEY=some_value
+#     SOUNDTOUCH_WATCHDOG___LIB_LOG_RICH__CONSOLE_LEVEL=DEBUG
+#     SOUNDTOUCH_WATCHDOG___EMAIL__SMTP_PASSWORD=secret
+#
+# Value conversion (.env and environment alike): an unquoted value converts - true/false
+# become booleans, null/none become None (except for secret keys such as passwords), a JSON
+# array/object is parsed, and a number becomes a number only when it converts back to the same
+# text (007 and 1.50 stay text). Quote a .env value to keep it as text. An all-digit password,
+# username or token (watchdog.admin.*, watchdog.ntfy.token, email.smtp_username,
+# email.smtp_password) is read back as the digits it was written as; an unquoted true/false for
+# one of those is refused, naming the key - quote it ("true") to keep it text.

@@ -1,0 +1,29 @@
+# ==============================================================================
+# Watchdog service manager - how systemd (install-service) or Compose runs serve
+# ==============================================================================
+#
+# Environment variables and .env keys are named as in 60-watchdog-site.toml, e.g.
+#   SOUNDTOUCH_WATCHDOG___WATCHDOG__SERVICE_MANAGER__RESTART_SEC_S=120
+#
+# install-service reads restart_sec_s and stop_margin_s when it writes the unit: run it again
+# after changing them.
+#
+[watchdog.service_manager]
+# Purpose: How long systemd waits, in seconds, before it restarts a failed serve (RestartSec=)
+# Type: integer, 1..3600
+restart_sec_s = 60
+
+# Purpose: Added to serve's longest stop for the unit's TimeoutStopSec= (and the Compose
+#          example's stop_grace_period): a name lookup no budget interrupts, the deadline's
+#          traceback dump and the interpreter's exit
+# Type: integer, 35..600
+stop_margin_s = 60
+
+# Purpose: The most seconds each systemctl and systemd-run call of install-service may take; the
+#          restart, which waits for the old serve to stop, gets the unit's TimeoutStopSec= on
+#          top (561 s at the defaults). The self-check it runs in the unit's sandbox is stopped
+#          10 s sooner (RuntimeMaxSec=), so no check outlives the call. At least 90: that check
+#          resolves repair.speaker_service_url within repair.resolve_budget_s (up to 60 s). The
+#          clock repair's ip and ssh calls keep their own bounds.
+# Type: integer, 90..3600
+command_timeout_s = 120

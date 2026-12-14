@@ -1,0 +1,567 @@
+"""Composition root wiring adapters to application ports."""
+
+from __future__ import annotations
+
+import shutil
+import time
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+# The account repair's writer and the limits of one service call
+from ..adapters.aftertouch.client import ServiceCallLimits
+from ..adapters.aftertouch.repair_writer import HttpRepairWriter
+
+# Configuration deploy and display
+from ..adapters.config.deploy import deploy_configuration
+from ..adapters.config.display import display_config
+
+# Configuration services
+from ..adapters.config.loader import get_config, get_default_config_path
+from ..adapters.config.watchdog import (
+    NameLookupUnavailableError,
+    load_watchdog_settings,
+    pass_budget,
+    pass_config,
+    serve_config,
+    state_lock_wait_s,
+)
+
+# Email services
+from ..adapters.email.sender import (
+    load_email_config_from_dict,
+    send_email,
+    send_notification,
+)
+
+# The dead-man heartbeat
+from ..adapters.heartbeat import HttpHeartbeat
+
+# Logging services
+from ..adapters.logging.setup import init_logging
+from ..adapters.notifiers import EmailNotifier, NtfyNotifier, email_configured
+from ..adapters.site_access import SystemClock, site_opener
+from ..adapters.speaker.ssh_clock import SshClockSetter
+from ..adapters.state import check_serve_instance, probe_state_access, serve_instance_lock, state_store_opener
+from ..adapters.systemd import production_install_ports
+from ..adapters.user_name import this_user
+from ..application.accept import AcceptConfig, run_accept
+from ..application.account_repair import AccountRepairPorts
+from ..application.pass_guard import ProcessDeadline
+from ..application.repair_command import RepairCommandConfig, run_repair_command
+from ..application.repair_reset import ResetConfig, run_repair_reset
+from ..application.serve import ServeLoop, ServePorts, ServeSeams
+
+# Static conformance assertions - pyright verifies that each adapter function
+# structurally satisfies its corresponding Protocol at type-check time.
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+    from pathlib import Path
+    from typing import Any
+
+    import httpx2
+    from btx_lib_mail.lib_mail import Transport
+
+    from ..adapters.config.watchdog import HeartbeatSettings, RepairSettings, WatchdogSettings
+    from ..adapters.email.config import EmailConfig
+    from ..adapters.memory.email import EmailSpy
+    from ..adapters.memory.serve import ServeDoubles, SpyHeartbeat
+    from ..adapters.memory.site import FakeSite
+    from ..application.accept import AcceptOutcome, AcceptRequest
+    from ..application.ports import (
+        BuildServeLoop,
+        Clock,
+        ClockSetter,
+        ConfiguredNotifiers,
+        DeployConfiguration,
+        DisplayConfig,
+        GetConfig,
+        GetDefaultConfigPath,
+        InitLogging,
+        LoadEmailConfigFromDict,
+        LoadWatchdogSettings,
+        MakeClockSetter,
+        MakeHeartbeat,
+        MakeInstallPorts,
+        MakeRepairWriter,
+        Notifier,
+        Now,
+        OpenSite,
+        OpenStateStore,
+        ProbeStateAccess,
+        RepairWriter,
+        RunAccept,
+        RunRepair,
+        RunRepairReset,
+        SendEmail,
+        SendNotification,
+        StateStore,
+        Which,
+        WhoRuns,
+    )
+    from ..application.repair_command import RepairCommandOutcome, RepairCommandRequest
+    from ..application.repair_reset import ResetOutcome, ResetRequest
+
+    _assert_get_config: GetConfig = get_config
+    _assert_get_default_config_path: GetDefaultConfigPath = get_default_config_path
+    _assert_deploy_configuration: DeployConfiguration = deploy_configuration
+    _assert_display_config: DisplayConfig = display_config
+    _assert_send_email: SendEmail = send_email
+    _assert_send_notification: SendNotification = send_notification
+    _assert_load_email_config_from_dict: LoadEmailConfigFromDict = load_email_config_from_dict
+    _assert_init_logging: InitLogging = init_logging
+    _assert_load_watchdog_settings: LoadWatchdogSettings = load_watchdog_settings
+    _assert_site_opener: OpenSite = site_opener()
+    _assert_state_store_opener: OpenStateStore = state_store_opener()
+    _assert_http_heartbeat: MakeHeartbeat = HttpHeartbeat
+    _assert_probe_state_access: ProbeStateAccess = probe_state_access
+    _assert_production_install_ports: MakeInstallPorts = production_install_ports
+    _assert_which: Which = shutil.which
+    _assert_who_runs: WhoRuns = this_user
+
+
+@dataclass(frozen=True, slots=True)
+class AppServices:
+    """Frozen container holding all application port implementations.
+
+    ``now`` stamps what a command composes or judges by the time (a test message, the age of
+    the last pass); ``make_heartbeat`` builds the dead-man heartbeat for settings that name one;
+    ``probe_state_access`` proves whether this user may write the state; ``install_ports`` is
+    every side effect of ``install-service`` (systemctl, systemd-run, the user database, the unit's
+    files) and the host facts it decides on; ``which`` finds a program as this user's ``PATH``
+    does (``self-check`` asks it for the clock repair's ssh); ``who_runs`` names who runs a command
+    (``repair-reset`` logs and prints it).
+    """
+
+    get_config: GetConfig
+    get_default_config_path: GetDefaultConfigPath
+    deploy_configuration: DeployConfiguration
+    display_config: DisplayConfig
+    send_email: SendEmail
+    send_notification: SendNotification
+    load_email_config_from_dict: LoadEmailConfigFromDict
+    init_logging: InitLogging
+    load_watchdog_settings: LoadWatchdogSettings
+    open_site: OpenSite
+    open_state_store: OpenStateStore
+    configured_notifiers: ConfiguredNotifiers
+    serve_loop: BuildServeLoop
+    run_accept: RunAccept
+    run_repair: RunRepair
+    run_repair_reset: RunRepairReset
+    now: Now
+    make_heartbeat: MakeHeartbeat
+    probe_state_access: ProbeStateAccess
+    install_ports: MakeInstallPorts
+    which: Which
+    who_runs: WhoRuns
+
+
+def accept_runner(*, open_site: OpenSite, deadline: ProcessDeadline) -> RunAccept:
+    """Build the ``run_accept`` port: one ``accept`` over the site the settings name.
+
+    The site's connections are opened for the run and closed after it; the read, the deadline
+    budget and the lock-wait bound come from the settings, as a ``serve`` pass has them.
+    ``deadline`` is how a run past its deadline ends the process.
+    """
+
+    def run_accept_with(settings: WatchdogSettings, *, store: StateStore, request: AcceptRequest) -> AcceptOutcome:
+        config = AcceptConfig(
+            max_parallel=settings.timeouts.max_parallel,
+            clock_tolerance_s=settings.clock_tolerance_s,
+            budget=pass_budget(settings),
+            lock_wait_s=state_lock_wait_s(settings),
+            deadline=deadline,
+        )
+        with open_site(settings) as access:
+            return run_accept(access, store, config=config, request=request)
+
+    return run_accept_with
+
+
+def repair_runner(
+    *,
+    open_site: OpenSite,
+    deadline: ProcessDeadline,
+    make_writer: MakeRepairWriter | None = None,
+    wait: Callable[[float], None] = time.sleep,
+) -> RunRepair:
+    """Build the ``run_repair`` port: one ``repair`` over the site the settings name.
+
+    The site's connections are opened for the run and closed after it. The pass's settings, the
+    deadline budget and the lock-wait bound come from the settings, as a ``serve`` pass has them;
+    the writer is ``make_writer``'s (:func:`writer_for` when ``None``), which makes one only while the
+    account repair is live, and a dry run gets none. ``deadline`` is how a run past its deadline
+    ends the process; ``wait`` sleeps the quiet wait and the settle.
+    """
+
+    def run_repair_with(
+        settings: WatchdogSettings, *, store: StateStore, request: RepairCommandRequest
+    ) -> RepairCommandOutcome:
+        config = RepairCommandConfig(
+            passes=pass_config(settings, notifiers=()),
+            budget=pass_budget(settings),
+            lock_wait_s=state_lock_wait_s(settings),
+            deadline=deadline,
+            wait=wait,
+        )
+        make = writer_for if make_writer is None else make_writer
+        writer = None if request.dry_run else make(settings)
+        ports = None if writer is None else AccountRepairPorts(writer=writer, wait=wait)
+        with open_site(settings) as access:
+            return run_repair_command(access, store, config=config, request=request, ports=ports)
+
+    return run_repair_with
+
+
+def repair_reset_runner(*, deadline: ProcessDeadline) -> RunRepairReset:
+    """Build the ``run_repair_reset`` port: one ``repair-reset`` with the settings' deadline and lock-wait bound.
+
+    ``deadline`` is how a run past its deadline ends the process.
+    """
+
+    def run_repair_reset_with(settings: WatchdogSettings, *, store: StateStore, request: ResetRequest) -> ResetOutcome:
+        config = ResetConfig(
+            budget=pass_budget(settings),
+            lock_wait_s=state_lock_wait_s(settings),
+            ending_chars=settings.alerts.account_ending_chars,
+            deadline=deadline,
+        )
+        return run_repair_reset(store, config=config, request=request)
+
+    return run_repair_reset_with
+
+
+def clock_setter_for(repair: RepairSettings, /, *, state_dir: Path) -> ClockSetter | None:
+    """The ssh clock setter ``serve`` repairs reset clocks through, only while that repair is live.
+
+    Live means enabled, not a dry run, and ``clock-reset`` in the repair kinds
+    (:attr:`~..adapters.config.watchdog.RepairSettings.sets_clocks`); otherwise there is no setter,
+    and a pass runs dry runs only. ``check`` and ``accept`` never get one.
+
+    Args:
+        repair: The ``[watchdog.repair]`` settings.
+        state_dir: Where the speakers' ``known_hosts`` is kept: beside the state file.
+
+    Returns:
+        The setter, or ``None``.
+    """
+    if not repair.sets_clocks:
+        return None
+    return SshClockSetter(repair.clock, state_dir=state_dir)
+
+
+def writer_for(settings: WatchdogSettings, /, *, transport: httpx2.BaseTransport | None = None) -> RepairWriter | None:
+    """The writer an account repair adopts presets through, only while that repair is live.
+
+    Live means enabled, ``account-short`` in the kinds, and neither ``dry_run`` nor
+    ``account.dry_run`` set (:attr:`~..adapters.config.watchdog.RepairSettings.writes_accounts`);
+    otherwise there is no writer, and an account repair runs dry. It reaches the service at
+    ``service_url``, as this host does. ``check`` and ``accept`` never get one.
+
+    Args:
+        settings: The watchdog settings.
+        transport: The HTTP transport; the deadline-bounded one when ``None``.
+
+    Returns:
+        The writer, or ``None``.
+    """
+    if not settings.repair.writes_accounts:
+        return None
+    timeouts = settings.timeouts
+    limits = ServiceCallLimits(budget_s=timeouts.service_call_budget_s, max_body_bytes=timeouts.service_max_bytes)
+    return HttpRepairWriter(settings.service_url, timeout_s=timeouts.service_s, limits=limits, transport=transport)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ServeMakers:
+    """What makes ``serve``'s optional ports from their settings sections.
+
+    Attributes:
+        heartbeat: Makes the dead-man heartbeat, used only when the settings name its URL.
+        clock_setter: Makes the clock setter, or ``None`` while the clock repair is not live.
+        repair_writer: Makes the preset writer, or ``None`` while the account repair is not live.
+    """
+
+    heartbeat: MakeHeartbeat = HttpHeartbeat
+    clock_setter: MakeClockSetter = clock_setter_for
+    repair_writer: MakeRepairWriter = writer_for
+
+
+def serve_loop_builder(
+    *,
+    open_site: OpenSite,
+    open_state_store: OpenStateStore,
+    clock: Clock,
+    deadline: ProcessDeadline,
+    makers: ServeMakers | None = None,
+) -> BuildServeLoop:
+    """Build the ``serve_loop`` port: the loop over the site and the state file the settings name.
+
+    The store is ``serve``'s (it creates the state file), and the loop holds that state file's
+    instance lock for its run (one ``serve`` per state file); every pass opens the site's connections
+    anew and closes them after it. The intervals, the deadline budget and the lock-wait bound come
+    from the settings (:func:`~..adapters.config.watchdog.serve_config`); ``deadline`` is how a
+    pass past its deadline ends the process. ``makers`` (the production ones when ``None``) makes
+    the dead-man heartbeat, only when the settings name its URL, and the clock setter, which keeps
+    the speakers' ``known_hosts`` beside the state file.
+    """
+    made = makers if makers is not None else ServeMakers()
+
+    def build_serve_loop(settings: WatchdogSettings, *, notifiers: Sequence[Notifier]) -> ServeLoop:
+        store = open_state_store(settings, create=True)
+        ports = ServePorts(
+            open_site=lambda: open_site(settings),
+            store=store,
+            notifiers=tuple(notifiers),
+            clock=clock,
+            heartbeat=made.heartbeat(settings.heartbeat) if settings.heartbeat.enabled else None,
+            instance=lambda: serve_instance_lock(store.path),
+            instance_check=lambda: check_serve_instance(store.path),
+            clock_setter=made.clock_setter(settings.repair, state_dir=store.path.parent),
+            repair_writer=made.repair_writer(settings),
+        )
+        return ServeLoop(
+            ports, serve_config(settings, notifiers=[n.name for n in notifiers]), seams=ServeSeams(deadline=deadline)
+        )
+
+    return build_serve_loop
+
+
+def configured_notifiers(
+    *,
+    email: EmailConfig,
+    settings: WatchdogSettings,
+    email_transport: Transport | None = None,
+    ntfy_transport: Callable[[], httpx2.BaseTransport] | None = None,
+) -> tuple[Notifier, ...]:
+    """The notifiers the configuration makes, email first; empty when it makes none.
+
+    ``serve`` refuses to start without one (exit 78) and ``test-alert`` sends through each, so
+    both ask here. Email is a notifier once ``[email]`` names a host, a sender and a recipient
+    (anything less is what ``send-email`` refuses as a configuration error); ntfy once
+    ``[watchdog.ntfy]`` names a topic. A section that cannot send makes no notifier, rather than
+    one that fails every send. Validating the sections themselves is the caller's: each arrives
+    already parsed.
+
+    Every notifier is held to a budget of its own (email ``watchdog.timeouts.email_budget_s``,
+    ntfy ``watchdog.ntfy.timeout_s``), and ``serve`` extends a pass's deadline by their sum
+    before it delivers, so a slow notifier cannot starve the ones after it. Email goes first
+    because its bound is the strict one (a worker waited for at most the budget); an ntfy
+    publish's name lookup is not interrupted, so ntfy last can only overrun its own share.
+
+    Args:
+        email: The parsed ``[email]`` section.
+        settings: The ``[watchdog]`` settings: the ntfy section and the email budget.
+        email_transport: btx_lib_mail's delivery seam; ``None`` sends over SMTP.
+        ntfy_transport: Builds the transport for one ntfy publish; ``None`` uses the deadline
+            transport every other HTTP call uses.
+
+    Returns:
+        The configured notifiers.
+    """
+    notifiers: list[Notifier] = []
+    if email_configured(email):
+        notifiers.append(EmailNotifier(email, budget_s=settings.timeouts.email_budget_s, transport=email_transport))
+    ntfy = settings.ntfy
+    if ntfy.enabled:
+        notifiers.append(NtfyNotifier(ntfy) if ntfy_transport is None else NtfyNotifier(ntfy, transport=ntfy_transport))
+    return tuple(notifiers)
+
+
+if TYPE_CHECKING:
+    _assert_configured_notifiers: ConfiguredNotifiers = configured_notifiers
+
+
+def build_production() -> AppServices:
+    """Wire production adapters into an AppServices container."""
+    open_site = site_opener()
+    open_state_store = state_store_opener()
+    deadline = ProcessDeadline()
+    clock = SystemClock()
+    serve_loop = serve_loop_builder(
+        open_site=open_site, open_state_store=open_state_store, clock=clock, deadline=deadline
+    )
+    return AppServices(
+        get_config=get_config,
+        get_default_config_path=get_default_config_path,
+        deploy_configuration=deploy_configuration,
+        display_config=display_config,
+        send_email=send_email,
+        send_notification=send_notification,
+        load_email_config_from_dict=load_email_config_from_dict,
+        init_logging=init_logging,
+        load_watchdog_settings=load_watchdog_settings,
+        open_site=open_site,
+        open_state_store=open_state_store,
+        configured_notifiers=configured_notifiers,
+        serve_loop=serve_loop,
+        run_accept=accept_runner(open_site=open_site, deadline=deadline),
+        run_repair=repair_runner(open_site=open_site, deadline=deadline),
+        run_repair_reset=repair_reset_runner(deadline=deadline),
+        now=clock.now,
+        make_heartbeat=HttpHeartbeat,
+        probe_state_access=probe_state_access,
+        install_ports=production_install_ports,
+        which=shutil.which,
+        who_runs=this_user,
+    )
+
+
+def _settings_loader(host_addresses: Mapping[str, tuple[str, ...] | None]) -> LoadWatchdogSettings:
+    def resolve(host: str) -> tuple[str, ...]:
+        addresses = host_addresses.get(host, ())
+        if addresses is None:
+            raise NameLookupUnavailableError(host)
+        return addresses
+
+    def load(config_dict: Mapping[str, Any]) -> WatchdogSettings:
+        return load_watchdog_settings(config_dict, resolve=resolve)
+
+    return load
+
+
+def build_testing(
+    *,
+    spy: EmailSpy | None = None,
+    site: FakeSite | None = None,
+    now: int = 1_790_519_120,
+    doubles: ServeDoubles | None = None,
+    host_addresses: Mapping[str, tuple[str, ...] | None] | None = None,
+) -> AppServices:
+    """Wire in-memory adapters into an AppServices container.
+
+    Args:
+        spy: Optional EmailSpy instance for capturing email operations.
+            When None, a fresh EmailSpy is created. Pass your own spy
+            to assert on captured emails in tests.
+        site: Optional FakeSite serving the service and speakers over
+            ``httpx2.MockTransport``. When None, a fresh empty FakeSite is created.
+        now: The fixed clock's epoch seconds, for the site's readings and the state store's
+            corrupt-file names; defaults to a fixed test instant.
+        doubles: The doubles of ``serve``'s optional ports, fresh ones when None: the heartbeat
+            ``serve`` and ``test-alert --heartbeat`` ping when the settings name a heartbeat URL, so
+            no test reaches a real dead-man service, and the clock setter ``serve`` repairs reset
+            clocks through while the settings make the clock repair live, so no test runs ssh; it
+            records each state directory ``serve`` hands it in its ``made_for``.
+        host_addresses: What each host name resolves to when the settings check
+            ``repair.speaker_service_url``, keyed by the name as it is written there, in lower
+            case and with no final dot added (``aftertouch.lan``, ``aftertouch``); a name not in it
+            does not resolve, and a name mapped to None is a lookup that could not answer now. No
+            test waits on DNS or depends on the machine it runs on.
+
+    Returns:
+        AppServices container with in-memory adapters.
+    """
+    from ..adapters.memory import (  # noqa: PLC0415 - deferred: keeps in-memory test doubles out of the production import path
+        EmailSpy,
+        FakeClock,
+        FakeSite,
+        FixedClock,
+        KnownPrograms,
+        RecordingTimers,
+        ServeDoubles,
+        configured_notifiers_in_memory,
+        deploy_configuration_in_memory,
+        display_config_in_memory,
+        get_config_in_memory,
+        get_default_config_path_in_memory,
+        init_logging_in_memory,
+        install_ports_in_memory,
+        refuse_exit,
+    )
+
+    email_spy = spy if spy is not None else EmailSpy()
+    fake = site if site is not None else FakeSite()
+    open_site = site_opener(transport=fake.transport(), clock=FixedClock(now))
+    open_state_store = state_store_opener(clock=FixedClock(now))
+    made = doubles if doubles is not None else ServeDoubles()
+    pinged, setter = made.heartbeat, made.clock_setter
+
+    def make_heartbeat(_settings: HeartbeatSettings, /) -> SpyHeartbeat:
+        return pinged
+
+    def make_repair_writer(settings: WatchdogSettings, /) -> RepairWriter | None:
+        # The production writer and its rule, sending to the fake site: an adopt lands in
+        # FakeSite.adopted, and nothing reaches a network.
+        return writer_for(settings, transport=fake.transport())
+
+    def make_clock_setter(repair: RepairSettings, /, *, state_dir: Path) -> ClockSetter | None:
+        # The same rule as production, but no test runs ssh, so no known_hosts is kept: the
+        # directory is recorded instead, where the real setter would keep it.
+        if not repair.sets_clocks:
+            return None
+        setter.made_for.append(state_dir)
+        return setter
+
+    # ``repair`` waits out the quiet period and the settle on its own clock: each wait moves it on
+    # at once, so a test sees the time pass without waiting for it.
+    repair_clock = FakeClock(now)
+    # A deadline timer that never fires by itself: no test reaches os._exit through serve or accept.
+    deadline = ProcessDeadline(timers=RecordingTimers(), exit_process=refuse_exit)
+    serve_loop = serve_loop_builder(
+        open_site=open_site,
+        open_state_store=open_state_store,
+        clock=FixedClock(now),
+        deadline=deadline,
+        makers=ServeMakers(heartbeat=make_heartbeat, clock_setter=make_clock_setter, repair_writer=make_repair_writer),
+    )
+
+    return AppServices(
+        get_config=get_config_in_memory,
+        get_default_config_path=get_default_config_path_in_memory,
+        deploy_configuration=deploy_configuration_in_memory,
+        display_config=display_config_in_memory,
+        send_email=email_spy.send_email,
+        send_notification=email_spy.send_notification,
+        # The real translation: an in-memory one would let every CLI test skip it.
+        load_email_config_from_dict=load_email_config_from_dict,
+        init_logging=init_logging_in_memory,
+        load_watchdog_settings=_settings_loader(host_addresses or {}),
+        open_site=open_site,
+        open_state_store=open_state_store,
+        configured_notifiers=configured_notifiers_in_memory,
+        serve_loop=serve_loop,
+        run_accept=accept_runner(open_site=open_site, deadline=deadline),
+        run_repair=repair_runner(
+            open_site=site_opener(transport=fake.transport(), clock=repair_clock),
+            deadline=deadline,
+            make_writer=make_repair_writer,
+            wait=repair_clock.advance,
+        ),
+        run_repair_reset=repair_reset_runner(deadline=deadline),
+        now=FixedClock(now).now,
+        make_heartbeat=make_heartbeat,
+        probe_state_access=probe_state_access,
+        # A host that is neither Linux nor root: no test reaches systemctl or systemd-run by default.
+        install_ports=install_ports_in_memory,
+        # Finds no program: a test that needs one hands its own KnownPrograms.
+        which=KnownPrograms(),
+        # The real naming, read from this process: a test that needs a user with no name hands its own.
+        who_runs=this_user,
+    )
+
+
+__all__ = [
+    "AppServices",
+    "ServeMakers",
+    "accept_runner",
+    "build_production",
+    "build_testing",
+    "clock_setter_for",
+    "configured_notifiers",
+    "deploy_configuration",
+    "display_config",
+    "get_config",
+    "get_default_config_path",
+    "init_logging",
+    "load_email_config_from_dict",
+    "load_watchdog_settings",
+    "repair_reset_runner",
+    "repair_runner",
+    "send_email",
+    "send_notification",
+    "serve_loop_builder",
+    "site_opener",
+    "state_store_opener",
+    "writer_for",
+]

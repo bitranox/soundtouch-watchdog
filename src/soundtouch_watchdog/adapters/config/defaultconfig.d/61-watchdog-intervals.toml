@@ -1,0 +1,37 @@
+# ==============================================================================
+# Watchdog intervals - how often the watchdog looks, and how long one look may take
+# ==============================================================================
+#
+# Environment variables and .env keys are named as in 60-watchdog-site.toml, e.g.
+#   SOUNDTOUCH_WATCHDOG___WATCHDOG__INTERVALS__SITE_PASS_S=900
+#
+[watchdog.intervals]
+# Purpose: How often the site is read (speakers, service, clocks), in seconds
+# Type: integer, 60..86400
+site_pass_s = 600
+
+# Purpose: How often every preset's stream is probed, in seconds; not more often than the site
+# Type: integer, site_pass_s..604800
+station_pass_s = 86400
+
+# Purpose: Longest one pass may take; a pass that outlives it ends the process (exit 70) so the
+#          service manager restarts it and the start message reports the gap. A pass with a
+#          message gets the notifiers' budgets on top (timeouts.email_budget_s + ntfy.timeout_s),
+#          and a pass that pings the heartbeat gets heartbeat.timeout_s on top. With repair enabled
+#          it must also cover repair.repair_budget_s: at least 346 at the defaults; a live account
+#          repair (its 245 s budget) needs at least 441, beside a live clock repair (340 s) 536
+#          with site_pass_s at least 607. The repair command and repair-reset run under it too.
+# Type: integer, 30..3600; longer than one slow read (5 service calls, a speaker read and a
+#       stream probe at their budgets: 195 at the defaults); plus the notifiers' budgets, and the
+#       heartbeat's timeout when heartbeat.secret_url is set, shorter than site_pass_s
+pass_deadline_s = 300
+
+# Purpose: self-check reports the last completed pass as stale once it is older than this many
+#          site intervals (serve not running, or every pass failing)
+# Type: integer, 2..1000
+stale_after_site_intervals = 2
+
+# Purpose: Added to a holder's pass deadline, in seconds, to bound a wait for the state lock
+#          (serve's next pass, accept); a holder bounded by the same deadline has let go by then
+# Type: integer, 5..600
+lock_wait_margin_s = 30

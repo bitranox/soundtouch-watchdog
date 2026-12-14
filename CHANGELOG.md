@@ -1,0 +1,859 @@
+# Changelog
+
+All notable changes to this project will be documented in this file following
+the [Keep a Changelog](https://keepachangelog.com/) format.
+
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-14
+
+### Added
+- The `account-short` preset repair runs. With repair enabled and `account-short` in
+  `[watchdog.repair] kinds`, a regular pass repairs at most one account: for each button the
+  account's stored copy lost while every speaker still holds it, it adopts the speaker's preset
+  into the copy, once the fault is confirmed and the account stood unchanged `quiet_s`. A later
+  regular pass judges whether it held; a repair that held replaces the account's alert by its
+  report. A repair that did not hold, spread to another speaker or was interrupted latches
+  automatic account repair off until `repair-reset`, and every message says so. It writes only
+  while `[watchdog.repair] dry_run` and `[watchdog.repair.account] dry_run` are both false; the
+  account switch defaults to true. A configuration with the master `dry_run = false` and
+  `account-short` in `kinds` (the default) now runs dry-run account re-reads, sends what it would
+  write as a preset repair report, and keeps its state through the latching store.
+- `repair --speaker <id|ip> [--dry-run] [--json]` repairs one speaker's account now, with the step
+  a pass repairs with and bound like a pass: the quiet wait without the state lock, then the lock,
+  the pass deadline, and the latch and window read under it. It waits only when waiting can let the
+  repair be made: a fault only a `serve` pass can confirm is refused `not-confirmed` at once, and
+  a fault back inside its alert cooldown `in-cooldown` at once, saying when the cooldown ends (a
+  serve pass after that confirms it, and `repair` can be run after that pass). What a pass saved
+  of the account during the wait counts, and a speaker found in another account under the lock is
+  refused: "the speaker moved to another account during the wait; run repair again". The speaker
+  is its device id, in any case, or its address; an address more than one speaker answers to is
+  refused naming each, and a speaker that names no account is said apart from one not found. A
+  live run ends `not-verified` and prints from when the next regular pass judges it. Exit 0 a
+  repair made or, with `--dry-run`, planned, or nothing to repair (the account read whole, with no
+  account-short fault on it); 1 not repaired; 2 could not tell, among it a read under the lock
+  that did not see the account whole ("could not tell: the read under the lock did not see the
+  account whole", naming the speakers unread).
+  It refuses (exit 78) with "repair needs account repair on:
+  [watchdog.repair] enabled = true with account-short in kinds (a dry run included)", and without
+  `--dry-run` with "repair without --dry-run needs a live account repair: [watchdog.repair]
+  dry_run = false and [watchdog.repair.account] dry_run = false; or run it with --dry-run".
+- `repair-reset [--json]` clears only the latch that stood when it started, under the state lock,
+  and removes no repair record. A repair it finds left in progress is turned interrupted and named, and latches
+  account repair off again, as when a pass finds it: the run exits 1 and says to read that
+  repair's report, then run `repair-reset` again. It logs and prints who ran it (`SUDO_USER`, else
+  the login name, else `uid N`: a name, not proof of identity; a missing name never fails it) and
+  when.
+- `self-check` lists each repair kind's mode (live or dry run) and the account repair's latch,
+  repairs waiting to be judged, and a repair in progress, shown as such without changing the file.
+  A `spread` latch adds the report's own sentence: "If you changed a preset yourself in the
+  window, reset with `soundtouch-watchdog repair-reset`."
+- While account repair is on, a dry run included, a state file that has to be replaced (it could
+  not be read and was moved aside) starts with automatic account repair latched off
+  (`state-replaced`): the file moved aside may have held a latch or a repair in progress.
+- `serve`'s start message names each repair kind's mode.
+
+### Changed
+- Linux only, Python 3.15 only (`requires-python = ">=3.15"`). Install with
+  `uv tool install --python 3.15 soundtouch-watchdog` (uv downloads Python 3.15 when the machine
+  has none); the Compose example runs `ghcr.io/astral-sh/uv:0.13.15-python3.15-trixie-slim`,
+  pinned by digest. On Linux:
+  - `self-check --json` no longer carries `state_file_write_needed`, and the
+    `state-file-not-writable` problem is gone: a save replaces the state file through its
+    directory, so a read-only state file never stopped one.
+  - `install-service` no longer has a "not Linux" refusal; exit 78 lists the remaining reasons.
+    Its refusal of an executable under a home directory now suggests
+    `uv tool install --python 3.15 soundtouch-watchdog`.
+  - A path part longer than 255 bytes of UTF-8 (the Linux limit) behind a missing directory is
+    refused as "a name longer than this system allows"; up to 255 bytes it is reported missing.
+    The count was UTF-16 units, so a name of 128 to 255 non-ASCII characters was reported
+    missing.
+  - A refused read or replace of the state file fails at once instead of retrying for up to
+    2 seconds.
+- JSON is read and written with pydantic-core (already a dependency) instead of orjson: the
+  state file, `--json` output, ntfy requests and `--set` values, on every interpreter,
+  free-threaded 3.14t and 3.15t included. orjson is no longer a dependency: it ships no
+  free-threaded build and carries four unpatched advisories (PYSEC-2026-4403 to 4406). The bytes
+  written are unchanged, and existing state files read as before. The `lib_log_rich` floor is
+  8.3.1 and the `lib_layered_config` floor 9.1.0, the releases that dropped orjson too; the
+  compose example's `exclude-newer` moves to 2026-12-12T23:07Z, the first whole minute after the
+  `lib_layered_config` 9.1.0 upload.
+- `serve`, `self-check` and `repair` refuse (exit 78) account repair on, a dry run included,
+  unless one configured notifier carries both the `account-short` alert and the repair reports:
+  "repair.enabled with account-short in repair.kinds needs one configured notifier that carries
+  both the account-short alert and the repair reports ([watchdog.messages.<notifier>]: alerts on,
+  account-short not in muted_kinds, and repairs on): no account is repaired without an alert, and
+  a repair that held replaces that alert by its report, so without both on one notifier a preset
+  could change unreported".
+- The load refuses `[watchdog.repair.account] dry_run = false` with a `repair_budget_s` below a
+  live repair of all six preset buttons: 245 s at the default timeouts, with
+  `intervals.pass_deadline_s` at least 441; beside a dry-run clock repair 275 s (deadline 471);
+  beside a live clock repair 340 s (deadline 536, `intervals.site_pass_s` at least 607). The 150 s
+  default refuses all three. A dry-run account repair reserves the same figure: `serve`
+  warns at start when the budget cannot carry it, and each pass refuses such a plan `no-time`. A
+  plan the whole budget can never carry (an account read in more than one wave of
+  `timeouts.max_parallel` speakers) is refused `budget-too-small` on every pass, and the
+  account's alert names what to raise, for example "raise repair.repair_budget_s to cover it: at
+  least 305, with intervals.pass_deadline_s at least 501".
+- `accept` and `self-check` name the holder of the state lock neutrally: `accept` waits with
+  "waiting for the state lock <path>: another process holds it (a serve pass or another watchdog
+  command)" (it said "serve is running a pass"), and `self-check`'s `state lock:` line reads "held
+  by another process (a serve pass or another watchdog command); not waited for".
+- ai-transparency.md describes this project and states its licence as the MIT License, as
+  `LICENSE` and `pyproject.toml` do; it was another project's page, under another licence.
+
+### Fixed
+- The GitHub and PyPI links, badges and install commands in README.md, INSTALL.md, SECURITY.md and
+  the Quickstart notebook named the project `soundtouch_watchdog`; they now use
+  `soundtouch-watchdog`, the repository and distribution name `pyproject.toml` publishes, and the
+  INSTALL.md pin example reads `@v<version>` instead of a tag that does not exist.
+
+### Rollback
+- The state file keeps the account repair's state (its latch, records and views) under a new
+  key, written only while it holds something. 0.1.4 reads the state file strictly: rolled back
+  to, it keeps a state file that never held an account repair state; one that does, it reads as
+  corrupt, copies to `<state file>.corrupt-<epoch>` and replaces with a fresh state, losing the
+  last-known-goods with it.
+- Remove the `[watchdog.repair.account]` table from your configuration before rolling back: 0.1.4
+  does not know it and refuses the configuration (exit 78).
+
+## [0.1.4] - 2026-12-05
+
+### Changed
+- **The per-pass log line names the finding kinds and the duration in its text**, so a journal
+  that keeps only the message has them: `site pass: 2 finding(s) [unreachable 1, unregistered 1]
+  in 1.3 s; 0 alert(s) and 0 recovery(ies) due, 0 held` (kinds in kind order, each with its count,
+  the duration to a tenth of a second; a pass with no findings has no brackets). 0.1.3 logged only
+  the total, `site pass: 2 finding(s), 0 alert(s) and ...`. The line's structured fields also
+  carry each kind's count as a flat `pass_findings_<kind>` key (`pass_findings_absolute_location`
+  for `absolute-location`) beside the nested `pass_findings`, ready to become one queryable field
+  each if journald is switched on; it stays off by default.
+- The shipped `90-logging.toml` and `.env.example` no longer say journald needs `python3-systemd`:
+  lib_log_rich writes the journal socket itself without it.
+
+### Fixed
+- **`install-service` restarting a running serve**: `systemctl restart` waits for the old serve
+  to stop, which systemd lets take up to the unit's `TimeoutStopSec` (441 s by default), but the
+  call was bounded by `command_timeout_s` (120 s), so a slow stop failed the install with exit 2
+  while systemd was still stopping it. That one call now gets `TimeoutStopSec` plus
+  `command_timeout_s` (561 s by default, growing with the site the stop timeout is sized for);
+  every other `systemctl` and `systemd-run` call keeps `command_timeout_s`. Before the restart
+  the command prints `stopping the old serve (up to N s)`, on stderr with `--json` so stdout
+  stays the one envelope, and not with `--no-start`.
+
+## [0.1.3] - 2026-12-05
+
+### Added
+- **HTML mails**: the email notifier sends each message as multipart/alternative, the plain text
+  first (unchanged, byte for byte) and an HTML page second: a summary line, a Watchdog card for
+  its own notes and what the hourly limit held back, a Site card (the site-wide unreachable alert
+  included), one card per speaker with a status badge (ALERT, OK, or a grey DRY RUN for a
+  speaker whose repair was only a dry run), its faults with their fixes, recoveries and clock
+  repairs, the first-pass summary as a table, and a
+  footer naming the host, the version and the `[watchdog.messages.email]` switches for the parts in
+  the mail. No image, web font or script; a dark variant for mail apps that honour it. A renderer
+  that fails costs only the HTML: the mail goes out as plain text and the error is logged.
+- **`mail-preview`**: `--out DIR` writes every kind of mail as an HTML page from made-up data
+  (alerts, recoveries, the first-pass summary, the watchdog's notes, clock repairs and a dry run,
+  the site-wide unreachable alert, the note of messages the hourly limit held back, the test
+  message) and a worst case of eight speakers with every alerting fault kind among them; `--send`
+  mails that worst case through the email notifier to the configured recipients instead, its
+  subject starting with `[PREVIEW] `. An `--out` that cannot be written, an existing file or a
+  directory this user may not write into included, exits 2 with an `io` refusal. It reads and
+  writes no state.
+
+## [0.1.2] - 2026-12-04
+
+### Added
+- `[watchdog.alerts] unreachable_scope` (`"speaker"`, or `"site"`): with `"site"` the site keeps ONE
+  `unreachable` streak, alert and cooldown instead of one per speaker, as a preset guard does. Every
+  pass with at least one speaker unreachable grows it, whichever speaker that is; its alert, under
+  "Site", names every speaker unreachable when it is sent; it clears on a pass that read every
+  expected speaker and found none unreachable. `thresholds.unreachable`, `cooldown_s` and
+  `confirm_hold_s` apply to it unchanged. The default `"speaker"` alerts as before; changing the
+  setting drops the streaks kept under the other scope without a message.
+- `[watchdog.intervals] stale_after_site_intervals` (2) and `lock_wait_margin_s` (30), formerly fixed
+  in code.
+- `[watchdog.timeouts] stream_max_redirects` (5) and `service_max_bytes` (4 MiB), formerly fixed in
+  code.
+- `[watchdog.alerts] failing_passes_reported_at` (3) and `account_ending_chars` (4), formerly fixed in
+  code. `account_ending_chars` also sets how much of an account a changed or lost account binding
+  and `accept`'s output show, and an account changed to one that ends alike now shows enough
+  characters to tell the two apart (formerly "was ...0001, now ...0001").
+- `[watchdog.ntfy] urgent_priority`, `default_priority`, `urgent_tags` and `default_tags`, formerly
+  fixed in code.
+- `[watchdog.repair] resolve_budget_s` (12 s), formerly fixed in code.
+- `[watchdog.service_manager] restart_sec_s` and `stop_margin_s` (60 s each), which `install-service`
+  writes into the unit as `RestartSec=` and the margin of `TimeoutStopSec=`; formerly fixed in code.
+  Run `install-service` again after changing them.
+- `[watchdog.service_manager] command_timeout_s` (120 s, 90..3600): how long each `systemctl` and
+  `systemd-run` call of `install-service` may take; the sandboxed `self-check` it runs gets 10 s less
+  as its `RuntimeMaxSec=`. Formerly fixed in code; the clock repair keeps its own timeouts.
+- `[watchdog.repair.clock] fallback_server` (`pool.ntp.org`): the clock repair's last time source,
+  formerly fixed in code; empty for none. An empty `fallback_server` with an empty `ntp_servers` is
+  refused at load (exit 78), since the default gateway may be absent at repair time: list the gateway
+  in `ntp_servers` explicitly.
+
+### Changed
+- **The shipped `[watchdog]` defaults are grouped**: `60-watchdog.toml` is split into
+  `60-watchdog-site.toml`, `61-watchdog-intervals.toml`, `62-watchdog-timeouts.toml`,
+  `63-watchdog-alerting.toml`, `65-watchdog-notifiers.toml` and `66-watchdog-repair.toml` (with
+  `67-watchdog-service-manager.toml` for the new `[watchdog.service_manager]`), beside
+  `64-watchdog-messages.toml`; CONFIG.md, "Where each setting lives", names the file of each table.
+  Every table and key keeps its name and value, so a `config.toml`, an environment variable and the
+  `install-service` drop-in work unchanged. `config-deploy` removes the old `config.d/60-watchdog.toml`
+  an earlier `config-deploy` wrote while it is byte for byte as written (every value commented out,
+  so it sets nothing); one that differs is left in place and named in a warning, since a key
+  uncommented in it still applies: move that key to `config.toml`, then delete the file.
+- **Every command runs in the watchdog's own environment**: the runner behind `install-service`
+  (`systemctl`, `systemd-run`) and the clock repair (`ip`, `ssh`) builds each child's environment
+  from the watchdog's own, and a caller can only set or replace variables (`LC_ALL=C`) or leave out
+  names by prefix. It no longer takes a whole environment from its caller, so no caller can start
+  a command without `PATH` and `HOME`, or on Windows without `SystemRoot`, which a child cannot
+  start without. Every caller already handed over a copy of the watchdog's environment, so nothing
+  a command sees changes.
+
+### Fixed
+- **The sdist holds only the repository's files**: hatchling reads only the root `.gitignore`, so
+  local working trees ignored by their own nested `.gitignore` or by `.git/info/exclude` were packed
+  into the sdist too, one of them with a link to an absolute path that made the sdist impossible to
+  unpack and `make build` fail. They are now excluded in `[tool.hatch.build.targets.sdist]`.
+
+## [0.1.1] - 2026-12-04
+
+### Added
+- **At most one message an hour per notifier** (`[watchdog.alerts] min_interval_s`, default
+  `3600`): whatever is due, each notifier is sent no more than one message per interval, so a fault
+  that loops (a speaker dropping off and coming back every pass, passes failing and completing in
+  turn, serve restarted every minute by its service manager) cannot turn into a message every pass.
+  The per-fault cooldown bounded each fault alone, not their sum, and every start sent its own
+  message. A held message is not lost: what it carried stays owed and rides the next message; an
+  alert that fell due stays owed even once its fault cleared and then goes out with its recovery; a
+  held start message or failing report is named in the next message, or in a note sent on its own
+  once the floor opens. The floor is kept in the state file, so a restart does not reopen it. See
+  CONFIG.md, "The hourly floor".
+- **Clock repair over ssh (opt-in)**: with `clock-reset` in `[watchdog.repair] kinds`, a speaker
+  whose clock a power cut reset is set right on the first pass that finds it. The watchdog reads the
+  clock again, runs `ntpd -q -n -p <source>` on the speaker over ssh (the `[watchdog.repair.clock]`
+  `ntp_servers` in order, then this host's default gateway, then `pool.ntp.org`, until one
+  succeeds), and checks the result with a fresh read; a clock that held raises no alert, one that
+  did not keeps its `clock-reset` finding. Each speaker is tried at most once per `window_s`; an
+  attempt where ssh never got in is retried on the next pass, and an attempt cut off by a kill is
+  marked interrupted. It is off by default and a dry run until `dry_run = false`; a clock-only
+  repair needs no `speaker_service_url` and no confirm hold. Every attempt, dry runs included, is
+  reported under the new `repairs` message switch (the clock before and after, each source with its
+  exit status, a `Fix:` line naming the `ssh-keygen -R` command when the speaker's host key
+  changed, the result and when it may be tried again), and the speaker waits until a notifier took
+  the report. The speakers' host keys are learnt into `known_hosts` in the state directory.
+  `self-check` reports an `ssh-missing` problem while the repair is live and its ssh is not found.
+  A speaker's clock is judged against the moment it was read, not the end of the pass. Supported
+  on the systemd route; the Compose image has no ssh, and `docs/examples/compose.yaml` carries a
+  recipe for a derived image. See CONFIG.md, "Repair: the speaker clock".
+- **Message switches per notifier**: `[watchdog.messages.email]` and `[watchdog.messages.ntfy]`
+  each switch off the start message, the corrupt-state notice, alerts, recoveries, the first-pass
+  summary, the failing-passes report and "passes complete again" (all default on), and
+  `muted_kinds` lists alert kinds that notifier never sends. A recovery goes only where its alert
+  goes, a part no notifier carries is settled at once, and an alert kind no notifier carries is
+  counted but never held or alerted; a corrupt notice no notifier carries is logged as a warning
+  naming where the file was moved. When every message is switched off for every configured
+  notifier, `self-check` reports a `sends-nothing` problem and `serve` logs a warning at its
+  start. See CONFIG.md, "Messages: which notifier is sent what".
+- **A notifier with every message switched off is not watched for health**: its failing streak is
+  dropped at the next start or pass, and `serve` raises no `notifier-failing` alert and
+  `self-check` no problem for it (it would otherwise repeat for ever, as nothing is sent through
+  it to end the streak). An earlier `notifier-failing` alert for it is closed with a "fine again"
+  recovery through the other notifier, as for a removed notifier. Switched back on, it starts
+  fresh.
+- **`accept`**: makes the current state the last-known-good after a deliberate change (a preset,
+  an account, a retired speaker). A speaker read completely is taken as it is now and the alerts
+  that difference raised are cleared without a recovery message; a speaker the service no longer
+  lists is retired along with its alerts. `--dry-run` previews the change without saving it.
+- **`test-alert`**: sends one clearly labelled test message through each configured notifier (and
+  the heartbeat with `--heartbeat`), trying every notifier even after one fails, so a broken
+  notifier can be found and fixed without waiting for a real fault. It touches no state.
+- **`self-check`**: checks that the current user, with the current configuration, can run
+  `serve` - the configuration, a notifier being configured, and read/write/lock access to the
+  state file and its directory - and summarises what the state says: the last completed pass and
+  its age, failing passes, an unreported corrupt state, alerting keys, failing notifiers.
+- **`install-service`**: installs `serve` as a systemd unit (Linux, systemd 242+, as root), with
+  `User=`/`Group=`/`StateDirectory=` and a stop timeout sized from the configuration, then
+  verifies it as the user it runs as via a sandboxed `self-check`. `--print` previews the unit and
+  its configuration drop-in without writing, starting, or needing root. See `INSTALL.md`,
+  "Running as a service".
+- **A Docker Compose example** (`docs/examples/compose.yaml`) for running `serve` without systemd:
+  one service on the uv-maintained image, pinned by uv version tag and digest, with a pinned
+  package version and the `uv_resolution` config's `exclude-newer` so every dependency resolves the
+  same on every host, external named volumes for the state directory and uv's cache, and the
+  secrets kept out of the file itself. `compose.prerelease.yaml` runs a locally built wheel until
+  the package is on PyPI. See `INSTALL.md`, "Running as a service", which also covers installing
+  the systemd route from a wheel before the first release and where that route's settings and
+  secrets go.
+- **The `httpx`, `httpx2`, `httpcore` and `httpcore2` loggers are floored at `WARNING`**,
+  whatever `[lib_log_rich]` `console_level`/`backend_level` are set to: their `INFO`/`DEBUG`
+  lines can otherwise carry a secret token in a request URL or a response header. Documented in
+  `CONFIG.md` beside `extra_max_value_chars` (which also caps a failing pass's traceback).
+
+### Changed
+- `lib_layered_config>=9.0.4` (was 7.7.0): 9.0.0 removes the `lib_layered_config.examples` shim and
+  `lib_layered_config.deploy.LinuxDeployment`, so with the old floor a fresh install that resolved
+  9.0.0 failed at import. `DeployAction` (and `DeployResult`) are imported from the package root,
+  and the app layer's `config.d` path comes from the resolver's own `destination_for(Layer.APP)`
+  (the same path, with or without a profile or `LIB_LAYERED_CONFIG_ETC`).
+- The `lib_log_rich` floor is 8.2.2 (was 8.1.2): 8.2.0 backs off from an unreachable Graylog
+  instead of stalling the log queue. The `lib_cli_exit_tools` floor is 2.5.0 (was 2.4.1) and the
+  `filelock` floor (Python 3.11+) is 4.3.1 (was 4.2.9). The Docker Compose example's
+  `exclude-newer` moves to 2026-12-04T08:54Z, the first whole minute after the `lib_layered_config`
+  9.0.4 upload, the newest of all the raised floors, so the floors resolve there.
+- **lib_log_rich 8.1.1.** An unknown key in `[lib_log_rich]` or `[lib_log_rich.payload_limits]` is now
+  refused as `lib_log_rich.<key>: Extra inputs are not permitted` (exit 78 for the commands that read
+  the configuration, as for `[email]`); it used to be dropped silently, leaving the intended setting at
+  its default. An unexpected error in `send-email` or `send-notification` logs its traceback as the
+  `send_traceback` field, and the SMTP failure at DEBUG as `smtp_traceback`, every URL cut to its
+  host as `serve` does: lib_log_rich 8 renders a record's own traceback on every sink (the console,
+  journald's `MESSAGE`) without scrubbing it, so a cause quoting a URL with credentials would have
+  been shown as written. A long console log line is no longer wrapped at 80 columns when stderr is not a terminal (a
+  systemd service, a log file), so one event stays one record.
+- **Synced with bitranox_template_py_cli 2.4.1.** The `[email]` settings are read into btx_lib_mail's
+  `ConfMail` (the file keys `smtp_hosts`, `use_starttls`, `timeout` are unchanged); a refused value names
+  the file key (`email.timeout: ...`) and an unknown key is refused as `email.<key>: unknown key` (exit 78).
+  A non-ASCII SMTP user name or password is now sent with UTF-8 AUTH PLAIN instead of being refused. An
+  invalid `--profile` name and a malformed or conflicting `--set` exit 2 for every command (exit code
+  change), checked before the configuration loads. A refused `LOG_*` variable or logging table still stops
+  every command with exit 78, and an invalid section is still one `Error:` line.
+- **`[watchdog.heartbeat] start_message` moved to `[watchdog.messages.<notifier>] start`.** The
+  old key is refused (exit 78) with a message naming the new one; set `start = false` in each
+  notifier's table that should not be sent the start message.
+- **The corrupt-state notice is no longer forced on.** It was sent at start even with the start
+  message off; it is now sent where `[watchdog.messages.<notifier>] corrupt_state` is on, alone
+  when `start` is off.
+- **A refused attachment exits 77, not 1 with a traceback (exit code change).** An attachment
+  btx_lib_mail's security checks refuse (a blocked extension, a file under a blocked directory, a
+  symlink, a file over the size limit) made `send-email` exit 1 with
+  `Error: Unexpected error - Attachment security violation (...)` and log the refusal with a
+  traceback, as if the program had crashed. It now exits 77 (`ExitCode.ATTACHMENT_REFUSED`,
+  sysexits `EX_NOPERM`: not permitted by policy) with one line,
+  `Error: Attachment refused by security policy - <the library's reason>`, logs no traceback, and
+  delivers nothing. A script that checks for 1 after a refused attachment must check for 77. With
+  `email.attachments.raise_on_security_violation = false` the attachment is still skipped with a
+  warning and the message sent, as before.
+- `lib_layered_config` floor raised to `>=7.0.1`, which converts an unquoted `.env` value the
+  same way the environment layer does (`true`/`false` to a boolean, an all-digit value to a
+  number, a JSON list or object to one, and `null`/`none` to empty - except for a secret key such
+  as a password or token, where `null`/`none` stay the text written). A text field that is a
+  credential or a name (`watchdog.admin.username`, `watchdog.admin.password`,
+  `watchdog.ntfy.token`, `watchdog.ntfy.topic`, `watchdog.alerts.site`, `email.smtp_username`,
+  `email.smtp_password`) reads an unquoted all-digit `.env` or environment value back as the
+  digits written. Every other conversion of one of those fields is refused by the section that
+  holds it (exit 78, naming the key; a command that does not read that section is not stopped): an
+  unquoted `true`/`false`, list, object or `null`/`none`, a number that is not a plain integer
+  (`1e3`, `1.50`, `3.5`; a JSON integer member written `-0` reads as `0`), and any number from a
+  TOML file or `--set` (`0x1F`, `1_000`, `123456`), whose written text cannot be recovered from the
+  number. Write the value quoted - `"..."` in
+  `.env` or a TOML file, `--set 'key="..."'` on a command line - to keep it text. See `CONFIG.md`,
+  ".env File Support".
+- `python-dotenv>=1.2.4` is a declared dependency now that logging reads the `LOG_*` lines of a
+  `.env` itself (see Fixed); it was already installed, through `lib_log_rich`.
+- `btx_lib_mail` floor raised to `>=4.0.0`, for the SMTP session deadline (see Fixed). 4.0.0 also blocks
+  the dangerous attachment extensions of both platform families on every platform, so
+  `send-email` on Linux or macOS now refuses an `.exe`, `.bat`, `.ps1` or `.dll` attachment by
+  default (and on Windows an `.sh` or `.py`) unless `[email.attachments]` says otherwise; the
+  refusal exits 77 (see the attachment entry above).
+  Since 3.0.1 it refuses at load (`serve` exits 78) SMTP host
+  forms 2.0.0 accepted and then failed on at send time: **several hosts in one string**
+  (`smtp.a.example:587,smtp.b.example:587`, the comma form `README.md` documented until now; give
+  several hosts as a JSON array, one host per entry), an **unbracketed IPv6 address** (`fe80::1`;
+  write `[fe80::1]` or `[fe80::1]:25`) and a **port with no host** (`:25`). A host string with a
+  second colon after its port (`smtp.example.com:587:extra`) is still refused, as an invalid port.
+  `README.md` now shows only forms 3.0.1 accepts, and its `.env` examples use the short
+  `EMAIL__<KEY>` names a `.env` file needs (the prefixed names it showed were loaded under a
+  section nothing reads).
+
+### Security
+- **A refused `[lib_log_rich]` table keeps the shipped scrubbing.** Logging then falls back to
+  lib_log_rich's defaults so commands that read no configuration still run, but those defaults scrub
+  only `password`, `secret` and `token`, matched by exact field name: the shipped `smtp_password`
+  pattern was dropped. The fallback now carries the shipped `scrub_patterns`.
+- **A relay that echoes the SMTP password reshaped no longer leaks it into a failed send's reason.**
+  The reason already removed the password and the two base64 forms smtplib sends it in, but only
+  quoted exactly: an echo without its `=` padding, wrapped across reply lines, or cut short passed
+  through. Each form is now redacted from its first eight characters on, whitespace allowed
+  between them, as far as the reply keeps following it.
+- **The CLI's own output lines carry no control character.** Several lines quote text the
+  watchdog did not write: the paths `config-deploy` and `config-generate-examples` report (built
+  from `HOME`, `XDG_CONFIG_HOME` or `--destination`), a configuration error quoting a config
+  file, a relay's reply in a failed send. A carriage return, BEL or escape sequence in any of them
+  reached the terminal as is and could rewrite what the operator saw. The writer every command
+  prints through now removes them from each line and keeps the line breaks. `--json` output is
+  pure ASCII instead, every other character escaped (`\u00ad`), so a name in it still matches
+  what the service holds on any console: orjson escaped only the C0 controls, and a cp1252 pipe
+  degraded what it could not encode. `config` is covered too: its JSON is that same ASCII, and its
+  human display, which lib_layered_config renders, spells each control or format character in a
+  value or section name as its TOML escape (`\u202E`), where the library passed a bidi
+  override, soft hyphen, line separator or C1 control through, and printed a top-level string
+  (`config --section <name>`) verbatim, ESC sequences included.
+- **`config-deploy` leaves every permission decision to `lib_layered_config`, which never reads
+  `.env` for it.** The command read `[lib_layered_config.default_permissions]` through its own
+  configuration, a `.env` found upward from the working directory included, and applied only
+  `enabled` from it: a configured or `--set` per-layer mode (`user_directory = "0o750"`) was never
+  applied, while a `.env` holding `..._ENABLED=false` turned permission setting off. It now passes
+  its options and any `--set` of that section to one `deploy_config` call; the library reads the
+  section from the configuration files the deploy does not target and the environment, applies
+  each target's configured modes, and refuses a malformed, unsafe or unknown setting before
+  anything is written: exit 78, one `Error:` line per problem naming the key and where it was set,
+  and a hint in the CLI's own spelling when both mode options would deploy past it. A string mode
+  outside 0..0o7777 or not a plain octal literal (`"10000"`, `"-1"`, `"7_5_0"`) no longer falls
+  back to the default silently, a non-boolean `enabled` no longer prints a raw validation error,
+  and the section set to a non-table (`--set lib_layered_config.default_permissions=5`) no longer
+  crashes with exit 1. A bare integer mode is refused, because it is read as DECIMAL (`400` is
+  `0o620`). **Group write and an execute bit on a deployed file are now refused** like world write,
+  in a configured mode and in `--dir-mode`/`--file-mode` alike. `--no-permissions` together with a
+  mode option is a usage error (exit 2). The files a deploy targets are never read for it, so
+  `config-deploy --force` replaces a broken user file; a file of another layer that does not load
+  still stops it with 78.
+- **An email attachment allow or block list given in a form it cannot be read in is refused
+  instead of silently ignored.** A comma-separated value (`.pdf,.txt` in an environment variable
+  or `.env`) arrives as one string, and the validators turned any value that was not a list into
+  "not configured", so btx_lib_mail's default lists applied in place of the configured ones. A
+  list or tuple is read as its items (an empty one still means not configured), a set is kept as
+  given, an empty value means not configured, and anything else fails validation naming the
+  setting and the accepted form (a JSON array such as `[".pdf", ".txt"]`). `smtp_hosts` and
+  `recipients` no longer turn a tuple or another non-list value into an empty list. The shipped
+  `50-mail.toml` and `.env.example` documented the comma form for all six list settings; they now
+  show the JSON-array and per-index forms.
+
+### Fixed
+- **On Windows, the clock repair's `ssh-keygen -R` fix line works when pasted.** It quoted the
+  `known_hosts` path by POSIX shell rules, which wrap every Windows path in single quotes that
+  cmd.exe passes on as part of the path. On Windows the line now takes the double quotes a
+  program's command line uses, and only where a word needs them; POSIX quoting is unchanged.
+- A failure while shutting down logging no longer replaces the command's result: `main()` used to
+  end in a `RuntimeError` traceback ("Queue worker failed to stop within the allotted timeout") when a
+  log sink such as an unreachable Graylog stalled lib_log_rich's queue, losing the exit code of a
+  finished command. It now prints one warning on stderr and keeps the exit code.
+- **The installed service starts again: the unit hides the homes with `ProtectHome=tmpfs`.**
+  lib_layered_config 7.1.1 and later refuse a configuration location they cannot check, and
+  `ProtectHome=yes` made the run user's home under `/home` impossible to enter, so
+  `install-service`'s sandboxed check, and `serve` itself after a restart, exited 78 with
+  `<home>/.config/soundtouch-watchdog/.env cannot be read: Permission denied`. `tmpfs` mounts an
+  empty `/home`, `/root` and `/run/user` instead: the homes stay hidden, and the user layer and its
+  `.env` read as absent; the configuration still comes from the app layer. Run `install-service`
+  again on an existing install to get the new unit.
+- **A digit-only `.env` value no longer stops logging setup with `Input should be a valid string`.**
+  lib_layered_config 7.1 reads an unquoted `.env` or environment value that spells a number
+  losslessly as an int, so `LIB_LOG_RICH__SERVICE=4711` reached the logging section's text settings
+  as a number and was refused. `service` and `environment` now turn such a number back into the
+  text that was written; numeric settings still read as numbers and a value that is not text is
+  still refused. The credential and name fields of the other sections already restore their digits
+  where the layer allows it.
+- **A refused `[lib_log_rich]` table is announced by every command.** Logging then runs on its
+  defaults; a command that reads the configuration already exited 78 naming the key, but `info`,
+  `config-deploy` and the other commands that read none ran without a word about it. Every command
+  now prints one `Warning: logging runs on its defaults: <reason>` line on stderr first.
+- **A refused mail option is told in one line.** `send-email` and `send-notification` with an
+  invalid override (`--timeout -5`, a malformed `--smtp-host`) printed pydantic's multi-line report,
+  type tag and documentation URL included. They now print one line like a refused `[email]`
+  section, `Error: Invalid option value - email: timeout must be positive, got -5.0`, and still
+  exit 22.
+- **Logging takes only the `LOG_*` lines of a `.env`.** Logging used to copy every line of the
+  nearest `.env` into the process environment, so a later configuration load (`config --profile`,
+  the deploy's permission read) took an app-prefixed line such as
+  `SOUNDTOUCH_WATCHDOG___EMAIL__FROM_ADDRESS` for the environment layer, and a prefixed
+  `default_permissions` line refused `config-deploy`. Now only `LOG_*` lines are copied, never over
+  a variable that is already set. With `--env-file` that file is the one read, so a `LOG_*` value
+  it holds counts like one from the environment (a refused one stops every command with exit 78);
+  without it, the nearest `.env` from the working directory up to the project root. There is no
+  `${VAR}` expansion (the configuration loader has none either), and a file that
+  is not a regular file or is over the loader's 10 MiB cap is skipped: an `--env-file` naming a
+  FIFO no longer hangs.
+- **Logging no longer stops a command run from a directory its user cannot enter.** Logging's
+  `.env` search changed into the working directory, so any command run as the service account from
+  an admin's home (`sudo -u soundtouch-watchdog soundtouch-watchdog self-check` from `/root`)
+  stopped with exit 13 and only `PermissionError: ... Permission denied`. That search now walks the
+  path without changing directory and passes over a directory it cannot enter. On Python 3.14 that
+  makes such a run work; on 3.10 to 3.13 a command that reads the configuration still exits 78
+  with `Permission denied: '<cwd>/.env'`, from the configuration loader's own `.env` search
+  (`Path.is_file()` raises there), until that is fixed in `lib_layered_config`. Run from a
+  directory the account can enter (`cd /` first) meanwhile.
+- **A mail stuck with a slow SMTP relay now ends at its budget, and no more are started beside
+  it.** A relay that trickles its reply a byte at a time, each byte inside the socket timeout,
+  held an abandoned send's thread and SMTP connection for as long as it kept sending, and every
+  later alert started one more of each. Each host's SMTP session is now cut when what is left of
+  `watchdog.timeouts.email_budget_s` runs out, so the send ends at about its budget (a name
+  lookup, of the relay or of this host's own name for EHLO, is not interrupted). Until it
+  has ended, each further email send of that `serve` fails at once (a failed outcome saying the
+  previous mail is still with its relay), so it keeps at most one open.
+- **A refused state directory reached through a symbolic link names the directory at fault.**
+  With the `[watchdog.state]` directory (or a directory above it) a link into a tree `serve`'s
+  user may not enter, the refusal named the directory holding the link, which that user can
+  enter. It now follows the link and names the directory it may not enter.
+- **On Windows, a state path that can never exist is refused instead of read as missing.** A
+  name over 255 characters, and a path that runs on through a loop of symbolic links, are both
+  reported by Windows as "not found", so `check` said the state file was missing and `serve`
+  refused only later, quoting the system's "not found" when it tried to make the directory. Both
+  are now refused at the start with their own reason, as on Linux. So is a whole path of 260
+  characters or more (Windows' MAX_PATH) while long paths are off (`LongPathsEnabled` not 1),
+  every name in it short: Windows reports that as "not found" too. The refusal names both ways
+  out, turning long paths on or a shorter `[watchdog.state]` directory.
+- **Two `--set` values that conflict are a usage error instead of a crash.** One giving a key a
+  value and a later one putting a key under it (`--set a.b=1 --set a.b.c=2`) ended every command
+  with a `TypeError` traceback (exit 22); it now exits 2 naming both keys. `config-deploy` also
+  refuses a malformed `--set` with exit 2 when the configuration did not load, where it was
+  ignored.
+- **`email.smtp_hosts` and `email.recipients` set to nothing mean not configured.** A bare YAML
+  key or an environment `null` was refused as "Input should be a valid list" for both settings.
+  Both now read `None` as an empty list.
+- **An exception whose own text cannot be read no longer ends `serve` when raised at the top of
+  a failing pass's chain.** `serve`'s own rendering of an exception into one line now falls back
+  to the same stand-in text the standard library's own traceback formatter uses rather than
+  letting the broken `__str__` raise a second time; every other place in the codebase that put an
+  exception's text on a line is guarded the same way.
+
+## [1.7.2] - 2026-09-12
+
+### Fixed
+- **`--set` overrides now report the CLI as their source.** `Config.with_overrides` returns the
+  merged data with the ORIGINAL provenance map by design, so an overridden key kept naming the
+  file it replaced and `config` sent a reader to a file holding the old value. The override path
+  rebuilds provenance, naming layer `cli` with no path for exactly the keys `--set` supplied and
+  leaving every other key's source alone.
+
+## [1.7.1] - 2026-08-01
+
+Re-release of 1.7.0, which was tagged but never published: PyPI rejected the upload because
+that filename had been used by a file that has since been deleted, and PyPI never permits
+filename reuse. Package contents are identical to 1.7.0.
+
+## [1.7.0] - 2026-08-01 [NOT PUBLISHED]
+
+### Added
+- **`adapters/cli/safe_console.py`, an encode-safe replacement for `click.echo`.** A Windows console at
+  codepage 1252 gives Python an `errors="strict"` stream, so writing a check mark raises
+  `UnicodeEncodeError: 'charmap' codec can't encode character '✓'` and the command exits 1 *after*
+  its work has already succeeded. Click does not protect against this, and Rich raises the same way
+  through its own writer. `safe_console.echo` degrades at the sink, so a UTF-8 terminal and every email
+  body still receive the character and only a stream that cannot encode it sees `[OK]` / `[X]` /
+  `[!]`; `safe_console.safe_stream` wraps a writer handed to Rich.
+
+  The template itself never emitted such a character, but nine repos derived from it have since
+  drifted into doing so, which is why the protection and its guard now ship from here.
+
+### Changed
+- All 21 `click.echo` call sites route through `safe_console.echo`. `tests/test_safe_console.py` asserts that
+  no module calls `click.echo` or builds an unwrapped `Console(file=sys.stdout)` again, so a project
+  scaffolded from this template keeps the property by construction.
+
+## [1.6.2] - 2026-07-24
+
+### Fixed
+- CI (scheduled runs install the latest ruff) went red on `PLR0917` (too many positional arguments) for the four CLI command callbacks. Their option parameters are now keyword-only, which matches how Click actually invokes them (`f(ctx, **ctx.params)`) and drops the positional-argument count without suppressing the rule.
+
+### Changed
+- Removed the blanket `[tool.ruff.lint].ignore` list and fixed each cause at the root instead of silencing it: `RUF002` (en-dash to ASCII hyphen), `RUF022` (sorted `__all__`), `TC001`/`TC002`/`TC003` (typing-only imports moved into `TYPE_CHECKING`), and `TC006` (quoted `cast()` type expressions).
+- Added `[tool.ruff.lint.flake8-type-checking] runtime-evaluated-base-classes = ["pydantic.BaseModel"]` so the Pydantic models keep their field-type imports at runtime while the type-checking rules still apply everywhere else.
+- Genuinely deferred imports (the root/commands circular-import break, lazy heavy imports) now carry a narrow, documented `# noqa: PLC0415`; unjustified deferred imports were moved to module top. Deferred imports inside tests remain a deliberate idiom and are scoped-ignored.
+
+## [1.6.1] - 2026-07-20
+
+Re-release of 1.6.0. PyPI rejected the 1.6.0 upload because that filename was previously used by a file that has since been deleted, and PyPI never permits filename reuse. Package contents are identical to 1.6.0.
+
+### Added
+- `send_email()` and `send_notification()` accept an optional `transport` argument, exposing btx_lib_mail's `Transport` port so a delivery double can be injected at a real seam instead of monkeypatching `smtplib`.
+
+### Fixed
+- Mail tests failed against btx_lib_mail 1.5.0, which streams the message over the wire protocol directly (MAIL/RCPT plus DATA or BDAT) instead of calling `smtp.sendmail()`. The suite now injects a recording transport and asserts delivery intent (envelope sender, recipients, host failover order, credentials, payload), so it no longer depends on the library's internals.
+- `ConfMail.smtp_password` is a `SecretStr` as of btx_lib_mail 1.5.0 and is now unwrapped before comparison.
+- `config-deploy` emits an ASCII marker so it cannot crash on a cp1252 Windows console.
+- `validate_profile` normalised to raise `ValueError`.
+- DEVELOPMENT.md referenced a `make test-slow` target that no longer exists (4 places); the target is `make testintegration`. It also documented the SMTP username environment variable as `EMAIL__SMTP_USER`, but the field is `smtp_username`, so the correct name is `EMAIL__SMTP_USERNAME`.
+
+### Documentation
+- DEVELOPMENT.md documents the SMTP test seam: inject a `transport` double instead of patching `smtplib`, and leave `transport` off the application ports.
+
+### Changed
+- Raised the `btx_lib_mail` floor to `>=1.5.0`, which the injected transport seam requires. Other dependency floors refreshed and the current bmk Makefile adopted.
+- CI: configurable pytest marker exclusion, pip-audit scoped to the project dependency tree with direct-URL dependencies filtered out, `actions/checkout` v7 and `actions/cache` v6.
+- `codecov-cli` disabled (it capped `click<8.3.0` and held click on CVE-2026-7246); the redundant PYSEC-2026-2132 ignore dropped.
+- LF line endings pinned via `.gitattributes`; file modes normalised so the executable bit is set only on shebang scripts.
+- Quickstart notebook installs the package with uv.
+
+## [1.6.0] - 2026-07-20 [NOT PUBLISHED]
+
+Tagged and released on GitHub, but never published to PyPI: the upload was rejected because the `1.6.0` filename had been used by a previously deleted file. Superseded by 1.6.1, which carries the same changes.
+
+## [1.5.4] - 2026-06-14
+
+### Changed
+- Added a `typed_click.py` facade wrapping rich-click's `option` / `version_option` decorators behind explicit, fully-known signatures, keeping the CLI strict-clean under pyright 1.1.410 (`reportUnknownMemberType`) without disabling the rule (ignore isolated to the facade).
+- Bumped internal dependency floors: `lib_cli_exit_tools>=2.3.2`, `lib_log_rich>=6.3.5`, `lib_layered_config>=5.5.2`, `btx_lib_mail>=1.3.2`.
+
+## [1.5.3] - 2026-03-30
+
+### Changed
+- Bumped Codecov GitHub Action to V6
+- Updated CVE exclusion list: removed stale entries, added inline documentation for remaining exclusions
+- pip-audit set to warning-only to reduce CI noise
+
+### Fixed
+- Email transport: minor improvements to SMTP handling
+
+## [1.5.2] - 2026-03-05
+
+### Fixed
+- Re-release as 1.5.2: PyPI rejected 1.5.1 due to filename reuse after prior upload deletion
+
+### Changed
+- `get_permission_defaults()` now returns a `PermissionDefaults` Pydantic model instead of a raw dict, with typed field access and `dir_mode_for()`/`file_mode_for()` methods
+- `EmailSpy` now stores captured calls as `CapturedEmail` and `CapturedNotification` frozen dataclasses instead of `list[dict[str, Any]]`
+
+### Added
+- Tests for `--env-file` CLI option (argument passing, validation, end-to-end integration)
+
+## [1.5.1] - 2026-03-05 [YANKED]
+
+### Changed
+- `get_permission_defaults()` now returns a `PermissionDefaults` Pydantic model instead of a raw dict, with typed field access and `dir_mode_for()`/`file_mode_for()` methods
+- `EmailSpy` now stores captured calls as `CapturedEmail` and `CapturedNotification` frozen dataclasses instead of `list[dict[str, Any]]`
+
+### Added
+- Tests for `--env-file` CLI option (argument passing, validation, end-to-end integration)
+
+## [1.5.0] - 2026-03-02
+
+### Added
+- `--env-file PATH` global CLI option to load an explicit `.env` file instead of searching upward from the working directory
+- `dotenv_path` parameter added to `GetConfig` protocol, config loader, and in-memory adapter
+- `__all__` to `__init__conf__.py` listing all public symbols
+- `@pytest.mark.integration` marker on email integration tests
+
+### Fixed
+- Subprocess tests (`test_module_entry_subprocess_help`, `test_module_entry_subprocess_version`) now pass without editable install by setting `PYTHONPATH` to `src/`
+- pip-audit CVE-2025-8869 ignore (pip is environment-level, not a project dependency)
+
+### Changed
+- CI workflow: dynamic Python version matrix extracted from `pyproject.toml` classifiers
+- CI workflow: ruff cache restricted to GitHub-hosted runners
+- CI workflow: bandit reads configuration from `pyproject.toml` (`-c pyproject.toml`)
+- CI workflow: Codecov upload uses dynamically resolved latest Python version
+- Release workflow: `actions/upload-artifact` upgraded to v7
+- Added `[tool.hatch.metadata]` and `[tool.bashate]` sections to `pyproject.toml`
+- Documentation updates: CONFIG.md, README.md, DEVELOPMENT.md for `--env-file` option
+
+## [1.4.1] - 2026-02-13
+
+### Fixed
+- `reset_git_history.sh`: fixed shellcheck SC1083 warning by quoting `HEAD^{tree}` and normalized indentation to 4 spaces (shfmt)
+
+### Changed
+- Updated Makefile from v2.2.1 to v2.3.3
+- Bumped dependency minimums: `lib_cli_exit_tools` >=2.3.0, `lib_log_rich` >=6.3.3, `lib_layered_config` >=5.4.1
+- Added CVE ignore entries for CVE-2026-26007 and CVE-2026-25990
+- Updated CI/CD workflows and added Bash 4+ requirement for macOS
+
+## [1.4.0] - 2026-02-13
+
+### Changed
+- **Build automation**: replaced `scripts/` directory with `bmk`-based Makefile (`uvx bmk@latest`); all build, test, bump, push, and release tasks now delegated to `bmk`
+- Makefile updated to v2.2.1 with alias targets, trailing argument forwarding, and new commands (config, email, info, logdemo)
+
+## [1.3.1] - 2026-02-13
+
+### Fixed
+- `tests/test_metadata_sync.py`: replaced `importlib.metadata` lookups with direct `pyproject.toml` reads - tests no longer fail when the package is not installed in the test environment (uvx)
+- Makefile `dev` target now correctly installs dev extras (`uv pip install -e ".[dev]"`)
+
+### Changed
+- CLAUDE.md: updated project structure trees to reflect actual codebase (added `entry.py`, `domain/errors.py`, `adapters/memory/`, `adapters/config/permissions.py`, `adapters/email/validation.py`; removed deleted `traceback.py`)
+- CLAUDE.md: rewrote Make targets table to match new `bmk`-based Makefile (added aliases, new targets; removed obsolete `menu`, `test-slow`)
+- CLAUDE.md: corrected versioning documentation - runtime metadata is served from `__init__conf__.py` constants, not `importlib.metadata`
+- CLAUDE.md: replaced stale `scripts/` instrumentation section with `bmk` delegation note
+- CLAUDE.md: updated `make test-slow` references to `make testintegration`
+
+## [1.3.0] - 2026-02-01
+
+### Added
+- **File permission options for `config-deploy`**: `--permissions/--no-permissions`, `--dir-mode`, `--file-mode`
+- **Configurable permission defaults** in `[lib_layered_config.default_permissions]` (app/host: 755/644, user: 700/600)
+- **Octal string support** in config files (`"0o755"`, `"755"`, or decimal `493`)
+
+### Changed
+- `deploy_configuration()` accepts `set_permissions`, `dir_mode`, `file_mode` parameters
+- CONFIG.md: comprehensive CLI options reference, `sudo -u` deployment examples
+
+## [1.2.1] - 2026-02-01
+
+### Changed
+- **Profile validation** now delegates to `lib_layered_config.validate_profile_name()` with comprehensive security checks:
+  - Maximum length enforcement (64 characters)
+  - Empty string rejection
+  - Windows reserved name rejection (CON, PRN, AUX, NUL, COM1-9, LPT1-9)
+  - Leading character validation (must start with alphanumeric)
+  - Path traversal prevention (/, \, ..)
+- `validate_profile()` now accepts optional `max_length` parameter for customization
+
+### Added
+- `40-layered-config.toml` in `defaultconfig.d/` documenting lib_layered_config integration settings
+- Profile validation tests for length limits, empty strings, Windows reserved names, and leading character rules
+- Profile name requirements documentation in CONFIG.md and README.md
+
+### Removed
+- Custom `_PROFILE_PATTERN` regex - replaced by lib_layered_config's built-in validation
+
+## [1.2.0] - 2026-01-30
+
+### Added
+- **Attachment security settings** for email configuration (`[email.attachments]` section in `50-mail.toml`)
+  - `allowed_extensions` / `blocked_extensions` - whitelist/blacklist file extensions
+  - `allowed_directories` / `blocked_directories` - whitelist/blacklist attachment source directories
+  - `max_size_bytes` - maximum attachment file size (default 25 MiB, 0 to disable)
+  - `allow_symlinks` - whether symbolic links are permitted (default false)
+  - `raise_on_security_violation` - raise or skip on violations (default true)
+- New `EmailConfig` fields for attachment security with Pydantic validators
+- `load_email_config_from_dict()` now flattens nested `[email.attachments]` section
+
+### Changed
+- Bumped `btx_lib_mail` dependency from `>=1.2.1` to `>=1.3.0` for attachment security features
+
+## [1.1.2] - 2026-01-28
+
+### Fixed
+- Coverage SQLite "database is locked" errors on Python 3.14 free-threaded builds and network mounts (SMB/NFS)
+- Removed bogus `COVERAGE_NO_SQL=1` environment variable from `scripts/test.py` (not a real coverage.py setting)
+- CI workflow now sets `COVERAGE_FILE` to `runner.temp` so coverage always writes to local disk
+- **Import-linter was a silent no-op** in `make test` / `make push` - `python -m importlinter.cli lint` silently exits 0 without checking; replaced with `lint-imports` (the working console entry point)
+- CI/local parameter mismatches: ruff now targets `.` (not hardcoded `src tests notebooks`), pytest uses `python -m pytest` with `--cov=src/$PACKAGE_MODULE`, `--cov-fail-under=90`, and `-vv` matching local runs
+- `scripts/test.py` bandit source path now reads `src-path` from `[tool.scripts.test]` instead of hardcoding `Path("src")`
+- `scripts/test.py` module-level `_default_env` now rebuilt with configured `src_path` before running checks
+- `run_slow_tests()` now reads pytest verbosity from `[tool.scripts.test].pytest-verbosity` instead of hardcoding `"-vv"`
+
+### Changed
+- **pyproject.toml as single source of truth**: CI workflow extracts all tool configuration (src-path, pytest-verbosity, coverage-report-file, fail_under, bandit skips) from `pyproject.toml` via metadata step - workflow is portable across projects without editing
+- `scripts/test.py` removed module-level `PACKAGE_SRC` constant; bandit source path computed from `config.src_path` inside the functions that need it
+- `make push` now accepts an unquoted message as trailing words (e.g. `make push fix typo in readme`); commit message format is `<version> - <message>`, defaulting to `<version> - chores` when no message is given
+- Removed interactive commit-message prompt from `push.py` - message is either provided via CLI args / `COMMIT_MESSAGE` env var, or defaults to `"chores"`
+
+### Added
+- `pytest_configure` hook in `tests/conftest.py` that redirects coverage data to `tempfile.gettempdir()` and purges stale SQLite journal files before each run
+
+## [1.1.1] - 2026-01-28
+
+### Fixed
+- CLAUDE.md: replaced stale package name `bitranox_template_cli_app_config_log_mail` with `soundtouch_watchdog` throughout
+- Brittle SMTP mock assertions in `test_cli.py` now use structured `call_args` attributes instead of `str()` coercion
+- Stale docstring in `__init__conf__.py` claiming "adapters/platform layer" - corrected to "Package-level metadata module"
+- Weak OR assertion in `test_cli.py` for SMTP host display - replaced with two independent assertions
+- Removed stale `# type: ignore[reportUnknownVariableType]` from `sender.py` (`btx_lib_mail.ConfMail` now has proper type annotations)
+- Late function-body imports in `adapters/cli/commands/config.py` moved to module-level for consistency
+
+### Removed
+- Dead code: unused `_format_value()` and `_format_source()` wrappers in `adapters/config/display.py`
+
+### Added
+- `__all__` to `__init__conf__.py` listing all public symbols
+- `tests/test_enums.py` with parametrized tests for `OutputFormat` and `DeployTarget`
+- Expanded `tests/test_behaviors.py` with return type, constant value, and constant-usage checks
+- Python 3.14 classifier in `pyproject.toml`
+- Codecov upload step in CI workflow (gated to `ubuntu-latest` + `3.13`)
+- Edge-case tests for `parse_override`: bare `=value`, bare `=`, and CLI `--set ""` empty string
+- Duplication-tracking comments for CI metadata extraction scripts
+
+### Changed
+- `tests/test_display.py` rewritten to test `_format_raw_value` and `_format_source_line` directly (replacing dead wrapper tests)
+
+## [1.1.0] - 2026-01-27
+
+### Changed
+- Replaced `MockConfig` in-memory adapter with real `Config` objects in all tests (`config_factory` / `inject_config` fixtures)
+- Replaced `MagicMock` Config objects in CLI email tests with real `Config` instances
+- Unified test names to BDD-style `test_when_<condition>_<behavior>` pattern in `test_cli.py`
+- Email integration tests now load configuration via `lib_layered_config` instead of dedicated `TEST_SMTP_SERVER` / `TEST_EMAIL_ADDRESS` environment variables
+
+### Added
+- Cache effectiveness tests for `get_config()` and `get_default_config_path()` LRU caches (`tests/test_cache_effectiveness.py`)
+- Callable Protocol definitions in `application/ports.py` for all adapter functions, with static conformance assertions and `tests/test_ports.py`
+- `ExitCode` IntEnum (`adapters/cli/exit_codes.py`) with POSIX-conventional exit codes for all CLI error paths
+- `logdemo` and `config-generate-examples` CLI commands
+- `--set SECTION.KEY=VALUE` repeatable CLI option for runtime configuration overrides (`adapters.config.overrides` module)
+- Unit tests for config overrides and display module (sensitive key matching, redaction, nested rendering)
+
+### Removed
+- Dead code: `raise_intentional_failure()`, `noop_main()`, `cli_main()`, duplicate `cli_session` orchestration, catch-log-reraise in `send_email()`
+- Replaced dead `ConfigPort`/`EmailPort` protocol classes with callable Protocol definitions
+
+### Fixed
+- POSIX-conventional exit codes across all CLI error paths (replacing hardcoded `SystemExit(1)`)
+- Sensitive value redaction: word-boundary matching to avoid false positives, nested dict/list redaction, TOML sub-section rendering
+- Email validation: reject bogus addresses (`@`, `user@`, `@domain`); IPv6 SMTP host support; credential construction
+- Profile name validation against path traversal
+- Security: list-based subprocess calls in scripts, sensitive env-var redaction in test output, stale CVE exclusion cleanup
+- Documentation: wrong project name references, truncated CLI command names, stale import paths, wrong layer descriptions
+- CI: `actions/download-artifact` version mismatch, stale `codecov.yml` ignore patterns
+- Unified `__main__.py` and `adapters/cli/main.py` error handling via delegation
+
+### Changed
+- Precompile all regex patterns in `scripts/` as module-level constants for consistent compilation
+- **LIBRARIES**: Replace custom redaction/validation with `lib_layered_config` redaction API and `btx_lib_mail` validators; bump both libraries
+- **LIBRARIES**: Replace stdlib `json` with `orjson`; replace `urllib` with `httpx` in scripts
+- **ARCHITECTURE**: Purified domain layer - `emit_greeting()` renamed to `build_greeting()` (returns `str`, no I/O); decoupled `display.py` from Click
+- **DATA ARCHITECTURE**: Consolidated `EmailConfig` into single Pydantic `BaseModel` (eliminated dataclass conversion chain)
+
+## [1.0.0] - 2026-01-15
+
+### Added
+- Slow integration test infrastructure (`make test-slow`, `@pytest.mark.slow` marker)
+- `pydantic>=2.0.0` dependency for boundary validation
+- `CLIContext` dataclass replacing untyped `ctx.obj` dict
+- Pydantic models: `EmailSectionModel`, `LoggingConfigModel`
+- `application/ports.py` with Protocol definitions; `composition/__init__.py` wiring layer
+
+### Changed
+- **BREAKING**: Full Clean Architecture refactoring into explicit layer directories (`domain/`, `application/`, `adapters/`, `composition/`)
+- CLI restructured from monolithic `cli.py` into focused `cli/` package with single-responsibility modules
+- Type hints modernized to Python 3.10+ style
+- Removed backward compatibility re-exports; tests import from canonical module paths
+- `import-linter` contracts enforce layer dependency direction
+- `make test` excludes slow tests by default
+
+## [0.2.5] - 2026-01-01
+
+### Changed
+- Bumped `lib_log_rich` to >=6.1.0 and `lib_layered_config` to >=5.2.0
+
+## [0.2.4] - 2025-12-27
+
+### Fixed
+- Intermittent test failures on Windows when parsing JSON config output (switched to `result.stdout`)
+
+## [0.2.3] - 2025-12-15
+
+### Changed
+- Lowered minimum Python version from 3.13 to 3.10; expanded CI matrix accordingly
+
+## [0.2.2] - 2025-12-15
+
+### Added
+- Global `--profile` option for profile-specific configuration across all commands
+
+### Changed
+- **BREAKING**: Configuration loaded once in root CLI command and stored in Click context for subcommands
+- Subcommand `--profile` options act as overrides that reload config when specified
+
+## [0.2.0] - 2025-12-07
+
+### Added
+- `--profile` option for `config` and `config-deploy` commands
+- `OutputFormat` and `DeployTarget` enums for type-safe CLI options
+- LRU caching for `get_config()` (maxsize=4) and `get_default_config_path()`
+
+### Fixed
+- UTF-8 encoding issues in subprocess calls across different locales
+
+## [0.1.0] - 2025-12-07
+
+### Added
+- Email sending via `btx-lib-mail` integration: `send-email` and `send-notification` CLI commands
+- Email configuration support with `EmailConfig` dataclass and validation
+- Real SMTP integration tests using `.env` configuration
+
+## [0.0.1] - 2025-11-11
+- Bootstrap

@@ -1,0 +1,1133 @@
+"""The serve loop: run the watched pass on a schedule, deliver what it made due, record the delivery.
+
+One pass per tick (plan decision 4): a station pass every ``station_pass_s`` (the first pass after
+a start is one, so a watchdog restarted more often than daily still probes its streams), a site
+pass every ``site_pass_s``, and a station pass due on a tick replaces that tick's site pass (it
+reads everything a site pass reads). A due alert held for confirmation (decision 12) is rechecked
+by a :attr:`~.watch_pass.PassKind.RECHECK` pass once its hold ends, whatever the held key's kind:
+the fold names that moment (:attr:`~..domain.policy.Folded.recheck_at`). The schedule counts from
+the start of the pass that ran, read from the Clock port, so a pass that overran its interval, or
+a host that slept, is followed by ONE pass at once and the regular cadence after it, never a burst
+of catch-up passes; a clock set back never pushes a pass further off than one interval.
+
+A pass holds the state lock for its reading and its save (decision 5); :func:`~.delivery.deliver`
+sends its message outside the lock, and the delivery is recorded under the lock taken again, over
+the state AS IT IS THEN (:func:`recorded_state`): an ``accept`` between the pass and the record
+keeps what it changed. The record is taken at the Clock's reading once the message was delivered,
+which is when a cooldown starts. Only then is the pass's one log line written (decision 14).
+
+Before a message is sent, the pass deadline is extended by the sum of the notifiers' budgets
+(:attr:`~.ports.Notifier.budget_s`; the settings check the pass still ends inside its interval).
+Each notifier is held to its own budget, so a slow or hanging one spends its own share and never
+the read's or another notifier's: the deadline cannot end the process before every notifier was
+tried. A pass is extended for delivery once: a pass that sent its message and then failed (its
+record could not be saved) sends its failing-pass report inside what that extension and its
+deadline have left, so no pass works longer than the figure below. What is left is at least the
+pass deadline less the longest its read can take under the timeouts' budgets, so that report can
+meet the deadline (exit 70) only when ``pass_deadline_s`` is set within the notifiers' budgets of
+that longest read (at the defaults 300 s against 195 s + 70 s, so it cannot); the restart's start
+message then reports the gap.
+
+One loop runs per state file: :meth:`ServeLoop.run` holds the instance lock
+(:attr:`ServePorts.instance`) from before the start message until it returns, and a second loop
+on the same state raises :class:`~..domain.errors.ServeAlreadyRunsError` having sent and read
+nothing. The per-pass state lock below is a different lock, which ``accept`` takes too.
+
+Every lock wait is bounded and the pass deadline never runs during one (:mod:`.pass_guard`). The
+first wait past its bound skips the pass (:class:`~..domain.errors.StateLockBusyError`, counted
+like any failing pass); the delivery re-lock past it leaves the delivery unrecorded, so the next
+pass sends the message again: a duplicate, never a loss, never exit 70. That holds for the
+message, not for the recovery of an alert in it: an alert delivered but not recorded (the re-lock
+past its bound, or a kill before the record) is still unalerted in the state, so if its fault
+clears before the next delivery the fold drops the key with no recovery, and the owner keeps an
+alert that nothing clears.
+
+A pass that raises (any ``Exception``) is logged and counted (decision 8), always in memory
+(:attr:`ServeLoop.failing_passes`) and in the state's ``failing_passes`` when the state can still
+be written: a pass that fails inside the load cannot write anything. Memory decides; the state
+holds a copy for the next start, written whole from memory by every save of it that succeeds (the
+failing count, the report's mark, the delivery record), so a save that missed the lock leaves the
+copy behind memory, never ahead, and nothing merges the two. The copy is read back at a start
+only, and after a start that could not read it, by the first read that can: that read joins this
+process's count and mark to the stored streak (:meth:`~.state.FailingPasses.then`).
+
+The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
+
+* On start, before the first pass, a message says how long it was not running (from the last
+  completed pass to now), or that this is its first start, and reports a corrupt state file the
+  store moved aside. Each notifier is sent its own: the gap where its ``start`` switch is on, and
+  the corrupt notice where its ``corrupt_state`` switch is on (alone when ``start`` is off, as a
+  line of the start message when it is on); a notifier that carries neither is sent nothing. A
+  corrupt notice no notifier carries is settled at once. The start's delivery is recorded under
+  the lock taken again (:func:`started_state`): the notifier health learns each outcome of a
+  notifier it was sent to by the rule a pass's record uses, so a notifier the start message
+  reached ends its failing streak and one it failed through counts one more failure, and a
+  corrupt notice a notifier took is cleared. When messages were sent and no notifier took one (one
+  that raises counts as failed, :func:`~.delivery.deliver_each`), the loop raises
+  :class:`~..domain.errors.StartMessageUndeliveredError` having recorded nothing: a watchdog that
+  cannot alert must not run quietly.
+* At ``ServeConfig.failing_passes_reported_at`` passes in a row that raise, ONE message names the latest
+  error (every URL in it cut to its host). A streak is named by the moment its first failing pass
+  started, and the report's mark names the streak it was delivered for, so a mark never stands
+  for another streak. Within one process the report goes out once for each streak that reaches
+  the threshold, and an undelivered one is sent again by the next failing pass. A streak that
+  starts while an earlier streak's recovery is still owed (nobody received it) gets its own
+  report; the one recovery then covers both. The failing pass's ERROR line carries its traceback
+  as text with every URL cut to its host (``pass_traceback``), never the raw exception: a
+  structured log backend would render that whole.
+* The next completed pass after a reported streak carries the recovery, and every later one
+  until it is delivered; a corrupt state found while running rides it too. Both go ahead of the
+  pass's digest in its one message. A delivered recovery settles every mark in memory; the state
+  learns it from the record. The corrupt notice is cleared only by the delivery that carried it
+  (compare and clear), so a newer notice written between the delivery and its record is kept for
+  the next message.
+* What a restart can still repeat or delay, since the state's copy lags memory by any save that
+  missed the lock or failed: a report delivered but not marked in the state is sent again after
+  the restart; a recovery delivered but not recorded is sent again after it; failing counts not
+  saved are lost, so the report comes later by them, never early. An owed recovery is never lost
+  and a new streak's report is never silenced: the pass that completed saved its own
+  ``last_pass_at``, so the restarted process treats the stored streak as ended when that pass
+  started at or after the streak's first failure. A failing pass whose ``run_pass`` saved
+  ``last_pass_at`` and whose delivery or record then raised starts its streak at that same moment,
+  so after a restart that streak reads as ended too: its report comes late by the count it had, or
+  is sent again if it was already delivered, never lost. The one exception is a clock set back
+  between them: the ended streak then reads as still running, and after a restart its stale mark
+  keeps the next failures, which continue it, from being reported. While the stored streak is unknown
+  (a start that could not read the state, with nothing read since) the loop decides on this
+  process's own count and mark: the report may come late by the stored streak, never early, and
+  a streak reported before the restart may be reported again.
+* Every clock repair attempt is reported (:mod:`~..domain.clock_report`): each record not yet
+  reported rides every pass's message where a notifier carries ``repairs``, until one that
+  carried it took it, and the record then marks it reported by compare and mark, so an attempt
+  made since stays owed. A report is sent twice when its record could not be saved, never lost.
+  A report no notifier carries is settled at once and logged as a warning, the only place left
+  that says the attempt happened.
+* After a completed pass whose message, if it had one, was delivered (by at least one notifier,
+  decision 9) and recorded, the dead-man heartbeat is pinged. Never after a failing pass, an
+  undelivered message or a delivery not recorded: a watchdog that cannot alert stops pinging.
+  A failed ping is a warning, never a failing pass; the next pass pings again.
+
+Every message above goes through the hourly floor first (owner rule 2026-12-04, :mod:`.floor_gate`,
+:mod:`~..domain.floor`): a notifier that took a message less than ``min_interval_s`` ago is sent
+nothing, whatever loops. A held pass message keeps its parts owed (:func:`~..domain.routing.settle`
+with ``held``), so the next message carries what is still true; a held start message or failing
+report is named in the notifier's next message, or in a note of its own once the floor opens. A
+held message neither ends serve (a start nobody was sent cannot be undelivered) nor stops the
+heartbeat (nothing sent went missing). The floors are decided in memory, loaded at start and
+written whole by every save of the state, as the failing passes are.
+
+A stop (SIGTERM, SIGINT: the ``serve`` command's ``SignalStop``, which its signal handlers set) is
+honoured between passes and inside every lock wait. A running pass finishes and delivers its
+message; a lock wait gives up within one slice (:data:`~.pass_guard.LOCK_WAIT_SLICE_S`) of the
+stop, having read and written nothing: a pass not yet started is not run, a delivery not yet
+recorded is sent again after the restart, a failing count not yet persisted stays in memory. The
+wait between passes returns at once. So the longest a stop waits is the running pass's working
+time (its deadline, grown with the site's waves, plus the notifiers' budgets once when it sends a
+message or a report, and the heartbeat's budget when it pings) and one slice for each lock wait
+after it: a pass that pings waits once more (its record); a failing pass, which never pings, at
+most three times (the record, the failing count, the report's mark). At the default settings for
+a site read in one wave that is 300 s + 70 s + 10 s + 1 s = 381 s for a pass that pings and
+300 s + 70 s + 3 s for a failing one, each extra speaker wave adding 60 s and each extra stream
+wave 15 s. A service manager's stop timeout must be longer (``TimeoutStopSec``): :func:`stop_latency_s`
+computes this figure, and ``install-service`` sizes the unit's timeout from it.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Protocol
+
+from ..domain.account_report import latch_line, mark_account_reported
+from ..domain.clock_report import mark_reported
+from ..domain.errors import StartMessageUndeliveredError, StateLockBusyError, StateLockWaitStoppedError
+from ..domain.message_part import MessagePart
+from ..domain.policy import record_delivery
+from ..domain.repair_types import repair_modes_text
+from ..domain.routing import DueParts, Routed, Settled, route_start, settle, with_routed_notes
+from ..domain.self_report import CorruptReport, SelfNotes, Start, compose_failing
+from ..domain.text import describe_exception, scrubbed_traceback, without_url_secrets
+from .account_repair import AccountRepairPorts
+from .clock_repair import ClockRepairPorts
+from .delivery import deliver_each
+from .floor_gate import FloorPolicy, floors_after, gate
+from .pass_guard import LOCK_WAIT_SLICE_S, PassGuard, ProcessDeadline, SiteWaves
+from .site import speaker_waves
+from .state import FailingPasses
+from .watch_pass import PassKind, fallback_devices, log_pass, run_pass
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Mapping
+    from contextlib import AbstractContextManager
+
+    from ..domain.account_repair import RepairLatch
+    from ..domain.digest import Message
+    from ..domain.findings import FindingKind
+    from ..domain.floor import MessageFloor
+    from ..domain.repair_types import RepairMode
+    from ..domain.routing import Settled
+    from .delivery import Delivery
+    from .floor_gate import Gated
+    from .pass_guard import DeadlineBudget, StateLock
+    from .ports import Clock, ClockSetter, Heartbeat, Notifier, RepairWriter, StateStore
+    from .site import SiteAccess
+    from .state import CorruptNotice, StoredState
+    from .watch_pass import PassConfig, PassOutcome
+
+__all__ = [
+    "DELIVERY_NOT_RECORDED",
+    "DELIVERY_NOT_RECORDED_ON_STOP",
+    "LOCK_WAITS_AFTER_A_FAILING_PASS",
+    "LOCK_WAITS_AFTER_A_PINGED_PASS",
+    "Carried",
+    "ServeConfig",
+    "ServeLoop",
+    "ServePorts",
+    "ServeSeams",
+    "StopSignal",
+    "recorded_state",
+    "started_state",
+    "stop_latency_s",
+]
+
+logger = logging.getLogger(__name__)
+
+#: What the pass's log line says when the delivery re-lock stayed held past its bound.
+DELIVERY_NOT_RECORDED = "delivery not recorded: the state lock stayed held; the next pass sends it again"
+#: What it says when a stop ended the delivery re-lock wait.
+DELIVERY_NOT_RECORDED_ON_STOP = (
+    "delivery not recorded: stopped while waiting for the state lock; the next start sends it again"
+)
+#: Lock waits after its working time that a pass which pings meets: the record of its delivery.
+LOCK_WAITS_AFTER_A_PINGED_PASS = 1
+#: Lock waits after its working time that a failing pass meets at most: the record, the failing
+#: count and the report's mark.
+LOCK_WAITS_AFTER_A_FAILING_PASS = 3
+
+
+class StopSignal(Protocol):
+    """Asks the loop to stop: ``serve``'s ``SignalStop``, which its signal handlers set, or a test's double."""
+
+    def is_set(self) -> bool:
+        """The loop was asked to stop."""
+        ...
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Wait up to ``timeout`` seconds for a stop; ``True`` once asked to stop."""
+        ...
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ServeConfig:
+    """What the loop runs on, taken from the settings once.
+
+    Attributes:
+        passes: What each pass runs on.
+        site_pass_s: Seconds between site passes.
+        station_pass_s: Seconds between station passes.
+        budget: The pass deadline and how it grows with the site.
+        lock_wait_s: The most a wait for the state lock lasts on a site read in one wave: the
+            pass deadline plus ``intervals.lock_wait_margin_s`` (:func:`~.pass_guard.lock_wait_bound`).
+            Once the start read the state, every wait adds the budget of each further wave of the speakers it holds,
+            and once a pass read the site, of each further wave that read took; so it covers the
+            scaled deadline of any holder reading that site (an ``accept`` included).
+        min_interval_s: The least time between two messages to one notifier (the hourly floor,
+            :mod:`~..domain.floor`); 0 sends every message at once.
+        failing_passes_reported_at: Passes in a row that raise before ONE message names the latest
+            error (``alerts.failing_passes_reported_at``).
+        repair_modes: Each kind repair acts on with its effective mode, logged at start; empty while
+            repair is off.
+        repair_warnings: What the repair settings leave to refuse pass by pass, each logged as a
+            warning at start.
+    """
+
+    passes: PassConfig
+    site_pass_s: int
+    station_pass_s: int
+    budget: DeadlineBudget
+    lock_wait_s: float
+    min_interval_s: int
+    failing_passes_reported_at: int
+    repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
+    repair_warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ServePorts:
+    """What the loop reads, writes and sends through.
+
+    Attributes:
+        open_site: Opens the connections of one pass, and closes them after it.
+        store: ``serve``'s state store (it may create the state file).
+        notifiers: Every configured notifier, each under a name of its own.
+        clock: Schedules the passes and stamps each delivery record.
+        heartbeat: The dead-man ping after every delivered pass; ``None`` when no URL is set.
+        instance: Held for the loop's whole run, so a second loop on the same state refuses
+            (:class:`~..domain.errors.ServeAlreadyRunsError`), as does a state directory it cannot
+            set up (:class:`~..domain.errors.StateFileUnreadableError`); ``None`` holds nothing (a
+            test's loop).
+        instance_check: Refuses what taking ``instance`` would refuse, making nothing on disk
+            (:meth:`ServeLoop.check_instance`); ``None`` checks nothing (a test's loop).
+        clock_setter: Sets a reset speaker's clock inside every pass (:mod:`.clock_repair`);
+            ``None`` unless the clock repair is live (enabled, not a dry run, ``clock-reset`` in
+            its kinds), and then each pass runs dry runs only.
+        repair_writer: Adopts a speaker's preset into its account's copy inside a pass
+            (:mod:`.account_repair`); ``None`` unless the account repair is live, and then each
+            pass runs dry runs only.
+    """
+
+    open_site: Callable[[], AbstractContextManager[SiteAccess]]
+    store: StateStore
+    notifiers: tuple[Notifier, ...]
+    clock: Clock
+    heartbeat: Heartbeat | None = None
+    instance: Callable[[], AbstractContextManager[None]] | None = None
+    instance_check: Callable[[], None] | None = None
+    clock_setter: ClockSetter | None = None
+    repair_writer: RepairWriter | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ServeSeams:
+    """What a test (and M3's) replaces: the state lock, how a deadline ends the process, the settle's wait.
+
+    Attributes:
+        lock: The state lock; ``None`` takes the store's own.
+        deadline: The deadline's timer factory, exit function and working-time clock.
+        repair_wait: Sleeps an account repair's settle. A plain sleep, never the stop event's
+            wait: a stop asked for during the settle must not cut it short.
+    """
+
+    lock: StateLock | None = None
+    deadline: ProcessDeadline = field(default_factory=ProcessDeadline)
+    repair_wait: Callable[[float], None] = time.sleep
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Carried:
+    """What a pass's message carried about the watchdog itself, beside the pass's digest.
+
+    Attributes:
+        notice: The corrupt notice it reported; ``None`` when it reported none.
+        recovery: It said that passes complete again, after a reported failing streak.
+    """
+
+    notice: CorruptNotice | None = None
+    recovery: bool = False
+
+
+def _taken(delivery: Delivery | None) -> frozenset[str]:
+    return frozenset() if delivery is None else frozenset(n for n, o in delivery.outcomes.items() if o.ok)
+
+
+def _due(outcome: PassOutcome, carried: Carried) -> DueParts:
+    return DueParts(
+        recoveries=frozenset(outcome.folded.recoveries),
+        first_pass=outcome.first_pass_summary_since is not None,
+        corrupt=carried.notice is not None,
+        recovered=carried.recovery,
+        clock_repairs=frozenset(report.key for report in outcome.clock_reports),
+        account_repairs=frozenset(report.key for report in outcome.account_reports),
+    )
+
+
+def _warn_unsent(noun: str, extra_key: str, unsent: list[str]) -> None:
+    # One warning per report kind a pass settled without a message; nothing when it had none.
+    if not unsent:
+        return
+    logger.warning(
+        "pass: %d %s report(s) settled unsent; no notifier carries repairs: %s",
+        len(unsent),
+        noun,
+        "; ".join(unsent),
+        extra={extra_key: unsent},
+    )
+
+
+def stop_latency_s(budget: DeadlineBudget, *, site: SiteWaves, delivery_s: float, heartbeat_s: float) -> float:
+    """The longest a stop of the loop waits, as the module docstring derives it.
+
+    The running pass's working time (its deadline grown with the site's waves, plus the notifiers'
+    budgets once), then whichever ending is longer: a pass that pings (the heartbeat's budget and
+    one lock-wait slice for its record) or a failing pass (three slices, never a ping).
+
+    Args:
+        budget: The pass's working-time budget (:func:`~..adapters.config.watchdog.pass_budget`).
+        site: The waves of reads the site takes.
+        delivery_s: The notifiers' budgets together: what one delivery may take.
+        heartbeat_s: The heartbeat's budget; 0 for a loop that never pings.
+
+    Returns:
+        Seconds from the stop to the loop's return, at worst.
+
+    Examples:
+        >>> from soundtouch_watchdog.application.pass_guard import DeadlineBudget
+        >>> budget = DeadlineBudget(base_s=300, speaker_wave_s=60, stream_wave_s=15)
+        >>> stop_latency_s(budget, site=SiteWaves(), delivery_s=70, heartbeat_s=10)
+        381.0
+        >>> stop_latency_s(budget, site=SiteWaves(), delivery_s=70, heartbeat_s=0)
+        373.0
+    """
+    working = budget.scaled_s(site) + delivery_s
+    pinged = working + heartbeat_s + LOCK_WAITS_AFTER_A_PINGED_PASS * LOCK_WAIT_SLICE_S
+    failing = working + LOCK_WAITS_AFTER_A_FAILING_PASS * LOCK_WAIT_SLICE_S
+    return max(pinged, failing)
+
+
+def recorded_state(
+    loaded: StoredState,
+    outcome: PassOutcome,
+    delivery: Delivery | None,
+    *,
+    settled: Settled | None,
+    configured: Collection[str],
+    at: int,
+    failing: FailingPasses,
+    notice: CorruptNotice | None = None,
+    floors: Mapping[str, MessageFloor] | None = None,
+) -> StoredState:
+    """The state as loaded for the record, with this pass's delivery recorded over it.
+
+    Only the delivery's marks are applied, and only to keys still there
+    (:func:`~..domain.policy.record_delivery`); the pass's own keys are never written back. The
+    notifier health learns each outcome (as :func:`started_state` does). Each part is settled when
+    one notifier that carried it took it, or at once when no notifier carries it: alerts and
+    recoveries by their delivery marks, a first-pass summary by the name it was due under, a
+    corrupt notice by compare and clear, a repair report by compare and mark (only the stored
+    record of the repair it carried: :func:`~..domain.clock_report.mark_reported`,
+    :func:`~..domain.account_report.mark_account_reported`). The failing
+    passes are the loop's own, written whole: the loop is their only writer, and it decides them;
+    so are the message floors.
+
+    Args:
+        loaded: The state loaded under the lock taken again for the record.
+        outcome: The pass whose message was sent.
+        delivery: What the notifiers did with their messages; ``None`` when none was sent.
+        settled: What the delivery settled, part by part; ``None`` when no delivery round ran (the
+            loop always passes one for a completed pass).
+        configured: The name of every configured notifier.
+        at: The Clock's reading once the message was delivered.
+        failing: The failing passes as the loop knows them once this pass completed.
+        notice: The corrupt notice the message carried; ``None`` when it carried none.
+        floors: Each notifier's floor as the loop knows it after this send; ``None`` keeps the
+            loaded ones.
+
+    Returns:
+        The state to save.
+    """
+    state = dataclasses.replace(loaded, failing_passes=failing)
+    if floors is not None:
+        state = dataclasses.replace(state, message_floors=floors)
+    if settled is None:
+        return state
+    keys = record_delivery(
+        loaded.watch.keys, outcome.folded, alerts=settled.alerts, recoveries=settled.recoveries, now=at
+    )
+    state = dataclasses.replace(state, watch=dataclasses.replace(loaded.watch, keys=keys))
+    if delivery is not None:
+        state = _learnt(state, delivery, configured=configured)
+    if settled.first_pass and outcome.first_pass_summary_since is not None:
+        state = state.first_pass_summary_delivered(due_since=outcome.first_pass_summary_since)
+    if settled.corrupt and notice is not None:
+        state = state.corrupt_notice_delivered(notice)
+    if settled.clock_repairs:
+        state = dataclasses.replace(state, clock_repairs=mark_reported(state.clock_repairs, settled.clock_repairs))
+    if settled.account_repairs:
+        marked = mark_account_reported(state.account_repairs, settled.account_repairs)
+        state = dataclasses.replace(state, account_repairs=marked)
+    return state
+
+
+def started_state(
+    loaded: StoredState,
+    delivery: Delivery | None,
+    *,
+    settled: Settled,
+    configured: Collection[str],
+    notice: CorruptNotice | None = None,
+    floors: Mapping[str, MessageFloor] | None = None,
+) -> StoredState:
+    """The state as loaded for the start's record, with the start message's delivery recorded over it.
+
+    The notifier health learns each outcome by the rule a pass's record uses
+    (:func:`recorded_state`): a notifier that took its message loses its failing streak, one that
+    failed adds one to it, one that was sent nothing keeps its streak. A settled corrupt notice
+    is cleared by compare and clear, and the message floors are the loop's, written whole. Nothing
+    else changes: the start ran no pass.
+
+    Args:
+        loaded: The state loaded under the lock taken again for the record.
+        delivery: What the notifiers did with their start messages; ``None`` when none was sent.
+        settled: What the delivery settled: whether the corrupt notice is.
+        configured: The name of every configured notifier.
+        notice: The corrupt notice the start was to report; ``None`` when there was none.
+        floors: Each notifier's floor as the loop knows it after the start; ``None`` keeps the
+            loaded ones.
+
+    Returns:
+        The state to save.
+    """
+    state = loaded if delivery is None else _learnt(loaded, delivery, configured=configured)
+    if floors is not None:
+        state = dataclasses.replace(state, message_floors=floors)
+    if settled.corrupt and notice is not None:
+        state = state.corrupt_notice_delivered(notice)
+    return state
+
+
+def _learnt(state: StoredState, delivery: Delivery, *, configured: Collection[str]) -> StoredState:
+    # The one rule by which a delivery teaches the notifier health, for a pass and for the start.
+    return dataclasses.replace(
+        state, notifier_health=state.notifier_health.after(delivery.outcomes, configured=configured)
+    )
+
+
+@dataclass(slots=True)
+class _Schedule:
+    site_pass_s: int
+    station_pass_s: int
+    next_site_at: int | None = None
+    next_station_at: int | None = None
+    recheck_at: int | None = None
+
+    def due(self, now: int) -> PassKind | None:
+        self._clamp(now)
+        if self.next_station_at is None or now >= self.next_station_at:
+            return PassKind.STATION
+        if self.next_site_at is None or now >= self.next_site_at:
+            return PassKind.SITE
+        if self.recheck_at is not None and now >= self.recheck_at:
+            return PassKind.RECHECK
+        return None
+
+    def wait_s(self, now: int) -> float:
+        times = [at for at in (self.next_site_at, self.next_station_at, self.recheck_at) if at is not None]
+        return float(max(0, min(times, default=now) - now))
+
+    def ran(self, kind: PassKind, *, started: int, recheck_at: int | None) -> None:
+        # Counted from the start of the pass that ran, not from the slot it was due in: a late
+        # pass is followed by the regular cadence, never by the passes it was late for.
+        if kind is PassKind.STATION:
+            self.next_station_at = started + self.station_pass_s
+        if kind is not PassKind.RECHECK:
+            self.next_site_at = started + self.site_pass_s
+        self.recheck_at = recheck_at
+
+    def failed(self, kind: PassKind, *, started: int) -> None:
+        # A failed pass is tried again on the next tick, never at once; a failed station pass is
+        # still owed, so that tick is a station pass. A recheck is dropped and moves nothing else:
+        # the next regular pass folds its held keys anyway, and a failing recheck must not repeat
+        # without a pause.
+        if kind is not PassKind.RECHECK:
+            self.next_site_at = started + self.site_pass_s
+        if kind is PassKind.STATION:
+            self.next_station_at = self.next_site_at
+        self.recheck_at = None
+
+    def _clamp(self, now: int) -> None:
+        # A clock set back would otherwise hold every pass until it caught up again.
+        if self.next_site_at is not None and self.next_site_at - now > self.site_pass_s:
+            self.next_site_at = now + self.site_pass_s
+        if self.next_station_at is not None and self.next_station_at - now > self.station_pass_s:
+            self.next_station_at = now + self.station_pass_s
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Opening:
+    # What the start read: whether it could, when the last pass completed, a corrupt notice
+    # no delivered message has reported yet, and the account repair latch.
+    read: bool
+    last_pass_at: int | None = None
+    notice: CorruptNotice | None = None
+    latch: RepairLatch | None = None
+
+
+def _require_routed_like_ported(ports: ServePorts, config: ServeConfig) -> None:
+    routed = set(config.passes.routing.by_notifier)
+    ported = {notifier.name for notifier in ports.notifiers}
+    if routed != ported:
+        raise ValueError(
+            f"the message switches name notifiers {sorted(routed)} but the ports are {sorted(ported)}; "
+            "they must be the same"
+        )
+
+
+class ServeLoop:
+    """Runs passes on the schedule until asked to stop; see the module.
+
+    Args:
+        ports: What it reads, writes and sends through.
+        config: The intervals, the pass settings, the deadline budget and the lock-wait bound.
+        seams: The state lock and the deadline mechanism; the production ones when ``None``.
+
+    Raises:
+        ValueError: The notifiers the configuration routes messages for are not the notifiers
+            given as ports: a name with no port would silently lose its message, and a part only
+            it carries would stay owed for ever.
+    """
+
+    def __init__(self, ports: ServePorts, config: ServeConfig, *, seams: ServeSeams | None = None) -> None:
+        """Keep the collaborators; nothing runs until :meth:`run`."""
+        _require_routed_like_ported(ports, config)
+        chosen = seams if seams is not None else ServeSeams()
+        self._ports = ports
+        self._config = config
+        self._lock: StateLock = chosen.lock if chosen.lock is not None else ports.store.lock
+        self._deadline = chosen.deadline
+        self._repair_wait = chosen.repair_wait
+        # Health is watched only where something is sent: a silent notifier's streak never ends.
+        self._configured = config.passes.routing.heard_from()
+        self._delivery_s = sum(notifier.budget_s for notifier in ports.notifiers)
+        self._schedule = _Schedule(site_pass_s=config.site_pass_s, station_pass_s=config.station_pass_s)
+        self._failing = FailingPasses()
+        # Each notifier's hourly floor: loaded at start, then decided here and written whole by
+        # every save, as the failing passes are.
+        self._floors: dict[str, MessageFloor] = {}
+        # True while the stored streak is unknown (the start could not read the state): the first
+        # read of it joins this process's count and mark to it (FailingPasses.then).
+        self._streak_unknown = False
+        self._stop: StopSignal | None = None
+        # The guard of the pass (or start) already given the notifiers' budgets: see _for_delivery.
+        self._extended_for_delivery: PassGuard | None = None
+        # The waves the site took on the latest pass that read it (until then, the speakers the
+        # state read at start holds): every lock wait covers the scaled deadline of a holder
+        # reading that site.
+        self._site = SiteWaves()
+
+    @property
+    def failing_passes(self) -> FailingPasses:
+        """Passes in a row that raised, as this process counts them, and which streak was reported.
+
+        Loaded from the state at start (a stored streak a pass has completed after is taken as
+        ended) and counted here whether or not the state could be written; a completed pass
+        ends the streak. ``reported`` names the streak once its report was delivered and is
+        cleared once a recovery was. After a start that could not read the state it counts only
+        this process's failures, until a read joins them to the stored streak. The state holds a
+        copy of it, written whole by every save that succeeds.
+        """
+        return self._failing
+
+    def check_instance(self) -> None:
+        """Refuse what :meth:`run` meets first, taking this state's instance lock, making nothing.
+
+        ``serve`` asks this before it decides how it exits, so a state directory it may not set up,
+        or another serve on the same state, is refused as configuration and never hidden behind a
+        start that could only be tried again later. Nothing is sent, read, recorded or made: a
+        ``serve`` refused for any reason leaves no state directory or lock file behind, which
+        only :meth:`run`'s start makes.
+
+        Raises:
+            ServeAlreadyRunsError: Another loop holds the instance lock of this state.
+            StateFileUnreadableError: The instance lock could not be set up.
+        """
+        check = self._ports.instance_check
+        if check is not None:
+            check()
+
+    def run(self, stop: StopSignal) -> None:
+        """Run passes on the schedule until ``stop`` is set; returns once the running pass is done.
+
+        Raises:
+            ServeAlreadyRunsError: Another loop holds the instance lock of this state; nothing
+                was sent, read or recorded.
+            StateFileUnreadableError: The instance lock could not be set up (a state directory
+                that may not be written to, a lock file another user left); nothing was sent, read
+                or recorded.
+            StartMessageUndeliveredError: The start message was due and no notifier took it; no
+                pass ran and nothing was recorded.
+        """
+        instance = self._ports.instance
+        with contextlib.nullcontext() if instance is None else instance():
+            # Only now, past the last refusal at its start (another serve, a state directory it
+            # cannot set up), has serve started. Each repair kind's mode goes into the line's text:
+            # the console and dump formats show the message, never a structured extra.
+            modes = repair_modes_text(self._config.repair_modes)
+            logger.info(
+                "serve started%s",
+                f"; repair: {modes}" if modes else "",
+                extra={"notifiers": [notifier.name for notifier in self._ports.notifiers]},
+            )
+            for warning in self._config.repair_warnings:
+                logger.warning("%s", warning)
+            if self._config.passes.routing.sends_nothing:
+                logger.warning(
+                    "every message is switched off for every notifier ([watchdog.messages]): serve sends nothing"
+                )
+            self._stop = stop
+            self._start()
+            while not stop.is_set():
+                now = self._ports.clock.now()
+                kind = self._schedule.due(now)
+                if kind is None:
+                    stop.wait(self._schedule.wait_s(now))
+                else:
+                    self._tick(kind, started=now)
+            logger.info("serve stopped")
+
+    def _guard(self, deadline_s: float) -> tuple[PassGuard, Callable[[], None]]:
+        deadline = self._deadline.budget(deadline_s)
+        stop = self._stop
+        guard = PassGuard(
+            lock=self._lock,
+            wait_s=self._config.lock_wait_s,
+            deadline=deadline,
+            budget=self._config.budget,
+            stopping=None if stop is None else stop.is_set,
+            site=self._site,
+        )
+        return guard, deadline.close
+
+    def _start(self) -> None:
+        guard, close = self._guard(self._config.budget.base_s)
+        try:
+            opening = self._open(guard)
+            if opening is not None:
+                self._announce(opening, guard)
+        finally:
+            close()
+
+    def _open(self, guard: PassGuard) -> _Opening | None:
+        # A notifier the owner removed keeps its stored streak, and a stored streak raises
+        # notifier-failing on every pass (and "fine again" once dropped by a record): drop it now.
+        # None: stopped while waiting for the lock, so nothing is announced.
+        store = self._ports.store
+        try:
+            with guard.hold():
+                loaded = store.load()
+                pruned = loaded.notifier_health.after({}, configured=self._configured)
+                if pruned != loaded.notifier_health:
+                    store.save(dataclasses.replace(loaded, notifier_health=pruned))
+                self._failing = loaded.failing_passes.live(last_pass_at=loaded.watch.last_pass_at)
+                self._floors = dict(loaded.message_floors)
+                self._site = self._known_site(loaded)
+        except StateLockWaitStoppedError:
+            # Asked to stop: the loop ends before any pass, so there is nothing to warn about.
+            self._streak_unknown = True
+            logger.info("serve start: stopped while waiting for the state lock at start")
+            return None
+        except Exception as exc:
+            self._streak_unknown = True
+            logger.warning(
+                "serve start: the state could not be read; the stored health of removed notifiers was not dropped: %s",
+                _describe(exc),
+                extra={"error": _describe(exc)},
+            )
+            return _Opening(read=False)
+        return _Opening(
+            read=True,
+            last_pass_at=loaded.watch.last_pass_at,
+            notice=loaded.corrupt_notice,
+            latch=loaded.account_repairs.latch,
+        )
+
+    def _known_site(self, state: StoredState) -> SiteWaves:
+        # Before its first pass a restarted serve knows the site only from the state: every
+        # speaker with a last-known-good, which the next read (and an accept's) reads at least.
+        # Its streams stay one wave until a station pass plans them; accept probes none.
+        devices = fallback_devices(state.watch.baselines)
+        return dataclasses.replace(
+            self._site, speakers=speaker_waves(devices, max_parallel=self._config.passes.max_parallel)
+        )
+
+    def _announce(self, opening: _Opening, guard: PassGuard) -> None:
+        # The start message, before any pass: each notifier is sent the gap and the corrupt notice it carries.
+        passes = self._config.passes
+        start = Start(
+            started_at=self._ports.clock.now(),
+            last_pass_at=opening.last_pass_at,
+            state_read=opening.read,
+            corrupt=_report(opening.notice),
+            repair_latch="" if opening.latch is None else latch_line(opening.latch, tz=passes.tz),
+            repair_modes=self._config.repair_modes,
+        )
+        routed = {
+            name: route_start(switches, start=start, site=passes.site, tz=passes.tz)
+            for name, switches in passes.routing.by_notifier.items()
+        }
+        gated = self._gate(routed)
+        messages = gated.messages
+        due = DueParts(corrupt=opening.notice is not None)
+        self._log_uncarried_corrupt(opening.notice, where="serve start")
+        delivery = None
+        if messages:
+            self._for_delivery(guard)
+            delivery = self._delivered_or_end(messages)
+        settled = settle(gated.routed, taken=_taken(delivery), due=due, held=gated.held)
+        self._sent(gated, delivery, where="serve start", named=True)
+        if delivery is not None or settled.anything or gated.held:
+            self._record_start(delivery, settled, opening.notice, guard)
+
+    def _log_uncarried_corrupt(self, notice: CorruptNotice | None, *, where: str) -> None:
+        # A corrupt notice no notifier carries is settled without a message, so the log is the
+        # only place left that says the state file was lost.
+        if notice is None or self._config.passes.routing.carriers(MessagePart.CORRUPT_STATE):
+            return
+        logger.warning(
+            "%s: the state file was corrupt and was moved aside to %s; no notifier carries corrupt_state, "
+            "so no message reports it",
+            where,
+            notice.moved_to,
+            extra={"corrupt_moved_to": str(notice.moved_to)},
+        )
+
+    def _log_uncarried_repairs(self, outcome: PassOutcome) -> None:
+        # A report no notifier carries is settled without a message, so the log is the only place
+        # left that says the repair happened.
+        if self._config.passes.routing.carriers(MessagePart.REPAIRS):
+            return
+        clock = [f"{r.device_id} at {r.record.at}: {r.record.result.value}" for r in outcome.clock_reports]
+        _warn_unsent("clock repair", "clock_reports_unsent", clock)
+        account = [f"account {r.shown} at {r.record.at}: {r.record.result.value}" for r in outcome.account_reports]
+        _warn_unsent("preset repair", "account_reports_unsent", account)
+
+    def _record_start(
+        self, delivery: Delivery | None, settled: Settled, notice: CorruptNotice | None, guard: PassGuard
+    ) -> None:
+        # The start message's outcomes teach the notifier health as a pass's do: the first start
+        # after a notifier was fixed ends its streak even when the first pass has nothing to send.
+        configured = self._configured
+        floors = dict(self._floors)
+        unrecorded = self._update(
+            lambda state: started_state(
+                state, delivery, settled=settled, configured=configured, notice=notice, floors=floors
+            ),
+            guard,
+        )
+        if unrecorded is None:
+            return
+        if delivery is None:
+            # Nothing was sent: a corrupt notice nobody carries was settled, or the floor held the
+            # start message back; either is decided again by the next pass.
+            logger.warning(
+                "serve start: what the start settled or held back was not recorded; the next pass decides it again: %s",
+                unrecorded,
+            )
+            return
+        again = "" if notice is None else "; the next message reports the corrupt notice again"
+        logger.warning(
+            "serve start: the start message was delivered, its delivery not recorded (the notifiers' health "
+            "learns it from the next message%s): %s",
+            again,
+            unrecorded,
+        )
+
+    def _delivered_or_end(self, messages: Mapping[str, Message]) -> Delivery:
+        delivery = deliver_each(messages, self._ports.notifiers)
+        if not delivery.delivered:
+            logger.error("serve start: the start message was delivered by no notifier; serve ends")
+            raise StartMessageUndeliveredError(
+                {name: outcome.reason or "failed" for name, outcome in delivery.outcomes.items()}
+            )
+        return delivery
+
+    def _for_delivery(self, guard: PassGuard) -> None:
+        # The notifiers' budgets, once per pass: a report sent after the pass's own message fits
+        # in what that extension left, so the stop latency in the module holds. The deadline runs
+        # for every delivery, also one after a lock wait that gave up and left it paused.
+        if self._extended_for_delivery is not guard:
+            self._extended_for_delivery = guard
+            guard.extend(self._delivery_s)
+        guard.working()
+
+    def _tick(self, kind: PassKind, *, started: int) -> None:
+        guard, close = self._guard(self._config.budget.base_s)
+        try:
+            outcome = self._pass(kind, guard)
+            self._deliver(outcome, guard)
+        except StateLockWaitStoppedError:
+            # Stopped before the pass held the lock: nothing ran, so nothing is counted.
+            return
+        except Exception as exc:
+            self._failed(kind, exc, guard, at=started)
+            self._schedule.failed(kind, started=started)
+        else:
+            self._failing = self._failing.ended()
+            self._schedule.ran(kind, started=started, recheck_at=outcome.folded.recheck_at)
+        finally:
+            # However the pass ended, no deadline outlives it; what its read learned of the site
+            # sizes every later wait.
+            close()
+            self._site = guard.site
+
+    def _pass(self, kind: PassKind, guard: PassGuard) -> PassOutcome:
+        setter, writer = self._ports.clock_setter, self._ports.repair_writer
+        # The repair budget is measured on the clock the pass deadline runs on.
+        monotonic = self._deadline.monotonic
+        clocks = None if setter is None else ClockRepairPorts(setter=setter, monotonic=monotonic)
+        accounts = (
+            None if writer is None else AccountRepairPorts(writer=writer, wait=self._repair_wait, monotonic=monotonic)
+        )
+        with self._ports.open_site() as access:
+            return run_pass(
+                access,
+                self._ports.store,
+                kind=kind,
+                config=self._config.passes,
+                guard=guard,
+                clock_repair=clocks,
+                account_repair=accounts,
+            )
+
+    def _deliver(self, outcome: PassOutcome, guard: PassGuard) -> None:
+        self._join(outcome.state.failing_passes)
+        carried = self._owed(outcome)
+        routed = self._with_notes(outcome.routed, carried)
+        self._log_uncarried_corrupt(carried.notice, where="pass")
+        self._log_uncarried_repairs(outcome)
+        gated = self._gate(routed)
+        messages = gated.messages
+        delivery = None
+        if messages:
+            # Every notifier may take its whole budget: the deadline grows by their sum first.
+            self._for_delivery(guard)
+            delivery = deliver_each(messages, self._ports.notifiers)
+        settled = settle(gated.routed, taken=_taken(delivery), due=_due(outcome, carried), held=gated.held)
+        self._sent(gated, delivery, where="pass", named=False)
+        if carried.recovery and settled.recovered:
+            # The owner was told passes complete again (or no notifier is to say it): every streak
+            # so far is settled, whether the record below is saved or not (the state's copy then
+            # lags until the next save).
+            self._failing = FailingPasses()
+        self._record_and_beat(
+            outcome, delivery=delivery, settled=settled, guard=guard, notice=carried.notice, held=bool(gated.held)
+        )
+
+    def _gate(self, routed: Mapping[str, Routed]) -> Gated:
+        # The hourly floor, decided on the clock as the messages would go out.
+        passes = self._config.passes
+        policy = FloorPolicy(interval_s=self._config.min_interval_s, site=passes.site, tz=passes.tz)
+        return gate(routed, self._floors, now=self._ports.clock.now(), policy=policy)
+
+    def _sent(self, gated: Gated, delivery: Delivery | None, *, where: str, named: bool) -> None:
+        # Memory decides the floors; every save writes them whole.
+        at = self._ports.clock.now()
+        self._floors = floors_after(self._floors, gated, taken=_taken(delivery), at=at, named=named)
+        if gated.held:
+            logger.info(
+                "%s: message held back by the floor of one message every %d s for: %s",
+                where,
+                self._config.min_interval_s,
+                ", ".join(sorted(gated.held)),
+                extra={"floor_held": sorted(gated.held)},
+            )
+
+    def _record_and_beat(
+        self,
+        outcome: PassOutcome,
+        *,
+        delivery: Delivery | None,
+        settled: Settled,
+        guard: PassGuard,
+        notice: CorruptNotice | None,
+        held: bool = False,
+    ) -> None:
+        at = self._ports.clock.now()
+        recorded: bool | None = None
+        warning: str | None = None
+        # A held message changed its notifier's floor, which is a mark to write too.
+        if held or self._to_record(outcome, delivery=delivery, settled=settled):
+            warning = self._record(outcome, delivery=delivery, settled=settled, guard=guard, at=at, notice=notice)
+            recorded = warning is None
+        # Every part that was sent reached a notifier that carried it (decision 9); nothing due
+        # counts as reached.
+        beat = recorded is not False and settled.complete
+        heartbeat_sent = self._beat(guard) if beat else None
+        log_pass(
+            outcome,
+            extra={
+                "pass_delivered": None if delivery is None else delivery.delivered,
+                "pass_delivery_recorded": recorded,
+                "pass_heartbeat_sent": heartbeat_sent,
+            },
+            warning=warning,
+        )
+
+    def _to_record(self, outcome: PassOutcome, *, delivery: Delivery | None, settled: Settled) -> bool:
+        # A delivery teaches the notifier health; a settled part is a mark to write; a stale
+        # failing count is the loop's own to save.
+        return delivery is not None or settled.anything or outcome.state.failing_passes != self._failing.ended()
+
+    def _join(self, stored: FailingPasses) -> None:
+        # After a start that could not read the state, a completed pass is the first read of it:
+        # this process's count and mark join the stored streak as the pass read it. From then on
+        # memory decides alone.
+        if self._streak_unknown:
+            self._failing = stored.then(self._failing)
+            self._streak_unknown = False
+
+    def _owed(self, outcome: PassOutcome) -> Carried:
+        # Memory decides whether a recovery is owed, never the state's copy: that copy may still
+        # hold a mark a delivered recovery settled while the lock was busy.
+        return Carried(notice=outcome.state.corrupt_notice, recovery=self._failing.reported is not None)
+
+    def _with_notes(self, routed: Mapping[str, Routed], carried: Carried) -> Mapping[str, Routed]:
+        streak = self._failing.consecutive
+        notes = SelfNotes(corrupt=_report(carried.notice), recovered=carried.recovery, failed_in_a_row=streak)
+        passes = self._config.passes
+        switches = passes.routing.by_notifier
+        return {
+            name: with_routed_notes(r, switches=switches[name], notes=notes, site=passes.site, tz=passes.tz)
+            for name, r in routed.items()
+        }
+
+    def _record(
+        self,
+        outcome: PassOutcome,
+        *,
+        delivery: Delivery | None,
+        settled: Settled,
+        guard: PassGuard,
+        at: int,
+        notice: CorruptNotice | None,
+    ) -> str | None:
+        # None once recorded; else why not, for the pass's log line. The pass completed, so the
+        # failing passes are saved as memory has them once it ended its streak.
+        store = self._ports.store
+        failing = self._failing.ended()
+        try:
+            with guard.hold():
+                loaded = store.load()
+                store.save(
+                    recorded_state(
+                        loaded,
+                        outcome,
+                        delivery,
+                        settled=settled,
+                        configured=self._configured,
+                        at=at,
+                        failing=failing,
+                        notice=notice,
+                        floors=self._floors,
+                    )
+                )
+        except StateLockBusyError:
+            return DELIVERY_NOT_RECORDED
+        except StateLockWaitStoppedError:
+            return DELIVERY_NOT_RECORDED_ON_STOP
+        return None
+
+    def _beat(self, guard: PassGuard) -> bool | None:
+        # The dead-man ping, inside the pass's working time: the deadline grows by its budget.
+        # None: no heartbeat is configured.
+        heartbeat = self._ports.heartbeat
+        if heartbeat is None:
+            return None
+        guard.extend(heartbeat.budget_s)
+        guard.working()
+        try:
+            outcome = heartbeat.beat()
+        except Exception as exc:
+            # A ping must never fail the pass, and an exception's text may quote the secret URL:
+            # its type alone is named.
+            reason = f"the heartbeat raised {type(exc).__name__}"
+        else:
+            if outcome.ok:
+                return True
+            reason = outcome.reason or "failed"
+        logger.warning("heartbeat not sent: %s", reason, extra={"heartbeat_reason": reason})
+        return False
+
+    def _failed(self, kind: PassKind, exc: Exception, guard: PassGuard, *, at: int) -> None:
+        self._failing = self._failing.failed(at=at)
+        # A busy lock is not waited for a second time just to count the skip; memory keeps it.
+        busy = isinstance(exc, StateLockBusyError)
+        unpersisted = "the state lock was busy" if busy else self._save_failing(guard)
+        consecutive = self._failing.consecutive
+        logger.error(
+            "%s pass failed (%d in a row): %s",
+            kind.value,
+            consecutive,
+            _describe(exc),
+            extra={
+                "pass_kind": kind.value,
+                "pass_error": _describe(exc),
+                "pass_traceback": None if busy else scrubbed_traceback(exc),
+                "pass_failing_consecutive": consecutive,
+                "pass_failing_persisted": unpersisted is None,
+                "pass_failing_not_persisted": unpersisted,
+            },
+        )
+        # Decided on memory: the count joined to the stored streak once the state could be read;
+        # while the stored streak is unknown, this process's own count (late, never early). Due
+        # while the mark names another streak or none, so an earlier streak's owed recovery
+        # never keeps this one quiet.
+        if consecutive >= self._config.failing_passes_reported_at and not self._failing.streak_reported:
+            self._report_failing(exc, guard, persist=not busy)
+
+    def _report_failing(self, exc: Exception, guard: PassGuard, *, persist: bool) -> None:
+        carriers = self._config.passes.routing.carriers(MessagePart.FAILING_PASSES)
+        if not carriers:
+            # Nobody is to be told, so nothing is marked and no "passes complete again" is owed.
+            return
+        message = compose_failing(
+            site=self._config.passes.site, consecutive=self._failing.consecutive, error=_describe(exc)
+        )
+        gated = self._gate({name: Routed(message=message) for name in carriers})
+        if not gated.messages:
+            # Every carrier's floor is shut: the report stays due, the next failing pass after the
+            # floor opens sends it, and a pass completing first sends the note that names it.
+            self._sent(gated, None, where="failing-pass report", named=True)
+            unrecorded = self._save_failing(guard) if persist else "the state lock was busy"
+            if unrecorded is not None:
+                logger.warning("the held failing-pass report was not recorded in the state: %s", unrecorded)
+            return
+        try:
+            self._for_delivery(guard)
+            delivery = deliver_each(gated.messages, self._ports.notifiers)
+        except Exception as report_exc:
+            # The report must not end the loop: the pass is already counted as failing.
+            logger.error("the failing-pass report could not be sent: %s", _describe(report_exc))
+            return
+        self._sent(gated, delivery, where="failing-pass report", named=True)
+        if not delivery.delivered:
+            logger.warning("the failing-pass report was delivered by no notifier; the next failing pass sends it again")
+            return
+        self._failing = self._failing.marked()
+        unrecorded = self._save_failing(guard) if persist else "the state lock was busy"
+        if unrecorded is not None:
+            logger.warning("the failing-pass report was delivered but not marked in the state: %s", unrecorded)
+
+    def _update(self, change: Callable[[StoredState], StoredState], guard: PassGuard) -> str | None:
+        # One change under the lock, over the state as it loads then; None once saved, else why not.
+        store = self._ports.store
+        try:
+            with guard.hold():
+                loaded = store.load()
+                changed = change(loaded)
+                if changed != loaded:
+                    store.save(changed)
+        except Exception as exc:
+            return _describe(exc)
+        return None
+
+    def _save_failing(self, guard: PassGuard) -> str | None:
+        # Memory, written whole: nothing in the state's copy is merged into it, since the copy can
+        # only lag. After a start that could not read the state, this first read joins memory to
+        # the stored streak, ended if a pass completed since it started. None once saved.
+        store = self._ports.store
+        try:
+            with guard.hold():
+                loaded = store.load()
+                failing = self._failing
+                if self._streak_unknown:
+                    failing = loaded.failing_passes.live(last_pass_at=loaded.watch.last_pass_at).then(failing)
+                store.save(dataclasses.replace(loaded, failing_passes=failing, message_floors=self._floors))
+                self._failing = failing
+                self._streak_unknown = False
+        except Exception as exc:
+            return _describe(exc)
+        return None
+
+
+def _report(notice: CorruptNotice | None) -> CorruptReport | None:
+    return None if notice is None else CorruptReport(moved_to=str(notice.moved_to), found_at=notice.found_at)
+
+
+def _describe(exc: BaseException) -> str:
+    # An exception's text may quote a URL with a secret in it: every URL is cut to its host.
+    # describe_exception never raises, even when exc's own __str__ does: this is called while
+    # handling a failing pass or a failed state read, and must not itself end serve.
+    return without_url_secrets(describe_exception(exc))

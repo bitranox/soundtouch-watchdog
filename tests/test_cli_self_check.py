@@ -1,0 +1,1312 @@
+"""The self-check command end to end: real CLI, a real state file and directory, a real state lock.
+
+The state is written the way serve writes it (``FileStateStore``, serve's own store), then
+self-check reads it as the configuration says. Its permissions are set with real modes; a lock
+"another process" holds is a second ``FileLock`` on the same lock file, which the OS treats as
+another holder.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import errno
+import json
+import os
+import tempfile
+import threading
+from dataclasses import replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from conftest import own_user, runs_as_root
+from filelock import FileLock
+from lib_layered_config import Config
+
+from soundtouch_watchdog.adapters import cli as cli_mod
+from soundtouch_watchdog.adapters.config.watchdog import AlertSettings, load_watchdog_settings, pass_config, state_file
+from soundtouch_watchdog.adapters.memory import KnownPrograms
+from soundtouch_watchdog.adapters.memory.account_fixtures import (
+    ACCOUNT,
+    OTHER_ACCOUNT,
+    PEER,
+    SIX,
+    TARGET,
+    account_plan,
+    account_site,
+)
+from soundtouch_watchdog.adapters.memory.site import FixedClock
+from soundtouch_watchdog.adapters.site_access import site_opener
+from soundtouch_watchdog.adapters.state import FileStateStore, StoreSeams, probe_state_access
+from soundtouch_watchdog.adapters.state.access import LEFTOVER_PROBE_AGE_S, ProbeSeams
+from soundtouch_watchdog.application.self_check import AccountRepairState, SelfCheckConfig
+from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses, StoredState
+from soundtouch_watchdog.application.watch_pass import PassKind, run_pass
+from soundtouch_watchdog.composition import AppServices, build_testing
+from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, AccountRepairs, LatchReason, RepairLatch
+from soundtouch_watchdog.domain.baseline import ACCOUNT_ENDING_CHARS, Baseline
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
+from soundtouch_watchdog.domain.readings import DeviceRef
+from soundtouch_watchdog.domain.repair_types import RepairResult
+from soundtouch_watchdog.domain.watch import AlertKey, KeyState
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+    from contextlib import AbstractContextManager
+
+    from click.testing import CliRunner, Result
+
+    from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+    from soundtouch_watchdog.application.ports import StateStore
+    from soundtouch_watchdog.application.self_check import StateAccess
+
+NOW = 1_790_519_120
+#: A control sequence in a configured path: OSC (set the window title), which click's test runner
+#: leaves in place, unlike a CSI one, so only the watchdog's own stripping can keep it off a stream.
+_OSC = "\x1b]0;x\x07"
+SITE_PASS_S = 600
+#: How long a test waits for a command it ran in a thread; never the behaviour under test.
+JOIN_S = 20.0
+UNWRITABLE_DIRECTORY_AS_A_USER = pytest.mark.skipif(
+    runs_as_root(),
+    reason="needs a directory this user may not write, and root writes past any mode",
+)
+UNWRITABLE_FILE_AS_A_USER = pytest.mark.skipif(runs_as_root(), reason="root writes past any file mode")
+UNOPENABLE_LOCK_FILE_AS_A_USER = pytest.mark.skipif(runs_as_root(), reason="root opens a file past any mode")
+
+
+def _data(tmp_path: Path, **watchdog: Any) -> dict[str, Any]:
+    return {
+        "watchdog": {
+            "service_url": "http://192.0.2.10:8000",
+            "alerts": {"timezone": "Europe/Vienna"},
+            "ntfy": {"topic": "watchdog-home"},
+            "state": {"directory": str(tmp_path / "state")},
+            **watchdog,
+        }
+    }
+
+
+def _factory(
+    data: dict[str, Any], *, store: Callable[[StateStore], StateStore] | None = None
+) -> Callable[[], AppServices]:
+    config = Config(data, {})
+
+    def get_config(**_kwargs: Any) -> Config:
+        return config
+
+    def build() -> AppServices:
+        services = dataclasses.replace(build_testing(now=NOW), get_config=get_config)
+        if store is None:
+            return services
+        opened = services.open_state_store
+        wrap = store
+
+        def open_state_store(settings: WatchdogSettings, *, create: bool) -> StateStore:
+            return wrap(opened(settings, create=create))
+
+        return dataclasses.replace(services, open_state_store=open_state_store)
+
+    return build
+
+
+def _path(data: dict[str, Any]) -> Path:
+    return state_file(load_watchdog_settings(data).state)
+
+
+def _healthy(state: StoredState) -> StoredState:
+    return replace(state, watch=replace(state.watch, last_pass_at=NOW - 300))
+
+
+def _saved(data: dict[str, Any], edit: Callable[[StoredState], StoredState] = _healthy) -> Path:
+    """The state file as serve's store writes it, holding ``edit`` of a fresh state."""
+    store = FileStateStore(_path(data), clock=FixedClock(NOW), create=True)
+    with store.lock():
+        store.save(edit(store.load()))
+    return store.path
+
+
+def _run(cli_runner: CliRunner, data: dict[str, Any], *, as_json: bool = False, **kwargs: Any) -> Result:
+    args = ["self-check", "--json"] if as_json else ["self-check"]
+    return cli_runner.invoke(cli_mod.cli, args, obj=_factory(data, **kwargs))
+
+
+def _envelope(result: Result) -> dict[str, Any]:
+    document: dict[str, Any] = json.loads(result.stdout)
+    return document
+
+
+def _problems(result: Result) -> list[str]:
+    return [line for line in result.stdout.splitlines() if line.startswith("problem:")]
+
+
+def _kinds(result: Result) -> list[str]:
+    return [problem["kind"] for problem in _envelope(result)["data"]["problems"]]
+
+
+def _errors(result: Result) -> list[str]:
+    return [line for line in result.stderr.splitlines() if line.startswith("Error:")]
+
+
+# --- all good -----------------------------------------------------------------------------------
+
+
+def test_all_good_lists_every_fact_and_exits_0(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    path = _saved(data)
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert result.stdout.splitlines() == [
+        f"state file:       {path}",
+        "notifiers:        ntfy",
+        "heartbeat:        not configured",
+        "repair:           off",
+        "state lock:       free",
+        "state directory:  this user may create files",
+        "state file write: this user may write it",
+        "last pass:        2026-09-27 16:20 CEST, 300 s ago (site interval 600 s)",
+        "failing passes:   0",
+        "corrupt notice:   none",
+        "alerting keys:    0",
+        "notifier health:  no notifier failing",
+        "repair latch:     none",
+        "repair running:   none",
+        "repair pending:   none",
+        "all good",
+    ]
+    assert result.stderr == ""
+
+
+def test_all_good_as_json_is_one_ok_envelope(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path, heartbeat={"secret_url": "https://hc.example/ping/HC-URL-SENTINEL"})
+    path = _saved(data)
+    result = _run(cli_runner, data, as_json=True)
+    assert result.exit_code == 0, result.output
+    envelope = _envelope(result)
+    assert (envelope["ok"], envelope["command"], envelope["skipped"]) == (True, "self-check", [])
+    assert envelope["data"] == {
+        "verdict": "ok",
+        "state_file": str(path),
+        "checked_at": NOW,
+        "notifiers": ["ntfy"],
+        "heartbeat": True,
+        "site_pass_s": SITE_PASS_S,
+        "repair_modes": {},
+        "state_lock": "free",
+        "state_directory_writable": True,
+        "state_file_writable": True,
+        "state": {
+            "last_pass_at": NOW - 300,
+            "last_pass_age_s": 300,
+            "last_pass_stale": False,
+            "failing_passes": {"consecutive": 0, "since": None, "reported": False},
+            "corrupt_notice": None,
+            "alerting_keys": 0,
+            "notifier_streaks": {},
+            "account_repair": {"latch": None, "in_progress": [], "pending": []},
+        },
+        "problems": [],
+        # The defaults' figure for a one-wave site, as serve's docstring derives it.
+        "stop_latency": {"seconds": 381.0, "speaker_waves": 1, "stream_waves": 1, "speakers_in_state": 0},
+    }
+    assert "HC-URL-SENTINEL" not in result.output
+
+
+# --- the repair status -------------------------------------------------------------------------------
+
+#: A live account repair loads only with a budget and a deadline that carry one of all six buttons.
+_LIVE_ACCOUNT = {
+    "intervals": {"pass_deadline_s": 441},
+    "repair": {
+        "enabled": True,
+        "dry_run": False,
+        "kinds": ["account-short"],
+        "speaker_service_url": "http://192.0.2.10:8000",
+        "repair_budget_s": 245,
+        "account": {"dry_run": False},
+    },
+}
+_DRY_BOTH = {
+    "intervals": {"pass_deadline_s": 441},
+    "repair": {
+        "enabled": True,
+        "kinds": ["clock-reset", "account-short"],
+        "speaker_service_url": "http://192.0.2.10:8000",
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("watchdog", "line", "modes"),
+    [
+        ({}, "off", {}),
+        (
+            _DRY_BOTH,
+            "account-short dry run, clock-reset dry run",
+            # A token in JSON, the words in the text: a consumer matches "dry-run" as one word.
+            {"account-short": "dry-run", "clock-reset": "dry-run"},
+        ),
+        (_LIVE_ACCOUNT, "account-short live", {"account-short": "live"}),
+    ],
+    ids=["off", "both-dry", "account-live"],
+)
+def test_each_repair_kind_s_effective_mode_is_listed(
+    cli_runner: CliRunner, tmp_path: Path, watchdog: dict[str, Any], line: str, modes: dict[str, str]
+) -> None:
+    data = _data(tmp_path, **watchdog)
+    _saved(data)
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert f"repair:           {line}" in result.stdout.splitlines()
+    as_json = _run(cli_runner, data, as_json=True)
+    assert _envelope(as_json)["data"]["repair_modes"] == modes
+
+
+LATCH = RepairLatch(since=NOW - 60, reason=LatchReason.SPREAD, detail="account ...0001: spread")
+#: What the report and self-check say beside a spread: a person's own edit in the window reads as one.
+BY_HAND = "If you changed a preset yourself in the window, reset with `soundtouch-watchdog repair-reset`."
+
+
+def _latched_and_pending(state: StoredState) -> StoredState:
+    # The repair of the account waits for its peer to be judged, and the site is latched off.
+    record = AccountRepairRecord(
+        at=NOW - 120,
+        result=RepairResult.NOT_VERIFIED,
+        target=TARGET.device_id,
+        writes=(),
+        before={TARGET.device_id: SIX, PEER.device_id: SIX},
+        after={TARGET.device_id: SIX},
+        pending_verify=(PEER.device_id,),
+        detail="adopted button 3",
+    )
+    repairs = AccountRepairs(records={ACCOUNT: record}, views={}, latch=LATCH)
+    return replace(_with_speakers(3)(state), account_repairs=repairs)
+
+
+def test_the_latch_and_a_repair_waiting_to_be_judged_are_listed_and_are_no_problem(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _data(tmp_path)
+    _saved(data, _latched_and_pending)
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert lines[-4:] == [
+        "repair latch:     Automatic preset repair is latched off since 2026-09-27 16:24 CEST: account ...0001: "
+        "spread. Reset it with `soundtouch-watchdog repair-reset`. If you changed a preset yourself in the window, "
+        "reset with `soundtouch-watchdog repair-reset`.",
+        "repair running:   none",
+        f"repair pending:   account ...0001, repaired 2026-09-27 16:23 CEST: {PEER.name} not judged yet",
+        "all good",
+    ]
+    repair = _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]["account_repair"]
+    assert repair == {
+        "latch": {"since": NOW - 60, "reason": "spread", "detail": "account ...0001: spread", "hint": BY_HAND},
+        "in_progress": [],
+        "pending": [{"account": "...0001", "at": NOW - 120, "speakers": [PEER.device_id]}],
+    }
+
+
+@pytest.mark.parametrize("reason", [reason for reason in LatchReason if reason is not LatchReason.SPREAD])
+def test_only_a_spread_latch_says_a_person_s_own_edit_reads_as_one(
+    cli_runner: CliRunner, tmp_path: Path, reason: LatchReason
+) -> None:
+    data = _data(tmp_path)
+
+    def latched(state: StoredState) -> StoredState:
+        latch = RepairLatch(since=NOW - 60, reason=reason, detail="account ...0001: why")
+        return replace(state, account_repairs=replace(AccountRepairs.empty(), latch=latch))
+
+    _saved(data, latched)
+    assert (
+        "repair latch:     Automatic preset repair is latched off since 2026-09-27 16:24 CEST: account ...0001: why. "
+        "Reset it with `soundtouch-watchdog repair-reset`."
+    ) in _run(cli_runner, data).stdout.splitlines()
+    assert _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]["account_repair"]["latch"]["hint"] is None
+
+
+def test_two_accounts_ending_alike_are_shown_by_one_ending_that_tells_them_apart(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    # 1000001 and 2000001 end alike at the configured four characters: every account of the output
+    # is shown by the one ending that tells them apart, as a pass's messages show them.
+    data = _data(tmp_path)
+
+    def two(state: StoredState) -> StoredState:
+        pending = _latched_and_pending(state).account_repairs.records[ACCOUNT]
+        records = {ACCOUNT: pending, OTHER_ACCOUNT: pending}
+        return replace(_with_speakers(3)(state), account_repairs=AccountRepairs(records=records, views={}))
+
+    _saved(data, two)
+    lines = _run(cli_runner, data).stdout.splitlines()
+    assert (
+        f"repair pending:   account ...1000001, repaired 2026-09-27 16:23 CEST: {PEER.name} not judged yet; "
+        f"account ...2000001, repaired 2026-09-27 16:23 CEST: {PEER.name} not judged yet"
+    ) in lines
+    pending = _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]["account_repair"]["pending"]
+    assert [repair["account"] for repair in pending] == ["...1000001", "...2000001"]
+
+
+def test_an_account_is_shown_by_the_configured_ending(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path, alerts={"timezone": "Europe/Vienna", "account_ending_chars": 6})
+    _saved(data, _latched_and_pending)
+    assert f"repair pending:   account ...000001, repaired 2026-09-27 16:23 CEST: {PEER.name} not judged yet" in (
+        _run(cli_runner, data).stdout.splitlines()
+    )
+    pending = _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]["account_repair"]["pending"]
+    assert [repair["account"] for repair in pending] == ["...000001"]
+
+
+def test_a_lock_free_reader_shows_a_repair_in_progress_not_a_latch(cli_runner: CliRunner, tmp_path: Path) -> None:
+    # Another process holds the state lock and has saved its write-ahead record. self-check shows
+    # the record as the file holds it and changes nothing; the next pass, a lock holder, latches it.
+    data = _data(tmp_path)
+
+    def running(state: StoredState) -> StoredState:
+        begun = AccountRepairs.empty().begun(account_plan(), at=NOW - 30)
+        return replace(_with_speakers(3)(state), account_repairs=begun)
+
+    path = _saved(data, running)
+    before = path.read_bytes()
+    holder = FileLock(path.with_name("state.json.lock"), fallback_to_soft=False, thread_local=False)
+    holder.acquire(timeout=0)
+    try:
+        result = _run(cli_runner, data, as_json=True)
+        text = _run(cli_runner, data)
+    finally:
+        holder.release()
+    assert result.exit_code == 0, result.output
+    state = _envelope(result)["data"]["state"]
+    assert state["account_repair"] == {
+        "latch": None,
+        "in_progress": [{"account": "...0001", "at": NOW - 30, "speakers": [TARGET.device_id, PEER.device_id]}],
+        "pending": [],
+    }
+    assert (
+        f"repair running:   account ...0001 since 2026-09-27 16:24 CEST ({TARGET.name}, {PEER.name}): running while "
+        "another process holds the state lock, else stopped, and the next pass latches it interrupted"
+    ) in text.stdout.splitlines()
+    assert path.read_bytes() == before
+    store = FileStateStore(path, clock=FixedClock(NOW), create=False)
+    with store.lock():
+        assert store.load().account_repairs.records[ACCOUNT].result is RepairResult.IN_PROGRESS
+    _pass_over(path, data)
+    with store.lock():
+        latch = store.load().account_repairs.latch
+    assert latch is not None
+    assert latch.reason is LatchReason.INTERRUPTED
+
+
+def _pass_over(path: Path, data: dict[str, Any]) -> None:
+    """One regular pass over the account's site with the account repair dry, as serve runs it."""
+    settings = load_watchdog_settings(data)
+    store = FileStateStore(path, clock=FixedClock(NOW + 60), create=False)
+    opener = site_opener(transport=account_site().transport(), clock=FixedClock(NOW + 60))
+    with opener(settings) as access:
+        run_pass(access, store, kind=PassKind.SITE, config=pass_config(settings, notifiers=("ntfy",)))
+
+
+# --- the stop latency install-service sizes the unit from ------------------------------------------
+
+
+def _with_speakers(count: int) -> Callable[[StoredState], StoredState]:
+    def edit(state: StoredState) -> StoredState:
+        baselines = {
+            f"F0F0000000{index:02d}": Baseline(
+                DeviceRef(f"192.0.2.{index + 10}", f"F0F0000000{index:02d}", f"Speaker {index}"), "", (), NOW
+            )
+            for index in range(count)
+        }
+        return _healthy(replace(state, watch=replace(state.watch, baselines=baselines)))
+
+    return edit
+
+
+@pytest.mark.parametrize(
+    ("in_state", "args", "expected"),
+    [
+        (17, (), {"seconds": 501.0, "speaker_waves": 3, "stream_waves": 1, "speakers_in_state": 17}),
+        (3, ("--speakers", "17"), {"seconds": 501.0, "speaker_waves": 3, "stream_waves": 1, "speakers_in_state": 3}),
+        (17, ("--speakers", "3"), {"seconds": 501.0, "speaker_waves": 3, "stream_waves": 1, "speakers_in_state": 17}),
+        (0, ("--streams", "10"), {"seconds": 396.0, "speaker_waves": 1, "stream_waves": 2, "speakers_in_state": 0}),
+    ],
+    ids=["the-state-knows-more", "the-option-names-more", "the-larger-wins", "streams"],
+)
+def test_the_stop_latency_is_sized_for_the_larger_of_the_state_and_the_options(
+    cli_runner: CliRunner, tmp_path: Path, in_state: int, args: tuple[str, ...], expected: dict[str, Any]
+) -> None:
+    data = _data(tmp_path)
+    _saved(data, _with_speakers(in_state))
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json", *args], obj=_factory(data))
+    assert result.exit_code == 0, result.output
+    assert _envelope(result)["data"]["stop_latency"] == expected
+
+
+def test_the_stop_latency_is_reported_without_a_state_file_too(cli_runner: CliRunner, tmp_path: Path) -> None:
+    # Before serve's first start, install-service still needs the figure for the unit.
+    result = _run(cli_runner, _data(tmp_path), as_json=True)
+    assert result.exit_code == 78, result.output
+    assert _envelope(result)["data"]["stop_latency"]["seconds"] == 381.0
+
+
+def test_the_check_writes_nothing_and_leaves_no_probe_file(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    path = _saved(data)
+    before = path.read_bytes(), path.stat().st_mtime_ns
+    assert _run(cli_runner, data).exit_code == 0
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+    # The lock file is the one any holder leaves: kept after a release.
+    assert sorted({p.name for p in path.parent.iterdir()} - {"state.json.lock"}) == ["state.json"]
+
+
+# --- problems (exit 1) --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_no_notifier_is_a_problem_and_exits_1(cli_runner: CliRunner, tmp_path: Path, as_json: bool) -> None:
+    data = _data(tmp_path, ntfy={"topic": ""})
+    _saved(data)
+    result = _run(cli_runner, data, as_json=as_json)
+    assert result.exit_code == 1, result.output
+    if as_json:
+        assert _kinds(result) == ["no-notifier"]
+        assert (_envelope(result)["ok"], _envelope(result)["data"]["verdict"]) == (False, "problems")
+    else:
+        assert "notifiers:        none" in result.stdout.splitlines()
+        (problem,) = _problems(result)
+        assert "no notifier is configured" in problem
+        assert result.stdout.splitlines()[-1] == "1 problem(s) found"
+
+
+ALL_OFF: dict[str, bool] = dict.fromkeys(
+    (
+        "start",
+        "corrupt_state",
+        "alerts",
+        "recoveries",
+        "first_pass_summary",
+        "failing_passes",
+        "passes_complete_again",
+        "repairs",
+    ),
+    False,
+)
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_every_message_switched_off_for_every_notifier_is_a_problem_and_exits_1(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    data = _data(tmp_path, messages={"ntfy": ALL_OFF})
+    _saved(data)
+    result = _run(cli_runner, data, as_json=as_json)
+    assert result.exit_code == 1, result.output
+    if as_json:
+        assert _kinds(result) == ["sends-nothing"]
+        assert _envelope(result)["data"]["verdict"] == "problems"
+    else:
+        (problem,) = _problems(result)
+        assert "[watchdog.messages" in problem
+        assert "serve would send nothing" in problem
+
+
+#: The seven switches older than ``repairs``, all off; ``repairs`` stays at its default, on.
+SEVEN_OFF = {key: False for key in ALL_OFF if key != "repairs"}
+
+
+@pytest.mark.parametrize(
+    ("repair", "problem"),
+    [({}, ["sends-nothing"]), ({"enabled": True, "kinds": ["clock-reset"]}, [])],
+    ids=["clock-repair-off", "clock-repair-dry-run"],
+)
+def test_the_repairs_switch_alone_sends_something_only_while_the_clock_repair_is_on(
+    cli_runner: CliRunner, tmp_path: Path, repair: dict[str, Any], problem: list[str]
+) -> None:
+    data = _data(tmp_path, messages={"ntfy": SEVEN_OFF}, repair=repair, intervals={"pass_deadline_s": 346})
+    _saved(data)
+    result = _run(cli_runner, data, as_json=True)
+    assert _kinds(result) == problem, result.output
+    assert result.exit_code == (1 if problem else 0), result.output
+
+
+def test_one_switch_left_on_is_no_sends_nothing_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path, messages={"ntfy": {**ALL_OFF, "alerts": True}})
+    _saved(data)
+    result = _run(cli_runner, data, as_json=True)
+    assert result.exit_code == 0, result.output
+    assert _kinds(result) == []
+
+
+EMAIL_SECTION = {
+    "smtp_hosts": ["smtp.test.com:587"],
+    "from_address": "sender@test.com",
+    "recipients": ["recipient@test.com"],
+}
+
+
+def _both_notifiers(tmp_path: Path, *, email_messages: Mapping[str, bool]) -> dict[str, Any]:
+    data = _data(tmp_path, messages={"email": email_messages})
+    data["email"] = EMAIL_SECTION
+    return data
+
+
+def _email_failed(failures: int) -> Callable[[StoredState], StoredState]:
+    streak = NotifierHealth(streaks={"email": NotifierStreak(failures=failures, last_reason="HTTP 403")})
+    return lambda state: replace(_healthy(state), notifier_health=streak)
+
+
+def test_a_notifier_with_every_switch_off_raises_no_notifier_failing_problem(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _both_notifiers(tmp_path, email_messages=ALL_OFF)
+    _saved(data, _email_failed(3))
+    result = _run(cli_runner, data, as_json=True)
+    assert result.exit_code == 0, result.output
+    assert _kinds(result) == []
+
+
+def test_the_same_streak_with_one_switch_on_still_raises_notifier_failing(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _both_notifiers(tmp_path, email_messages={**ALL_OFF, "start": True})
+    _saved(data, _email_failed(3))
+    result = _run(cli_runner, data, as_json=True)
+    assert result.exit_code == 1, result.output
+    assert _kinds(result) == ["notifier-failing"]
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_stale_last_pass_is_reported(cli_runner: CliRunner, tmp_path: Path, as_json: bool) -> None:
+    data = _data(tmp_path)
+
+    def stale(state: StoredState) -> StoredState:
+        return replace(state, watch=replace(state.watch, last_pass_at=NOW - 2 * SITE_PASS_S - 1))
+
+    _saved(data, stale)
+    result = _run(cli_runner, data, as_json=as_json)
+    assert result.exit_code == 1, result.output
+    if as_json:
+        assert _kinds(result) == ["last-pass-stale"]
+        assert _envelope(result)["data"]["state"]["last_pass_stale"] is True
+    else:
+        assert _problems(result) == [
+            "problem:          the last completed pass started 1201 s ago, more than 2 site intervals of 600 s: "
+            "serve is not running, or its passes fail"
+        ]
+
+
+def test_the_stale_limit_follows_its_configured_number_of_site_intervals(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path, intervals={"stale_after_site_intervals": 3})
+
+    def three_intervals_ago(state: StoredState) -> StoredState:
+        return replace(state, watch=replace(state.watch, last_pass_at=NOW - 3 * SITE_PASS_S))
+
+    def past_three_intervals(state: StoredState) -> StoredState:
+        return replace(state, watch=replace(state.watch, last_pass_at=NOW - 3 * SITE_PASS_S - 1))
+
+    _saved(data, three_intervals_ago)
+    assert _run(cli_runner, data).exit_code == 0
+    _saved(data, past_three_intervals)
+    result = _run(cli_runner, data)
+    assert result.exit_code == 1, result.output
+    assert _problems(result) == [
+        "problem:          the last completed pass started 1801 s ago, more than 3 site intervals of 600 s: "
+        "serve is not running, or its passes fail"
+    ]
+
+
+def test_a_last_pass_two_intervals_old_is_not_stale_yet(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+
+    def on_the_edge(state: StoredState) -> StoredState:
+        return replace(state, watch=replace(state.watch, last_pass_at=NOW - 2 * SITE_PASS_S))
+
+    _saved(data, on_the_edge)
+    assert _run(cli_runner, data).exit_code == 0
+
+
+def test_no_completed_pass_is_reported(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    _saved(data, lambda state: state)
+    result = _run(cli_runner, data, as_json=True)
+    assert result.exit_code == 1, result.output
+    assert _kinds(result) == ["no-pass-yet"]
+
+
+def test_what_the_state_owes_the_owner_is_listed(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    alerting = KeyState(
+        streak=20,
+        first_seen_at=NOW - 9000,
+        last_seen_at=NOW - 300,
+        subject_name="Speaker 1",
+        detail="did not answer",
+        alerted=True,
+        last_alert_at=NOW - 3000,
+    )
+    recovered = replace(alerting, cleared_at=NOW - 300)
+
+    def owing(state: StoredState) -> StoredState:
+        watch = replace(
+            state.watch,
+            last_pass_at=NOW - 2400,
+            keys={
+                AlertKey(FindingKind.UNREACHABLE, "F0F000000001"): alerting,
+                AlertKey(FindingKind.SHORT, "F0F000000001"): recovered,
+            },
+        )
+        return replace(
+            state,
+            watch=watch,
+            failing_passes=FailingPasses(consecutive=4, since=NOW - 1800, reported=NOW - 1800),
+            corrupt_notice=CorruptNotice(moved_to=_path(data).with_name("state.json.corrupt-1"), found_at=NOW - 60),
+            notifier_health=NotifierHealth(
+                streaks={
+                    "ntfy": NotifierStreak(failures=2, last_reason="the ntfy server answered HTTP 503"),
+                    "email": NotifierStreak(failures=5, last_reason="no longer configured"),
+                }
+            ),
+        )
+
+    _saved(data, owing)
+    result = _run(cli_runner, data)
+    assert result.exit_code == 1, result.output
+    lines = result.stdout.splitlines()
+    assert "failing passes:   4 in a row (reported)" in lines
+    assert "alerting keys:    1" in lines
+    assert "notifier health:  ntfy: 2 failed in a row" in lines
+    assert [line.split(":", 1)[1].strip()[:40] for line in _problems(result)] == [
+        "the last completed pass started 2400 s a",
+        "4 pass(es) failed in a row (reported to ",
+        "the state file was corrupt and was moved",
+        "the ntfy notifier failed 2 delivery(ies)",
+    ]
+    as_json = _run(cli_runner, data, as_json=True)
+    state = _envelope(as_json)["data"]["state"]
+    assert state["failing_passes"] == {"consecutive": 4, "since": NOW - 1800, "reported": True}
+    assert state["corrupt_notice"] == {
+        "moved_to": str(_path(data).with_name("state.json.corrupt-1")),
+        "found_at": NOW - 60,
+    }
+    assert state["notifier_streaks"] == {"ntfy": {"failures": 2, "last_reason": "the ntfy server answered HTTP 503"}}
+
+
+def test_a_failing_streak_a_later_pass_ended_is_not_reported_as_failing(cli_runner: CliRunner, tmp_path: Path) -> None:
+    # The pass that completed saved last_pass_at; the record ending the streak missed the lock.
+    data = _data(tmp_path)
+
+    def ended(state: StoredState) -> StoredState:
+        return replace(
+            _healthy(state), failing_passes=FailingPasses(consecutive=3, since=NOW - 1800, reported=NOW - 1800)
+        )
+
+    _saved(data, ended)
+    assert _run(cli_runner, data).exit_code == 0
+
+
+@UNWRITABLE_DIRECTORY_AS_A_USER
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_state_directory_this_user_may_not_write_is_a_problem_and_exits_1(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    # As serve's user meets a directory someone made read-only: it can read the state, not save it.
+    data = _data(tmp_path)
+    path = _saved(data)
+    path.parent.chmod(0o500)
+    try:
+        result = _run(cli_runner, data, as_json=as_json)
+    finally:
+        path.parent.chmod(0o700)
+    assert result.exit_code == 1, result.output
+    if as_json:
+        assert "state-directory-not-writable" in _kinds(result)
+        assert _envelope(result)["data"]["state_directory_writable"] is False
+    else:
+        assert "state directory:  NOT writable" in result.stdout.splitlines()
+        assert f"problem:          this user may not create files in the state directory {path.parent}: " in (
+            result.stdout
+        )
+    assert sorted(p.name for p in path.parent.iterdir()) in (["state.json"], ["state.json", "state.json.lock"])
+
+
+def _read_only_state_run(cli_runner: CliRunner, data: dict[str, Any], *, as_json: bool) -> Result:
+    """self-check over a read-only state file."""
+    path = _path(data)
+    path.chmod(0o400)
+    args = ["self-check", "--json"] if as_json else ["self-check"]
+    try:
+        return cli_runner.invoke(cli_mod.cli, args, obj=_services_with(data, probe_state_access))
+    finally:
+        path.chmod(0o600)
+
+
+@UNWRITABLE_FILE_AS_A_USER
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_read_only_state_file_is_no_problem_as_a_save_replaces_it_through_the_directory(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    # rename(2) asks only the directory, so serve's save replaces a read-only file as any other.
+    data = _data(tmp_path)
+    _saved(data)
+    result = _read_only_state_run(cli_runner, data, as_json=as_json)
+    assert result.exit_code == 0, result.output
+    if as_json:
+        envelope = _envelope(result)
+        assert envelope["data"]["problems"] == []
+        assert envelope["data"]["state_file_writable"] is False
+    else:
+        assert (
+            "state file write: read-only, which a save does not mind here (serve replaces it through the directory)"
+            in result.stdout.splitlines()
+        )
+        assert _problems(result) == []
+
+
+# --- the clock repair's ssh --------------------------------------------------------------------
+
+#: A live clock repair: enabled, not a dry run, clock-reset in the kinds. A clock-only repair needs
+#: no speaker_service_url; every enabled repair needs a pass deadline that holds its budget.
+_LIVE_CLOCK_REPAIR: dict[str, Any] = {"enabled": True, "dry_run": False, "kinds": ["clock-reset"]}
+_SSH = "/opt/ssh/bin/ssh"
+
+
+def _clock_data(tmp_path: Path, **repair: Any) -> dict[str, Any]:
+    return _data(tmp_path, intervals={"pass_deadline_s": 400}, repair={**_LIVE_CLOCK_REPAIR, **repair})
+
+
+def _finding(data: dict[str, Any], programs: Mapping[str, str]) -> Callable[[], AppServices]:
+    def services() -> AppServices:
+        return dataclasses.replace(_factory(data)(), which=KnownPrograms(programs))
+
+    return services
+
+
+def test_a_live_clock_repair_whose_ssh_this_user_does_not_find_is_a_problem(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _clock_data(tmp_path)
+    _saved(data)
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {}))
+    assert result.exit_code == 1, result.output
+    (problem,) = _envelope(result)["data"]["problems"]
+    assert problem["kind"] == "ssh-missing"
+    assert "'ssh'" in problem["message"]
+
+
+def test_a_live_clock_repair_whose_configured_ssh_is_found_is_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
+    # Only the configured program is found: looking up any other name would report it missing.
+    data = _clock_data(tmp_path, clock={"ssh_binary": _SSH})
+    _saved(data)
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH}))
+    assert result.exit_code == 0, result.output
+    assert _kinds(result) == []
+
+
+@pytest.mark.parametrize(
+    "repair",
+    [pytest.param({"dry_run": True}, id="dry-run"), pytest.param({"kinds": ["account-short"]}, id="kind-off")],
+)
+def test_a_clock_repair_that_is_not_live_reports_no_missing_ssh(
+    cli_runner: CliRunner, tmp_path: Path, repair: dict[str, Any]
+) -> None:
+    # The same rule decides as the one that builds serve's clock setter: no setter, no ssh needed.
+    data = _clock_data(tmp_path, speaker_service_url="http://192.0.2.10:8000", **repair)
+    _saved(data)
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {}))
+    assert result.exit_code == 0, result.output
+    assert _kinds(result) == []
+
+
+# --- the lock -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_lock_another_process_holds_is_reported_and_not_waited_for(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    data = _data(tmp_path)
+    path = _saved(data)
+    holder = FileLock(path.with_name("state.json.lock"), fallback_to_soft=False, thread_local=False)
+    holder.acquire(timeout=0)
+    results: list[Result] = []
+    worker = threading.Thread(target=lambda: results.append(_run(cli_runner, data, as_json=as_json)))
+    try:
+        worker.start()
+        worker.join(timeout=JOIN_S)
+        waited = worker.is_alive()
+    finally:
+        # A self-check that waits for the lock is let go here, so the test fails instead of hanging.
+        holder.release()
+        worker.join(timeout=JOIN_S)
+    assert not waited, "self-check waited for the state lock"
+    (result,) = results
+    assert result.exit_code == 0, result.output
+    if as_json:
+        assert _envelope(result)["data"]["state_lock"] == "held"
+    else:
+        assert (
+            "state lock:       held by another process (a serve pass or another watchdog command); not waited for"
+            in (result.stdout.splitlines())
+        )
+
+
+@UNOPENABLE_LOCK_FILE_AS_A_USER
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_lock_file_this_user_may_not_open_is_a_problem_and_exits_1(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    # serve, run as this user, could not lock its state either: its own lock raises PermissionError.
+    data = _data(tmp_path)
+    path = _saved(data)
+    lock = path.with_name("state.json.lock")
+    # Made here, as any earlier holder would have left it.
+    lock.touch()
+    lock.chmod(0o000)
+    try:
+        result = _run(cli_runner, data, as_json=as_json)
+    finally:
+        lock.chmod(0o600)
+    assert result.exit_code == 1, result.output
+    if as_json:
+        assert _kinds(result) == ["lock-unavailable"]
+        assert _envelope(result)["data"]["state_lock"] == "unavailable"
+    else:
+        lines = result.stdout.splitlines()
+        assert "state lock:       this user cannot take it" in lines
+        assert _problems(result) == [
+            f"problem:          this user cannot make or open the state lock file beside {path}: "
+            "serve could not lock its state"
+        ]
+
+
+class _MovedAwayBetweenTheChecks:
+    """The real store, with the owner moving the corrupt file away by hand between the snapshot and the lock probe.
+
+    The file is gone right after self-check's snapshot read it, so the lock probe's own check of
+    the file finds it missing: the real ``FileStateStore`` raises that, nothing here fakes it.
+    """
+
+    def __init__(self, store: StateStore) -> None:
+        self._store = store
+
+    @property
+    def path(self) -> Path:
+        return self._store.path
+
+    def snapshot(self) -> StoredState:
+        try:
+            return self._store.snapshot()
+        finally:
+            self._store.path.rename(self._store.path.with_name("state.json.saved"))
+
+    def lock(self, **kwargs: Any) -> AbstractContextManager[None]:
+        return self._store.lock(**kwargs)
+
+    def load(self) -> StoredState:
+        return self._store.load()
+
+    def save(self, state: StoredState) -> None:
+        self._store.save(state)
+
+    def check_path(self) -> None:
+        self._store.check_path()
+
+
+def test_a_corrupt_file_moved_away_during_the_check_keeps_the_corrupt_verdict(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _data(tmp_path)
+    path = _saved(data)
+    path.with_name("state.json.lock").unlink(missing_ok=True)
+    path.write_bytes(b"{not json")
+    result = _run(cli_runner, data, as_json=True, store=_MovedAwayBetweenTheChecks)
+    assert result.exit_code == 2, result.output
+    envelope = _envelope(result)
+    assert (envelope["data"]["verdict"], _kinds(result)) == ("state-unreadable", ["state-corrupt"])
+    # The file was gone by the lock probe: the lock is not probed, and neither is writing a file that is not there.
+    assert envelope["data"]["state_lock"] == "not-probed"
+    assert (envelope["data"]["state_directory_writable"], envelope["data"]["state_file_writable"]) == (None, None)
+    assert sorted(p.name for p in path.parent.iterdir()) == ["state.json.saved"]
+
+
+# --- the probe file -----------------------------------------------------------------------------
+
+
+def _probe_files(directory: Path) -> list[str]:
+    return sorted(p.name for p in directory.iterdir() if p.name.endswith(".probe"))
+
+
+def _refusing_removal(_path: Path) -> None:
+    raise PermissionError(13, "Access is denied", str(_path))
+
+
+def _services_with(data: dict[str, Any], probe: Callable[[Path], StateAccess]) -> Callable[[], AppServices]:
+    def services() -> AppServices:
+        return dataclasses.replace(_factory(data)(), probe_state_access=probe)
+
+    return services
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_probe_file_that_cannot_be_removed_is_a_problem_naming_it(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    # A removal the system refuses (an immutable attribute, a read-only remount) leaves the file.
+    data = _data(tmp_path)
+    path = _saved(data)
+
+    def stuck(state: Path) -> StateAccess:
+        return probe_state_access(state, seams=ProbeSeams(remove=_refusing_removal))
+
+    args = ["self-check", "--json"] if as_json else ["self-check"]
+    result = cli_runner.invoke(cli_mod.cli, args, obj=_services_with(data, stuck))
+    assert result.exit_code == 1, result.output
+    (left,) = _probe_files(path.parent)
+    message = f"self-check could not remove its probe file {path.parent / left}: the next self-check tries again"
+    if as_json:
+        assert _envelope(result)["data"]["problems"] == [{"kind": "probe-file-left", "message": message}]
+        assert _envelope(result)["data"]["state_directory_writable"] is True
+    else:
+        assert _problems(result) == [f"problem:          {message}"]
+
+
+#: The wall clock a probe judges a leftover's age by, in the tests that drive it.
+PROBED_AT = 1_790_519_000.0
+
+
+def _earlier_probe(directory: Path, *, age_s: float) -> Path:
+    """A probe file another self-check made ``age_s`` before :data:`PROBED_AT`."""
+    handle, name = tempfile.mkstemp(dir=directory, prefix=".state.json.self-check.", suffix=".probe")
+    os.close(handle)
+    os.utime(name, (PROBED_AT - age_s, PROBED_AT - age_s))
+    return Path(name)
+
+
+def test_the_next_self_check_removes_a_probe_file_an_earlier_one_left(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    path = _saved(data)
+    _earlier_probe(path.parent, age_s=3600)
+    # Not ours to remove: only self-check's own probe name is swept.
+    (path.parent / ".state.json.self-check.keep").write_bytes(b"")
+    (path.parent / "notes.probe").write_bytes(b"")
+
+    def probe(state: Path) -> StateAccess:
+        return probe_state_access(state, seams=ProbeSeams(now=lambda: PROBED_AT))
+
+    result = cli_runner.invoke(cli_mod.cli, ["self-check"], obj=_services_with(data, probe))
+    assert result.exit_code == 0, result.output
+    assert _probe_files(path.parent) == ["notes.probe"]
+    assert (path.parent / ".state.json.self-check.keep").exists()
+
+
+# 5 s: a probe file a virus scanner held for some seconds, which a bound of none would sweep.
+@pytest.mark.parametrize(
+    "age_s", [0.0, 5.0, LEFTOVER_PROBE_AGE_S - 1], ids=["just-made", "held-a-while", "inside-the-bound"]
+)
+def test_a_probe_file_another_self_check_may_still_hold_is_neither_removed_nor_reported(
+    cli_runner: CliRunner, tmp_path: Path, age_s: float
+) -> None:
+    # Two self-checks overlapping: removing the other's live probe would pull it from under it,
+    # and reporting it as left would be wrong, since it is gone a moment later.
+    data = _data(tmp_path)
+    path = _saved(data)
+    live = _earlier_probe(path.parent, age_s=age_s)
+    asked: list[Path] = []
+
+    def recording_removal(probe: Path) -> None:
+        asked.append(probe)
+        probe.unlink()
+
+    def probe(state: Path) -> StateAccess:
+        return probe_state_access(state, seams=ProbeSeams(remove=recording_removal, now=lambda: PROBED_AT))
+
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_services_with(data, probe))
+    assert result.exit_code == 0, result.output
+    assert _kinds(result) == []
+    assert live not in asked
+    assert _probe_files(path.parent) == [live.name]
+
+
+@pytest.mark.parametrize("age_s", [LEFTOVER_PROBE_AGE_S + 1, 3600.0], ids=["past-the-bound", "an-hour"])
+def test_a_probe_file_older_than_the_bound_is_left_over_removed_and_if_it_cannot_be_reported(
+    cli_runner: CliRunner, tmp_path: Path, age_s: float
+) -> None:
+    data = _data(tmp_path)
+    path = _saved(data)
+    removable = _earlier_probe(path.parent, age_s=age_s)
+    stuck = _earlier_probe(path.parent, age_s=age_s)
+
+    def refusing_the_stuck_one(probe: Path) -> None:
+        if probe == stuck:
+            _refusing_removal(probe)
+        probe.unlink()
+
+    def probe(state: Path) -> StateAccess:
+        return probe_state_access(state, seams=ProbeSeams(remove=refusing_the_stuck_one, now=lambda: PROBED_AT))
+
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_services_with(data, probe))
+    assert result.exit_code == 1, result.output
+    message = f"self-check could not remove its probe file {stuck}: the next self-check tries again"
+    assert _envelope(result)["data"]["problems"] == [{"kind": "probe-file-left", "message": message}]
+    assert not removable.exists()
+    assert _probe_files(path.parent) == [stuck.name]
+
+
+# --- refusals (78) and an unreadable state (2) --------------------------------------------------
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_missing_state_file_exits_78_naming_the_path_and_serve(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    data = _data(tmp_path)
+    path = _path(data)
+    result = _run(cli_runner, data, as_json=as_json)
+    assert result.exit_code == 78, result.output
+    (error,) = _errors(result)
+    assert str(path) in error
+    assert "only `serve` creates it (is this the user serve runs as?)" in error
+    # Nothing was made: no directory, no lock file.
+    assert not path.parent.exists()
+    if as_json:
+        envelope = _envelope(result)
+        # Its own kind: install-service accepts exactly this refusal as "serve has not run yet".
+        assert (envelope["ok"], envelope["data"]["verdict"], _kinds(result)) == (False, "config", ["state-missing"])
+        assert (envelope["data"]["state_lock"], envelope["data"]["state"]) == (None, None)
+    else:
+        assert result.stdout.splitlines()[0] == f"state file:       {path}"
+
+
+#: How a state path a file system refuses as a name (EINVAL) is refused.
+_REFUSED_NAME_LINE = (
+    "Error: the state file {path} has a name this system refuses (a control character, or a character its file "
+    "system does not allow): point the [watchdog.state] directory at a plain path"
+)
+_MISSING_LINE = "Error: no state file at {path}: only `serve` creates it (is this the user serve runs as?)"
+
+
+def _name_refused(path: Path) -> os.stat_result:
+    # What stat raises on a file system that refuses a character in a name (vfat, a network share).
+    raise OSError(errno.EINVAL, "Invalid argument", str(path))
+
+
+def test_a_control_character_in_the_state_path_is_stripped_from_the_error_line(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _data(tmp_path, state={"directory": str(tmp_path / f"st{_OSC}ate")})
+    result = _run(cli_runner, data)
+    assert result.exit_code == 78, result.output
+    assert "\x1b" not in result.stderr
+    assert "\x1b" not in result.stdout
+    clean = tmp_path / "st]0;xate" / "state.json"
+    # Looked up for real: the system finds nothing there.
+    assert _errors(result) == [_MISSING_LINE.format(path=clean)]
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_state_path_the_system_refuses_as_a_name_exits_78_stripped(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    # A file system's refusal of the name (EINVAL), met here through the store's stat.
+    data = _data(tmp_path, state={"directory": str(tmp_path / f"st{_OSC}ate")})
+
+    def refusing_the_name(opened: StateStore) -> StateStore:
+        return FileStateStore(opened.path, clock=FixedClock(NOW), create=False, seams=StoreSeams(stat=_name_refused))
+
+    result = _run(cli_runner, data, as_json=as_json, store=refusing_the_name)
+    assert result.exit_code == 78, result.output
+    # JSON escapes the control character rather than dropping it: no raw ESC on either stream.
+    assert "\x1b" not in result.stderr
+    assert "\x1b" not in result.stdout
+    assert _errors(result) == [_REFUSED_NAME_LINE.format(path=tmp_path / "st]0;xate" / "state.json")]
+    if as_json:
+        envelope = _envelope(result)
+        assert (envelope["data"]["verdict"], _kinds(result)) == ("config", ["state-refused"])
+    assert not (tmp_path / f"st{_OSC}ate").exists()
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_corrupt_state_file_exits_2_and_is_left_byte_for_byte(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    data = _data(tmp_path)
+    path = _saved(data)
+    path.write_bytes(b"{not json")
+    result = _run(cli_runner, data, as_json=as_json)
+    assert result.exit_code == 2, result.output
+    (error,) = _errors(result)
+    assert error == f"Error: the state file {path} is corrupt: `serve` moves it aside on its next pass and starts over"
+    assert path.read_bytes() == b"{not json"
+    assert sorted({p.name for p in path.parent.iterdir()} - {"state.json.lock"}) == ["state.json"]
+    if as_json:
+        envelope = _envelope(result)
+        assert (envelope["ok"], envelope["data"]["verdict"], _kinds(result)) == (
+            False,
+            "state-unreadable",
+            ["state-corrupt"],
+        )
+        # The rest was still checked: the lock and the rights do not depend on the contents.
+        assert (envelope["data"]["state_lock"], envelope["data"]["state_directory_writable"]) == ("free", True)
+
+
+def test_a_state_file_another_user_owns_exits_78_before_anything_else_is_checked(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _data(tmp_path)
+    path = _saved(data)
+    path.with_name("state.json.lock").unlink(missing_ok=True)
+
+    def as_another_user(store: StateStore) -> StateStore:
+        return FileStateStore(store.path, clock=FixedClock(NOW), create=False, user=own_user()[0] + 1)
+
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_factory(data, store=as_another_user))
+    assert result.exit_code == 78, result.output
+    (error,) = _errors(result)
+    assert "run it as that user (the user serve runs as), never through sudo" in error
+    assert _kinds(result) == ["state-refused"]
+    assert sorted(p.name for p in path.parent.iterdir()) == ["state.json"]
+
+
+@pytest.mark.skipif(
+    runs_as_root(),
+    reason="needs a directory this user may not search: POSIX modes, and root searches any directory",
+)
+def test_a_state_directory_this_user_may_not_reach_exits_78(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    path = _saved(data)
+    path.with_name("state.json.lock").unlink(missing_ok=True)
+    path.parent.chmod(0o000)
+    try:
+        result = _run(cli_runner, data)
+    finally:
+        path.parent.chmod(0o700)
+    assert result.exit_code == 78, result.output
+    assert _errors(result) == [
+        f"Error: the user running this command may not read the state file {path} (permission denied): "
+        "run it as the user serve runs as, never through sudo"
+    ]
+    assert sorted(p.name for p in path.parent.iterdir()) == ["state.json"]
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_state_path_that_is_a_directory_exits_78_naming_it(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    data = _data(tmp_path)
+    path = _path(data)
+    path.mkdir(parents=True)
+    result = _run(cli_runner, data, as_json=as_json)
+    assert result.exit_code == 78, result.output
+    assert _errors(result) == [
+        f"Error: the state file {path} is a directory, not a file: move it out of the way, and serve "
+        "creates the state file there"
+    ]
+    assert sorted(p.name for p in path.parent.iterdir()) == ["state.json"]
+    if as_json:
+        envelope = _envelope(result)
+        assert (envelope["ok"], envelope["data"]["verdict"], _kinds(result)) == (False, "config", ["state-refused"])
+
+
+def test_every_problem_of_a_refused_configuration_is_one_error_line_and_all_are_in_the_envelope(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _data(tmp_path, clock_tolerance_s=1, state={"directory": "relative/state"})
+    result = _run(cli_runner, data, as_json=True)
+    assert result.exit_code == 78, result.output
+    errors = _errors(result)
+    assert [("watchdog.clock_tolerance_s" in e, "watchdog.state.directory" in e) for e in errors] == [
+        (True, False),
+        (False, True),
+    ]
+    lines = [error.removeprefix("Error: ") for error in errors]
+    assert _envelope(result)["error"] == {
+        "kind": "config",
+        "message": "; ".join(lines),
+        "problems": [{"kind": "config", "message": line} for line in lines],
+    }
+
+
+def test_without_a_service_url_it_refuses_with_78_and_a_json_envelope(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path, service_url="")
+    result = _run(cli_runner, data, as_json=True)
+    assert result.exit_code == 78
+    assert _envelope(result)["error"]["kind"] == "config"
+
+
+def test_a_crash_of_the_check_itself_exits_2_with_an_internal_envelope(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    _saved(data)
+
+    def boom(_path: Path) -> Any:
+        raise RuntimeError("boom")
+
+    def services() -> AppServices:
+        return dataclasses.replace(_factory(data)(), probe_state_access=boom)
+
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=services)
+    assert result.exit_code == 2
+    assert _errors(result) == ["Error: RuntimeError: boom"]
+    assert _envelope(result)["error"] == {
+        "kind": "internal",
+        "message": "RuntimeError: boom",
+        "problems": [{"kind": "internal", "message": "RuntimeError: boom"}],
+    }
+
+
+#: A state path no command can ever use, and what the refusal says about it.
+_NEVER_USABLE = [
+    pytest.param("file-in-the-way", "can never exist", id="file-in-the-way"),
+    pytest.param(
+        "name-too-long",
+        "longer than this system allows",
+        id="name-too-long",
+    ),
+    pytest.param(
+        "dangling-symlink",
+        "on its path is a symbolic link that leads nowhere",
+        id="dangling-symlink",
+    ),
+]
+
+
+def _never_usable(tmp_path: Path, data: dict[str, Any], shape: str) -> None:
+    # A file where the state directory belongs, a symbolic link there that leads nowhere, or a
+    # directory name over the system's limit.
+    if shape == "file-in-the-way":
+        (tmp_path / "state").write_bytes(b"not a directory")
+    elif shape == "dangling-symlink":
+        (tmp_path / "state").symlink_to(tmp_path / "nowhere")
+    else:
+        data["watchdog"]["state"] = {"directory": str(tmp_path / ("a" * 300))}
+
+
+@pytest.mark.parametrize(("shape", "says"), _NEVER_USABLE)
+def test_a_state_path_that_can_never_exist_exits_78_and_never_says_only_serve_creates_it(
+    cli_runner: CliRunner, tmp_path: Path, shape: str, says: str
+) -> None:
+    data = _data(tmp_path)
+    _never_usable(tmp_path, data, shape)
+    result = _run(cli_runner, data, as_json=True)
+    assert result.exit_code == 78, result.output
+    (error,) = _errors(result)
+    assert says in error
+    assert _kinds(result) == ["state-refused"]
+
+
+def test_the_report_s_default_account_ending_is_the_settings_default() -> None:
+    # One default for every width the report may be built without: a changed default in the
+    # settings moves the report's too, so no default is typed twice.
+    config = SelfCheckConfig(
+        notifiers=(),
+        health_notifiers=(),
+        heartbeat=False,
+        site_pass_s=600,
+        stale_after_site_intervals=3,
+        no_notifier="",
+        sends_nothing=False,
+        sends_nothing_message="",
+    )
+    assert AlertSettings().account_ending_chars == ACCOUNT_ENDING_CHARS
+    assert config.account_ending_chars == ACCOUNT_ENDING_CHARS
+    assert AccountRepairState().ending_width == ACCOUNT_ENDING_CHARS

@@ -1,0 +1,232 @@
+"""Render what ``self-check`` found: lines for the owner, or one JSON envelope for machines.
+
+Every line goes through the control-character stripper: a path or a notifier's failure reason is
+text the watchdog did not write, and this is a real terminal. Times are shown as the watchdog's
+messages show them (the configured zone), epoch seconds in JSON. An account is shown by its ending,
+as the messages show it, and a speaker by the name its last-known-good recorded, else its id.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from soundtouch_watchdog.application.self_check import LockProbe, SelfCheckVerdict
+from soundtouch_watchdog.domain.account_report import latch_line, spread_hint
+from soundtouch_watchdog.domain.baseline import shortened_account
+from soundtouch_watchdog.domain.digest import shown_at
+from soundtouch_watchdog.domain.repair_types import repair_modes_text
+
+from . import safe_console
+from .json_output import terminal_json
+from .json_records import latch_json, open_repair_json
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from datetime import tzinfo
+
+    from soundtouch_watchdog.application.pass_guard import StopSizing
+    from soundtouch_watchdog.application.self_check import (
+        AccountRepairState,
+        SelfCheckConfig,
+        SelfCheckReport,
+        StateAccess,
+        StateSummary,
+    )
+    from soundtouch_watchdog.application.state import FailingPasses
+    from soundtouch_watchdog.domain.account_repair import OpenRepair, RepairLatch
+
+__all__ = ["render_self_check_json", "render_self_check_text"]
+
+_LABEL_WIDTH = 17
+_LOCK = {
+    LockProbe.FREE: "free",
+    LockProbe.HELD: "held by another process (a serve pass or another watchdog command); not waited for",
+    LockProbe.UNAVAILABLE: "this user cannot take it",
+    LockProbe.NOT_PROBED: "not probed: the state file changed during the check; run self-check again",
+}
+
+
+def render_self_check_text(report: SelfCheckReport, *, tz: tzinfo | None) -> str:
+    """One line per fact checked, one per problem, then the verdict."""
+    config = report.config
+    lines = [
+        _line("state file", str(report.state_path)),
+        _line("notifiers", ", ".join(config.notifiers) or "none"),
+        _line("heartbeat", "configured" if config.heartbeat else "not configured"),
+        _line("repair", _modes(config)),
+    ]
+    if report.lock is not None:
+        lines.append(_line("state lock", _LOCK[report.lock]))
+    if report.access is not None:
+        lines.extend(_access_lines(report.access))
+    if report.state is not None:
+        lines.extend(_state_lines(report.state, site_pass_s=config.site_pass_s, tz=tz))
+        lines.extend(_repair_lines(report.state, tz=tz))
+    lines.extend(_line("problem", problem.message) for problem in report.problems)
+    lines.append(_verdict(report))
+    return "\n".join(lines)
+
+
+def render_self_check_json(report: SelfCheckReport, *, stop: StopSizing | None = None) -> str:
+    """The envelope ``{ok, command, data, skipped}``; ``ok`` only when nothing was found.
+
+    ``stop`` is the longest stop of ``serve`` under this configuration (``data.stop_latency``):
+    ``install-service`` sizes the unit's stop timeout from it, as the service's user computes it.
+    """
+    config = report.config
+    access = report.access
+    data: dict[str, Any] = {
+        "verdict": report.verdict.value,
+        "state_file": str(report.state_path),
+        "checked_at": report.checked_at,
+        "notifiers": list(config.notifiers),
+        "heartbeat": config.heartbeat,
+        "site_pass_s": config.site_pass_s,
+        "repair_modes": {kind.value: mode.value for kind, mode in config.repair_modes},
+        "state_lock": None if report.lock is None else report.lock.value,
+        "state_directory_writable": None if access is None else access.directory_writable,
+        "state_file_writable": None if access is None else access.file_writable,
+        "state": None if report.state is None else _state_json(report.state),
+        "problems": [{"kind": problem.kind.value, "message": problem.message} for problem in report.problems],
+        "stop_latency": None if stop is None else _stop_json(stop),
+    }
+    envelope: dict[str, Any] = {
+        "ok": report.verdict is SelfCheckVerdict.OK,
+        "command": "self-check",
+        "data": data,
+        "skipped": [],
+    }
+    return terminal_json(envelope)
+
+
+def _stop_json(stop: StopSizing) -> dict[str, Any]:
+    return {
+        "seconds": stop.latency_s,
+        "speaker_waves": stop.site.speakers,
+        "stream_waves": stop.site.streams,
+        "speakers_in_state": stop.speakers_in_state,
+    }
+
+
+def _line(label: str, what: str) -> str:
+    return safe_console.strip_control_characters(f"{label + ':':<{_LABEL_WIDTH}} {what}")
+
+
+def _access_lines(access: StateAccess) -> list[str]:
+    return [
+        _line("state directory", "this user may create files" if access.directory_writable else "NOT writable"),
+        _line("state file write", _file_write(access)),
+    ]
+
+
+def _file_write(access: StateAccess) -> str:
+    if access.file_writable:
+        return "this user may write it"
+    return "read-only, which a save does not mind here (serve replaces it through the directory)"
+
+
+def _state_lines(state: StateSummary, *, site_pass_s: int, tz: tzinfo | None) -> list[str]:
+    streaks = state.notifier_streaks
+    health = "; ".join(f"{name}: {streak.failures} failed in a row" for name, streak in streaks.items())
+    notice = state.corrupt_notice
+    return [
+        _line("last pass", _last_pass(state, site_pass_s=site_pass_s, tz=tz)),
+        _line("failing passes", _failing(state.failing_passes)),
+        _line("corrupt notice", "none" if notice is None else f"moved aside to {notice.moved_to}, not yet reported"),
+        _line("alerting keys", str(state.alerting)),
+        _line("notifier health", health or "no notifier failing"),
+    ]
+
+
+def _last_pass(state: StateSummary, *, site_pass_s: int, tz: tzinfo | None) -> str:
+    if state.last_pass_at is None:
+        return "none completed yet"
+    stale = ", STALE" if state.stale else ""
+    return f"{shown_at(state.last_pass_at, tz)}, {state.last_pass_age_s} s ago (site interval {site_pass_s} s){stale}"
+
+
+def _failing(failing: FailingPasses) -> str:
+    if not failing.consecutive:
+        return "0"
+    told = "reported" if failing.streak_reported else "not reported yet"
+    return f"{failing.consecutive} in a row ({told})"
+
+
+def _modes(config: SelfCheckConfig) -> str:
+    return repair_modes_text(config.repair_modes) or "off"
+
+
+def _repair_lines(state: StateSummary, *, tz: tzinfo | None) -> list[str]:
+    repair = state.account_repair
+    width = repair.ending_width
+    names = {device.device_id: device.name for device in state.known_speakers}
+    running = "; ".join(_running(open_repair, names=names, width=width, tz=tz) for open_repair in repair.in_progress)
+    pending = "; ".join(_pending(open_repair, names=names, width=width, tz=tz) for open_repair in repair.pending)
+    return [
+        _line("repair latch", "none" if repair.latch is None else _latched(repair.latch, tz=tz)),
+        _line("repair running", running or "none"),
+        _line("repair pending", pending or "none"),
+    ]
+
+
+def _latched(latch: RepairLatch, *, tz: tzinfo | None) -> str:
+    # A spread is also what a person's own preset edit in the window reads as: say so, as the report does.
+    line = latch_line(latch, tz=tz)
+    hint = spread_hint(latch)
+    return line if hint is None else f"{line} {hint}"
+
+
+def _running(repair: OpenRepair, *, names: Mapping[str, str], width: int, tz: tzinfo | None) -> str:
+    # The lock line above says which: a held lock may be this repair; a free one means it was stopped.
+    return (
+        f"account {shortened_account(repair.account, width=width)} since {shown_at(repair.at, tz)} "
+        f"({_named(repair.speakers, names)}): running while another process holds the state lock, else "
+        "stopped, and the next pass latches it interrupted"
+    )
+
+
+def _pending(repair: OpenRepair, *, names: Mapping[str, str], width: int, tz: tzinfo | None) -> str:
+    return (
+        f"account {shortened_account(repair.account, width=width)}, repaired {shown_at(repair.at, tz)}: "
+        f"{_named(repair.speakers, names)} not judged yet"
+    )
+
+
+def _named(device_ids: tuple[str, ...], names: Mapping[str, str]) -> str:
+    return ", ".join(names.get(device_id, device_id) for device_id in device_ids)
+
+
+def _verdict(report: SelfCheckReport) -> str:
+    count = len(report.problems)
+    return "all good" if not count else f"{count} problem(s) found"
+
+
+def _state_json(state: StateSummary) -> dict[str, Any]:
+    failing = state.failing_passes
+    notice = state.corrupt_notice
+    return {
+        "last_pass_at": state.last_pass_at,
+        "last_pass_age_s": state.last_pass_age_s,
+        "last_pass_stale": state.stale,
+        "failing_passes": {
+            "consecutive": failing.consecutive,
+            "since": failing.since,
+            "reported": failing.streak_reported,
+        },
+        "corrupt_notice": None if notice is None else {"moved_to": str(notice.moved_to), "found_at": notice.found_at},
+        "alerting_keys": state.alerting,
+        "notifier_streaks": {
+            name: {"failures": streak.failures, "last_reason": streak.last_reason}
+            for name, streak in state.notifier_streaks.items()
+        },
+        "account_repair": _account_repair_json(state.account_repair),
+    }
+
+
+def _account_repair_json(repair: AccountRepairState) -> dict[str, Any]:
+    width = repair.ending_width
+    return {
+        "latch": None if repair.latch is None else latch_json(repair.latch),
+        "in_progress": [open_repair_json(open_repair, width=width) for open_repair in repair.in_progress],
+        "pending": [open_repair_json(open_repair, width=width) for open_repair in repair.pending],
+    }

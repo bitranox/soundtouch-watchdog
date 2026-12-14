@@ -1,0 +1,62 @@
+# ==============================================================================
+# Watchdog Configuration - the site: the AfterTouch service, its admin login and the state directory
+# ==============================================================================
+#
+# Settings are loaded via lib_layered_config and can be overridden via:
+#   - Host/User config files (see precedence list in defaultconfig.toml)
+#   - Environment variables (see below)
+#
+# Environment Variable Naming
+# ---------------------------
+# Use lib_layered_config format for all environment variable overrides:
+#
+#   Format: <SLUG>___<SECTION>__<KEY>=<VALUE>
+#
+#   Example:
+#     SOUNDTOUCH_WATCHDOG___WATCHDOG__SERVICE_URL=http://aftertouch.lan:8000
+#
+# .env File Support
+# -----------------
+# In .env files (no prefix needed), use double underscore for nesting:
+#
+#   WATCHDOG__SERVICE_URL=http://aftertouch.lan:8000
+#
+# Precedence (lowest to highest):
+#   defaults -> app config -> host config -> user config -> .env file -> env vars
+#
+# IMPORTANT: Never commit .env files containing secrets to version control
+#
+#
+[watchdog]
+
+# Purpose: Base URL of the AfterTouch service, as THIS host reaches it
+# The registry-foreign check takes this host:port, or any speaker's margeURL, as the service's
+# own address when it judges the hosts the service's BMX registry advertises.
+# Type: string, http:// or https://; required
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__SERVICE_URL=http://aftertouch.lan:8000
+# .env: WATCHDOG__SERVICE_URL=http://aftertouch.lan:8000
+service_url = ""
+
+# Purpose: Largest speaker clock offset, in seconds, that is not reported as a reset
+# Type: integer >= 60
+clock_tolerance_s = 3600
+
+[watchdog.admin]
+# Only needed when AfterTouch's admin area is gated (admin_area_auth enabled); used to read the
+# service version and nothing else. Put the password in the environment or a 0600 file:
+#   SOUNDTOUCH_WATCHDOG___WATCHDOG__ADMIN__PASSWORD=...
+username = ""
+password = ""
+
+[watchdog.state]
+# Purpose: Directory of the state file (state.json); every command must see the same one.
+#          Empty = this user's state directory (~/.local/state/soundtouch-watchdog on Linux,
+#          moved by XDG_STATE_HOME). An environment variable
+#          (SOUNDTOUCH_WATCHDOG___WATCHDOG__STATE__DIRECTORY) or XDG_STATE_HOME that one command
+#          sees and another does not points them at different files. So install-service writes
+#          the service's directory here, which every command reads unless it sets that
+#          environment variable itself (the environment outranks this file), and the compose
+#          example sets that environment variable for the container, which every command run in
+#          it sees unless it sets the variable to another value.
+# Type: string, an absolute path
+directory = ""

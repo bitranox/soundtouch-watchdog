@@ -1,0 +1,43 @@
+# ==============================================================================
+# Watchdog timeouts - how long one read may take, and how much it may read
+# ==============================================================================
+#
+# Environment variables and .env keys are named as in 60-watchdog-site.toml, e.g.
+#   SOUNDTOUCH_WATCHDOG___WATCHDOG__TIMEOUTS__SPEAKER_BUDGET_S=45
+#
+[watchdog.timeouts]
+# Purpose: httpx timeouts, in seconds, for ONE connect or read; each restarts on every byte
+# Type: float > 0 (speaker_s and stream_s <= 120, service_s <= 300)
+speaker_s = 8.0
+service_s = 15.0
+stream_s = 10.0
+
+# Purpose: Overall deadlines, in seconds, that stop a peer trickling bytes inside the timeouts
+#          above: one speaker's whole read, one service call, one stream probe (its redirects
+#          and playlist included). Connecting (to every address a name has, together), headers
+#          and body all count. A slow name lookup is not interrupted, but its time counts.
+# Type: float > 0 (speaker and service <= 600, stream <= 120)
+speaker_budget_s = 30.0
+service_call_budget_s = 30.0
+stream_budget_s = 15.0
+
+# Purpose: Longest one email notification may take, in seconds: every SMTP host and every
+#          recipient together ([email] timeout bounds one SMTP step only). A pass with a message
+#          may work this plus ntfy's timeout_s past pass_deadline_s, and the heartbeat's
+#          timeout_s on top when it pings.
+# Type: float, > 0 and <= 600
+email_budget_s = 60.0
+
+stream_max_bytes = 4096
+max_parallel = 8
+
+# Purpose: Redirects one stream probe follows before the station counts as dead; stations move
+#          their endpoints once or twice, a longer chain is a loop, and every hop spends the same
+#          stream_budget_s
+# Type: integer, 0..20
+stream_max_redirects = 5
+
+# Purpose: The largest body, in bytes, one AfterTouch service call may return; the speaker list
+#          is about 7 KB per speaker. A larger body fails the call (service-down)
+# Type: integer, 65536..67108864
+service_max_bytes = 4194304

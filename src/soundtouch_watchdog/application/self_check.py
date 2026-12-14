@@ -1,0 +1,485 @@
+"""``self-check``: can THIS user, with THIS configuration, run ``serve``, and what does its state say?
+
+``install-service`` runs it as the service's user to verify an install, and the owner runs it to
+see whether the watchdog is alive. So it judges the user it runs as, and changes nothing that
+``serve`` relies on:
+
+* The state is read without the state lock (:meth:`~.ports.StateStore.snapshot`): it never waits
+  for a pass, never writes and never moves a corrupt file aside; a corrupt file is reported and
+  left for ``serve``. A state file that is missing, that another user owns or that this user may
+  not reach is refused exactly as ``accept`` refuses it (plan decision 6), and nothing else of the
+  state is checked then: no lock file is made for a user ``serve`` does not run as. A missing
+  file has its own kind (``state-missing``), since before ``serve``'s first start it is expected:
+  ``install-service`` tells it from every other refusal by that kind.
+* Whether another process holds the state lock is probed once without waiting (a ``serve`` pass,
+  or an ``accept``): it is reported, never waited for. A free lock is taken and let go at once,
+  which also proves this user can make and open the lock file; a pass starting in that moment
+  waits for it no longer than the probe lasts. When the state file changed between the snapshot
+  and the probe (someone removed it, or replaced it with another user's), the lock and the rights
+  are not probed, and the snapshot's finding stands. ``serve`` itself never makes the file vanish:
+  it replaces a corrupt one in one step.
+* Whether this user may write the state is proven without writing it
+  (:class:`~.ports.ProbeStateAccess`): a uniquely named file is created in the state directory and
+  removed, and the state file is opened for writing and closed untouched. A state file this user
+  may not write is no problem: a save replaces it through the directory. A probe file that could
+  not be removed is a problem naming it.
+* While the clock repair is live (``serve`` then sets reset clocks over ssh), whether this user
+  finds its ssh program (:class:`~.ports.Which`); otherwise ssh is not looked for, as ``serve``
+  never runs it then.
+* What the state says: the last completed pass and its age against the site interval, a failing
+  streak and whether it was reported, a corrupt notice no message carried yet, the alert keys that
+  are alerting, the notifiers that keep failing, and the account repair: whether it is latched off
+  for the site, a repair the state holds as in progress, and the speakers a repair still waits to
+  judge. A repair in progress is shown as the file holds it: only a holder of the state lock turns
+  it ``interrupted`` (the next pass), and ``self-check`` holds the lock only for its probe, which
+  never loads the state. Each repair kind's effective mode comes from the configuration. None of
+  these is a problem: a latch and an interrupted repair were already told to the owner by the
+  messages, and ``serve`` runs with either.
+
+Every problem found is listed; the verdict is the most severe of them.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
+from ..domain.account_repair import OpenRepair
+from ..domain.baseline import ACCOUNT_ENDING_CHARS
+from ..domain.errors import (
+    StateFileCorruptError,
+    StateFileForeignOwnerError,
+    StateFileMissingError,
+    StateFileUnreadableError,
+    StateLockTimeoutError,
+)
+from ..domain.text import exception_text
+from .watch_pass import fallback_devices, pass_ending_width
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from pathlib import Path
+
+    from ..domain.account_repair import AccountRepairs, RepairLatch
+    from ..domain.findings import FindingKind
+    from ..domain.notify import NotifierStreak
+    from ..domain.readings import DeviceRef
+    from ..domain.repair_types import RepairMode
+    from .ports import ProbeStateAccess, StateStore, Which
+    from .state import CorruptNotice, FailingPasses, StoredState
+
+__all__ = [
+    "LOOKUP_UNANSWERED",
+    "AccountRepairState",
+    "LockProbe",
+    "Problem",
+    "ProblemKind",
+    "SelfCheckConfig",
+    "SelfCheckReport",
+    "SelfCheckVerdict",
+    "StateAccess",
+    "StateSummary",
+    "run_self_check",
+    "state_refusal",
+]
+
+#: The kind a refusal names a name lookup the resolver could not answer now with, problem by
+#: problem beside the others (``error.problems`` of the envelope): ``self-check`` refused for a
+#: missing state file beside it names ``state-missing`` and this, so ``install-service`` can tell
+#: a fresh install whose lookup did not answer (could not tell) from a real problem.
+LOOKUP_UNANSWERED = "lookup-unanswered"
+# What the snapshot refuses as configuration (exit 78): a missing file, and one this user may not use.
+_REFUSALS = (StateFileMissingError, StateFileForeignOwnerError, StateFileUnreadableError)
+
+
+class LockProbe(StrEnum):
+    """What the one try at the state lock found."""
+
+    FREE = "free"
+    HELD = "held"
+    UNAVAILABLE = "unavailable"
+    #: The state file changed between the snapshot and the lock probe (someone removed it, or
+    #: replaced it with another user's), so the lock was not tried; the snapshot's finding stands.
+    NOT_PROBED = "not-probed"
+
+
+class ProblemKind(StrEnum):
+    """What kind of problem ``self-check`` found; the JSON envelope names it."""
+
+    NO_NOTIFIER = "no-notifier"
+    #: No state file: ``serve`` has not created it yet, or this user's configuration names another.
+    STATE_MISSING = "state-missing"
+    #: A state file that is there but refused: another user's, unreachable, or not a file.
+    STATE_REFUSED = "state-refused"
+    STATE_CORRUPT = "state-corrupt"
+    LOCK_UNAVAILABLE = "lock-unavailable"
+    DIRECTORY_NOT_WRITABLE = "state-directory-not-writable"
+    PROBE_FILE_LEFT = "probe-file-left"
+    NONE_COMPLETED = "no-pass-yet"
+    LAST_COMPLETED_STALE = "last-pass-stale"
+    PASSES_FAILING = "passes-failing"
+    CORRUPT_NOT_REPORTED = "corrupt-not-reported"
+    NOTIFIER_FAILING = "notifier-failing"
+    #: Every message is switched off for every configured notifier: serve would send nothing.
+    SENDS_NOTHING = "sends-nothing"
+    #: The clock repair is live, but this user finds no program by its ssh's name.
+    SSH_MISSING = "ssh-missing"
+
+
+class SelfCheckVerdict(StrEnum):
+    """The most severe thing found: the command's exit code follows it."""
+
+    OK = "ok"
+    PROBLEMS = "problems"
+    STATE_UNREADABLE = "state-unreadable"
+    CONFIG = "config"
+
+
+@dataclass(frozen=True, slots=True)
+class Problem:
+    """One problem, in one line naming what to look at.
+
+    Attributes:
+        kind: What kind of problem.
+        message: What was found.
+    """
+
+    kind: ProblemKind
+    message: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StateAccess:
+    """Whether this user may write the state, proven without writing it.
+
+    Attributes:
+        directory_writable: A file could be created (and removed again) in the state directory,
+            as every save creates its temporary file there.
+        file_writable: The state file could be opened for writing. A save replaces the file
+            through the directory, so ``False`` does not stop ``serve`` from saving.
+        leftover_probes: Probe files that could not be removed, this one's or an earlier one's;
+            each stays in the state directory until a later check removes it.
+    """
+
+    directory_writable: bool
+    file_writable: bool
+    leftover_probes: tuple[Path, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SelfCheckConfig:
+    """What ``self-check`` judges against, from the configuration.
+
+    Attributes:
+        notifiers: The names of the notifiers the configuration makes.
+        health_notifiers: The notifiers watched for health: those carrying any message
+            (:meth:`~.routing.MessageRouting.heard_from`). A silent notifier's stored streak
+            raises no problem.
+        heartbeat: A dead-man heartbeat URL is configured.
+        site_pass_s: The site interval the last pass's age is judged against.
+        stale_after_site_intervals: How many site intervals old the last completed pass may be
+            before it is stale: older than that, at least one regular pass was missed, since a pass
+            starts one interval after the last one started and ends within its deadline.
+        no_notifier: What to say when ``notifiers`` is empty: which settings make one. It names
+            the configuration's own keys, so the configuration's side supplies it, and ``serve``
+            refuses to start in the same words.
+        sends_nothing: Every message is switched off for every configured notifier
+            (:attr:`~.routing.MessageRouting.sends_nothing`).
+        sends_nothing_message: What to say then; names the configuration's own keys, so the
+            configuration's side supplies it.
+        clock_ssh: The ssh program the clock repair runs while it is live, as configured; ``None``
+            while it is not, when ``serve`` builds no clock setter and runs no ssh.
+        repair_modes: Each kind repair acts on, with its effective mode; empty while repair is off.
+        account_ending_chars: How many last characters of an account id the report shows.
+    """
+
+    notifiers: tuple[str, ...]
+    health_notifiers: tuple[str, ...]
+    heartbeat: bool
+    site_pass_s: int
+    stale_after_site_intervals: int
+    no_notifier: str
+    sends_nothing: bool
+    sends_nothing_message: str
+    clock_ssh: str | None = None
+    repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
+    account_ending_chars: int = ACCOUNT_ENDING_CHARS
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AccountRepairState:
+    """The account repair as the state file holds it, read without the lock and changed in nothing.
+
+    Attributes:
+        latch: Why account repair is latched off for the site; ``None`` while it is not.
+        in_progress: Every repair the file holds as in progress, in account order: one a lock
+            holder is running now, or one a process was stopped in, which the next pass latches.
+        pending: Every repair with speakers still to judge, in account order.
+        ending_width: How many last characters of an account id the report shows: one width for
+            every account it names, sized over every account the state holds as a pass sizes it
+            (:func:`~.watch_pass.pass_ending_width`), never shorter than the configured ending.
+    """
+
+    latch: RepairLatch | None = None
+    in_progress: tuple[OpenRepair, ...] = ()
+    pending: tuple[OpenRepair, ...] = ()
+    ending_width: int = ACCOUNT_ENDING_CHARS
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StateSummary:
+    """What the state says about the watchdog.
+
+    Attributes:
+        last_pass_at: When the last completed pass started; ``None`` before the first.
+        last_pass_age_s: How long ago that was; ``None`` before the first.
+        stale: The last completed pass is older than
+            :attr:`SelfCheckConfig.stale_after_site_intervals` site intervals.
+        failing_passes: The failing streak, as it stands after that pass
+            (:meth:`~.state.FailingPasses.live`).
+        corrupt_notice: A corrupt state file no delivered message has reported yet.
+        alerting: How many alert keys are alerting (alerted, and the fault still stands).
+        notifier_streaks: Each configured notifier's failed deliveries in a row, by name.
+        known_speakers: Every speaker with a last-known-good: what ``serve`` reads at least, so
+            what its stop is sized for after a restart.
+        account_repair: The latch and the repairs not ended, as the file holds them.
+    """
+
+    last_pass_at: int | None
+    last_pass_age_s: int | None
+    stale: bool
+    failing_passes: FailingPasses
+    corrupt_notice: CorruptNotice | None
+    alerting: int
+    notifier_streaks: Mapping[str, NotifierStreak]
+    known_speakers: tuple[DeviceRef, ...] = ()
+    account_repair: AccountRepairState = field(default_factory=AccountRepairState)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SelfCheckReport:
+    """Everything ``self-check`` found.
+
+    Attributes:
+        state_path: The state file it looked at.
+        checked_at: Epoch seconds of the check.
+        config: What it judged against.
+        lock: What the try at the state lock found; ``None`` when the state was refused.
+        access: Whether this user may write the state; ``None`` when the state was refused, or
+            when the lock was not probed (:attr:`LockProbe.NOT_PROBED`).
+        state: What the state says; ``None`` when it was refused or is corrupt.
+        problems: Every problem found, in the order the checks ran.
+    """
+
+    state_path: Path
+    checked_at: int
+    config: SelfCheckConfig
+    lock: LockProbe | None = None
+    access: StateAccess | None = None
+    state: StateSummary | None = None
+    problems: tuple[Problem, ...] = field(default=())
+
+    @property
+    def verdict(self) -> SelfCheckVerdict:
+        """The most severe problem: a missing or refused state, then a corrupt one, then any other; else OK."""
+        kinds = {problem.kind for problem in self.problems}
+        if kinds & {ProblemKind.STATE_MISSING, ProblemKind.STATE_REFUSED}:
+            return SelfCheckVerdict.CONFIG
+        if ProblemKind.STATE_CORRUPT in kinds:
+            return SelfCheckVerdict.STATE_UNREADABLE
+        return SelfCheckVerdict.PROBLEMS if kinds else SelfCheckVerdict.OK
+
+
+def run_self_check(
+    store: StateStore, *, probe: ProbeStateAccess, which: Which, config: SelfCheckConfig, now: int
+) -> SelfCheckReport:
+    """Check the notifiers, the clock repair's ssh and the state as this user meets them; see the module.
+
+    Args:
+        store: The state store; one that may not create the state file.
+        probe: Proves whether this user may write the state.
+        which: Finds a program as this user's ``PATH`` does; asked only while the clock repair is live.
+        config: The notifiers, the heartbeat, the site interval and the clock repair's ssh.
+        now: Epoch seconds of the check, the last pass's age is measured from.
+
+    Returns:
+        What was found, every problem listed.
+    """
+    report = SelfCheckReport(state_path=store.path, checked_at=now, config=config)
+    found = (*_configuration_problems(config), *_ssh_problems(config.clock_ssh, which=which))
+    try:
+        checked = _checked_state(store, probe=probe, config=config, now=now)
+    except _REFUSALS as exc:
+        return dataclasses.replace(report, problems=(*found, _refused(exc)))
+    return dataclasses.replace(checked, problems=(*found, *checked.problems))
+
+
+def _configuration_problems(config: SelfCheckConfig) -> tuple[Problem, ...]:
+    """No notifier, or notifiers that are sent nothing: what the configuration alone shows."""
+    if not config.notifiers:
+        return (Problem(ProblemKind.NO_NOTIFIER, config.no_notifier),)
+    if config.sends_nothing:
+        return (Problem(ProblemKind.SENDS_NOTHING, config.sends_nothing_message),)
+    return ()
+
+
+def _ssh_problems(clock_ssh: str | None, *, which: Which) -> tuple[Problem, ...]:
+    """The clock repair is live and this user finds no program by its ssh's name."""
+    if clock_ssh is None or which(clock_ssh) is not None:
+        return ()
+    message = (
+        f"the clock repair is live, but this user finds no ssh program {clock_ssh!r}: serve cannot set a "
+        "reset clock (install an ssh client, or name the one to run in the clock repair's settings)"
+    )
+    return (Problem(ProblemKind.SSH_MISSING, message),)
+
+
+def state_refusal(store: StateStore) -> Problem | None:
+    """What :func:`run_self_check` would report as configuration about the state file; ``None`` when nothing.
+
+    The same read the report starts with (:meth:`~.ports.StateStore.snapshot`: no lock, nothing
+    changed), so a file this user may look at but not read is found as the report finds it. A
+    corrupt file is no configuration (``state-corrupt``): ``None``.
+
+    Args:
+        store: The state store; one that may not create the state file.
+
+    Returns:
+        A ``state-missing`` or ``state-refused`` problem, or ``None``.
+    """
+    try:
+        store.snapshot()
+    except _REFUSALS as exc:
+        return _refused(exc)
+    except StateFileCorruptError:
+        return None
+    return None
+
+
+def _refused(exc: StateFileMissingError | StateFileForeignOwnerError | StateFileUnreadableError) -> Problem:
+    kind = ProblemKind.STATE_MISSING if isinstance(exc, StateFileMissingError) else ProblemKind.STATE_REFUSED
+    return Problem(kind, exception_text(exc))
+
+
+def _checked_state(store: StateStore, *, probe: ProbeStateAccess, config: SelfCheckConfig, now: int) -> SelfCheckReport:
+    # The snapshot first: it refuses a missing or foreign file before the lock probe could make
+    # a lock file for a user serve does not run as.
+    problems: list[Problem] = []
+    try:
+        stored: StoredState | None = store.snapshot()
+    except StateFileCorruptError as exc:
+        stored = None
+        problems.append(Problem(ProblemKind.STATE_CORRUPT, exception_text(exc)))
+    lock = _probe_lock(store)
+    # A file that changed under the lock probe is gone or new: probing it would report on neither.
+    access = None if lock is LockProbe.NOT_PROBED else probe(store.path)
+    problems.extend(_access_problems(store.path, lock=lock, access=access))
+    summary = None if stored is None else _summary(stored, config=config, now=now)
+    if summary is not None:
+        problems.extend(_state_problems(summary, config=config))
+    return SelfCheckReport(
+        state_path=store.path,
+        checked_at=now,
+        config=config,
+        lock=lock,
+        access=access,
+        state=summary,
+        problems=tuple(problems),
+    )
+
+
+def _probe_lock(store: StateStore) -> LockProbe:
+    try:
+        with store.lock(timeout_s=0):
+            pass
+    except StateLockTimeoutError:
+        return LockProbe.HELD
+    except StateFileMissingError, StateFileForeignOwnerError, StateFileUnreadableError:
+        # The lock re-checks the file before it locks: the file changed after the snapshot read it.
+        # What the snapshot found is the answer; this is no refusal of the state.
+        return LockProbe.NOT_PROBED
+    except OSError:
+        # The lock file could not be made or opened: serve, run as this user, could not lock either.
+        return LockProbe.UNAVAILABLE
+    return LockProbe.FREE
+
+
+def _access_problems(path: Path, *, lock: LockProbe, access: StateAccess | None) -> list[Problem]:
+    problems: list[Problem] = []
+    if lock is LockProbe.UNAVAILABLE:
+        message = f"this user cannot make or open the state lock file beside {path}: serve could not lock its state"
+        problems.append(Problem(ProblemKind.LOCK_UNAVAILABLE, message))
+    if access is None:
+        return problems
+    for probe in access.leftover_probes:
+        message = f"self-check could not remove its probe file {probe}: the next self-check tries again"
+        problems.append(Problem(ProblemKind.PROBE_FILE_LEFT, message))
+    if not access.directory_writable:
+        message = f"this user may not create files in the state directory {path.parent}: serve could not save its state"
+        problems.append(Problem(ProblemKind.DIRECTORY_NOT_WRITABLE, message))
+    return problems
+
+
+def _summary(stored: StoredState, *, config: SelfCheckConfig, now: int) -> StateSummary:
+    last = stored.watch.last_pass_at
+    age = None if last is None else now - last
+    alerting = sum(1 for key in stored.watch.keys.values() if key.alerted and key.cleared_at is None)
+    watched = config.health_notifiers
+    streaks = {name: streak for name, streak in stored.notifier_health.streaks.items() if name in watched}
+    return StateSummary(
+        last_pass_at=last,
+        last_pass_age_s=age,
+        stale=age is not None and age > config.stale_after_site_intervals * config.site_pass_s,
+        failing_passes=stored.failing_passes.live(last_pass_at=last),
+        corrupt_notice=stored.corrupt_notice,
+        alerting=alerting,
+        notifier_streaks=streaks,
+        known_speakers=fallback_devices(stored.watch.baselines),
+        account_repair=_account_repair(
+            stored.account_repairs, width=pass_ending_width(stored, shortest=config.account_ending_chars)
+        ),
+    )
+
+
+def _account_repair(repairs: AccountRepairs, *, width: int) -> AccountRepairState:
+    # As loaded, never through AccountRepairs.interrupted: the pass, repair and repair-reset do that under the lock.
+    records = sorted(repairs.records.items())
+    return AccountRepairState(
+        latch=repairs.latch,
+        in_progress=repairs.in_progress(),
+        pending=tuple(
+            OpenRepair(account, record.at, record.pending_verify)
+            for account, record in records
+            if record.pending_verify
+        ),
+        ending_width=width,
+    )
+
+
+def _state_problems(summary: StateSummary, *, config: SelfCheckConfig) -> list[Problem]:
+    problems: list[Problem] = []
+    if summary.last_pass_at is None:
+        message = "no pass has completed yet: serve has not run its first pass, or every pass so far failed"
+        problems.append(Problem(ProblemKind.NONE_COMPLETED, message))
+    elif summary.stale:
+        message = (
+            f"the last completed pass started {summary.last_pass_age_s} s ago, more than "
+            f"{config.stale_after_site_intervals} site intervals of {config.site_pass_s} s: serve is not running, "
+            "or its passes fail"
+        )
+        problems.append(Problem(ProblemKind.LAST_COMPLETED_STALE, message))
+    failing = summary.failing_passes
+    if failing.consecutive:
+        told = "reported to you" if failing.streak_reported else "not reported yet"
+        message = f"{failing.consecutive} pass(es) failed in a row ({told})"
+        problems.append(Problem(ProblemKind.PASSES_FAILING, message))
+    notice = summary.corrupt_notice
+    if notice is not None:
+        message = f"the state file was corrupt and was moved aside to {notice.moved_to}; no message has reported it yet"
+        problems.append(Problem(ProblemKind.CORRUPT_NOT_REPORTED, message))
+    for name, streak in summary.notifier_streaks.items():
+        message = f"the {name} notifier failed {streak.failures} delivery(ies) in a row; last: {streak.last_reason}"
+        problems.append(Problem(ProblemKind.NOTIFIER_FAILING, message))
+    return problems

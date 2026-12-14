@@ -1,0 +1,88 @@
+# ==============================================================================
+# Watchdog alerting - when a fault becomes an alert, and how alerts are paced
+# ==============================================================================
+#
+# Environment variables and .env keys are named as in 60-watchdog-site.toml, e.g.
+#   SOUNDTOUCH_WATCHDOG___WATCHDOG__ALERTS__COOLDOWN_S=43200
+#
+[watchdog.thresholds]
+# Consecutive passes that must find a fault before its alert is sent, one key per kind. A single
+# bad reading is not a fault (a speaker asleep, booting, on flaky WiFi). unreachable 18 was
+# measured against an existing guard's journal: it clears a sleeping WiFi speaker. The others are
+# provisional until the read-only week beside that guard. unregistered and absolute-location
+# have no key: the first is expected (firmware 20), the second only informational (the preset
+# still plays), and neither ever alerts.
+# Type: integer, 1..1000
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__THRESHOLDS__UNREACHABLE=24
+short = 1
+account_short = 1
+disagrees = 2
+wedged = 2
+unreachable = 18
+fell_off = 2
+clock_reset = 2
+station_dead = 2
+service_down = 3
+device_entry_unreadable = 1
+# notifier_failing counts failed DELIVERIES in a row, not passes: a notifier (email, ntfy) that
+# failed this many is reported through the notifiers that still work.
+notifier_failing = 3
+# registry_foreign: the service's BMX registry advertises a host that neither service_url nor any
+# answering speaker's margeURL names. 2 is provisional: the registry is a stored setting, which
+# does not change from one pass to the next on its own, so like unregistered it could alert at 1;
+# 2 only guards against one pass that hears fewer speakers than usual. A pass that hears no
+# speaker judges the registry only when it names service_url (then it is not foreign), and holds
+# the key otherwise instead of guessing, so this threshold buys less than it looks like it does.
+registry_foreign = 2
+# no_speakers: the service is up and lists no speaker, and no last-known-good names one (a wrong
+# service_url, or speakers never redirected to it). 3, provisional like the rest, as service_down:
+# it is the service failing at its job, and an AfterTouch restart can leave the list empty for one
+# pass, which must not alert. A stored fact's 1 does not fit a list that refills on its own.
+no_speakers = 3
+
+[watchdog.alerts]
+# Purpose: After an alert, the same fault is not sent again for this long, in seconds, even if it
+#          clears and returns in between. Below site_pass_s a lasting fault is sent on every pass.
+# Type: integer, 0..604800
+cooldown_s = 21600
+
+# Purpose: A due alert waits this long, in seconds, and is sent only if a recheck still finds it
+# Type: integer, 0..3600 (0 sends at once)
+confirm_hold_s = 300
+
+# Purpose: What one unreachable streak, alert and cooldown belong to. "speaker": each speaker has
+#          its own. "site": the site has one, as a preset guard keeps it: every pass with at least
+#          one speaker unreachable grows it, whichever speaker that is, one alert names every
+#          speaker unreachable when it is sent, and it clears on a pass that read every speaker
+#          and found none unreachable. thresholds.unreachable, cooldown_s and confirm_hold_s apply
+#          to it as to a speaker's. Changing it drops the keys of the other scope without a message.
+# Type: string, "speaker" or "site"
+unreachable_scope = "speaker"
+
+# Purpose: The least time between two messages to one notifier, in seconds, whatever is due: a
+#          fault that loops, passes that fail and complete in turn, or restarts every minute are
+#          told at most once per this interval. A held message is not lost: what is still open
+#          rides the next message, which also names every message held back.
+# Type: integer, 0..86400 (0 sends every message at once)
+min_interval_s = 3600
+
+# Purpose: After this many passes in a row that fail (the watchdog itself in trouble), ONE
+#          message names the latest error; [watchdog.messages.<notifier>] failing_passes switches
+#          it per notifier
+# Type: integer, 1..1000
+failing_passes_reported_at = 3
+
+# Purpose: How many last characters of an account id are shown: in a message's group labels, a
+#          changed account binding, and accept's output; more when the accounts shown together
+#          end alike, so they stay apart
+# Type: integer, 1..32
+account_ending_chars = 4
+
+# Purpose: The site's name in every message subject; empty = this host's name
+# Type: string, one line, at most 64 characters
+site = ""
+
+# Purpose: The time zone message times are shown in; empty = this host's own (in a container that
+#          is UTC unless TZ is set or /etc/localtime is mounted, so name the zone there)
+# Type: string, an IANA zone name such as Europe/Vienna
+timezone = ""

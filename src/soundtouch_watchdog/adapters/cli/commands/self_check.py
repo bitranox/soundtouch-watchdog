@@ -1,0 +1,177 @@
+"""The self-check command: can this user, with this configuration, run serve, and what does its state say?"""
+
+from __future__ import annotations
+
+import logging
+from functools import partial
+from typing import TYPE_CHECKING
+
+import lib_log_rich.runtime
+import rich_click as click
+from click.exceptions import Exit
+
+from soundtouch_watchdog.adapters.config.watchdog import message_routing, serve_stop_sizing
+from soundtouch_watchdog.application.check import CheckVerdict
+from soundtouch_watchdog.application.self_check import (
+    ProblemKind,
+    SelfCheckConfig,
+    SelfCheckVerdict,
+    run_self_check,
+    state_refusal,
+)
+
+from .. import safe_console
+from ..constants import CLICK_CONTEXT_SETTINGS
+from ..context import get_cli_context
+from ..exit_codes import ExitCode
+from ..notifier_config import (
+    NO_NOTIFIER,
+    SENDS_NOTHING,
+    configured_notifiers_or_exit,
+    notifier_problems,
+    unrouted_repair_problems,
+)
+from ..refusal import RefusalProblem, refuse_crash
+from ..render_self_check import render_self_check_json, render_self_check_text
+from ..typed_click import option
+from ..watchdog_settings import service_url_problems, settings_or_exit
+
+if TYPE_CHECKING:
+    from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+    from soundtouch_watchdog.application.self_check import SelfCheckReport
+
+    from ..context import CLIContext
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["cli_self_check"]
+
+_COMMAND = "self-check"
+_EXIT = {
+    SelfCheckVerdict.OK: ExitCode.SUCCESS,
+    SelfCheckVerdict.PROBLEMS: CheckVerdict.FINDINGS,
+    SelfCheckVerdict.STATE_UNREADABLE: CheckVerdict.UNKNOWN,
+    SelfCheckVerdict.CONFIG: ExitCode.CONFIG_ERROR,
+}
+#: Problems the state could not be checked past: also said on stderr, as ``accept`` says them.
+_STATE_ERRORS = frozenset({ProblemKind.STATE_MISSING, ProblemKind.STATE_REFUSED, ProblemKind.STATE_CORRUPT})
+
+
+@click.command(_COMMAND, context_settings=CLICK_CONTEXT_SETTINGS)
+@option(
+    "--speakers",
+    "speakers",
+    type=click.IntRange(min=0),
+    default=0,
+    show_default=True,
+    help="Size the reported stop latency for this many speakers when the state knows fewer.",
+)
+@option(
+    "--streams",
+    "streams",
+    type=click.IntRange(min=0),
+    default=0,
+    show_default=True,
+    help="Size the reported stop latency for this many streams (one wave when 0).",
+)
+@option("--json", "as_json", is_flag=True, default=False, help="Print one JSON envelope instead of the lines.")
+@click.pass_context
+def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: bool) -> None:
+    """Check that this user, with this configuration, can run serve, and summarise what its state says.
+
+    It checks the configuration, that a notifier is configured, that one configured notifier
+    carries both the ``account-short`` alert and the repair reports while account repair is on (dry
+    run included; refused otherwise, with no notifier at all among it), that this user finds the
+    clock repair's ssh program while that repair is live, that this user may read and write the state
+    file and its directory and take the state lock, and whether another process holds the lock now
+    (never waited for). The state is read without the lock and nothing in it is changed: a corrupt
+    file is left for serve. Then: the last completed pass and its age, failing passes, a corrupt
+    state not yet reported, alerting keys, failing notifiers, each repair kind's mode (live or dry
+    run), whether account repair is latched off, an account repair in progress (shown as the file
+    holds it: the next pass turns one a stopped process left into interrupted) and the speakers a
+    repair still waits to judge; none of these four is a problem. Run it as the user serve runs as.
+
+    Exit codes: 0 all good, 1 problems found (each listed), 2 the state file is corrupt or the
+    command itself failed, 75 the resolver could not answer for repair.speaker_service_url's name
+    now and nothing it checks before its report is wrong (try again later; a corrupt state file is
+    reported only once the name resolves), 78 configuration (including no state file, a state file
+    another user owns or this user may not read, and a state directory this user may not reach).
+    Under --json each problem has a kind: no state file is state-missing, any other
+    refused state file state-refused, and in a refusal's error.problems an unanswered lookup is
+    lookup-unanswered; and data.stop_latency is the longest stop of serve under this
+    configuration, sized for the speakers the state knows or --speakers, whichever is more
+    (install-service sizes the unit's stop timeout from it).
+    """
+    cli_ctx = get_cli_context(ctx)
+    # No notifier is a problem it reports, not one it refuses, unless account repair is on: then
+    # unrouted_repair_problems refuses it with every config that leaves no one notifier carrying both
+    # the account-short alert and the repair reports. An [email] section it cannot parse is refused,
+    # judged with the settings. The state is what it reports on: what it would report
+    # as configuration is judged only beside an unanswered lookup, which would hide it behind a 75.
+    checks = (
+        service_url_problems,
+        partial(notifier_problems, cli_ctx, required=False),
+        partial(unrouted_repair_problems, cli_ctx),
+    )
+    reported = (partial(_state_problems, cli_ctx),)
+    settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks, reported=reported)
+    notifiers = configured_notifiers_or_exit(ctx, cli_ctx, settings, command=_COMMAND, as_json=as_json)
+    services = cli_ctx.services
+    store = services.open_state_store(settings, create=False)
+    names = tuple(notifier.name for notifier in notifiers)
+    routing = message_routing(settings, notifiers=names)
+    config = SelfCheckConfig(
+        notifiers=names,
+        health_notifiers=routing.heard_from(),
+        heartbeat=settings.heartbeat.enabled,
+        site_pass_s=settings.intervals.site_pass_s,
+        stale_after_site_intervals=settings.intervals.stale_after_site_intervals,
+        no_notifier=NO_NOTIFIER,
+        sends_nothing=routing.sends_nothing,
+        sends_nothing_message=SENDS_NOTHING,
+        # The rule that builds serve's clock setter (composition.clock_setter_for): ssh only then.
+        clock_ssh=settings.repair.clock.ssh_binary if settings.repair.sets_clocks else None,
+        repair_modes=settings.repair.repair_modes,
+        account_ending_chars=settings.alerts.account_ending_chars,
+    )
+    try:
+        with lib_log_rich.runtime.bind(job_id="cli-self-check", extra={"command": _COMMAND}):
+            report = run_self_check(
+                store, probe=services.probe_state_access, which=services.which, config=config, now=services.now()
+            )
+            _log(report)
+    except Exit:
+        raise
+    except Exception as exc:
+        refuse_crash(ctx, exc, command=_COMMAND, as_json=as_json, show_traceback=cli_ctx.traceback)
+    for problem in report.problems:
+        if problem.kind in _STATE_ERRORS:
+            # The path comes from the configuration: stripped here as the same line is on stdout.
+            safe_console.echo(safe_console.strip_control_characters(f"Error: {problem.message}"), err=True)
+    if as_json:
+        known = () if report.state is None else report.state.known_speakers
+        stop = serve_stop_sizing(settings, speakers=speakers, streams=streams, known_speakers=known)
+        safe_console.echo(render_self_check_json(report, stop=stop))
+    else:
+        safe_console.echo(render_self_check_text(report, tz=settings.alerts.zone()))
+    ctx.exit(_EXIT[report.verdict])
+
+
+def _state_problems(cli_ctx: CLIContext, settings: WatchdogSettings) -> tuple[RefusalProblem, ...]:
+    """What the report would call configuration about the state file, read as the report reads it, changing nothing.
+
+    A state file missing, another user's, out of this user's reach, or there but unreadable to it:
+    the report's state-missing and state-refused, each exit 78, with the kind and in the words the
+    report would use (the same read, :func:`state_refusal`).
+    """
+    found = state_refusal(cli_ctx.services.open_state_store(settings, create=False))
+    return () if found is None else (RefusalProblem(found.kind.value, found.message),)
+
+
+def _log(report: SelfCheckReport) -> None:
+    logger.log(
+        logging.INFO if report.verdict is SelfCheckVerdict.OK else logging.WARNING,
+        "self-check: %s",
+        report.verdict.value,
+        extra={"self_check_problems": [problem.kind.value for problem in report.problems]},
+    )

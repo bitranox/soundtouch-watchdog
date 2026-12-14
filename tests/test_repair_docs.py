@@ -1,0 +1,168 @@
+"""The account repair as the documents state it matches the code: its figures and its refusals.
+
+The figures are read from the refusals the load itself gives at the default timeouts, and the
+wordings from the constants the commands refuse with, so a document that states another figure or
+another wording, or still says the pass does not run the repair, fails here.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from soundtouch_watchdog.adapters.cli.commands.repair import REPAIR_NOT_LIVE, REPAIR_OFF
+from soundtouch_watchdog.adapters.cli.notifier_config import ACCOUNT_SHORT_UNROUTED
+from soundtouch_watchdog.adapters.cli.state_file import say_waiting
+from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings, budget_advice, load_watchdog_settings
+
+_ROOT = Path(__file__).resolve().parent.parent
+_DEFAULTS = _ROOT / "src" / "soundtouch_watchdog" / "adapters" / "config" / "defaultconfig.d"
+_URL = "http://192.0.2.10:8000"
+_LEAST = re.compile(r"at least (\d+), with intervals\.pass_deadline_s at least (\d+)")
+
+
+def _flat(text: str) -> str:
+    # Documents wrap lines, comment them out and mark keys as code; compare words, not layout.
+    return " ".join(text.replace("#", " ").replace("`", "").split())
+
+
+_ACCOUNT_REPAIR_RELEASE = "0.2.0"
+
+
+def _account_repair_release_notes() -> str:
+    # The release that shipped the account repair, not [Unreleased]: every release empties that.
+    text = (_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    heading = f"## [{_ACCOUNT_REPAIR_RELEASE}]"
+    assert heading in text, f"CHANGELOG.md has no {heading} section"
+    return text.split(heading, 1)[1].split("\n## [", 1)[0]
+
+
+def _refused_figures(clock: str | None) -> tuple[str, ...]:
+    # The budget and deadline the load names for a live account repair, beside the clock repair
+    # live, dry, or not listed.
+    kinds = ["account-short"] if clock is None else ["account-short", "clock-reset"]
+    repair = {
+        "enabled": True,
+        "dry_run": False,
+        "kinds": kinds,
+        "speaker_service_url": _URL,
+        "account": {"dry_run": False},
+        "clock": {"dry_run": clock == "dry"},
+    }
+    with pytest.raises(ValueError, match="preset buttons") as refused:
+        load_watchdog_settings({"watchdog": {"service_url": _URL, "repair": repair}})
+    found = _LEAST.search(str(refused.value))
+    assert found is not None
+    site = re.search(r"intervals\.site_pass_s at least (\d+)", str(refused.value))
+    return found.groups() if site is None else (*found.groups(), site.group(1))
+
+
+def test_the_figures_are_the_loads_own() -> None:
+    # The control: what the documents are held to.
+    assert _refused_figures(None) == ("245", "441")
+    assert _refused_figures("dry") == ("275", "471")
+    assert _refused_figures("live") == ("340", "536", "607")
+
+
+def _figures() -> str:
+    # The one sentence every document states the figures in, each figure beside what it is.
+    budget, deadline = _refused_figures(None)
+    dry_budget, dry_deadline = _refused_figures("dry")
+    live_budget, live_deadline, site_pass = _refused_figures("live")
+    return (
+        f"{budget} s at the default timeouts, with intervals.pass_deadline_s at least {deadline}; beside a dry-run "
+        f"clock repair {dry_budget} s (deadline {dry_deadline}); beside a live clock repair {live_budget} s "
+        f"(deadline {live_deadline}, intervals.site_pass_s at least {site_pass})"
+    )
+
+
+@pytest.mark.parametrize(
+    "document",
+    [_ROOT / "CONFIG.md", _ROOT / "CHANGELOG.md", _DEFAULTS / "66-watchdog-repair.toml"],
+    ids=["CONFIG.md", "CHANGELOG.md", "66-watchdog-repair.toml"],
+)
+def test_every_document_states_the_live_account_repair_s_figures(document: Path) -> None:
+    assert _figures() in _flat(document.read_text(encoding="utf-8"))
+
+
+def _rollback() -> str:
+    return _account_repair_release_notes().split("### Rollback", 1)[1].split("\n### ", 1)[0]
+
+
+def test_the_rollback_says_to_remove_the_table_the_previous_build_refuses() -> None:
+    rollback = _flat(_rollback())
+    assert "Remove the [watchdog.repair.account] table from your configuration before rolling back" in rollback
+    assert "refuses the configuration (exit 78)" in rollback
+
+
+def test_config_md_says_only_the_last_verify_after_s_is_used() -> None:
+    text = _flat((_ROOT / "CONFIG.md").read_text(encoding="utf-8"))
+    assert "Only the last entry of verify_after_s is used; the earlier ones are accepted and not read." in text
+
+
+def test_the_changelog_names_the_latch_a_replaced_state_file_starts_with() -> None:
+    assert "starts with automatic account repair latched off (state-replaced)" in _flat(_account_repair_release_notes())
+
+
+@pytest.mark.parametrize("document", [_ROOT / "CONFIG.md", _ROOT / "CHANGELOG.md"], ids=["CONFIG.md", "CHANGELOG.md"])
+def test_the_documents_say_the_reset_name_is_no_proof_and_a_repair_in_progress_needs_a_second_reset(
+    document: Path,
+) -> None:
+    text = _flat(document.read_text(encoding="utf-8"))
+    assert "not proof of identity" in text
+    assert "then run repair-reset again" in text
+
+
+def test_the_readme_commands_table_lines_up() -> None:
+    # Every row of the commands table as wide as its header: a row one column narrower renders
+    # the same but reads ragged in the source.
+    lines = (_ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("| Command "))
+    end = next(i for i in range(start, len(lines)) if not lines[i].startswith("|"))
+    assert {len(line) for line in lines[start:end]} == {len(lines[start])}
+
+
+@pytest.mark.parametrize("document", [_ROOT / "CONFIG.md", _ROOT / "CHANGELOG.md"], ids=["CONFIG.md", "CHANGELOG.md"])
+def test_the_documents_quote_the_lock_wait_as_the_commands_say_it(
+    document: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    say_waiting(Path("<path>"))
+    said = capsys.readouterr().err.strip()
+    assert _flat(said) in _flat(document.read_text(encoding="utf-8"))
+
+
+def test_the_intervals_file_states_the_deadline_per_live_kind() -> None:
+    text = _flat((_DEFAULTS / "61-watchdog-intervals.toml").read_text(encoding="utf-8"))
+    _budget, deadline = _refused_figures(None)
+    _clock_budget, clock_deadline, site_pass = _refused_figures("live")
+    assert f"at least {deadline}" in text
+    assert f"{clock_deadline} with site_pass_s at least {site_pass}" in text
+
+
+@pytest.mark.parametrize(
+    "wording", [ACCOUNT_SHORT_UNROUTED, REPAIR_OFF, REPAIR_NOT_LIVE], ids=["unrouted", "off", "dry"]
+)
+def test_the_changelog_quotes_each_refusal_as_the_code_says_it(wording: str) -> None:
+    assert _flat(wording) in _flat(_account_repair_release_notes())
+
+
+def test_the_changelog_quotes_the_budget_advice_as_the_code_says_it() -> None:
+    advice = budget_advice(WatchdogSettings())(305.0)
+    assert _flat(advice) in _flat(_account_repair_release_notes())
+
+
+def test_config_md_quotes_the_notifier_refusal_as_the_code_says_it() -> None:
+    assert _flat(ACCOUNT_SHORT_UNROUTED) in _flat((_ROOT / "CONFIG.md").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    "document",
+    [_ROOT / "CONFIG.md", _ROOT / "README.md", _DEFAULTS / "66-watchdog-repair.toml"],
+    ids=["CONFIG.md", "README.md", "66-watchdog-repair.toml"],
+)
+def test_no_document_says_the_preset_repair_does_not_run(document: Path) -> None:
+    text = _flat(document.read_text(encoding="utf-8")).lower()
+    for stale in ("does not run it yet", "does not run the account repair yet", "planned for a later release"):
+        assert stale not in text, stale
