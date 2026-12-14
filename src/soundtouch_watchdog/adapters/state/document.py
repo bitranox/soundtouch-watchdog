@@ -34,6 +34,7 @@ from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
 from soundtouch_watchdog.domain.readings import DeviceRef, Preset, RowVerdict, StoredRow
 from soundtouch_watchdog.domain.repair_types import AccountView, RepairResult, SpeakerView, StationKey
 from soundtouch_watchdog.domain.watch import AlertKey, Baseline, KeyState, WatchState
+from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgeRecord, WedgeResult
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -273,12 +274,33 @@ class RepairLatchDoc(_Stored, frozen=True, extra="forbid"):
     detail: StrictStr
 
 
+class WedgeRecordDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``WedgeRecord``; a result this watchdog does not name, or a record it never writes, is corrupt."""
+
+    at: StrictInt
+    name: StrictStr
+    account: StrictStr
+    result: WedgeResult
+    after: AfterPress | None
+    playing_device: StrictStr
+    detail: StrictStr
+    reported: StrictBool
+
+    @model_validator(mode="after")
+    def _as_recorded(self) -> WedgeRecordDoc:
+        # The record's own rules are the ones a stored record is held to, as for an account repair.
+        _wedge(self)
+        return self
+
+
 class AccountRepairsDoc(_Stored, frozen=True, extra="forbid"):
-    """The ``AccountRepairs``: every account's last repair, every account view, and the latch."""
+    """The ``AccountRepairs``: every account's last repair, every account view, the latch and every press."""
 
     records: dict[str, AccountRepairRecordDoc] = Field(default_factory=lambda: {})
     views: dict[str, AccountViewDoc] = Field(default_factory=lambda: {})
     latch: RepairLatchDoc | None = None
+    # A file saved before the wedge repair existed has none: no speaker was pressed.
+    wedges: dict[str, WedgeRecordDoc] = Field(default_factory=lambda: {})
 
 
 #: Nothing repaired, nothing seen, not latched: the default a file without the key loads with.
@@ -308,14 +330,16 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
     def saved_form(self) -> dict[str, Any]:
         """The JSON object the state file holds for this document.
 
-        ``account_repairs`` is left out while it holds nothing. The build before account repair
-        reads the file with ``extra="forbid"``, so a file carrying the key, even empty, would be set
-        aside as corrupt after a rollback to it; loading supplies the empty default again. The key
-        is excluded by name: ``exclude_defaults`` would also drop the defaulted fields that build
-        always writes.
+        ``account_repairs`` is left out while it holds nothing, and its ``wedges`` while no speaker
+        was pressed. The builds before account repair and before the wedge repair read the file
+        with ``extra="forbid"``, so a file carrying either key, even empty, would be set aside as
+        corrupt after a rollback to them; loading supplies the empty default again. The keys are
+        excluded by name: ``exclude_defaults`` would also drop the defaulted fields those builds
+        always write.
 
         Returns:
-            The document dumped in JSON mode, without ``account_repairs`` while it is empty.
+            The document dumped in JSON mode, without ``account_repairs`` while it is empty and
+            without its ``wedges`` while they are.
 
         Examples:
             >>> "account_repairs" in document_of(StoredState.fresh()).saved_form()
@@ -325,6 +349,8 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
         """
         if self.account_repairs == _NO_ACCOUNT_REPAIRS:
             return self.model_dump(mode="json", exclude={"account_repairs"})
+        if not self.account_repairs.wedges:
+            return self.model_dump(mode="json", exclude={"account_repairs": {"wedges"}})
         return self.model_dump(mode="json")
 
     @model_validator(mode="after")
@@ -537,6 +563,7 @@ def _account_repairs_doc(repairs: AccountRepairs) -> AccountRepairsDoc:
         records={account: _record_doc(record) for account, record in repairs.records.items()},
         views={account: _view_doc(view) for account, view in repairs.views.items()},
         latch=None if latch is None else RepairLatchDoc(since=latch.since, reason=latch.reason, detail=latch.detail),
+        wedges={device_id: _wedge_doc(record) for device_id, record in repairs.wedges.items()},
     )
 
 
@@ -546,6 +573,33 @@ def _account_repairs(doc: AccountRepairsDoc) -> AccountRepairs:
         records={account: _record(record) for account, record in doc.records.items()},
         views={account: _view(view) for account, view in doc.views.items()},
         latch=None if latch is None else RepairLatch(since=latch.since, reason=latch.reason, detail=latch.detail),
+        wedges={device_id: _wedge(record) for device_id, record in doc.wedges.items()},
+    )
+
+
+def _wedge_doc(record: WedgeRecord) -> WedgeRecordDoc:
+    return WedgeRecordDoc(
+        at=record.at,
+        name=record.name,
+        account=record.account,
+        result=record.result,
+        after=record.after,
+        playing_device=record.playing_device,
+        detail=record.detail,
+        reported=record.reported,
+    )
+
+
+def _wedge(doc: WedgeRecordDoc) -> WedgeRecord:
+    return WedgeRecord(
+        at=doc.at,
+        name=doc.name,
+        account=doc.account,
+        result=doc.result,
+        after=doc.after,
+        playing_device=doc.playing_device,
+        detail=doc.detail,
+        reported=doc.reported,
     )
 
 

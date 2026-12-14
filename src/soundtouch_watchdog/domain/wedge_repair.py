@@ -185,6 +185,9 @@ _MAY_HAVE_PRESSED: Final = frozenset(
     }
 )
 
+#: The results that carry what the read right after the press showed.
+_AFTER_A_PRESS: Final = _MAY_HAVE_PRESSED - {WedgeResult.INTERRUPTED}
+
 #: The results that end a repair and owe the owner a report; a cleared wedge sent nothing and says
 #: so only in the pass's log line.
 _REPORTED: Final = _MAY_HAVE_PRESSED - {WedgeResult.PRESSED} | {WedgeResult.DRY_RUN, WedgeResult.PRESS_FAILED}
@@ -231,13 +234,30 @@ class WedgeRecord:
     detail: str = ""
     reported: bool = False
 
+    def __post_init__(self) -> None:
+        """Refuse a record no repair writes: one that cannot be told apart from another result.
+
+        Raises:
+            ValueError: The read after the press is missing after a press, or kept without one;
+                a speaker read awake not recorded woke, or one recorded woke not read awake; a
+                playing device named without the house zone.
+        """
+        if (self.after is not None) != (self.result in _AFTER_A_PRESS):
+            missing = "is missing" if self.after is None else "is kept without a press"
+            raise ValueError(f"a {self.result.value} wedge record's read after the press {missing}")
+        awake = self.after is not None and self.after.latches
+        if awake != (self.result is WedgeResult.WOKE):
+            raise ValueError("a speaker read awake after its press is recorded woke, and only such a speaker")
+        if self.playing_device and self.after is not AfterPress.ZONE:
+            raise ValueError("only a speaker read in the house zone names the device it plays")
+
     @property
     def latches(self) -> bool:
         """The repair turns automatic repair off until a reset: the speaker woke, or the press was cut off.
 
         Examples:
-            >>> sorted(r.value for r in WedgeResult if WedgeRecord(at=0, name="", account="", result=r).latches)
-            ['interrupted', 'woke']
+            >>> WedgeRecord(at=0, name="Speaker 1", account="", result=WedgeResult.INTERRUPTED).latches
+            True
         """
         return self.result in (WedgeResult.WOKE, WedgeResult.INTERRUPTED)
 
@@ -267,7 +287,9 @@ class WedgeRecord:
 
         Examples:
             >>> policy = WedgePolicy(enabled=True, dry_run=False, window_s=600, settle_s=5)
-            >>> record = WedgeRecord(at=0, name="Speaker 1", account="", result=WedgeResult.HELD, reported=True)
+            >>> record = WedgeRecord(
+            ...     at=0, name="Speaker 1", account="", result=WedgeResult.HELD, after=AfterPress.STANDBY, reported=True
+            ... )
             >>> record.window_problem("F0F000000001", now=599, policy=policy).reason.value
             'in-window'
             >>> record.window_problem("F0F000000001", now=600, policy=policy) is None
@@ -306,7 +328,9 @@ def judge_wedge(
         The record after the judgement.
 
     Examples:
-        >>> pressed = WedgeRecord(at=0, name="Speaker 1", account="", result=WedgeResult.PRESSED)
+        >>> pressed = WedgeRecord(
+        ...     at=0, name="Speaker 1", account="", result=WedgeResult.PRESSED, after=AfterPress.STANDBY
+        ... )
         >>> judge_wedge(pressed, None, now=3600, min_age_s=70, give_up_after_s=3600).result.value
         'not-verified'
         >>> judge_wedge(pressed, None, now=3599, min_age_s=70, give_up_after_s=3600).result.value

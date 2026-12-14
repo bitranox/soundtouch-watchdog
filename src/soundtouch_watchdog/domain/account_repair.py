@@ -14,7 +14,7 @@ every speaker's presets before and after. An account id in a latch is shown by i
 from __future__ import annotations
 
 import itertools
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
@@ -26,6 +26,7 @@ from .readings import RowVerdict
 from .repair import judgeable, presets_trusted
 from .repair_types import AccountView, Refusal, RefusalReason, RepairResult, StationKey
 from .watch import AlertKey
+from .wedge_repair import WedgeRecord, WedgeResult, judge_wedge, wedge_alert_key
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
     from .readings import DeviceRef, Preset, SpeakerReading
     from .repair import RepairOutcome, RepairPlan
     from .repair_types import RepairPlanSettings, RepairWrite
+    from .wedge_repair import WedgePolicy
 
 __all__ = [
     "GIVE_UP_AFTER_S",
@@ -56,12 +58,13 @@ __all__ = [
 
 
 class LatchReason(StrEnum):
-    """Why automatic account repair is off until ``repair-reset``."""
+    """Why automatic account and wedge repair is off until ``repair-reset``."""
 
     DID_NOT_HOLD = "did-not-hold"
     SPREAD = "spread"
     INTERRUPTED = "interrupted"
     STATE_REPLACED = "state-replaced"
+    WOKE_AFTER_PRESS = "woke-after-press"
 
 
 #: How old a repair is when the speakers still pending stop being waited for: about six regular
@@ -349,23 +352,29 @@ class AccountRepairPolicy:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AccountRepairs:
-    """Every account's last repair, the site latch, and every account view, as the state keeps them.
+    """Every account's last repair, every speaker's last wedge repair, the site latch, and every account view.
+
+    The wedge repairs live here because they share the latch, the write-ahead turned
+    ``interrupted`` at load, ``repair-reset`` and the held alerts with the account repairs.
 
     Attributes:
         records: Each account's last repair, by account id; an account never repaired is absent.
         views: Each account as last seen whole (:class:`.AccountView`), by account id; the quiet
             period and the per-slot hold are measured from it.
-        latch: Why automatic account repair is off; ``None`` while it is on.
+        latch: Why automatic account and wedge repair is off; ``None`` while it is on.
+        wedges: Each speaker's last wedge repair, by device id; a speaker never pressed is absent.
     """
 
     records: Mapping[str, AccountRepairRecord]
     views: Mapping[str, AccountView]
     latch: RepairLatch | None = None
+    wedges: Mapping[str, WedgeRecord] = field(default_factory=dict[str, WedgeRecord])
 
     def __post_init__(self) -> None:
         """Keep read-only copies of the mappings, sorted, so equal states compare and save equal."""
         object.__setattr__(self, "records", MappingProxyType(dict(sorted(self.records.items()))))
         object.__setattr__(self, "views", MappingProxyType(dict(sorted(self.views.items()))))
+        object.__setattr__(self, "wedges", MappingProxyType(dict(sorted(self.wedges.items()))))
 
     @classmethod
     def empty(cls) -> AccountRepairs:
@@ -461,7 +470,8 @@ class AccountRepairs:
         A time ahead of the clock was taken while the host's clock ran ahead and was corrected
         since; kept, it would hold a slot, the quiet period or a window for the length of the skew.
         The fold re-arms a confirm hold armed ahead of the clock from now the same way. Covered: each
-        record's start and first look, each view's ``at`` and every slot time.
+        record's start and first look, each wedge record's start, each view's ``at`` and every slot
+        time.
 
         Args:
             now: Epoch seconds of this pass.
@@ -490,7 +500,57 @@ class AccountRepairs:
             )
             for account, view in self.views.items()
         }
-        return replace(self, records=records, views=views)
+        wedges = {device_id: replace(w, at=min(w.at, now)) for device_id, w in self.wedges.items()}
+        return replace(self, records=records, views=views, wedges=wedges)
+
+    def press_problem(self, subject: str, account: str | None, *, now: int, policy: WedgePolicy) -> Refusal | None:
+        """Why the speaker ``subject`` may not be pressed now: the site latch, its account's repair, or its own window.
+
+        The latch first, as for an account repair. Then the speaker's account: while a preset repair
+        of it is in progress, waits for its verdict or is younger than ``window_s``, a press could
+        change what that repair's verdict reads (a dry run's window counts only for a dry run).
+        A press never opens the account's window: an account repair may follow it on the next pass.
+        Last the speaker's own wedge record (:meth:`.WedgeRecord.window_problem`).
+
+        Args:
+            subject: The speaker's device id.
+            account: The speaker's account; ``None`` when it has none known.
+            now: Epoch seconds of this pass.
+            policy: The wedge repair's window and whether this is a dry run.
+
+        Returns:
+            ``LATCHED``, ``IN_WINDOW`` or ``REPORT_OWED``; ``None`` when it may be pressed.
+        """
+        if self.latch is not None:
+            return Refusal(RefusalReason.LATCHED, subject, f"repair is latched off: {self.latch.detail}")
+        record = None if account is None else self.records.get(account)
+        if record is not None:
+            windowed = record.result is not RepairResult.DRY_RUN or policy.dry_run
+            busy = record.result is RepairResult.IN_PROGRESS or record.awaits_verify(now=now)
+            if windowed and (busy or record.at + policy.window_s > now):
+                detail = f"its account's {record.result.value} preset repair was {now - record.at} s ago"
+                return Refusal(RefusalReason.IN_WINDOW, subject, detail)
+        wedge = self.wedges.get(subject)
+        return None if wedge is None else wedge.window_problem(subject, now=now, policy=policy)
+
+    def wedge_recorded(self, device_id: str, record: WedgeRecord) -> AccountRepairs:
+        """These repairs with ``record`` as the speaker's wedge repair, latched when the speaker woke.
+
+        The write-ahead record (``in-progress``) and the record the repair ends with both come
+        here. A latch already set is kept: it names the first thing that went wrong.
+
+        Examples:
+            >>> from soundtouch_watchdog.domain.wedge_repair import AfterPress
+            >>> woke = WedgeRecord(
+            ...     at=60, name="Speaker 1", account="", result=WedgeResult.WOKE, after=AfterPress.PLAYING
+            ... )
+            >>> AccountRepairs.empty().wedge_recorded("F0F000000001", woke).latch.reason.value
+            'woke-after-press'
+        """
+        latched = None
+        if record.result is WedgeResult.WOKE:
+            latched = RepairLatch(since=record.at, reason=LatchReason.WOKE_AFTER_PRESS, detail=record.detail)
+        return replace(self, wedges={**self.wedges, device_id: record}, latch=_first_latch(self.latch, latched))
 
     def begun(self, plan: RepairPlan, *, at: int) -> AccountRepairs:
         """These repairs with ``plan``'s account recorded ``in-progress``: the write-ahead record.
@@ -566,32 +626,48 @@ class AccountRepairs:
         Returns:
             The repairs after it; unchanged when nothing was in progress.
         """
-        stale = [repair.account for repair in self.in_progress()]
-        if not stale:
+        stale = [account for account, record in self.records.items() if record.result is RepairResult.IN_PROGRESS]
+        pressing = [device_id for device_id, w in self.wedges.items() if w.result is WedgeResult.IN_PROGRESS]
+        if not stale and not pressing:
             return self
         records = {**self.records}
         for account in stale:
             records[account] = replace(records[account], result=RepairResult.INTERRUPTED)
-        names = ", ".join(shortened_account(account, width=ending_chars) for account in stale)
-        detail = f"the repair of account(s) {names} was interrupted"
-        latched = RepairLatch(since=now, reason=LatchReason.INTERRUPTED, detail=detail)
-        return replace(self, records=records, latch=_first_latch(self.latch, latched))
+        wedges = {**self.wedges}
+        cut = "the watchdog stopped before the POWER press ended; it may have pressed"
+        for device_id in pressing:
+            wedges[device_id] = replace(wedges[device_id], result=WedgeResult.INTERRUPTED, detail=cut)
+        said: list[str] = []
+        if stale:
+            names = ", ".join(shortened_account(account, width=ending_chars) for account in stale)
+            said.append(f"the repair of account(s) {names} was interrupted")
+        if pressing:
+            said.append(f"the POWER press on {', '.join(self.wedges[d].name for d in pressing)} was interrupted")
+        latched = RepairLatch(since=now, reason=LatchReason.INTERRUPTED, detail="; ".join(said))
+        return replace(self, records=records, wedges=wedges, latch=_first_latch(self.latch, latched))
 
     def in_progress(self) -> tuple[OpenRepair, ...]:
-        """Every repair held as in progress, in account order, with every speaker of its account.
+        """Every repair held as in progress: the account repairs in account order, then the presses.
 
-        As loaded: ``self-check`` shows them, ``repair-reset`` names those it turns interrupted, and
-        :meth:`interrupted` turns exactly these.
+        An account repair names every speaker of its account; a press names its speaker, under its
+        account (empty when it reported none). As loaded: ``self-check`` shows them,
+        ``repair-reset`` names those it turns interrupted, and :meth:`interrupted` turns exactly these.
 
         Examples:
             >>> AccountRepairs.empty().in_progress()
             ()
         """
-        return tuple(
+        accounts = (
             OpenRepair(account, record.at, record.speakers)
             for account, record in self.records.items()
             if record.result is RepairResult.IN_PROGRESS
         )
+        presses = (
+            OpenRepair(w.account, w.at, (device_id,))
+            for device_id, w in self.wedges.items()
+            if w.result is WedgeResult.IN_PROGRESS
+        )
+        return (*accounts, *presses)
 
     def latch_reset(self) -> AccountRepairs:
         """These repairs with the latch cleared, and nothing else: every record and its window stays."""
@@ -600,7 +676,7 @@ class AccountRepairs:
     def judged(
         self, readings: Mapping[str, SpeakerReading], *, now: int, min_age_s: int, ending_chars: int
     ) -> AccountRepairs:
-        """These repairs with every record's pending speakers judged by a regular pass's ``readings``.
+        """These repairs with every pending speaker and every press judged by a regular pass's ``readings``.
 
         Each record goes through :func:`judge_repair`; a record that comes out SPREAD or
         did-not-hold latches the site (``_LATCHING``) from ``now``, its latch naming the account by
@@ -626,7 +702,14 @@ class AccountRepairs:
         for account, record in records.items():
             if record != self.records[account]:
                 latch = _first_latch(latch, judged_latch(account, record, names, now=now, ending_width=ending_chars))
-        return replace(self, records=records, latch=latch)
+        # A press's verdict never latches: a press that did not clear stays an alert with its fix line.
+        wedges = {
+            device_id: judge_wedge(
+                record, readings.get(device_id), now=now, min_age_s=min_age_s, give_up_after_s=GIVE_UP_AFTER_S
+            )
+            for device_id, record in self.wedges.items()
+        }
+        return replace(self, records=records, latch=latch, wedges=wedges)
 
     def released(self, *, now: int, min_age_s: int) -> AccountRepairs:
         """These repairs with the hold of every repair a reading at ``now`` can judge released.
@@ -652,22 +735,25 @@ class AccountRepairs:
         return replace(self, records=records)
 
     def held_keys(self) -> frozenset[AlertKey]:
-        """The alerts that wait for a repair's judgement: each speaker's of an account that holds one.
+        """The alerts held for a repair's judgement: each speaker's of an account holding one, and a pressed speaker's.
 
         Examples:
             >>> AccountRepairs.empty().held_keys()
             frozenset()
         """
-        return frozenset(
+        accounts = (
             repair_alert_key(d) for record in self.records.values() if record.holds_alert for d in record.speakers
         )
+        presses = (wedge_alert_key(device_id) for device_id, w in self.wedges.items() if w.holds_alert)
+        return frozenset((*accounts, *presses))
 
     def pruned(self, *, accounts: Collection[str], now: int, window_s: int) -> AccountRepairs:
         """These repairs without the records nothing needs any more.
 
         A record is dropped once its report was taken, its window has ended, and its account has
         no speaker left in ``accounts``: until then it is the only memory of a window and an owed
-        report.
+        report. A wedge record goes by the same rule, its speaker's account standing for the
+        account, and stays while its press awaits a verdict.
 
         Args:
             accounts: Every account a speaker is known in, read or last-known-good.
@@ -682,7 +768,12 @@ class AccountRepairs:
             for account, record in self.records.items()
             if account in accounts or not record.reported or record.at + window_s > now
         }
-        return replace(self, records=records)
+        wedges = {
+            device_id: w
+            for device_id, w in self.wedges.items()
+            if w.account in accounts or w.owes_report or w.holds_alert or w.at + window_s > now
+        }
+        return replace(self, records=records, wedges=wedges)
 
 
 def precondition(plan: RepairPlan, fresh: Mapping[str, SpeakerReading], *, now: int, quiet_s: int) -> Refusal | None:

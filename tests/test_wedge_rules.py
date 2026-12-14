@@ -32,8 +32,19 @@ MIN_AGE_S = 70
 GIVE_UP_S = 3600
 
 
+#: What the read after the press showed, for the results that keep one.
+AFTER = {
+    WedgeResult.PRESSED: AfterPress.STANDBY,
+    WedgeResult.WOKE: AfterPress.PLAYING,
+    WedgeResult.HELD: AfterPress.STANDBY,
+    WedgeResult.DID_NOT_HOLD: AfterPress.STILL_WEDGED,
+    WedgeResult.NOT_VERIFIED: AfterPress.UNREAD,
+}
+
+
 def _record(result: WedgeResult, *, at: int = 0, reported: bool = False) -> WedgeRecord:
-    return WedgeRecord(at=at, name="Speaker 1", account="1000001", result=result, reported=reported)
+    after = AFTER.get(result)
+    return WedgeRecord(at=at, name="Speaker 1", account="1000001", result=result, after=after, reported=reported)
 
 
 @pytest.mark.parametrize(
