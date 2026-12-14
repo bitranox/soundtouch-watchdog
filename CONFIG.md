@@ -839,11 +839,46 @@ moved-aside file may have held.
 
 ---
 
+## Repair: a wedged speaker (POWER)
+
+A wedged speaker answers, but its `/now_playing` reports `SETUP` or `EVENT_IN_WRONG_STATE`, and
+it plays nothing until POWER is pressed. With `wedged` in `[watchdog.repair] kinds` and repair
+enabled, a pass may press POWER once on one such speaker:
+
+- only for a `wedged` alert the alert policy confirms on that pass (threshold 2 and the confirm
+  hold), on a speaker the pass read, outside the repair latch, outside the window of the
+  speaker's own last press and of its account's preset repair; at most one speaker per pass, and
+  none on a pass that repairs an account (one repair per pass, site-wide);
+- only after two reads `[watchdog.repair.wedged] settle_s` (5 s) apart both read wedged: a read
+  that does not, or gets no answer, ends the repair "cleared" and sends no key, since POWER is a
+  toggle and a speaker that left setup by itself must not be switched;
+- a press is a press and a release; `settle_s` later the speaker is read once more. A speaker that
+  woke into playback (its own station, or another speaker's stream: the house zone) ends the
+  repair "woke", latches automatic repair off until `soundtouch-watchdog repair-reset`, and is
+  reported urgently, naming the speaker whose stream it plays. Any other press is judged by the
+  first later regular pass old enough (the last `verify_after_s`): "held" when the speaker answers
+  as itself with its radio source READY and not wedged, "did not hold" when it is still wedged;
+- a speaker is pressed at most once per `[watchdog.repair] window_s`; a press holds the speaker's
+  `wedged` alert until it is judged, and every ended press is reported once.
+
+`[watchdog.repair.wedged] dry_run` defaults to `true`, so the wedge repair stays a dry run (the
+two reads, no key) until it is set to `false` as well as `[watchdog.repair] dry_run`. With
+`wedged` listed, the load refuses `alerts.confirm_hold_s = 0`, and a `repair_budget_s` below one
+press: three reads and the press (4 x `timeouts.speaker_budget_s`) and two settles, 130 s at the
+default timeouts, after the clock step's share when `clock-reset` is listed too. `serve` and
+`self-check` refuse it, exit 78, when no notifier carries both:
+
+> repair.enabled with wedged in repair.kinds needs one configured notifier that carries both the
+> wedged alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, wedged not in
+> muted_kinds, and repairs on): no speaker is pressed without an alert, and a press that held
+> replaces that alert by its report, so without both on one notifier a POWER press could go
+> unreported
+
 ## Repair: the speaker clock
 
 Repair is off by default and acts only on the kinds `[watchdog.repair] kinds` lists:
-`account-short` (the default) and `clock-reset` are the only kinds it accepts; the clock repair
-needs `kinds` to list `clock-reset`. Each kind has
+`account-short` (the default), `clock-reset` and `wedged` are the only kinds it accepts; the clock
+repair needs `kinds` to list `clock-reset`. Each kind has
 its own `dry_run` beside `[watchdog.repair] dry_run` and runs live only when neither says dry run:
 `[watchdog.repair.clock] dry_run` defaults to `false`, so the master switch alone makes the clock
 repair live, while `[watchdog.repair.account] dry_run` defaults to `true`, so the account repair,

@@ -208,9 +208,9 @@ def test_a_live_repair_with_a_reachable_url_loads() -> None:
 # --- kinds -------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["short", "wedged", "unreachable", "no-such-kind"])
+@pytest.mark.parametrize("kind", ["short", "unreachable", "no-such-kind"])
 def test_a_kind_no_repair_can_fix_is_refused(kind: str) -> None:
-    # short repair was cut at C2 (row 2), and no write can fix the rest.
+    # short repair is not built yet, and no write can fix the rest.
     assert "repair.kinds" in _problems(_live(kinds=["account-short", kind]))
 
 
@@ -218,7 +218,7 @@ def test_disagrees_is_still_refused_naming_the_kinds_that_can_be_repaired() -> N
     # disagrees is a person's choice (correction 9) that a wrong write would spread account-wide.
     problems = _problems(_live(kinds=["account-short", "disagrees"]))
     assert "repair.kinds" in problems
-    assert "only account-short and clock-reset can be repaired, not disagrees" in problems
+    assert "only account-short, clock-reset and wedged can be repaired, not disagrees" in problems
 
 
 def test_account_short_alone_is_accepted() -> None:

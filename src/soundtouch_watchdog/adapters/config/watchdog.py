@@ -46,6 +46,7 @@ from soundtouch_watchdog.application.site import (
     waves,
 )
 from soundtouch_watchdog.application.watch_pass import AccountRepairConfig, PassConfig
+from soundtouch_watchdog.application.wedge_repair import press_reserve_s
 from soundtouch_watchdog.domain.account_repair import AccountRepairPolicy
 from soundtouch_watchdog.domain.baseline import ACCOUNT_ENDING_CHARS
 from soundtouch_watchdog.domain.clock_repair import ClockRepairPolicy
@@ -56,6 +57,7 @@ from soundtouch_watchdog.domain.policy import AlertPolicy, UnreachableScope
 from soundtouch_watchdog.domain.repair_types import RepairMode, RepairPlanSettings, ServiceOrigin
 from soundtouch_watchdog.domain.routing import MessageRouting, NotifierSwitches
 from soundtouch_watchdog.domain.text import exception_text, strip_control_characters
+from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
 
 from .text_fields import text_only
 
@@ -88,6 +90,7 @@ __all__ = [
     "Thresholds",
     "Timeouts",
     "WatchdogSettings",
+    "WedgedRepairSettings",
     "account_repair_policy",
     "alert_policy",
     "budget_advice",
@@ -95,6 +98,7 @@ __all__ = [
     "load_watchdog_settings",
     "message_routing",
     "one_live_account_repair_s",
+    "one_press_s",
     "one_slow_pass_s",
     "pass_budget",
     "pass_config",
@@ -106,6 +110,7 @@ __all__ = [
     "serve_stop_sizing",
     "state_file",
     "state_lock_wait_s",
+    "wedge_repair_policy",
 ]
 
 _STATE_FILE_NAME = "state.json"
@@ -603,12 +608,26 @@ class AccountRepairSettings(BaseModel, frozen=True, extra="forbid"):
     dry_run: bool = True
 
 
+class WedgedRepairSettings(BaseModel, frozen=True, extra="forbid"):
+    """How a ``wedged`` repair runs: its own dry run beside the master switch, and its settle.
+
+    ``dry_run`` defaults to true, so a config whose ``[watchdog.repair] dry_run`` is false still
+    runs the wedge repair dry: POWER is a toggle, and going live is said for it on its own. A key
+    is pressed only when neither ``dry_run`` says dry run. ``settle_s`` is waited between the two
+    reads before the press and again between the press and the read after it.
+    """
+
+    dry_run: bool = True
+    settle_s: int = Field(default=5, ge=1, le=60)
+
+
 class RepairSettings(BaseModel, frozen=True, extra="forbid"):
     """Opt-in repair: off unless ``enabled``, and a dry run unless ``dry_run`` is false too.
 
-    Only ``account-short`` and ``clock-reset`` are accepted in ``kinds``: ``short`` repair was cut
-    at checkpoint C2 (row 2), and ``disagrees`` is a person's choice that a wrong write would
-    spread account-wide. ``clock-reset`` is set over ssh as ``clock`` says, at most once per
+    Only ``account-short``, ``clock-reset`` and ``wedged`` are accepted in ``kinds``: ``short``
+    repair is not built yet, and ``disagrees`` is a person's choice that a wrong write would
+    spread account-wide. ``wedged`` is pressed POWER as ``wedged`` says, at most one speaker per
+    pass and none on a pass that repairs an account. ``clock-reset`` is set over ssh as ``clock`` says, at most once per
     speaker per ``window_s``, inside ``repair_budget_s``; the account repair runs after it in the
     same pass, with what of ``repair_budget_s`` the clock repair left.
 
@@ -663,6 +682,7 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
     repair_budget_s: int = Field(default=150, ge=30, le=1800)
     account: AccountRepairSettings = Field(default_factory=AccountRepairSettings)
     clock: ClockRepairSettings = Field(default_factory=ClockRepairSettings)
+    wedged: WedgedRepairSettings = Field(default_factory=WedgedRepairSettings)
 
     @field_validator("kinds")
     @classmethod
@@ -671,8 +691,8 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
         refused = [kind.value for kind in value if not kind.repairable]
         if refused:
             raise ValueError(
-                f"only account-short and clock-reset can be repaired, not {', '.join(refused)}: short repair was "
-                "cut, disagrees is a person's choice, and no write fixes the other kinds"
+                f"only account-short, clock-reset and wedged can be repaired, not {', '.join(refused)}: short "
+                "repair is not built yet, disagrees is a person's choice, and no write fixes the other kinds"
             )
         return value
 
@@ -711,7 +731,11 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
         """
         if not self.enabled:
             return ()
-        live = {FindingKind.ACCOUNT_SHORT: self.writes_accounts, FindingKind.CLOCK_RESET: self.sets_clocks}
+        live = {
+            FindingKind.ACCOUNT_SHORT: self.writes_accounts,
+            FindingKind.CLOCK_RESET: self.sets_clocks,
+            FindingKind.WEDGED: self.presses_power,
+        }
         return tuple(
             (kind, RepairMode.LIVE if live[kind] else RepairMode.DRY_RUN)
             for kind in sorted(set(self.kinds), key=list(live).index)
@@ -742,6 +766,33 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
             False
         """
         return self.reports_clocks and not (self.dry_run or self.clock.dry_run)
+
+    @property
+    def repairs_wedges(self) -> bool:
+        """Repair is on for ``wedged``, a dry run included: every pass may read one wedged speaker for a press.
+
+        Examples:
+            >>> RepairSettings(enabled=True, kinds=(FindingKind.WEDGED,)).repairs_wedges
+            True
+            >>> RepairSettings(kinds=(FindingKind.WEDGED,)).repairs_wedges
+            False
+        """
+        return self.enabled and FindingKind.WEDGED in self.kinds
+
+    @property
+    def presses_power(self) -> bool:
+        """A live repair is on for ``wedged``: neither ``dry_run`` nor ``wedged.dry_run`` holds it.
+
+        The one case that presses a speaker's POWER key.
+
+        Examples:
+            >>> live = WedgedRepairSettings(dry_run=False)
+            >>> RepairSettings(enabled=True, dry_run=False, kinds=(FindingKind.WEDGED,), wedged=live).presses_power
+            True
+            >>> RepairSettings(enabled=True, dry_run=False, kinds=(FindingKind.WEDGED,)).presses_power
+            False
+        """
+        return self.repairs_wedges and not (self.dry_run or self.wedged.dry_run)
 
     @field_validator("speaker_service_url")
     @classmethod
@@ -1016,6 +1067,11 @@ def _repair_problems(settings: WatchdogSettings) -> list[str]:
             "repair.enabled needs alerts.confirm_hold_s above 0: the confirm hold is one of the layers that keep a "
             "repair from reverting a deliberate change"
         )
+    if repair.repairs_wedges and settings.alerts.confirm_hold_s == 0:
+        problems.append(
+            "repair.enabled with wedged in repair.kinds needs alerts.confirm_hold_s above 0: POWER is a toggle, and "
+            "the confirm hold keeps a speaker that is only passing through setup from being pressed"
+        )
     slow = one_slow_pass_s(settings.timeouts)
     least = math.floor(slow + repair.repair_budget_s) + 1
     deadline = settings.intervals.pass_deadline_s
@@ -1024,12 +1080,46 @@ def _repair_problems(settings: WatchdogSettings) -> list[str]:
             f"repair.enabled needs intervals.pass_deadline_s ({deadline}) longer than one slow pass ({slow:g} s) "
             f"plus repair.repair_budget_s ({repair.repair_budget_s} s): at least {least}{_room_for(settings, least)}"
         )
+    if repair.repairs_wedges:
+        problems.extend(_press_problem(settings, slow_s=slow))
     # Both live, the account step gets what the clock step left: one check names the sum.
     if repair.writes_accounts:
         problems.extend(_live_repairs_problem(settings, slow_s=slow))
     elif repair.sets_clocks:
         problems.extend(_one_live_speaker_problem(settings, slow_s=slow))
     return problems
+
+
+def one_press_s(settings: WatchdogSettings) -> float:
+    """Seconds the wedge step reserves of the repair budget: three reads, the press and both settles.
+
+    The press is bounded like one read (``timeouts.speaker_budget_s``); a dry run reserves the
+    same, so a dry run that plans nothing on a healthy site proves the live budget too.
+
+    Examples:
+        >>> one_press_s(WatchdogSettings())
+        130.0
+    """
+    budget_s = settings.timeouts.speaker_budget_s
+    return press_reserve_s(read_budget_s=budget_s, press_budget_s=budget_s, settle_s=settings.repair.wedged.settle_s)
+
+
+def _press_problem(settings: WatchdogSettings, *, slow_s: float) -> list[str]:
+    # A budget below one press would refuse the wedge step every pass: the repair would never press,
+    # and say so only in a warning line. The clock step runs first and charges its share.
+    repair = settings.repair
+    clock = _clock_share(settings)
+    needed_s = clock.seconds + one_press_s(settings)
+    if repair.repair_budget_s >= needed_s:
+        return []
+    least = math.ceil(needed_s)
+    reads_s = 4 * settings.timeouts.speaker_budget_s
+    return [
+        f"repair.enabled with wedged in repair.kinds needs repair.repair_budget_s ({repair.repair_budget_s} s) to "
+        f"cover one press: three reads and the press (4 x timeouts.speaker_budget_s, {reads_s:g} s) and two "
+        f"settles (2 x repair.wedged.settle_s, {2 * repair.wedged.settle_s} s){clock.said}: "
+        f"at least {least}{_deadline_hint(settings, slow_s=slow_s, least=least)}"
+    ]
 
 
 #: What makes the clock repair live, as a refusal names it: the master switch, unless
@@ -1397,7 +1487,7 @@ def message_routing(settings: WatchdogSettings, *, notifiers: Collection[str]) -
     if unknown:
         raise ValueError(f"no [watchdog.messages] table for notifier(s) {', '.join(unknown)}")
     # "Repairs on" means any repair kind is: either makes repair reports.
-    on = settings.repair.reports_clocks or settings.repair.repairs_accounts
+    on = settings.repair.reports_clocks or settings.repair.repairs_accounts or settings.repair.repairs_wedges
     return MessageRouting(by_notifier={name: tables[name].switches(repair_on=on) for name in notifiers})
 
 
@@ -1445,6 +1535,27 @@ def pass_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> Pa
             service_budget_s=settings.timeouts.service_call_budget_s,
             budget_advice=budget_advice(settings),
         ),
+        wedge_repair=wedge_repair_policy(settings),
+    )
+
+
+def wedge_repair_policy(settings: WatchdogSettings) -> WedgePolicy:
+    """What the owner switched on for the wedge repair, as the pass's wedge step reads it.
+
+    Its dry run follows both switches (:attr:`RepairSettings.presses_power`); its window is
+    ``repair.window_s``, the one window every repair kind keeps.
+
+    Examples:
+        >>> policy = wedge_repair_policy(WatchdogSettings())
+        >>> policy.enabled, policy.dry_run, policy.window_s, policy.settle_s
+        (False, True, 21600, 5)
+    """
+    repair = settings.repair
+    return WedgePolicy(
+        enabled=repair.repairs_wedges,
+        dry_run=not repair.presses_power,
+        window_s=repair.window_s,
+        settle_s=repair.wedged.settle_s,
     )
 
 

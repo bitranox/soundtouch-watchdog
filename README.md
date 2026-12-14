@@ -37,7 +37,7 @@ Once a day it also fetches the start of every preset's stream, from the host it 
 stations that moved or died.
 
 Out of the box it is strictly read-only: it never writes to a speaker or to the service. Every
-alert says what is wrong and what fixes it, and you make the fix. Two repairs are opt-in. With the
+alert says what is wrong and what fixes it, and you make the fix. Three repairs are opt-in. With the
 preset repair switched on, a button the service's copy of an account lost while every speaker of
 the account still holds it is copied back from the speaker, at most one account per pass, and a
 later pass checks that it held; a repair that did not hold switches the preset repair off until
@@ -47,7 +47,10 @@ over ssh (by the speaker's own ntpd) and checked with a fresh read. Each speaker
 once in six hours by default; one that ssh cannot reach at all is tried again on every pass, but
 reported to you at most once in six hours. Every attempt is logged and every result reported. It
 starts as a dry run that only says what it would do; see CONFIG.md, "Repair: the speaker clock".
-Both repairs start as a dry run.
+With the wedge repair switched on, a speaker that answers but is stuck in setup is pressed POWER
+once, only after two reads 5 s apart both find it stuck, at most one speaker per pass; a speaker
+that wakes into playback switches automatic repair off until you run `repair-reset`. See
+CONFIG.md, "Repair: a wedged speaker (POWER)". Every repair starts as a dry run.
 
 ### How it alerts
 
@@ -74,7 +77,7 @@ There are 15 kinds of finding. Two of them are reported but never alert.
 | `short`                   | a speaker answered, but a preset button is empty                                               | yes    | restore the preset, or "Keep ours" in the AfterTouch player                 |
 | `account-short`           | the speaker still has its presets, but the service's copy for its account is thin or empty     | yes    | restore the service's copy before the next account sync empties the speaker |
 | `disagrees`               | the service's copy and the speaker hold different stations on a button                         | yes    | settle each button in the player: "Keep ours" or "Take the speaker's"       |
-| `wedged`                  | the speaker answers but will not play (stuck in setup)                                         | yes    | press POWER on the speaker once                                             |
+| `wedged`                  | the speaker answers but will not play (stuck in setup)                                         | yes    | press POWER on the speaker once, or switch on the wedge repair              |
 | `unreachable`             | the speaker did not answer (alerts after 18 passes, three hours)                               | yes    | check its power and network                                                 |
 | `fell-off`                | a speaker points at Bose again, its radio source is no longer ready, or its account is gone    | yes    | re-run the soundtouch-decloud migration step the alert names                |
 | `clock-reset`             | the speaker's clock is far off (it resets to 2015 after a power cut; HTTPS stations then fail) | yes    | switch on the clock repair, or set it with soundtouch-decloud's clock step  |

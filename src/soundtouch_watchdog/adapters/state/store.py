@@ -757,11 +757,11 @@ def _fsync_directory(directory: Path) -> None:
 
 
 class LatchingFileStateStore(FileStateStore):
-    """The state store of a site with account repair on: a replaced state starts latched.
+    """The state store of a site with account or wedge repair on: a replaced state starts latched.
 
-    The corrupt file moved aside may have held the latch, an interrupted repair or an account's
-    window, and none of it can be read back, so its replacement starts with automatic account
-    repair latched off (``state-replaced``) until a person resets it. A missing file held nothing
+    The corrupt file moved aside may have held the latch, an interrupted repair or press, or a
+    window, and none of it can be read back, so its replacement starts with automatic account and
+    wedge repair latched off (``state-replaced``) until a person resets it. A missing file held nothing
     and starts unlatched. Every argument is :class:`FileStateStore`'s.
     """
 
@@ -783,7 +783,8 @@ def state_store_opener(*, clock: Clock | None = None) -> OpenStateStore:
     real_clock: Clock = clock if clock is not None else SystemClock()
 
     def open_state_store(settings: WatchdogSettings, *, create: bool) -> StateStore:
-        kind = LatchingFileStateStore if settings.repair.repairs_accounts else FileStateStore
+        repair = settings.repair
+        kind = LatchingFileStateStore if repair.repairs_accounts or repair.repairs_wedges else FileStateStore
         return kind(state_file(settings.state), clock=real_clock, create=create)
 
     return open_state_store

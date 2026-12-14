@@ -159,6 +159,7 @@ from .pass_guard import LOCK_WAIT_SLICE_S, PassGuard, ProcessDeadline, SiteWaves
 from .site import speaker_waves
 from .state import FailingPasses
 from .watch_pass import PassKind, fallback_devices, log_pass, run_pass
+from .wedge_repair import WedgePorts
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -173,7 +174,7 @@ if TYPE_CHECKING:
     from .delivery import Delivery
     from .floor_gate import Gated
     from .pass_guard import DeadlineBudget, StateLock
-    from .ports import Clock, ClockSetter, Heartbeat, Notifier, RepairWriter, StateStore
+    from .ports import Clock, ClockSetter, Heartbeat, KeyPresser, Notifier, RepairWriter, StateStore
     from .site import SiteAccess
     from .state import CorruptNotice, StoredState
     from .watch_pass import PassConfig, PassOutcome
@@ -278,6 +279,8 @@ class ServePorts:
         repair_writer: Adopts a speaker's preset into its account's copy inside a pass
             (:mod:`.account_repair`); ``None`` unless the account repair is live, and then each
             pass runs dry runs only.
+        key_presser: Presses POWER on a wedged speaker inside a pass (:mod:`.wedge_repair`);
+            ``None`` unless the wedge repair is live, and then each pass runs dry runs only.
     """
 
     open_site: Callable[[], AbstractContextManager[SiteAccess]]
@@ -289,6 +292,7 @@ class ServePorts:
     instance_check: Callable[[], None] | None = None
     clock_setter: ClockSetter | None = None
     repair_writer: RepairWriter | None = None
+    key_presser: KeyPresser | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -867,6 +871,8 @@ class ServeLoop:
         accounts = (
             None if writer is None else AccountRepairPorts(writer=writer, wait=self._repair_wait, monotonic=monotonic)
         )
+        # A dry run waits its settle too, on the same seam: its two reads stand as far apart as a press's.
+        presses = WedgePorts(presser=self._ports.key_presser, wait=self._repair_wait, monotonic=monotonic)
         with self._ports.open_site() as access:
             return run_pass(
                 access,
@@ -876,6 +882,7 @@ class ServeLoop:
                 guard=guard,
                 clock_repair=clocks,
                 account_repair=accounts,
+                wedge_repair=presses,
             )
 
     def _deliver(self, outcome: PassOutcome, guard: PassGuard) -> None:

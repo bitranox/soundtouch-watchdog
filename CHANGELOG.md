@@ -6,6 +6,21 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+- The `wedged` repair: with `wedged` in `[watchdog.repair] kinds` and repair enabled, a pass may
+  press POWER once on one speaker whose confirmed `wedged` alert it read, after two reads 5 s
+  apart both read wedged, and reads it again 5 s after the press. A speaker that woke into
+  playback latches automatic repair off until `repair-reset` and is reported urgently, naming
+  the zone's speaker; a later regular pass judges any other press. At most one speaker per pass,
+  none on a pass that repairs an account, each at most once per `window_s`. It presses only
+  while `[watchdog.repair] dry_run` and the new `[watchdog.repair.wedged] dry_run` are both
+  false; the wedged switch defaults to true. The load refuses it with `alerts.confirm_hold_s = 0`
+  or a `repair_budget_s` below one press (130 s at the default timeouts); `serve` and
+  `self-check` refuse it when no notifier carries both the `wedged` alert and the repair reports.
+  The mail preview gains a `power-presses` sample.
+- Rollback: take `wedged` out of `kinds` before installing an older build. A state file that holds
+  a wedge record is set aside by an older build, so one `repair-reset` follows.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

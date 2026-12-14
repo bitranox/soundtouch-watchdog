@@ -81,9 +81,10 @@ class FindingKind(StrEnum):
 
     @property
     def repairable(self) -> bool:
-        """May an opt-in repair act on this kind? Only ``account-short`` and ``clock-reset``.
+        """May an opt-in repair act on this kind? Only ``account-short``, ``clock-reset`` and ``wedged``.
 
-        ``clock-reset`` is set right over ssh by its own planner (``clock_repair``).
+        ``clock-reset`` is set right over ssh by its own planner (``clock_repair``). ``wedged`` is
+        cleared by one POWER press, sent only after two reads both read wedged (``wedge_repair``).
 
         ``account-short`` (a slot the account's stored preset copy lost while the speaker still
         holds it) is accepted for a repair that puts it back service-side from the speaker's own
@@ -164,7 +165,7 @@ _FIXES: dict[FindingKind, str] = {
     ),
 }
 
-_REPAIRABLE = frozenset({FindingKind.ACCOUNT_SHORT, FindingKind.CLOCK_RESET})
+_REPAIRABLE = frozenset({FindingKind.ACCOUNT_SHORT, FindingKind.CLOCK_RESET, FindingKind.WEDGED})
 _SITE_KINDS = frozenset(
     {
         FindingKind.STATION_DEAD,

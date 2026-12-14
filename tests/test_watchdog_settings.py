@@ -59,7 +59,12 @@ SHIPPED_GROUPS: dict[str, set[str]] = {
     "63-watchdog-alerting.toml": {"watchdog.thresholds", "watchdog.alerts"},
     "64-watchdog-messages.toml": {"watchdog.messages.email", "watchdog.messages.ntfy"},
     "65-watchdog-notifiers.toml": {"watchdog.ntfy", "watchdog.heartbeat"},
-    "66-watchdog-repair.toml": {"watchdog.repair", "watchdog.repair.account", "watchdog.repair.clock"},
+    "66-watchdog-repair.toml": {
+        "watchdog.repair",
+        "watchdog.repair.account",
+        "watchdog.repair.clock",
+        "watchdog.repair.wedged",
+    },
     "67-watchdog-service-manager.toml": {"watchdog.service_manager"},
 }
 

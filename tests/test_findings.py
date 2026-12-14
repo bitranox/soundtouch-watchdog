@@ -31,10 +31,11 @@ def test_the_absolute_location_fix_names_aftertouch_s_health_quick_fix() -> None
     assert "reboot every speaker" in FindingKind.REGISTRY_FOREIGN.fix
 
 
-def test_repairable_kinds_are_account_short_and_clock_reset() -> None:
+def test_repairable_kinds_are_account_short_clock_reset_and_wedged() -> None:
     # disagrees is a person's choice that a wrong write would spread account-wide; short is
-    # alerted with its fix line, since repairing it would take a speaker write.
-    assert {k for k in FindingKind if k.repairable} == {FindingKind.ACCOUNT_SHORT, FindingKind.CLOCK_RESET}
+    # alerted with its fix line until its own repair is built.
+    repairable = {k for k in FindingKind if k.repairable}
+    assert repairable == {FindingKind.ACCOUNT_SHORT, FindingKind.CLOCK_RESET, FindingKind.WEDGED}
 
 
 def test_kind_values_are_the_wire_names() -> None:

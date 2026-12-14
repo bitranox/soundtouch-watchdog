@@ -492,6 +492,12 @@ class MakeRepairWriter(Protocol):
     def __call__(self, settings: WatchdogSettings, /) -> RepairWriter | None: ...
 
 
+class MakeKeyPresser(Protocol):
+    """Build the presser ``serve`` presses POWER through, or ``None`` when the wedge repair is not live."""
+
+    def __call__(self, settings: WatchdogSettings, /) -> KeyPresser | None: ...
+
+
 class MakeHeartbeat(Protocol):
     """The heartbeat to ping through, for settings that name a heartbeat URL."""
 
@@ -521,6 +527,7 @@ __all__ = [
     "MakeClockSetter",
     "MakeHeartbeat",
     "MakeInstallPorts",
+    "MakeKeyPresser",
     "MakeRepairWriter",
     "Notifier",
     "Now",

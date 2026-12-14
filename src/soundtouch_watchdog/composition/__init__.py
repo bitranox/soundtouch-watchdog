@@ -40,6 +40,7 @@ from ..adapters.heartbeat import HttpHeartbeat
 from ..adapters.logging.setup import init_logging
 from ..adapters.notifiers import EmailNotifier, NtfyNotifier, email_configured
 from ..adapters.site_access import SystemClock, site_opener
+from ..adapters.speaker.key_presser import HttpKeyPresser
 from ..adapters.speaker.ssh_clock import SshClockSetter
 from ..adapters.state import check_serve_instance, probe_state_access, serve_instance_lock, state_store_opener
 from ..adapters.systemd import production_install_ports
@@ -77,11 +78,13 @@ if TYPE_CHECKING:
         GetConfig,
         GetDefaultConfigPath,
         InitLogging,
+        KeyPresser,
         LoadEmailConfigFromDict,
         LoadWatchdogSettings,
         MakeClockSetter,
         MakeHeartbeat,
         MakeInstallPorts,
+        MakeKeyPresser,
         MakeRepairWriter,
         Notifier,
         Now,
@@ -272,6 +275,29 @@ def writer_for(settings: WatchdogSettings, /, *, transport: httpx2.BaseTransport
     return HttpRepairWriter(settings.service_url, timeout_s=timeouts.service_s, limits=limits, transport=transport)
 
 
+def key_presser_for(
+    settings: WatchdogSettings, /, *, transport: httpx2.BaseTransport | None = None
+) -> KeyPresser | None:
+    """The presser a wedge repair presses POWER through, only while that repair is live.
+
+    Live means enabled, ``wedged`` in the kinds, and neither ``dry_run`` nor ``wedged.dry_run``
+    set (:attr:`~..adapters.config.watchdog.RepairSettings.presses_power`); otherwise there is no
+    presser, and a wedge repair runs dry. The press and its release are bounded like one speaker
+    read (``timeouts.speaker_s`` per read, ``timeouts.speaker_budget_s`` over both).
+
+    Args:
+        settings: The watchdog settings.
+        transport: The HTTP transport; the deadline-bounded one when ``None``.
+
+    Returns:
+        The presser, or ``None``.
+    """
+    if not settings.repair.presses_power:
+        return None
+    timeouts = settings.timeouts
+    return HttpKeyPresser(timeout_s=timeouts.speaker_s, budget_s=timeouts.speaker_budget_s, transport=transport)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ServeMakers:
     """What makes ``serve``'s optional ports from their settings sections.
@@ -280,11 +306,13 @@ class ServeMakers:
         heartbeat: Makes the dead-man heartbeat, used only when the settings name its URL.
         clock_setter: Makes the clock setter, or ``None`` while the clock repair is not live.
         repair_writer: Makes the preset writer, or ``None`` while the account repair is not live.
+        key_presser: Makes the POWER presser, or ``None`` while the wedge repair is not live.
     """
 
     heartbeat: MakeHeartbeat = HttpHeartbeat
     clock_setter: MakeClockSetter = clock_setter_for
     repair_writer: MakeRepairWriter = writer_for
+    key_presser: MakeKeyPresser = key_presser_for
 
 
 def serve_loop_builder(
@@ -319,6 +347,7 @@ def serve_loop_builder(
             instance_check=lambda: check_serve_instance(store.path),
             clock_setter=made.clock_setter(settings.repair, state_dir=store.path.parent),
             repair_writer=made.repair_writer(settings),
+            key_presser=made.key_presser(settings),
         )
         return ServeLoop(
             ports, serve_config(settings, notifiers=[n.name for n in notifiers]), seams=ServeSeams(deadline=deadline)
@@ -554,6 +583,7 @@ __all__ = [
     "get_config",
     "get_default_config_path",
     "init_logging",
+    "key_presser_for",
     "load_email_config_from_dict",
     "load_watchdog_settings",
     "repair_reset_runner",
