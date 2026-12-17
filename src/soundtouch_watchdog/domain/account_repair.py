@@ -1067,8 +1067,10 @@ def precondition(plan: RepairPlan, fresh: Mapping[str, SpeakerReading], *, now: 
     the target named first (``radio-not-ready``, ``wedged``); the target and the copy hold
     each planned button as they did when the plan was made (``plan-stale``); every speaker holds
     the station each write adopts (``account-diverges``), and for a ``short`` store every speaker
-    but the target, which lacks it by definition, holds it on the speaker and as an OK row of its
-    copy; the account last changed at least
+    but the target, which lacks it by definition, holds it as an OK row of its copy and, on the
+    speaker, holds it for a button restored from the peers or holds no other station there for
+    one stored from the own copy (the share restores a speaker lacking it too); the account last
+    changed at least
     ``quiet_s`` ago and nothing changed since it was last seen whole (``not-quiet``).
 
     Args:
@@ -1164,18 +1166,30 @@ def _as_planned(plan: RepairPlan, fresh: Mapping[str, SpeakerReading]) -> Refusa
 def _account_holds(plan: RepairPlan, fresh: Mapping[str, SpeakerReading]) -> Refusal | None:
     # Device-major, as the refusal names the first speaker that diverges. A store's own target is
     # the speaker lacking the button; a delete reaching the peers between plan and re-read (the
-    # delete's own transient) shows here as a peer no longer holding it.
+    # delete's own transient) shows here as a peer's copy, or for a store from the peers the peer
+    # itself, no longer holding it, and for a store from the own copy as a change _quiet refuses.
     store = plan.kind is FindingKind.SHORT
     holders = tuple(d for d in plan.account_devices if not (store and d.device_id == plan.target.device_id))
     for device, write in itertools.product(holders, plan.writes):
         reading = fresh[device.device_id].resolved()
-        if _held(reading.presets, write.slot) != StationKey.of_write(write):
-            detail = f"{device.name} does not hold {write.name} on button {write.slot}"
+        detail = _speaker_diverges(plan, device, write, reading)
+        if detail is not None:
             return _refusal(plan, RefusalReason.ACCOUNT_DIVERGES, detail)
         if store and not _holds((WrittenSlot.of(write),), reading):
             detail = f"{device.name}'s copy does not hold {write.name} on button {write.slot}"
             return _refusal(plan, RefusalReason.ACCOUNT_DIVERGES, detail)
     return None
+
+
+def _speaker_diverges(plan: RepairPlan, device: DeviceRef, write: RepairWrite, reading: SpeakerReading) -> str | None:
+    held = [StationKey.of_preset(preset) for preset in reading.presets if preset.slot == write.slot]
+    if held == [StationKey.of_write(write)]:
+        return None
+    if plan.kind is FindingKind.SHORT and write.slot not in plan.from_peers:
+        # A store from the own copy (design 4.2, owner Q1): the share restores a peer lacking the
+        # button too, so only a peer holding another station there would be overwritten.
+        return f"{device.name} holds another station than {write.name} on button {write.slot}" if held else None
+    return f"{device.name} does not hold {write.name} on button {write.slot}"
 
 
 def _quiet(plan: RepairPlan, fresh: Mapping[str, SpeakerReading], *, now: int, quiet_s: int) -> Refusal | None:

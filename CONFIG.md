@@ -934,8 +934,10 @@ speaker itself (`POST /storePreset` on the speaker's port 8090):
   `account-short` repair (one preset repair per pass, site-wide; a pass that pressed POWER repairs
   none), and only while the account's copy is whole: a copy that lost a row is the account
   repair's first (`copy-thin`);
-- from the speaker's own row in the account's copy while it still holds the button; when the copy
-  lost it too, from the rows of the account's other speakers, only if every one of them holds the
+- from the speaker's own row in the account's copy while it still holds the button, unless another
+  speaker holds a different station on that button (`account-diverges`); another speaker that
+  lost the same button does not stop it, since the account's sharing puts the button back there
+  too, so of two speakers short of one button one is stored per pass; when the copy lost it too, from the rows of the account's other speakers, only if every one of them holds the
   button, holds the same station there, answered on every pass since this speaker last held it
   (`peer-missed-pass`), and held the same set of buttons then (`set-differed`); a speaker that
   never held the button is refused (`no-source`), as is a station the other speakers disagree on
@@ -947,7 +949,7 @@ speaker itself (`POST /storePreset` on the speaker's port 8090):
   document stops the repair and is not reported as stored, but counts as one that may have
   written, so the next regular pass judges it;
 - the next regular pass old enough (the last `verify_after_s`) judges it: held once the speaker's
-  own button holds the station written and every other speaker of the account still holds it; a
+  own button holds the station written and every other speaker of the account holds it too; a
   store that spread or did not hold latches the preset repair off as an adopt does. A store
   holds its speaker's `short` alert until it is judged, and each ended store is reported once.
 - a short refused for a reason no later pass lifts (`no-source`, `set-differed`,

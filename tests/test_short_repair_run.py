@@ -27,8 +27,10 @@ from soundtouch_watchdog.adapters.memory.account_fixtures import (
     PEER,
     SERVICE,
     SIX,
+    STREAMS,
     TARGET,
     account_site,
+    orion_preset,
     orion_rows,
     presets_body,
     speaker_reading,
@@ -79,8 +81,9 @@ def _without(*slots: int) -> tuple[Preset, ...]:
     return tuple(p for p in SIX if p.slot not in slots)
 
 
-def _store_plan(*slots: int, from_peers: tuple[int, ...] = ()) -> RepairPlan:
-    # The target lacks ``slots`` on the speaker; every copy and the peer hold them.
+def _store_plan(*slots: int, from_peers: tuple[int, ...] = (), peer: tuple[Preset, ...] = SIX) -> RepairPlan:
+    # The target lacks ``slots`` on the speaker; every copy holds them, and the peer holds ``peer``
+    # (all six by default).
     lacking = slots or (3,)
     target = _without(*lacking)
     writes = tuple(
@@ -90,7 +93,7 @@ def _store_plan(*slots: int, from_peers: tuple[int, ...] = ()) -> RepairPlan:
         at=NOW - 600,
         speakers={
             TARGET.device_id: SpeakerView(presets=target, stored=FULL, slot_since={}),
-            PEER.device_id: SpeakerView(presets=SIX, stored=FULL, slot_since={}),
+            PEER.device_id: SpeakerView(presets=peer, stored=FULL, slot_since={}),
         },
     )
     return RepairPlan(
@@ -281,13 +284,44 @@ def test_a_store_that_reached_no_speaker_keeps_nothing_and_says_so(rig: _Rig) ->
 # --- the re-read ----------------------------------------------------------------------------------
 
 
-def test_a_peer_that_lost_the_station_by_the_re_read_refuses_the_store(rig: _Rig) -> None:
-    # The delete's own transient: the peer still held it at the pass, no longer at the re-read.
+@pytest.mark.parametrize(
+    ("from_peers", "reason", "said"),
+    [
+        pytest.param(
+            (), RefusalReason.NOT_QUIET, f"{PEER.name} changed since the account was last seen whole", id="own-copy"
+        ),
+        pytest.param(
+            (3,), RefusalReason.ACCOUNT_DIVERGES, f"{PEER.name} does not hold Station 3 on button 3", id="from-peers"
+        ),
+    ],
+)
+def test_a_peer_that_lost_the_station_by_the_re_read_refuses_the_store(
+    rig: _Rig, from_peers: tuple[int, ...], reason: RefusalReason, said: str
+) -> None:
+    # The delete's own transient: the peer still held it at the pass, no longer at the re-read. A
+    # store from the peers needs every peer to hold it; one from the own copy is refused as a change.
     rig.site.speakers[PEER.ip].presets = presets_body(_without(3))
-    result = run_repair(_store_plan(), rig.run(), AccountRepairs.empty())
+    result = run_repair(_store_plan(from_peers=from_peers), rig.run(), AccountRepairs.empty())
+    assert result.outcome.refusal is not None
+    assert (result.outcome.refusal.reason, result.outcome.refusal.detail) == (reason, said)
+    assert rig.site.stored_presets == []
+
+
+def test_a_peer_lacking_the_button_since_the_pass_does_not_refuse_a_store_from_the_own_copy(rig: _Rig) -> None:
+    # Both speakers lost button 3 while every copy holds it: the share restores the peer too.
+    rig.site.speakers[PEER.ip].presets = presets_body(_without(3))
+    result = run_repair(_store_plan(peer=_without(3)), rig.run(), AccountRepairs.empty())
+    assert result.outcome.refusal is None, result.outcome.refusal
+    assert rig.site.stored_presets == [(TARGET.ip, 3)]
+
+
+def test_a_peer_holding_another_station_at_the_re_read_refuses_a_store_from_the_own_copy(rig: _Rig) -> None:
+    other = (*_without(3), orion_preset(3, STREAMS[0]))
+    rig.site.speakers[PEER.ip].presets = presets_body(other)
+    result = run_repair(_store_plan(peer=other), rig.run(), AccountRepairs.empty())
     assert result.outcome.refusal is not None
     assert result.outcome.refusal.reason is RefusalReason.ACCOUNT_DIVERGES
-    assert result.outcome.refusal.detail == f"{PEER.name} does not hold Station 3 on button 3"
+    assert result.outcome.refusal.detail == f"{PEER.name} holds another station than Station 3 on button 3"
     assert rig.site.stored_presets == []
 
 

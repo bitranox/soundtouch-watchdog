@@ -212,19 +212,47 @@ def test_two_ok_rows_at_the_button_in_the_own_copy_refuse_both_kinds() -> None:
 
 
 @pytest.mark.parametrize(
-    "peer",
+    ("peer", "said"),
     [
-        pytest.param(speaker_reading(PEER, presets=WITHOUT_3, rows=orion_rows(3)), id="peer-lacks-it"),
+        pytest.param(
+            speaker_reading(PEER, presets=WITHOUT_3, rows=orion_rows(3)),
+            f"the copy read through it does not hold the station: {PEER.name} ({PEER.device_id}) button(s) 3",
+            id="peer-and-its-copy-lack-it",
+        ),
         pytest.param(
             speaker_reading(
                 PEER, presets=(*WITHOUT_3, orion_preset(3, STREAMS[0])), rows=(*orion_rows(3), orion_row(3, STREAMS[0]))
             ),
+            f"holds another station: {PEER.name} ({PEER.device_id}) button(s) 3",
             id="peer-holds-another-station",
         ),
     ],
 )
-def test_a_store_from_the_own_copy_a_peer_does_not_hold_refuses_account_diverges(peer: SpeakerReading) -> None:
-    assert _refused(_plan(OWN_COPY, peer)) is RefusalReason.ACCOUNT_DIVERGES
+def test_a_store_from_the_own_copy_a_peer_does_not_agree_with_refuses_account_diverges(
+    peer: SpeakerReading, said: str
+) -> None:
+    planned = _plan(OWN_COPY, peer)
+    assert _refused(planned) is RefusalReason.ACCOUNT_DIVERGES
+    assert isinstance(planned, Refusal)
+    assert planned.detail == said
+
+
+def test_a_peer_that_lacks_the_button_too_does_not_block_a_store_from_the_own_copy() -> None:
+    # Two speakers lost button 3 while every copy holds it: the share of either store restores the
+    # other, so each is planned a store from its own copy, and neither refuses the other.
+    third = speaker_reading(THIRD, rows=FULL)
+    peer = speaker_reading(PEER, presets=WITHOUT_3, rows=FULL)
+    for finding, target, other in ((FINDING, OWN_COPY, peer), (_short_of(PEER), peer, OWN_COPY)):
+        evidence = _evidence(target, other, third)
+        planned = plan_short(finding, target, BASELINE, evidence=evidence, settings=SETTINGS)
+        assert isinstance(planned, RepairPlan), planned
+        row = FULL[2]
+        assert planned.writes == (RepairWrite(RepairAction.STORE, target.device, 3, row.location, row.name),)
+        assert planned.from_peers == ()
+
+
+def _short_of(device: DeviceRef) -> Finding:
+    return Finding(FindingKind.SHORT, device.device_id, device.name, "button(s) 3", accept_may_fix=True)
 
 
 def test_no_other_speaker_to_restore_from_refuses_no_source() -> None:
@@ -407,6 +435,23 @@ def test_an_account_short_is_planned_before_any_short_and_the_short_waits_one_pe
     assert [(r.subject, r.reason, r.kind) for r in choice.refused] == [
         (TARGET.device_id, RefusalReason.ONE_PER_PASS, FindingKind.SHORT)
     ]
+
+
+def test_two_speakers_short_of_the_same_button_get_one_store_and_never_refuse_each_other() -> None:
+    # Both lost button 3 while every copy holds it: one store this pass (the share carries it to
+    # the other), the other waits one-per-pass instead of a standing account-diverges.
+    target = speaker_reading(TARGET, presets=WITHOUT_3, rows=FULL)
+    peer = speaker_reading(PEER, presets=WITHOUT_3, rows=FULL)
+    since = {TARGET.device_id: {3: NOW - HOLD_S}, PEER.device_id: {3: NOW - HOLD_S}}
+    choice = _choose(FINDING, _short_of(PEER), readings=(target, peer), slot_since=since)
+    assert isinstance(choice.plan, RepairPlan)
+    assert (choice.plan.kind, choice.plan.from_peers, [w.slot for w in choice.plan.writes]) == (
+        FindingKind.SHORT,
+        (),
+        [3],
+    )
+    assert [(r.reason, r.kind) for r in choice.refused] == [(RefusalReason.ONE_PER_PASS, FindingKind.SHORT)]
+    assert {choice.plan.target.device_id, choice.refused[0].subject} == {TARGET.device_id, PEER.device_id}
 
 
 def _dry_record() -> AccountRepairRecord:

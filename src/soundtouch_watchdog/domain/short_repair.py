@@ -6,7 +6,9 @@ to every speaker of the account, so the store is as account-wide as an adopt, an
 adopt makes holds here too. Two shapes, each from its own source:
 
 - the speaker's own copy still holds the button as an OK row (cause (a)): the row's bytes are
-  written back, never a converted form;
+  written back, never a converted form, only when no other speaker holds another station there
+  and the copy read through each holds it; another speaker lacking the button too gets it back
+  from the same share;
 - the button is gone from the speaker and from its copy, but its last-known-good held it (a loss on
   both sides): it is restored from the other speakers, only when every peer and every peer's copy
   hold the same entry, the speaker held the button on its last pass before the loss in a set
@@ -59,7 +61,9 @@ def plan_short(
     :func:`~.repair.target_account`); its copy was read and the account's speakers include it and
     were all read (``ACCOUNT_NOT_READ``); a button is still short (``PLAN_STALE``); no speaker of
     the account has a thin copy (``COPY_THIN``); a button from the own copy has exactly one OK row
-    there (``BOTH_KINDS``) and every peer holds that station (``ACCOUNT_DIVERGES``); a button
+    there (``BOTH_KINDS``), no peer holds another station on that button and the copy read through
+    every peer holds the station (``ACCOUNT_DIVERGES``; a peer lacking the button does not block,
+    since the share restores it too); a button
     restored from the peers has at least one peer (``NO_SOURCE``), every peer holds it on the
     speaker and as one OK copy row, the same station and the same row bytes
     (``ACCOUNT_DIVERGES``), the speaker was seen holding it (``NO_SOURCE``) in a set matching its
@@ -198,18 +202,22 @@ class _Sources:
         return None
 
     def _peers_hold(self, slots: tuple[int, ...], rows: Mapping[int, StoredRow]) -> Refusal | None:
-        # Sharing writes the stored button to every speaker of the account; a peer holding another
-        # station there, or none, would be overwritten by a write the copy alone vouched for.
-        diverging = [
-            f"{d.name} ({d.device_id}) button(s) {_buttons(differ)}"
-            for d in self._peers
-            if (
-                differ := tuple(s for s in slots if _held(self._readings[d.device_id], s) != StationKey.of_row(rows[s]))
-            )
-        ]
-        if diverging:
-            detail = f"holds another station or none: {'; '.join(diverging)}"
-            return _refuse(RefusalReason.ACCOUNT_DIVERGES, self._finding, detail)
+        # Sharing writes the stored button to every speaker of the account: a peer holding another
+        # station there would be overwritten by a write the copy alone vouched for. A peer lacking
+        # the button gets it back from the same share, so it does not block (design 4.2, owner Q1):
+        # two speakers that lost one button would otherwise refuse each other for good. The copy
+        # read through each peer must still hold the station, as the re-read asks of it.
+        for differs, said in (
+            (_holds_another, "holds another station"),
+            (_copy_lacks, "the copy read through it does not hold the station"),
+        ):
+            diverging = [
+                f"{d.name} ({d.device_id}) button(s) {_buttons(differ)}"
+                for d in self._peers
+                if (differ := tuple(s for s in slots if differs(self._readings[d.device_id], rows[s])))
+            ]
+            if diverging:
+                return _refuse(RefusalReason.ACCOUNT_DIVERGES, self._finding, f"{said}: {'; '.join(diverging)}")
         return None
 
     def _peer_rows(self, slots: tuple[int, ...], rows: dict[int, StoredRow]) -> Refusal | None:
@@ -266,6 +274,16 @@ def _ok_rows(reading: SpeakerReading, slot: int) -> tuple[StoredRow, ...]:
 def _held(reading: SpeakerReading, slot: int) -> StationKey | None:
     held = [StationKey.of_preset(preset) for preset in reading.presets if preset.slot == slot]
     return held[0] if len(held) == 1 else None
+
+
+def _holds_another(reading: SpeakerReading, row: StoredRow) -> bool:
+    # Something at the button that is not exactly the row's station: two entries there count too.
+    held = [StationKey.of_preset(preset) for preset in reading.presets if preset.slot == row.slot]
+    return bool(held) and held != [StationKey.of_row(row)]
+
+
+def _copy_lacks(reading: SpeakerReading, row: StoredRow) -> bool:
+    return all(StationKey.of_row(kept) != StationKey.of_row(row) for kept in _ok_rows(reading, row.slot))
 
 
 def _peer_row(peers: tuple[DeviceRef, ...], readings: Mapping[str, SpeakerReading], slot: int) -> StoredRow | None:
