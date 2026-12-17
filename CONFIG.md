@@ -790,8 +790,10 @@ yet, or none has armed its confirm hold) is not waited for: the run refuses it `
 once, saying a serve pass confirms it and `repair` can be run after that. A fault back inside its
 alert cooldown is not waited for either: the run refuses it `in-cooldown` at once, saying when the
 cooldown ends, that a serve pass after that confirms the fault, and that `repair` can be run after
-that pass. Then it takes the state lock, waiting for another process that holds it, and under the
-pass deadline reads again and judges the latch and the account's window. What a pass saved of the
+that pass. With `short` listed, a `short` fault of the account is waited for and judged by the
+same rules as an `account-short` one, and a line refusing it says so (`..., short fault: ...`).
+Then it takes the state lock, waiting for another process that holds it, and under the pass
+deadline reads again and judges the latch and the account's window. What a pass saved of the
 account during the wait counts as it would for a pass: a button a pass saw healthy and that was
 deleted again waits its own confirm hold. A speaker the read under the lock finds in another
 account is refused ("the speaker moved to another account during the wait; run repair again").
@@ -807,7 +809,8 @@ own dry-run record of the account refuses `repair --dry-run` as it refuses a pas
 while account repair is off, `--dry-run` included, and without `--dry-run` while the account repair
 runs dry. Exit 0 a repair made (not verified yet) or, with `--dry-run`, planned, or nothing to
 repair (the read under the state lock saw the account whole and found no account-short fault on
-it: `result: nothing to repair`, `nothing-to-repair` in `--json`); 1 not repaired (refused, or the
+it, nor a `short` one while `short` is listed: `result: nothing to repair`, `nothing-to-repair` in
+`--json`); 1 not repaired (refused, or the
 speaker not found, not told apart, naming no account or moved to another account during the wait);
 2 could not tell, among it a read under the state lock that found no fault but did not see the
 account whole (`result: could not tell: the read under the lock did not see the account whole`,

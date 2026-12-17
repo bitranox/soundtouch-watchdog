@@ -629,7 +629,7 @@ def _account_step(
     min_age_s = this.config.account_repair.min_age_s
     refused: tuple[Refusal, ...] = ()
     if run.policy.enabled and pressed is not None:
-        refused = _one_per_pass(findings, pressed, shorts=_repairs_shorts(run.policy))
+        refused = _one_per_pass(findings, pressed, shorts=run.policy.repairs_shorts)
     elif run.policy.enabled:
         inputs = RepairInputs(findings=findings, site=site, watch=prior.watch, repairs=repairs, now=this.now)
         step = repair_accounts(inputs, run=run, alerts=this.config.policy)
@@ -646,17 +646,13 @@ def _account_step(
     return _Repaired(site, dataclasses.replace(prior, account_repairs=repairs), refused, released)
 
 
-def _repairs_shorts(policy: AccountRepairPolicy) -> bool:
-    return policy.enabled and policy.plan is not None and FindingKind.SHORT in policy.plan.kinds
-
-
 def _with_presence(
     repairs: AccountRepairs, site: SiteReading, watch: WatchState, *, this: _Pass, policy: AccountRepairPolicy
 ) -> AccountRepairs:
     # Every pass, recheck included, since each reads the site: the restore from peers needs the
     # last pass a speaker held a button and whether its peers answered on every pass since. Kept
     # only while the short repair is on; a site that does not repair short carries none.
-    if not _repairs_shorts(policy):
+    if not policy.repairs_shorts:
         return dataclasses.replace(repairs, presence={}) if repairs.presence else repairs
     presence = observed_presence(
         repairs.presence, site, watch, now=this.now, site_pass_s=this.config.account_repair.site_pass_s

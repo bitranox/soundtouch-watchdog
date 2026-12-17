@@ -59,8 +59,9 @@ _UNKNOWN = (
     "address (name a speaker by its device id or its IP address)"
 )
 _NO_ACCOUNT = "it reports no account and its last-known-good records none: no account to repair"
-#: What the output says of a speaker whose account the read under the lock saw whole and found no fault in.
-_NOTHING = "nothing to repair: this read saw the account whole and found no account-short fault on it"
+#: What the output says of a speaker whose account the read under the lock saw whole and found no
+#: fault in, naming the kinds it judged: ``account-short``, and ``short`` while it is listed.
+_NOTHING = "nothing to repair: this read saw the account whole and found no {kinds} fault on it"
 #: What it says when that read found no fault but did not see the account whole; the unread follow.
 _UNTOLD = "could not tell: the read under the lock did not see the account whole"
 #: What it says of a speaker the read under the lock found in another account than the first read did.
@@ -127,8 +128,9 @@ def cli_repair(ctx: click.Context, speaker: str, dry_run: bool, as_json: bool) -
 
     Exit codes: 0 repaired (the next regular pass judges it) or, with --dry-run, planned, or
     nothing to repair (the read under the state lock saw the account whole and found no
-    account-short fault on it), 1 not repaired (refused, the speaker not found, not told apart,
-    naming no account or moved to another account during the wait; the reason is printed), 2
+    account-short fault on it, nor a short one while short is listed), 1 not repaired (refused,
+    the speaker not found, not told apart, naming no account or moved to another account during
+    the wait; the reason is printed), 2
     could not tell (the read under the state lock found no fault but did not see the account whole,
     naming the speakers it could not judge; the state file is corrupt, the state lock stayed held,
     a stop, or the command itself failed), 70 the run under the state lock ran past the
@@ -199,7 +201,6 @@ _VERDICTS: Mapping[RepairEnd, str] = MappingProxyType(
         RepairEnd.STOPPED: "stopped before the state lock; nothing was changed",
         RepairEnd.UNKNOWN: _UNKNOWN,
         RepairEnd.NO_ACCOUNT: _NO_ACCOUNT,
-        RepairEnd.NOTHING: _NOTHING,
         RepairEnd.MOVED: _MOVED,
         RepairEnd.REFUSED: "refused",
     }
@@ -216,6 +217,8 @@ def _verdict(outcome: RepairCommandOutcome) -> str:
         return f"refused: the address is more than one speaker's ({named}); name it by its device id"
     if end is RepairEnd.UNTOLD:
         return f"{_UNTOLD} ({', '.join(_named(device) for device in outcome.unseen)})"
+    if end is RepairEnd.NOTHING:
+        return _NOTHING.format(kinds=" or ".join(kind.value for kind in outcome.kinds))
     return _VERDICTS[end]
 
 
@@ -246,10 +249,7 @@ def _text(outcome: RepairCommandOutcome, *, speaker: SpeakerQuery, tz: tzinfo | 
         lines.append(f"account: {shortened_account(outcome.account, width=outcome.ending_width)}")
         lines.append(f"waited {outcome.waited_s:g} s before the state lock")
     lines.append(f"result: {_verdict(outcome)}")
-    lines.extend(
-        f"refused ({refusal.reason.value}) for {_subject(outcome, refusal.subject)}: {_detail(refusal)}"
-        for refusal in outcome.refused
-    )
+    lines.extend(_refused_line(outcome, refusal) for refusal in outcome.refused)
     if outcome.judged_from is not None:
         judged = shown_at(outcome.judged_from, tz)
         lines.append(f"state file saved: the next regular pass at or after {judged} judges this repair and reports it")
@@ -259,6 +259,12 @@ def _text(outcome: RepairCommandOutcome, *, speaker: SpeakerQuery, tz: tzinfo | 
         lines.append("dry run: nothing was written or saved")
     # Per line: the stripper takes the line breaks too.
     return "\n".join(safe_console.strip_control_characters(line) for line in lines)
+
+
+def _refused_line(outcome: RepairCommandOutcome, refusal: Refusal) -> str:
+    # A refusal that names its kind (a short's) says so; an account-short one reads as it always did.
+    fault = "" if refusal.kind is None else f", {refusal.kind.value} fault"
+    return f"refused ({refusal.reason.value}) for {_subject(outcome, refusal.subject)}{fault}: {_detail(refusal)}"
 
 
 def repair_envelope(outcome: RepairCommandOutcome, *, speaker: SpeakerQuery, dry_run: bool) -> dict[str, Any]:

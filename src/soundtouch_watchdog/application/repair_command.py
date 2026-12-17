@@ -19,12 +19,13 @@ Its order follows the rules every writer of the state file keeps:
   as of that read (``at`` is the clock at the read; a slot faulty in the stored view too keeps its
   time). It then waits, still without the lock and in slices a stop ends, only when waiting can let
   the choice take a fault of the account: until the account has stood ``quiet_s`` since that read,
-  every faulty button of the speaker its confirm hold and, per account-short finding, its key's
-  armed hold (the earliest end at which one is confirmed). When no finding can be confirmed
-  without a pass (no pass found it, none armed its hold, or it came back inside its alert
-  cooldown, during which the fold arms no hold), it waits nothing and the choice refuses it at
-  once. The wait is counted from the clock read after the first read, so the read's own time is
-  not waited again; a pass is never kept waiting for the quiet period.
+  every faulty button of the speaker its confirm hold and, per finding of a kind the account
+  step judges (``account-short``, and ``short`` while it is listed), its key's armed hold (the
+  earliest end at which one is confirmed). When no finding can be confirmed without a pass (no
+  pass found it, none armed its hold, or it came back inside its alert cooldown, during which the
+  fold arms no hold), it waits nothing and the choice refuses it at once. The wait is counted
+  from the clock read after the first read, so the read's own time is not waited again; a pass
+  is never kept waiting for the quiet period.
 * Then it takes the state lock (waiting for a pass that holds it, saying so once, no longer than
   ``accept`` waits) and, once it holds it, runs under the pass deadline
   (:class:`~.pass_guard.PassGuard`); the deadline is closed in a ``finally``, so none outlives the
@@ -131,7 +132,7 @@ class RepairEnd(StrEnum):
     NO_ACCOUNT = "no-account"
     #: The read under the lock found the speaker in another account than the first read did.
     MOVED = "moved"
-    #: The read under the lock read the account whole and found no account-short fault on it.
+    #: The read under the lock read the account whole and found no fault the account step judges on it.
     NOTHING = "nothing-to-repair"
     #: The read under the lock found no fault but did not read the account whole: it could not tell.
     UNTOLD = "could-not-tell"
@@ -261,6 +262,8 @@ class RepairCommandOutcome:
         unseen: The speakers of the account the read under the lock could not judge (not read,
             not trusted, or their copy unread), in device id order: a run that found no fault
             then could not tell. Empty unless the run attempted and refused nothing.
+        kinds: The preset faults the account step judged (``account-short``, and ``short`` while it
+            is listed): what "nothing to repair" found none of.
     """
 
     state_path: Path
@@ -278,6 +281,7 @@ class RepairCommandOutcome:
     known: tuple[DeviceRef, ...] = ()
     moved: bool = False
     unseen: tuple[DeviceRef, ...] = ()
+    kinds: tuple[FindingKind, ...] = (FindingKind.ACCOUNT_SHORT,)
 
     def device(self, device_id: str) -> DeviceRef | None:
         """The speaker ``device_id`` names among :attr:`known`; ``None`` when the run knows none.
@@ -304,7 +308,7 @@ class RepairCommandOutcome:
         """How the command ended, decided here once for its exit code, its verdict and its result.
 
         :attr:`RepairEnd.NOTHING` is an account the read under the lock read whole (every speaker
-        of it judgeable) and found no account-short fault on: no repair was attempted and none was
+        of it judgeable) and found no fault of :attr:`kinds` on: no repair was attempted and none was
         refused, since the choice refuses only a fault it was asked to repair. A latch or a window
         is no refusal then either: it holds back a repair, and there was none to hold back. The
         same with a speaker of the account not read well enough to judge (:attr:`unseen`) is
@@ -333,7 +337,7 @@ class RepairCommandOutcome:
 
     @property
     def nothing_to_repair(self) -> bool:
-        """The speaker was found and the read under the lock read its account whole and found no account-short fault."""
+        """The speaker was found, and the read under the lock saw its account whole with no fault of :attr:`kinds`."""
         return self.end is RepairEnd.NOTHING
 
 
@@ -437,11 +441,12 @@ def _ready_at(
     view: AccountView, inputs: RepairInputs, *, account: str, device_id: str, config: RepairCommandConfig
 ) -> int | None:
     # When the choice under the lock can take a fault of the account: the quiet period from the
-    # first read and the speaker's faulty buttons' confirm hold, then, per account-short finding
-    # of the account, its key's armed hold. The earliest end at which one finding is confirmed;
-    # None when no finding is, however long the command waits: only a pass arms a hold, so
-    # waiting cannot help, and the choice refuses at once. A fault back inside its alert cooldown
-    # is one of those: the fold arms no hold while a key cools down.
+    # first read and the speaker's faulty buttons' confirm hold, then, per finding of the account
+    # of a kind the account step judges (short too while it is listed), its key's armed hold. The
+    # earliest end at which one finding is confirmed; None when no finding is, however long the
+    # command waits: only a pass arms a hold, so waiting cannot help, and the choice refuses at
+    # once. A fault back inside its alert cooldown is one of those: the fold arms no hold while
+    # a key cools down.
     alerts = config.passes.policy
     hold_s = alerts.confirm_hold_s
     since = view.slot_since(device_id).values()
@@ -449,7 +454,7 @@ def _ready_at(
     findings = [
         finding
         for finding in inputs.findings
-        if finding.kind is FindingKind.ACCOUNT_SHORT
+        if finding.kind in config.passes.account_repair.policy.judged_kinds
         and account_of(finding.subject, inputs.site, inputs.watch) == account
     ]
     if not findings:
@@ -571,7 +576,10 @@ class _Held:
         held = self._under_lock(first, loaded=loaded)
         live = ports is not None
         found = dataclasses.replace(
-            first.outcome(self.store.path), ending_width=held.width, known=_known(held.inputs.site, loaded.watch)
+            first.outcome(self.store.path),
+            ending_width=held.width,
+            known=_known(held.inputs.site, loaded.watch),
+            kinds=self.config.passes.account_repair.policy.judged_kinds,
         )
         device_id = first.speakers[0].device_id
         if account_of(device_id, held.inputs.site, loaded.watch) != first.account:

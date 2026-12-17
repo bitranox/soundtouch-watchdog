@@ -67,7 +67,7 @@ from soundtouch_watchdog.application.repair_command import (
     run_repair_command,
 )
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
-from soundtouch_watchdog.composition import AppServices, build_testing, repair_runner, writer_for
+from soundtouch_watchdog.composition import AppServices, build_testing, preset_storer_for, repair_runner, writer_for
 from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, AccountRepairs, LatchReason, RepairLatch
 from soundtouch_watchdog.domain.digest import shown_at
 from soundtouch_watchdog.domain.findings import FindingKind
@@ -178,11 +178,13 @@ class Rig:
     ) -> RepairCommandOutcome:
         opener = site_opener(transport=self.site.transport(), clock=self.clock)
         chosen = writer if writer is not None else writer_for(self.settings, transport=self.site.transport())
+        storer = preset_storer_for(self.settings, transport=self.site.transport())
         ports = None
         if not dry_run:
             # A dry run gets no writer, as the composition gives it none; a dry config makes none.
-            assert chosen is not None
-            ports = AccountRepairPorts(writer=chosen, wait=settle or self.settles.append, monotonic=ManualMonotonic())
+            assert chosen is not None or storer is not None
+            settled = settle or self.settles.append
+            ports = AccountRepairPorts(writer=chosen, storer=storer, wait=settled, monotonic=ManualMonotonic())
         request = RepairCommandRequest(speaker=SpeakerQuery.parse(speaker), dry_run=dry_run, stopping=stopping)
         with opener(self.settings) as access:
             return run_repair_command(access, self.store(), config=self.config(wait=wait), request=request, ports=ports)
@@ -320,10 +322,10 @@ def test_the_command_says_a_pass_confirms_a_fault_no_pass_has_seen_and_exits_1(
     assert rig.site.adopted == []
 
 
-def _armed_until(at: int) -> Callable[[StoredState], StoredState]:
+def _armed_until(at: int, kind: FindingKind = FindingKind.ACCOUNT_SHORT) -> Callable[[StoredState], StoredState]:
     # Both speakers' keys with their confirm hold armed until ``at``, built directly: the command
     # repairs the account, so a fault of either speaker it can confirm is one it may repair.
-    held = {AlertKey(FindingKind.ACCOUNT_SHORT, device.device_id) for device in (TARGET, PEER)}
+    held = {AlertKey(kind, device.device_id) for device in (TARGET, PEER)}
 
     def change(state: StoredState) -> StoredState:
         keys = {
@@ -1325,3 +1327,72 @@ def test_each_end_has_its_exit_code_and_envelope_result(
 
 def test_every_end_has_an_exit_code() -> None:
     assert set(REPAIR_EXIT_CODES) == set(RepairEnd)
+
+
+# --- a short fault ---------------------------------------------------------------------------------
+
+
+def _short_data(tmp_path: Path) -> dict[str, Any]:
+    # short listed and live, the account repair dry: the command is live through the short switch.
+    data = _data(tmp_path, live=False)
+    repair = data["watchdog"]["repair"]
+    repair.update(kinds=["account-short", "short"], short={"dry_run": False}, repair_budget_s=253)
+    data["watchdog"]["intervals"]["pass_deadline_s"] = 450
+    return data
+
+
+def _short_seen(tmp_path: Path, data: dict[str, Any], *, armed: bool = True) -> Rig:
+    # Every copy whole on both passes; the target's button 3 goes after the first (armed) or after
+    # both (no pass has seen it). Its own copy still holds it, so a store puts it back.
+    rig = Rig(site=account_site(), settings=load_watchdog_settings(data))
+    rig.site.stored.update(dict.fromkeys(rig.site.stored, WHOLE))
+    rig.site.store_answers(TARGET.ip, presets={TARGET.ip: presets_body()})
+    rig.run_pass(at=NOW - STEP_S)
+    lacking = presets_body(tuple(p for p in SIX if p.slot != 3))
+    if armed:
+        rig.site.speakers[TARGET.ip].presets = lacking
+    rig.run_pass(at=NOW - HOLD_S)
+    rig.site.speakers[TARGET.ip].presets = lacking
+    return rig
+
+
+def test_a_short_only_account_waits_out_its_confirm_hold_then_stores(tmp_path: Path) -> None:
+    rig = _short_seen(tmp_path, _short_data(tmp_path))
+    rig.change(_armed_until(NOW + 250, FindingKind.SHORT))
+    outcome = rig.command()
+    assert outcome.waited_s == 250
+    assert (rig.site.stored_presets, rig.site.adopted) == ([(TARGET.ip, 3)], [])
+    assert outcome.attempt is not None
+    assert outcome.attempt.outcome.result is RepairResult.NOT_VERIFIED
+
+
+def test_a_short_no_pass_has_seen_is_refused_at_once_without_waiting(tmp_path: Path) -> None:
+    rig = _short_seen(tmp_path, _short_data(tmp_path), armed=False)
+    waits: list[float] = []
+    outcome = rig.command(wait=waits.append)
+    assert (outcome.waited_s, waits) == (0.0, [])
+    assert [(refusal.reason, refusal.kind) for refusal in outcome.refused] == [
+        (RefusalReason.NOT_CONFIRMED, FindingKind.SHORT)
+    ]
+    assert rig.site.stored_presets == []
+
+
+def test_the_command_names_the_short_fault_it_refuses(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _short_data(tmp_path)
+    rig = _short_seen(tmp_path, data, armed=False)
+    result = _cli(cli_runner, rig, data, "repair", "--speaker", TARGET.device_id)
+    assert result.exit_code == 1, result.output
+    said = "the fault is not confirmed yet; a serve pass confirms it, and repair can be run after that"
+    assert f"refused (not-confirmed) for {TARGET.name} ({TARGET.device_id}), short fault: {said}" in (
+        result.stdout.splitlines()
+    )
+
+
+def test_nothing_to_repair_names_short_too_while_it_is_listed(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _short_data(tmp_path)
+    rig = _healthy(tmp_path, data)
+    result = _cli(cli_runner, rig, data, "repair", "--speaker", TARGET.device_id)
+    assert result.exit_code == 0, result.output
+    assert result.stdout.splitlines()[-1] == (
+        "result: nothing to repair: this read saw the account whole and found no account-short or short fault on it"
+    )

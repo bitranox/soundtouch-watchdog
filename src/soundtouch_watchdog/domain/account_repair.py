@@ -548,6 +548,24 @@ class AccountRepairPolicy:
         """
         return self.short_dry_run if kind is FindingKind.SHORT else self.dry_run
 
+    @property
+    def judged_kinds(self) -> tuple[FindingKind, ...]:
+        """The preset faults the account step judges: ``account-short``, and ``short`` while it is listed.
+
+        Examples:
+            >>> policy = AccountRepairPolicy(enabled=True, dry_run=False, window_s=60, plan=None, ending_chars=4)
+            >>> [kind.value for kind in policy.judged_kinds]
+            ['account-short']
+        """
+        if self.plan is not None and FindingKind.SHORT in self.plan.kinds:
+            return (FindingKind.ACCOUNT_SHORT, FindingKind.SHORT)
+        return (FindingKind.ACCOUNT_SHORT,)
+
+    @property
+    def repairs_shorts(self) -> bool:
+        """A pass may plan a ``short`` store: a preset repair is on and ``short`` is listed."""
+        return self.enabled and FindingKind.SHORT in self.judged_kinds
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AccountRepairs:

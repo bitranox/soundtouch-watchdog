@@ -93,6 +93,7 @@ class Rig:
     settings: WatchdogSettings
     shorts: bool = True
     short_dry: bool = False
+    enabled: bool = True
     wedge: WedgePolicy | None = None
     waited: list[float] = field(default_factory=list[float])
 
@@ -105,7 +106,12 @@ class Rig:
         plan = policy.plan
         assert plan is not None
         kinds = frozenset({*plan.kinds, FindingKind.SHORT}) if self.shorts else plan.kinds
-        policy = replace(policy, plan=replace(plan, kinds=kinds), short_dry_run=self.short_dry or not self.shorts)
+        policy = replace(
+            policy,
+            enabled=self.enabled,
+            plan=replace(plan, kinds=kinds),
+            short_dry_run=self.short_dry or not self.shorts,
+        )
         config = replace(config, account_repair=replace(config.account_repair, policy=policy))
         if self.wedge is not None:
             words = latch_words({*kinds, FindingKind.WEDGED})
@@ -233,6 +239,14 @@ def test_the_presence_is_kept_only_while_short_is_listed(tmp_path: Path) -> None
     rig = _rig(tmp_path)
     assert set(rig.repairs().presence) == {TARGET.device_id, PEER.device_id}
     rig.shorts = False
+    rig.run(at=NOW)
+    assert rig.repairs().presence == {}
+
+
+def test_the_presence_is_kept_only_while_repair_is_on(tmp_path: Path) -> None:
+    # short still listed, but repair switched off: no store can follow, so nothing is kept for one.
+    rig = _rig(tmp_path)
+    rig.enabled = False
     rig.run(at=NOW)
     assert rig.repairs().presence == {}
 
