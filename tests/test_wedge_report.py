@@ -119,13 +119,14 @@ def test_a_latching_press_says_the_clock_repair_keeps_running(result: WedgeResul
     [(WedgeResult.DID_NOT_HOLD, True), (WedgeResult.NOT_VERIFIED, True), (WedgeResult.HELD, False)],
     ids=["did-not-hold", "not-verified", "held"],
 )
-def test_a_press_that_did_not_clear_says_its_speaker_waits_for_repair_reset(result: WedgeResult, held: bool) -> None:
+def test_a_press_that_did_not_clear_names_the_manual_step(result: WedgeResult, held: bool) -> None:
     (report,) = owed_wedge_reports(_repairs(speaker=_record(result)), names=NAMES)
     message = with_wedge_reports(None, [report], site="home", tz=None)
     assert message is not None
     line = message.body.strip().splitlines()[-1]
     assert f"result {result.value}" in line
-    assert line.endswith("it is not pressed again until repair-reset") is held
+    assert ("the watchdog will not press it again (POWER is a toggle)" in line) is held
+    assert line.endswith(f"then run `soundtouch-watchdog release-speaker {SPEAKER}`") is held
 
 
 @pytest.mark.parametrize(("result", "urgent"), [(WedgeResult.WOKE, True), (WedgeResult.HELD, False)])

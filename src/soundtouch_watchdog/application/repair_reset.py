@@ -9,10 +9,10 @@ holds the lock it runs under the pass deadline (:class:`~.pass_guard.PassGuard`)
 cannot keep the lock from ``serve``. Without the lock, a reset that loaded the state before a pass
 saved its write-ahead record would write its stale copy over that record.
 
-It clears only the latch that stood when it loaded the state, releases every speaker a POWER press
-that did not clear it holds (:meth:`~..domain.account_repair.AccountRepairs.holds_released`), and
-removes no record, so a repair's window still holds its account or speaker and a speaker still
-pending is still judged by the next pass that reads it. Then, as a pass and ``repair`` do under the
+It clears only the latch that stood when it loaded the state and removes no record, so a repair's
+window still holds its account or speaker and a speaker still pending is still judged by the next
+pass that reads it. It releases no speaker a POWER press holds: that is ``release-speaker``'s act,
+naming the speaker (:mod:`.release_speaker`). Then, as a pass and ``repair`` do under the
 lock, it turns a repair the file holds as in progress interrupted
 (:meth:`~..domain.account_repair.AccountRepairs.interrupted`): no process holds the lock, so none is
 running it. That repair may have written and was never judged, so the latch its interruption sets
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from ..domain.account_repair import OpenPress, OpenRepair, RepairLatch, WedgeEntry
+    from ..domain.account_repair import OpenPress, OpenRepair, RepairLatch
     from .pass_guard import DeadlineBudget, ProcessDeadline
     from .ports import Now, StateStore
 
@@ -91,8 +91,6 @@ class ResetOutcome:
             with every speaker of its account.
         interrupted_presses: Every POWER press it found in progress and turned interrupted, in
             device id order.
-        released: Every speaker a press that did not clear it held, which it released: its device
-            id and that press's record, as loaded.
         latched: The latch those interruptions set, which stays until the next reset; ``None``
             when it found no repair in progress.
         ending_width: How many last characters of an account id the latch names and the output
@@ -106,7 +104,6 @@ class ResetOutcome:
     cleared: RepairLatch | None
     interrupted: tuple[OpenRepair, ...]
     interrupted_presses: tuple[OpenPress, ...]
-    released: tuple[WedgeEntry, ...]
     latched: RepairLatch | None
     ending_width: int
     by: str
@@ -115,7 +112,7 @@ class ResetOutcome:
 
 
 def run_repair_reset(store: StateStore, *, config: ResetConfig, request: ResetRequest) -> ResetOutcome:
-    """Clear the latch that stood when the reset began and release every held speaker, under the state lock.
+    """Clear the latch that stood when the reset began, under the state lock.
 
     See the module.
 
@@ -125,7 +122,7 @@ def run_repair_reset(store: StateStore, *, config: ResetConfig, request: ResetRe
         request: Who, when, what to say while waiting, and whether a stop was asked for.
 
     Returns:
-        What it cleared, released, turned interrupted and left latched, and whether it saved.
+        What it cleared, turned interrupted and left latched, and whether it saved.
 
     Raises:
         StateFileMissingError: No state file (or directory): only ``serve`` creates it.
@@ -148,7 +145,7 @@ def _reset_held(store: StateStore, *, config: ResetConfig, request: ResetRequest
     width = pass_ending_width(prior, shortest=config.ending_chars)
     # The latch that stood when the reset began is cleared first, so the latch a repair found in
     # progress sets now is the one left: that repair may have written and was never judged.
-    after = repairs.latch_reset().holds_released().interrupted(now=now, ending_chars=width)
+    after = repairs.latch_reset().interrupted(now=now, ending_chars=width)
     saved = after != repairs
     if saved:
         store.save(dataclasses.replace(prior, account_repairs=after))
@@ -157,7 +154,6 @@ def _reset_held(store: StateStore, *, config: ResetConfig, request: ResetRequest
         cleared=repairs.latch,
         interrupted=repairs.in_progress(),
         interrupted_presses=repairs.presses_in_progress(),
-        released=repairs.held_speakers(),
         latched=after.latch,
         ending_width=width,
         by=request.by,

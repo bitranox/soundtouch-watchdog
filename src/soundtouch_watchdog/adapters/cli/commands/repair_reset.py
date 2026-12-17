@@ -1,4 +1,4 @@
-"""The repair-reset command: turn automatic repair back on after it latched off, and release held speakers."""
+"""The repair-reset command: turn automatic repair back on after it latched off."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
     from soundtouch_watchdog.application.ports import StateStore
     from soundtouch_watchdog.application.repair_reset import ResetOutcome
-    from soundtouch_watchdog.domain.account_repair import OpenPress, RepairLatch, WedgeEntry
+    from soundtouch_watchdog.domain.account_repair import OpenPress, RepairLatch
 
     from ..context import CLIContext
 
@@ -61,8 +61,8 @@ def cli_repair_reset(ctx: click.Context, as_json: bool) -> None:
     pass sends it), then run repair-reset again. It waits for another process to let go of the
     state lock, and uses the state file serve created: run it as the user serve runs as. Who ran
     it (SUDO_USER, else the login name, else the numeric user id; a name, not proof of identity)
-    and when go into its log line and its output. Every speaker a POWER press did not clear is
-    released and named: it may be pressed again once its press's window ends.
+    and when go into its log line and its output. It releases no speaker a POWER press did not
+    clear: release-speaker does that, by name.
 
     Exit codes: 0 reset, or nothing was latched off, 1 a repair found in progress latched
     account repair off again (read its report, then reset again), 2 could not tell (the state
@@ -116,7 +116,6 @@ def _run(cli_ctx: CLIContext, settings: WatchdogSettings, *, store: StateStore) 
                 "latch_cleared": None if outcome.cleared is None else outcome.cleared.detail,
                 "interrupted": [repair.account for repair in outcome.interrupted],
                 "interrupted_presses": [press.device_id for press in outcome.interrupted_presses],
-                "released": [entry.device_id for entry in outcome.released],
                 "latched": None if outcome.latched is None else outcome.latched.detail,
                 "saved": outcome.saved,
             },
@@ -135,11 +134,9 @@ def _text(outcome: ResetOutcome, *, tz: tzinfo | None) -> str:
     lines.extend(_interrupted_press(press, tz=tz) for press in outcome.interrupted_presses)
     cleared = outcome.cleared
     if cleared is None:
-        nothing = "" if outcome.released else "; nothing to reset"
-        lines.append(f"latch: {LATCHED_REPAIRS} was not latched off{nothing}")
+        lines.append(f"latch: {LATCHED_REPAIRS} was not latched off; nothing to reset")
     else:
         lines.append(f"latch: cleared; it was latched off since {shown_at(cleared.since, tz)}: {cleared.detail}")
-    lines.extend(_released(entry, tz=tz) for entry in outcome.released)
     if outcome.latched is not None:
         lines.append(_latched_again(outcome.latched, tz=tz))
     lines.append(f"reset by {outcome.by} at {shown_at(outcome.at, tz)} ({_WHO_NOTE})")
@@ -163,20 +160,6 @@ def _interrupted_press(press: OpenPress, *, tz: tzinfo | None) -> str:
     )
 
 
-def _released(entry: WedgeEntry, *, tz: tzinfo | None) -> str:
-    record = entry.record
-    pressed = shown_at(record.at, tz)
-    return (
-        f"released: {record.name} ({entry.device_id}), held since its POWER press at {pressed} ended "
-        f"{record.result.value}; it may be pressed again once that press's window ends"
-    )
-
-
-def _released_json(entry: WedgeEntry) -> dict[str, Any]:
-    record = entry.record
-    return {"device_id": entry.device_id, "name": record.name, "at": record.at, "result": record.result.value}
-
-
 def _envelope(outcome: ResetOutcome) -> dict[str, Any]:
     width = outcome.ending_width
     data: dict[str, Any] = {
@@ -191,6 +174,4 @@ def _envelope(outcome: ResetOutcome) -> dict[str, Any]:
     # Only while there is one: a reset that met no press prints the envelope 0.2.0 printed, byte for byte.
     if outcome.interrupted_presses:
         data["interrupted_presses"] = [open_press_json(press) for press in outcome.interrupted_presses]
-    if outcome.released:
-        data["released"] = [_released_json(entry) for entry in outcome.released]
     return {"ok": outcome.latched is None, "command": _COMMAND, "data": data, "skipped": []}

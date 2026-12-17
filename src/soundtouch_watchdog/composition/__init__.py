@@ -48,6 +48,7 @@ from ..adapters.user_name import this_user
 from ..application.accept import AcceptConfig, run_accept
 from ..application.account_repair import AccountRepairPorts
 from ..application.pass_guard import ProcessDeadline
+from ..application.release_speaker import ReleaseConfig, run_release_speaker
 from ..application.repair_command import RepairCommandConfig, run_repair_command
 from ..application.repair_reset import ResetConfig, run_repair_reset
 from ..application.serve import ServeLoop, ServePorts, ServeSeams
@@ -93,6 +94,7 @@ if TYPE_CHECKING:
         ProbeStateAccess,
         RepairWriter,
         RunAccept,
+        RunReleaseSpeaker,
         RunRepair,
         RunRepairReset,
         SendEmail,
@@ -101,6 +103,7 @@ if TYPE_CHECKING:
         Which,
         WhoRuns,
     )
+    from ..application.release_speaker import ReleaseOutcome, ReleaseRequest
     from ..application.repair_command import RepairCommandOutcome, RepairCommandRequest
     from ..application.repair_reset import ResetOutcome, ResetRequest
 
@@ -151,6 +154,7 @@ class AppServices:
     run_accept: RunAccept
     run_repair: RunRepair
     run_repair_reset: RunRepairReset
+    run_release_speaker: RunReleaseSpeaker
     now: Now
     make_heartbeat: MakeHeartbeat
     probe_state_access: ProbeStateAccess
@@ -232,6 +236,21 @@ def repair_reset_runner(*, deadline: ProcessDeadline) -> RunRepairReset:
         return run_repair_reset(store, config=config, request=request)
 
     return run_repair_reset_with
+
+
+def release_speaker_runner(*, deadline: ProcessDeadline) -> RunReleaseSpeaker:
+    """Build the ``run_release_speaker`` port: one ``release-speaker`` with the settings' deadline and lock-wait bound.
+
+    ``deadline`` is how a run past its deadline ends the process.
+    """
+
+    def run_release_speaker_with(
+        settings: WatchdogSettings, *, store: StateStore, request: ReleaseRequest
+    ) -> ReleaseOutcome:
+        config = ReleaseConfig(budget=pass_budget(settings), lock_wait_s=state_lock_wait_s(settings), deadline=deadline)
+        return run_release_speaker(store, config=config, request=request)
+
+    return run_release_speaker_with
 
 
 def clock_setter_for(repair: RepairSettings, /, *, state_dir: Path) -> ClockSetter | None:
@@ -427,6 +446,7 @@ def build_production() -> AppServices:
         run_accept=accept_runner(open_site=open_site, deadline=deadline),
         run_repair=repair_runner(open_site=open_site, deadline=deadline),
         run_repair_reset=repair_reset_runner(deadline=deadline),
+        run_release_speaker=release_speaker_runner(deadline=deadline),
         now=clock.now,
         make_heartbeat=HttpHeartbeat,
         probe_state_access=probe_state_access,
@@ -558,6 +578,7 @@ def build_testing(
             wait=repair_clock.advance,
         ),
         run_repair_reset=repair_reset_runner(deadline=deadline),
+        run_release_speaker=release_speaker_runner(deadline=deadline),
         now=FixedClock(now).now,
         make_heartbeat=make_heartbeat,
         probe_state_access=probe_state_access,
@@ -586,6 +607,7 @@ __all__ = [
     "key_presser_for",
     "load_email_config_from_dict",
     "load_watchdog_settings",
+    "release_speaker_runner",
     "repair_reset_runner",
     "repair_runner",
     "send_email",

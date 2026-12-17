@@ -11,8 +11,8 @@ clock and account reports do.
 A report is one line per press: the speaker, when it was pressed, the result and what the speaker
 read 5 s after the press. A speaker that woke makes the section urgent: the preset and POWER-press
 repairs are off until ``repair-reset`` (the clock repair is not latched), and only a person can say
-whether the zone it joined is the house's. A press that did not clear its speaker says the speaker
-is not pressed again until ``repair-reset``.
+whether the zone it joined is the house's. A press that did not clear its speaker says the watchdog
+will not press it again and names the manual next step: restart it, then ``release-speaker``.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from .account_repair import CLOCK_NOT_LATCHED, LATCHED_REPAIRS
 from .digest import clean_field, shown_at
 from .mail_document import Note
 from .repair_message import ReportSection, with_report_section
-from .wedge_repair import WedgeResult
+from .wedge_repair import WedgeResult, release_step
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -139,10 +139,15 @@ _LATCHED = f"{LATCHED_REPAIRS} is off until repair-reset ({CLOCK_NOT_LATCHED})"
 #: What each ended press asks of the owner, after its result.
 _NEXT = {
     WedgeResult.WOKE: f"{_LATCHED}; check what the speaker plays",
-    WedgeResult.DID_NOT_HOLD: "the speaker is still wedged; it is not pressed again until repair-reset",
-    WedgeResult.NOT_VERIFIED: "nothing showed the press cleared it; it is not pressed again until repair-reset",
     WedgeResult.INTERRUPTED: f"the watchdog stopped during the press; {_LATCHED}",
 }
+#: What a press that did not clear its speaker says first; the manual next step follows it.
+_HELD = {
+    WedgeResult.DID_NOT_HOLD: "the speaker is still wedged",
+    WedgeResult.NOT_VERIFIED: "nothing showed the press cleared it",
+}
+#: Why the watchdog leaves a held speaker to a person.
+_NOT_AGAIN = "the watchdog will not press it again (POWER is a toggle)"
 
 
 def _line(report: WedgeReport, tz: tzinfo | None) -> str:
@@ -155,4 +160,6 @@ def _line(report: WedgeReport, tz: tzinfo | None) -> str:
         parts.append(clean_field(record.detail))
     if record.result in _NEXT:
         parts.append(_NEXT[record.result])
+    if record.result in _HELD:
+        parts.extend((_HELD[record.result], _NOT_AGAIN, release_step(report.device_id)))
     return "; ".join(parts)

@@ -39,6 +39,7 @@ __all__ = [
     "WedgeResult",
     "after_press",
     "judge_wedge",
+    "release_step",
     "wedge_alert_key",
 ]
 
@@ -238,7 +239,7 @@ class WedgeRecord:
         playing_device: The device id the read after the press named as playing, when not its own.
         detail: One line: what happened.
         reported: A notifier took its report.
-        released: ``repair-reset`` released the speaker this press held; only a press that did not
+        released: ``release-speaker`` released the speaker this press held; only a press that did not
             clear it (``did-not-hold``, ``not-verified``) is ever released.
     """
 
@@ -329,7 +330,7 @@ class WedgeRecord:
 
     @property
     def holds_speaker(self) -> bool:
-        """The press did not clear the speaker: it is not pressed again until ``repair-reset`` releases it.
+        """The press did not clear the speaker: it is not pressed again until ``release-speaker`` releases it.
 
         Examples:
             >>> stuck = WedgeRecord(
@@ -350,7 +351,7 @@ class WedgeRecord:
 
         A press still to be judged, or not ended, keeps the window open however old it is: an
         ``in-progress`` record is the write-ahead of a press that may be running; a press that did not
-        clear the speaker holds it however old it is, until ``repair-reset`` releases it, and its
+        clear the speaker holds it however old it is, until ``release-speaker`` releases it, and its
         window still counts after that; a step that sent no key (cleared, or a press never sent)
         keeps a window too, so a flapping speaker costs the step's reads once per window; a dry
         run's window counts only for another dry run, as the account repair's does.
@@ -361,7 +362,7 @@ class WedgeRecord:
             policy: The window and whether this is a dry run.
 
         Returns:
-            ``IN_WINDOW``, ``HELD_UNTIL_RESET`` or ``REPORT_OWED``; ``None`` when this record does
+            ``IN_WINDOW``, ``HELD_UNTIL_RELEASED`` or ``REPORT_OWED``; ``None`` when this record does
             not stop a press.
 
         Examples:
@@ -382,8 +383,10 @@ class WedgeRecord:
                 RefusalReason.IN_WINDOW, subject, f"the press {now - self.at} s ago {_NOT_ENDED[self.result]}"
             )
         if self.holds_speaker:
-            detail = f"the {self.result.value} press {now - self.at} s ago did not clear it; repair-reset releases it"
-            return Refusal(RefusalReason.HELD_UNTIL_RESET, subject, detail)
+            detail = (
+                f"the {self.result.value} press {now - self.at} s ago did not clear it; release-speaker releases it"
+            )
+            return Refusal(RefusalReason.HELD_UNTIL_RELEASED, subject, detail)
         if windowed and self.at + policy.window_s > now:
             detail = f"the {self.result.value} wedge repair was {now - self.at} s ago"
             return Refusal(RefusalReason.IN_WINDOW, subject, detail)
@@ -434,6 +437,22 @@ def judge_wedge(
         detail = f"the speaker was not read well enough to judge within {give_up_after_s} s"
         return replace(record, result=WedgeResult.NOT_VERIFIED, detail=detail)
     return record
+
+
+def release_step(device_id: str) -> str:
+    """What a person does for a speaker a press did not clear: the one manual way out of the hold.
+
+    The watchdog never presses a held speaker again (POWER is a toggle), so a person restarts it,
+    the next step after a press, and then releases the hold by naming the speaker.
+
+    Examples:
+        >>> release_step("F0F000000001").endswith("`soundtouch-watchdog release-speaker F0F000000001`")
+        True
+    """
+    return (
+        "restart the speaker (pull its power plug, then plug it back in), then run "
+        f"`soundtouch-watchdog release-speaker {device_id}`"
+    )
 
 
 def wedge_alert_key(device_id: str) -> AlertKey:

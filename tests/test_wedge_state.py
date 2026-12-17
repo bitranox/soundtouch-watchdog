@@ -131,21 +131,24 @@ def test_a_press_that_did_not_clear_holds_its_speaker_until_it_is_released() -> 
     held = _repairs(**{TARGET: STUCK})
     refusal = held.press_problem(TARGET, ACCOUNT, now=NOW + 10**7, policy=LIVE)
     assert refusal is not None
-    assert refusal.reason is RefusalReason.HELD_UNTIL_RESET
+    assert refusal.reason is RefusalReason.HELD_UNTIL_RELEASED
     assert held.press_problem("F0F000000002", ACCOUNT, now=NOW, policy=LIVE) is None
-    assert held.holds_released().press_problem(TARGET, ACCOUNT, now=NOW + 10**7, policy=LIVE) is None
+    assert held.hold_released(TARGET).press_problem(TARGET, ACCOUNT, now=NOW + 10**7, policy=LIVE) is None
 
 
-def test_a_release_ends_only_the_holds_and_keeps_every_record() -> None:
-    other = "F0F000000002"
-    held = _repairs(**{TARGET: STUCK, other: PRESSED})
-    assert held.held_speakers() == (WedgeEntry(TARGET, STUCK),)
-    released = held.holds_released()
-    assert released.held_speakers() == ()
+def test_a_release_ends_only_the_named_speaker_s_hold_and_keeps_every_record() -> None:
+    other, pressed = "F0F000000002", "F0F000000003"
+    held = _repairs(**{TARGET: STUCK, other: STUCK, pressed: PRESSED})
+    assert held.held_speakers() == (WedgeEntry(TARGET, STUCK), WedgeEntry(other, STUCK))
+    released = held.hold_released(TARGET)
+    assert released.held_speakers() == (WedgeEntry(other, STUCK),)
     assert released.wedges[TARGET].released
     assert replace(released.wedges[TARGET], released=False) == STUCK
-    assert released.wedges[other] == PRESSED
-    assert released.holds_released() == released
+    assert released.wedges[pressed] == PRESSED
+    assert released.hold_released(TARGET) == released
+    # A speaker that holds nothing, or is unknown, releases nothing.
+    assert released.hold_released(pressed) == released
+    assert released.hold_released("F0F0000000FF") == released
 
 
 # --- recorded, interrupted, judged ------------------------------------------------------------------
@@ -261,7 +264,7 @@ def test_a_wedge_record_is_dropped_only_when_nothing_needs_it(
 
 
 def test_a_released_speaker_s_record_is_dropped_like_any_ended_press() -> None:
-    released = _repairs(**{TARGET: STUCK}).holds_released()
+    released = _repairs(**{TARGET: STUCK}).hold_released(TARGET)
     assert TARGET in released.pruned(accounts=NONE_KNOWN, now=NOW + LIVE.window_s - 1, window_s=LIVE.window_s).wedges
     assert TARGET not in released.pruned(accounts=NONE_KNOWN, now=NOW + LIVE.window_s, window_s=LIVE.window_s).wedges
 
@@ -289,7 +292,7 @@ def _store(tmp_path: Path) -> FileStateStore:
 def test_a_wedge_record_survives_a_reload(tmp_path: Path, record: WedgeRecord, release: bool) -> None:
     repairs = AccountRepairs.empty().wedge_recorded(TARGET, record)
     if release:
-        repairs = repairs.holds_released()
+        repairs = repairs.hold_released(TARGET)
     store = _store(tmp_path)
     with store.lock():
         store.save(replace(StoredState.fresh(), account_repairs=repairs))

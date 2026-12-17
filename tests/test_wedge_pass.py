@@ -307,3 +307,27 @@ def test_a_held_speaker_keeps_its_record_and_blocks_the_rollback(tmp_path: Path)
     assert TARGET.device_id in saved.get("account_repairs", {}).get("wedges", {})
     with pytest.raises(ValidationError, match="wedges"):
         _StateFileBefore.model_validate(saved)
+
+
+def test_a_held_speaker_s_wedged_alert_says_it_will_not_be_pressed_and_names_the_manual_step(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    stuck = WedgeRecord(
+        at=NOW - 10 * WEDGE.window_s,
+        name=TARGET.name,
+        account=ACCOUNT,
+        result=WedgeResult.NOT_VERIFIED,
+        after=AfterPress.UNREAD,
+        reported=True,
+    )
+    rig.save(AccountRepairs.empty().wedge_recorded(TARGET.device_id, stuck))
+    outcomes = [rig.run(at=NOW + n * STEP_S) for n in range(3)]
+    assert rig.site.keys == []
+    alerted = outcomes[-1]
+    assert KEY in alerted.folded.alerts
+    message = alerted.routed["email"].message
+    assert message is not None
+    assert "Repair: held: its POWER press at " in message.body
+    assert (
+        "the watchdog will not press it again (POWER is a toggle); restart the speaker (pull its power plug, then "
+        f"plug it back in), then run `soundtouch-watchdog release-speaker {TARGET.device_id}`"
+    ) in message.body

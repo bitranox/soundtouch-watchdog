@@ -220,9 +220,10 @@ class RefusalReason(StrEnum):
     # An account repair whose adopts provably wrote nothing (never sent, refused, unauthorized):
     # it keeps nothing, so the account is as it was before the attempt.
     NOTHING_WRITTEN = auto()
-    # A speaker whose POWER press did not clear it: no window ends this, only repair-reset does,
-    # because POWER is a toggle and a second press on a box one press did not fix may switch it off.
-    HELD_UNTIL_RESET = auto()
+    # A speaker whose POWER press did not clear it: no window ends this, only a person's
+    # release-speaker does, because POWER is a toggle and a second press on a box one press did not
+    # fix may switch it off.
+    HELD_UNTIL_RELEASED = auto()
 
 
 @dataclass(frozen=True, slots=True)

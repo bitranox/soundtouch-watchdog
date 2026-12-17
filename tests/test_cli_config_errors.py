@@ -52,7 +52,8 @@ UNREADABLE = PermissionError(13, "Permission denied", "/etc/xdg/app/config.toml"
 #: Each command with the arguments that get it past click's own option parsing. A command
 #: added without an entry fails ``test_every_command_is_classified``, so nobody can add one
 #: that silently reads an empty configuration after a load failure. The watchdog's own commands
-#: (accept, check, install-service, mail-preview, repair, repair-reset, self-check, serve, test-alert)
+#: (accept, check, install-service, mail-preview, release-speaker, repair, repair-reset, self-check, serve,
+#: test-alert)
 #: all read it: each gets its settings through ``settings_or_exit``, which refuses the root's ``config_error``.
 NEEDS_CONFIG: dict[str, list[str]] = {
     "accept": ["accept"],
@@ -61,6 +62,7 @@ NEEDS_CONFIG: dict[str, list[str]] = {
     # --print: it needs no root and no Linux, so only the configuration can stop it here.
     "install-service": ["install-service", "--print", "--exec", "/opt/soundtouch-watchdog/bin/soundtouch-watchdog"],
     "mail-preview": ["mail-preview", "--send"],
+    "release-speaker": ["release-speaker", "F0F000000001"],
     "repair": ["repair", "--speaker", "F0F000000001"],
     "repair-reset": ["repair-reset"],
     "send-email": ["send-email", "--to", "a@example.com", "--subject", "s", "--body", "b"],
@@ -542,6 +544,7 @@ JSON_COMMANDS: dict[str, list[str]] = {
     "check": ["check", "--json"],
     "install-service": ["install-service", "--json", "--print", "--exec", EXE],
     "mail-preview": ["mail-preview", "--send", "--json"],
+    "release-speaker": ["release-speaker", "F0F000000001", "--json"],
     "repair": ["repair", "--speaker", "F0F000000001", "--json"],
     "repair-reset": ["repair-reset", "--json"],
     "self-check": ["self-check", "--json"],

@@ -823,11 +823,10 @@ says so and exits 1; read the interrupted repair's report (the next pass sends i
 `repair-reset` again. So after a crash in the middle of a repair it takes two runs, and a reset run
 to clear another latch never clears that one by accident. A POWER press it finds left in progress
 is turned interrupted the same way and named as a press, by its speaker (`interrupted_presses` in
-`--json`, beside `interrupted`, which lists account repairs only). It also releases every speaker a
-POWER press that did not clear holds, and names each (`released` in `--json`); each still waits out
-its press's `window_s`. `interrupted_presses` and `released` appear only when they list something,
-as `self-check --json`'s `presses_in_progress` does, so a state without a press prints the JSON
-0.2.0 printed. It logs and prints who ran it and when:
+`--json`, beside `interrupted`, which lists account repairs only). `interrupted_presses` appears
+only when it lists something, as `self-check --json`'s `presses_in_progress` does, so a state
+without a press prints the JSON 0.2.0 printed. It releases no speaker a POWER press holds:
+`release-speaker` does that, by name. It logs and prints who ran it and when:
 the name is `SUDO_USER`, else the login name, else `uid N` when neither names the user (a
 container run as a bare user id), with control characters taken out; anyone can set the first
 two, so it is a name, not proof of identity, and a missing name never fails the reset. Exit 0 reset or nothing latched off, 1 latched off
@@ -835,6 +834,15 @@ again by a repair found in progress, 2 could not tell, 70 past the deadline, 78 
 both as the user `serve` runs as: they use the state file `serve` created. While one of them, a
 `serve` pass or `accept` holds the state lock, the others wait and say once "waiting for the state
 lock <path>: another process holds it (a serve pass or another watchdog command)".
+
+`soundtouch-watchdog release-speaker <device id> [--json]` releases the one speaker named from the
+hold a POWER press that did not clear it keeps on it (see "Repair: a wedged speaker (POWER)").
+Restart the speaker first; the device id is the one `self-check` lists on its "repair held" line
+(`held_speakers` in `--json`). It takes the state lock like `repair-reset`, keeps the press's
+record, so the speaker is not pressed again before that press's `window_s` ends, and logs and
+prints who ran it and when, named the same way. A device id is 1 to 64 letters and digits. Exit
+0 released, 1 that speaker is not held (the output lists the held ones, `held` in `--json`), 2
+could not tell (a malformed device id among it), 70 past the deadline, 78 configuration.
 
 A state file that has to be replaced (it could not be read and was moved aside) starts with
 automatic account repair latched off (`state-replaced`) while account repair is on, a dry run
@@ -872,9 +880,11 @@ enabled, a pass may press POWER once on one such speaker:
   first later regular pass old enough (the last `verify_after_s`): "held" when the speaker answers
   as itself with its radio source READY and not wedged, "did not hold" when it is still wedged,
   "not verified" when no pass read it well enough to judge within an hour;
-- a press that did not hold, or was not verified, holds its speaker: POWER is a toggle, so that
-  speaker is not pressed again, however long ago the press was, until `repair-reset` releases it;
-  its `wedged` alert keeps going out;
+- a press that did not hold, or was not verified, holds its speaker: POWER is a toggle, so the
+  watchdog does not press that speaker again, however long ago the press was. Its `wedged` alert
+  keeps going out with a note saying so and naming the manual next step: restart the speaker (pull
+  its power plug, then plug it back in), then run `soundtouch-watchdog release-speaker <device id>`.
+  `self-check` lists every held speaker; `repair-reset` releases none;
 - a speaker is pressed at most once per `[watchdog.repair] window_s`; a press holds the speaker's
   `wedged` alert until it is judged, and every ended press is reported once.
 

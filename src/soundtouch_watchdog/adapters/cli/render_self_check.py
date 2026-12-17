@@ -15,10 +15,11 @@ from soundtouch_watchdog.domain.account_report import latch_line, spread_hint
 from soundtouch_watchdog.domain.baseline import shortened_account
 from soundtouch_watchdog.domain.digest import shown_at
 from soundtouch_watchdog.domain.repair_types import repair_modes_text
+from soundtouch_watchdog.domain.wedge_repair import release_step
 
 from . import safe_console
 from .json_output import terminal_json
-from .json_records import latch_json, open_press_json, open_repair_json
+from .json_records import held_speaker_json, latch_json, open_press_json, open_repair_json
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -33,7 +34,7 @@ if TYPE_CHECKING:
         StateSummary,
     )
     from soundtouch_watchdog.application.state import FailingPasses
-    from soundtouch_watchdog.domain.account_repair import OpenPress, OpenRepair, RepairLatch
+    from soundtouch_watchdog.domain.account_repair import OpenPress, OpenRepair, RepairLatch, WedgeEntry
 
 __all__ = ["render_self_check_json", "render_self_check_text"]
 
@@ -167,11 +168,15 @@ def _repair_lines(state: StateSummary, *, tz: tzinfo | None) -> list[str]:
         ]
     )
     pending = "; ".join(_pending(open_repair, names=names, width=width, tz=tz) for open_repair in repair.pending)
-    return [
+    lines = [
         _line("repair latch", "none" if repair.latch is None else _latched(repair.latch, tz=tz)),
         _line("repair running", running or "none"),
         _line("repair pending", pending or "none"),
     ]
+    # Only while a speaker is held: a state without one prints the lines 0.2.0 printed.
+    if repair.held:
+        lines.append(_line("repair held", "; ".join(_held(entry, tz=tz) for entry in repair.held)))
+    return lines
 
 
 def _latched(latch: RepairLatch, *, tz: tzinfo | None) -> str:
@@ -194,6 +199,14 @@ def _press_running(press: OpenPress, *, tz: tzinfo | None) -> str:
     return (
         f"POWER press on {press.name} ({press.device_id}) since {shown_at(press.at, tz)}: running while another "
         "process holds the state lock, else stopped, and the next pass latches it interrupted"
+    )
+
+
+def _held(entry: WedgeEntry, *, tz: tzinfo | None) -> str:
+    record = entry.record
+    return (
+        f"{record.name} ({entry.device_id}) since its POWER press at {shown_at(record.at, tz)} ended "
+        f"{record.result.value}: not pressed again; {release_step(entry.device_id)}"
     )
 
 
@@ -245,4 +258,7 @@ def _account_repair_json(repair: AccountRepairState) -> dict[str, Any]:
     # Only while a press is open: a state without one prints the object 0.2.0 printed, byte for byte.
     if repair.presses:
         document["presses_in_progress"] = [open_press_json(press) for press in repair.presses]
+    # Only while a speaker is held, for the same reason.
+    if repair.held:
+        document["held_speakers"] = [held_speaker_json(entry) for entry in repair.held]
     return document

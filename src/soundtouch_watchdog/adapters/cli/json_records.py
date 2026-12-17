@@ -5,6 +5,7 @@ Contents
 * :func:`latch_json` - a repair latch: since, reason, detail and the hint a person reads beside it
 * :func:`open_repair_json` - a repair the state holds as not ended: account, start and speakers
 * :func:`open_press_json` - a POWER press the state holds as not ended: device id, name and start
+* :func:`held_speaker_json` - a speaker a POWER press did not clear: device id, name, press and result
 * :func:`device_json` - a speaker: device id, name and address
 """
 
@@ -16,10 +17,10 @@ from soundtouch_watchdog.domain.account_report import spread_hint
 from soundtouch_watchdog.domain.baseline import shortened_account
 
 if TYPE_CHECKING:
-    from soundtouch_watchdog.domain.account_repair import OpenPress, OpenRepair, RepairLatch
+    from soundtouch_watchdog.domain.account_repair import OpenPress, OpenRepair, RepairLatch, WedgeEntry
     from soundtouch_watchdog.domain.readings import DeviceRef
 
-__all__ = ["device_json", "latch_json", "open_press_json", "open_repair_json"]
+__all__ = ["device_json", "held_speaker_json", "latch_json", "open_press_json", "open_repair_json"]
 
 
 def latch_json(latch: RepairLatch) -> dict[str, Any]:
@@ -49,7 +50,7 @@ def open_repair_json(repair: OpenRepair, *, width: int) -> dict[str, Any]:
 
 
 def open_press_json(press: OpenPress) -> dict[str, Any]:
-    """A POWER press not ended, by its speaker: as ``repair-reset``'s released entries name one.
+    """A POWER press not ended, by its speaker, as ``self-check`` and ``repair-reset`` name one.
 
     Examples:
         >>> from soundtouch_watchdog.domain.account_repair import OpenPress
@@ -57,6 +58,22 @@ def open_press_json(press: OpenPress) -> dict[str, Any]:
         {'device_id': 'F0F000000001', 'name': 'Kitchen', 'at': 60}
     """
     return {"device_id": press.device_id, "name": press.name, "at": press.at}
+
+
+def held_speaker_json(entry: WedgeEntry) -> dict[str, Any]:
+    """A speaker a POWER press did not clear, as ``self-check`` and ``release-speaker`` name it.
+
+    Examples:
+        >>> from soundtouch_watchdog.domain.account_repair import WedgeEntry
+        >>> from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgeRecord, WedgeResult
+        >>> stuck = WedgeRecord(
+        ...     at=60, name="Kitchen", account=None, result=WedgeResult.DID_NOT_HOLD, after=AfterPress.STILL_WEDGED
+        ... )
+        >>> held_speaker_json(WedgeEntry("F0F000000001", stuck))
+        {'device_id': 'F0F000000001', 'name': 'Kitchen', 'at': 60, 'result': 'did-not-hold'}
+    """
+    record = entry.record
+    return {"device_id": entry.device_id, "name": record.name, "at": record.at, "result": record.result.value}
 
 
 def device_json(device: DeviceRef) -> dict[str, str]:

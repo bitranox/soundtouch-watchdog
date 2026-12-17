@@ -1,11 +1,13 @@
 """Why the wedge repair did not press a speaker whose ``wedged`` alert goes out: one note per alert.
 
-A wedge record whose step sent no key keeps the speaker's window open (``window_s``), so a speaker
-that flaps in and out of setup is read for a press once per window rather than on every pass. While
-that window stands, the speaker's ``wedged`` alert carries a note saying why it was not pressed and
-when it may be tried again: its last step read it not wedged, or its press was never sent, or (in a
-dry run) a live repair would have pressed it. Notes are taken afresh each pass, so one never outlives
-the record it names.
+A speaker a press did not clear is held: the watchdog will not press it again, and its ``wedged``
+alert keeps going out with a note naming the manual next step (restart it, then
+``release-speaker``). A wedge record whose step sent no key keeps the speaker's window open
+(``window_s``), so a speaker that flaps in and out of setup is read for a press once per window
+rather than on every pass. While that window stands, the speaker's ``wedged`` alert carries a note
+saying why it was not pressed and when it may be tried again: its last step read it not wedged, or
+its press was never sent, or (in a dry run) a live repair would have pressed it. Notes are taken
+afresh each pass, so one never outlives the record it names.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 from .digest import shown_at
-from .wedge_repair import WedgeResult, wedge_alert_key
+from .wedge_repair import WedgeResult, release_step, wedge_alert_key
 
 if TYPE_CHECKING:
     from datetime import tzinfo
@@ -33,7 +35,7 @@ _DRY_RUN: Final = "dry run: at {at} both reads read it wedged; a live repair wou
 
 
 def wedge_notes(repairs: AccountRepairs, *, now: int, policy: WedgePolicy, tz: tzinfo | None) -> dict[AlertKey, str]:
-    """The note for each speaker's ``wedged`` alert while a step that sent no key holds the speaker back.
+    """The note for each speaker's ``wedged`` alert while its hold, or a step that sent no key, keeps it unpressed.
 
     Args:
         repairs: The repairs as the pass leaves them.
@@ -64,13 +66,19 @@ def wedge_notes(repairs: AccountRepairs, *, now: int, policy: WedgePolicy, tz: t
         return {}
     notes: dict[AlertKey, str] = {}
     for device_id, record in repairs.wedges.items():
-        note = _note(record, now=now, policy=policy, tz=tz)
+        note = _note(device_id, record, now=now, policy=policy, tz=tz)
         if note:
             notes[wedge_alert_key(device_id)] = note
     return notes
 
 
-def _note(record: WedgeRecord, *, now: int, policy: WedgePolicy, tz: tzinfo | None) -> str:
+def _note(device_id: str, record: WedgeRecord, *, now: int, policy: WedgePolicy, tz: tzinfo | None) -> str:
+    if record.holds_speaker:
+        at = shown_at(record.at, tz)
+        return (
+            f"held: its POWER press at {at} ended {record.result.value}, and the watchdog will not press it again "
+            f"(POWER is a toggle); {release_step(device_id)}"
+        )
     until = record.at + policy.window_s
     if until <= now:
         return ""

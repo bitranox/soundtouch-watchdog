@@ -50,7 +50,7 @@ from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
 from soundtouch_watchdog.domain.readings import DeviceRef
 from soundtouch_watchdog.domain.repair_types import RepairResult
 from soundtouch_watchdog.domain.watch import AlertKey, KeyState
-from soundtouch_watchdog.domain.wedge_repair import WedgeRecord, WedgeResult
+from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgeRecord, WedgeResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -387,6 +387,38 @@ def test_a_press_in_progress_is_shown_as_a_press_beside_the_account_repair(
         "on Kitchen (F0F000000003) since 2026-09-27 16:25 CEST: running while another process holds the state "
         "lock, else stopped, and the next pass latches it interrupted"
     )
+
+
+def test_a_held_speaker_is_listed_with_the_manual_step_and_nothing_is_released(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _data(tmp_path)
+    stuck = WedgeRecord(
+        at=NOW - 900,
+        name="Kitchen",
+        account=OTHER_ACCOUNT,
+        result=WedgeResult.DID_NOT_HOLD,
+        after=AfterPress.STILL_WEDGED,
+        reported=True,
+    )
+
+    def held(state: StoredState) -> StoredState:
+        repairs = AccountRepairs.empty().wedge_recorded("F0F000000003", stuck)
+        return replace(_with_speakers(3)(state), account_repairs=repairs)
+
+    path = _saved(data, held)
+    before = path.read_bytes()
+    state = _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]
+    assert state["account_repair"].get("held_speakers") == [
+        {"device_id": "F0F000000003", "name": "Kitchen", "at": NOW - 900, "result": "did-not-hold"}
+    ]
+    held_lines = [line for line in _run(cli_runner, data).stdout.splitlines() if line.startswith("repair held:")]
+    assert held_lines == [
+        "repair held:      Kitchen (F0F000000003) since its POWER press at 2026-09-27 16:10 CEST ended did-not-hold: "
+        "not pressed again; restart the speaker (pull its power plug, then plug it back in), then run "
+        "`soundtouch-watchdog release-speaker F0F000000003`"
+    ]
+    assert path.read_bytes() == before
 
 
 def test_a_lock_free_reader_shows_a_repair_in_progress_not_a_latch(cli_runner: CliRunner, tmp_path: Path) -> None:

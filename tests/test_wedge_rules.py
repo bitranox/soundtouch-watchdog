@@ -184,7 +184,7 @@ def test_an_owed_report_refuses_once_the_window_ended() -> None:
     assert refusal.reason is RefusalReason.REPORT_OWED
 
 
-#: result: does a press that ended so hold its speaker until repair-reset releases it
+#: result: does a press that ended so hold its speaker until a person releases it with release-speaker
 HOLDS = {
     WedgeResult.IN_PROGRESS: False,
     WedgeResult.CLEARED: False,
@@ -209,7 +209,7 @@ def test_only_a_press_that_did_not_clear_holds_its_speaker(result: WedgeResult) 
     # Long after any window and with its report taken: only a hold can still refuse it so.
     record = _record(result, reported=True)
     refusal = record.window_problem(OWN, now=10 * LIVE.window_s, policy=LIVE)
-    held = refusal is not None and refusal.reason is RefusalReason.HELD_UNTIL_RESET
+    held = refusal is not None and refusal.reason is RefusalReason.HELD_UNTIL_RELEASED
     assert (record.holds_speaker, held) == (HOLDS[result], HOLDS[result])
 
 
@@ -218,8 +218,8 @@ def test_only_a_press_that_did_not_clear_holds_its_speaker(result: WedgeResult) 
 def test_a_press_that_did_not_clear_holds_its_speaker_however_old(result: WedgeResult, policy: WedgePolicy) -> None:
     refusal = _record(result, reported=True).window_problem(OWN, now=10 * LIVE.window_s, policy=policy)
     assert refusal is not None
-    assert refusal.reason is RefusalReason.HELD_UNTIL_RESET
-    assert refusal.detail.endswith("did not clear it; repair-reset releases it")
+    assert refusal.reason is RefusalReason.HELD_UNTIL_RELEASED
+    assert refusal.detail.endswith("did not clear it; release-speaker releases it")
 
 
 @pytest.mark.parametrize("result", NOT_CLEARED, ids=[r.value for r in NOT_CLEARED])

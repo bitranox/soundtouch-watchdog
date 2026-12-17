@@ -51,7 +51,7 @@ With the wedge repair switched on, a speaker that answers but is stuck in setup 
 once, only after two reads 5 s apart both find it stuck, at most one speaker per pass; a speaker
 that wakes into playback switches the preset and POWER-press repairs off until you run
 `repair-reset` (the clock repair keeps running), and one the press did not clear is not pressed
-again until then. See
+again until you restart it and run `release-speaker <device id>`. See
 CONFIG.md, "Repair: a wedged speaker (POWER)". Every repair starts as a dry run.
 
 ### How it alerts
@@ -104,6 +104,7 @@ There are 15 kinds of finding. Two of them are reported but never alert.
 | `self-check`      | check that this user and configuration can run `serve`, and summarise the state: last pass, open alerts, each repair kind's mode, the preset repair's latch                                                                        |
 | `repair`          | repair one speaker's account (presets) now, as a pass would (`--speaker <id or address>`, `--dry-run`)                                                                                                                             |
 | `repair-reset`    | switch the preset repair back on after a repair latched it off; keeps every repair record                                                                                                                                          |
+| `release-speaker` | after you restarted a speaker a POWER press did not clear: let the wedge repair press it again (`release-speaker <device id>`)                                                                                                     |
 | `install-service` | install `serve` as a systemd service and verify it as the user it runs as                                                                                                                                                          |
 | `config`          | show the merged configuration and where each value came from                                                                                                                                                                       |
 

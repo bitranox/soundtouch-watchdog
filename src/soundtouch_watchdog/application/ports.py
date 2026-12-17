@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from ..domain.wedge_repair import PressAttempt
     from .accept import AcceptOutcome, AcceptRequest
     from .install_ports import InstallPorts
+    from .release_speaker import ReleaseOutcome, ReleaseRequest
     from .repair_command import RepairCommandOutcome, RepairCommandRequest
     from .repair_reset import ResetOutcome, ResetRequest
     from .self_check import StateAccess
@@ -465,6 +466,15 @@ class RunRepairReset(Protocol):
     def __call__(self, settings: WatchdogSettings, *, store: StateStore, request: ResetRequest) -> ResetOutcome: ...
 
 
+class RunReleaseSpeaker(Protocol):
+    """One ``release-speaker`` over ``store``, which may not create the state file.
+
+    The deadline budget and the lock-wait bound come from the settings, as ``repair-reset`` has them.
+    """
+
+    def __call__(self, settings: WatchdogSettings, *, store: StateStore, request: ReleaseRequest) -> ReleaseOutcome: ...
+
+
 class ConfiguredNotifiers(Protocol):
     """The notifiers the configuration makes, email first; empty when it makes none."""
 
@@ -536,6 +546,7 @@ __all__ = [
     "ProbeStateAccess",
     "RepairWriter",
     "RunAccept",
+    "RunReleaseSpeaker",
     "RunRepair",
     "RunRepairReset",
     "SendEmail",

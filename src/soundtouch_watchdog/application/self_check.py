@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from ..domain.account_repair import OpenPress, OpenRepair
+from ..domain.account_repair import OpenPress, OpenRepair, WedgeEntry
 from ..domain.baseline import ACCOUNT_ENDING_CHARS
 from ..domain.errors import (
     StateFileCorruptError,
@@ -219,6 +219,9 @@ class AccountRepairState:
         pending: Every repair with speakers still to judge, in account order.
         presses: Every POWER press the file holds as in progress, in device id order: one a lock
             holder is running now, or one a process was stopped in, which the next pass latches.
+        held: Every speaker a POWER press did not clear, in device id order: the watchdog will not
+            press it again until a person releases it with ``release-speaker``. Read only:
+            self-check releases nothing.
         ending_width: How many last characters of an account id the report shows: one width for
             every account it names, sized over every account the state holds as a pass sizes it
             (:func:`~.watch_pass.pass_ending_width`), never shorter than the configured ending.
@@ -228,6 +231,7 @@ class AccountRepairState:
     in_progress: tuple[OpenRepair, ...] = ()
     pending: tuple[OpenRepair, ...] = ()
     presses: tuple[OpenPress, ...] = ()
+    held: tuple[WedgeEntry, ...] = ()
     ending_width: int = ACCOUNT_ENDING_CHARS
 
 
@@ -458,6 +462,7 @@ def _account_repair(repairs: AccountRepairs, *, width: int) -> AccountRepairStat
             if record.pending_verify
         ),
         presses=repairs.presses_in_progress(),
+        held=tuple(sorted(repairs.held_speakers(), key=lambda entry: entry.device_id)),
         ending_width=width,
     )
 

@@ -60,7 +60,7 @@ def choose_press(inputs: RepairInputs, *, policy: WedgePolicy, alerts: AlertPoli
 
     Each ``wedged`` finding is judged in subject order, the checks refusing in this order: the
     wedge repair switched off (``DISABLED``); the site latch, the account's preset repair and the
-    speaker's own hold and window (``LATCHED``, ``IN_WINDOW``, ``HELD_UNTIL_RESET``,
+    speaker's own hold and window (``LATCHED``, ``IN_WINDOW``, ``HELD_UNTIL_RELEASED``,
     ``REPORT_OWED``); a key the fold does not confirm on this pass (``IN_COOLDOWN``,
     ``NOT_CONFIRMED``); the speaker not answering this pass (``NOT_ANSWERING``). Once one is
     planned, every later one is refused ``ONE_PER_PASS``.

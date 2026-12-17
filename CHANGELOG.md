@@ -13,8 +13,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   playback latches the preset and POWER-press repairs off until `repair-reset` (the clock repair
   is not latched and keeps running, and the latch line says so) and is reported urgently, naming
   the zone's speaker; a later regular pass judges any other press. A press that did not hold, or
-  could not be verified, holds its speaker until `repair-reset`, which names each speaker it
-  releases. At most one speaker per pass, each at most once per `window_s`. A press that may have
+  could not be verified, holds its speaker: the watchdog does not press it again, and its `wedged`
+  alert keeps going out with a note naming the manual next step, restart the speaker and run the
+  new `soundtouch-watchdog release-speaker <device id> [--json]`, which releases that one speaker
+  under the state lock (exit 0 released, 1 not held, listing the held ones). `self-check` lists
+  each held speaker on a "repair held" line and, in `--json`, under `held_speakers`; `repair-reset`
+  releases none. At most one speaker per pass, each at most once per `window_s`. A press that may have
   reached the speaker is the pass's one repair: no account is repaired on that pass. A step that
   sent no key (the second read did not read wedged, or the press was never sent) leaves the account
   repair free and keeps the speaker's window like a press, so a speaker flapping in and out of
@@ -27,10 +31,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   The mail preview gains a `power-presses` sample. A press found in progress is named as a press
   by its speaker: `self-check` adds it to its "repair running" line and, in `--json`,
   `presses_in_progress`; `repair-reset` prints its own "interrupted: the POWER press on ..." line
-  and, in `--json`, `interrupted_presses`. Those keys and `released` appear only when they list
-  something, so a state without a press prints the same JSON as 0.2.0.
+  and, in `--json`, `interrupted_presses`. Those keys, `held_speakers` and the "repair held" line
+  appear only when they list something, so a state without a press prints the same text and JSON
+  as 0.2.0.
 - Rollback to 0.2.0: take `wedged` out of `[watchdog.repair] kinds`, release every held speaker
-  (`repair-reset` names each), and keep this build running until `window_s` has passed since the
+  (`release-speaker` for each one `self-check` lists under "repair held"), and keep this build running until `window_s` has passed since the
   last press and its report was sent. A pass then drops every wedge record, and a state file that
   holds none is saved as 0.2.0 saves it. A state file that still holds a wedge record is read by
   0.2.0 as corrupt: copied to `<state file>.corrupt-<epoch>` and replaced with a fresh state, which

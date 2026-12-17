@@ -604,7 +604,7 @@ class AccountRepairs:
             policy: The wedge repair's window and whether this is a dry run.
 
         Returns:
-            ``LATCHED``, ``IN_WINDOW``, ``HELD_UNTIL_RESET`` or ``REPORT_OWED``; ``None`` when it may
+            ``LATCHED``, ``IN_WINDOW``, ``HELD_UNTIL_RELEASED`` or ``REPORT_OWED``; ``None`` when it may
             be pressed.
         """
         if self.latch is not None:
@@ -774,8 +774,8 @@ class AccountRepairs:
     def held_speakers(self) -> tuple[WedgeEntry, ...]:
         """Every speaker a press that did not clear it holds, by device id, with that press's record.
 
-        As loaded: ``repair-reset`` names those it releases, and :meth:`holds_released` releases
-        exactly these.
+        As loaded: ``self-check`` lists them, and ``release-speaker`` releases one of them by name
+        (:meth:`hold_released`).
 
         Examples:
             >>> AccountRepairs.empty().held_speakers()
@@ -783,11 +783,12 @@ class AccountRepairs:
         """
         return tuple(WedgeEntry(device_id, w) for device_id, w in self.wedges.items() if w.holds_speaker)
 
-    def holds_released(self) -> AccountRepairs:
-        """These repairs with every speaker a press that did not clear it holds released.
+    def hold_released(self, device_id: str) -> AccountRepairs:
+        """These repairs with the hold on ``device_id`` released; unchanged when that speaker is not held.
 
-        Each record stays, so its window still counts from its press and its report is still owed
-        until a notifier takes it; only the hold ends.
+        Only the named speaker: releasing a hold is a person's act about one speaker they restarted,
+        never a side effect. Its record stays, so its window still counts from its press and its
+        report is still owed until a notifier takes it; only the hold ends.
 
         Examples:
             >>> from soundtouch_watchdog.domain.wedge_repair import AfterPress
@@ -795,13 +796,15 @@ class AccountRepairs:
             ...     at=0, name="Speaker 1", account=None, result=WedgeResult.DID_NOT_HOLD, after=AfterPress.STILL_WEDGED
             ... )
             >>> held = AccountRepairs.empty().wedge_recorded("F0F000000001", stuck)
-            >>> held.holds_released().held_speakers()
+            >>> held.hold_released("F0F000000001").held_speakers()
             ()
+            >>> held.hold_released("F0F000000002") == held
+            True
         """
-        wedges = {
-            device_id: replace(w, released=True) if w.holds_speaker else w for device_id, w in self.wedges.items()
-        }
-        return replace(self, wedges=wedges)
+        record = self.wedges.get(device_id)
+        if record is None or not record.holds_speaker:
+            return self
+        return replace(self, wedges={**self.wedges, device_id: replace(record, released=True)})
 
     def judged(
         self, readings: Mapping[str, SpeakerReading], *, now: int, min_age_s: int, ending_chars: int

@@ -9,7 +9,8 @@ Contents:
     * Email commands from :mod:`.email` (subpackage)
     * The watchdog's commands from :mod:`.check`, :mod:`.serve`, :mod:`.accept`,
       :mod:`.alert_trial` (``test-alert``), :mod:`.mail_preview` (``mail-preview``), :mod:`.self_check`,
-      :mod:`.repair` (``repair``), :mod:`.repair_reset` (``repair-reset``) and :mod:`.install_service`
+      :mod:`.repair` (``repair``), :mod:`.repair_reset` (``repair-reset``), :mod:`.release_speaker`
+      (``release-speaker``) and :mod:`.install_service`
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from .email import cli_send_email, cli_send_notification
 from .info import cli_fail, cli_info
 from .install_service import cli_install_service
 from .mail_preview import cli_mail_preview
+from .release_speaker import cli_release_speaker
 from .repair import cli_repair
 from .repair_reset import cli_repair_reset
 from .self_check import cli_self_check
@@ -37,6 +39,7 @@ __all__ = [
     "cli_info",
     "cli_install_service",
     "cli_mail_preview",
+    "cli_release_speaker",
     "cli_repair",
     "cli_repair_reset",
     "cli_self_check",
