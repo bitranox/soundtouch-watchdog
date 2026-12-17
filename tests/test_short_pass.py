@@ -10,16 +10,21 @@ confirm hold; the pass one hold later confirms the fault and stores.
 Covered here (design 6.3): cause (a) end to end and judged by the next regular pass; a loss on both
 sides restored from the peers' copy row; the delete's own transient, a peer losing the button
 between the pass's read and the re-read, which stores nothing; the presence kept only while short
-is listed; and a POWER press on the same pass, which leaves the short to a later pass.
+is listed; and a POWER press on the same pass, which leaves the short to a later pass. A rollback
+after a dry store: once the store's report was sent and its window is over, a pass with ``short``
+taken out saves a file the builds before the short repair read.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx2
+import pydantic_core
+import pytest
+from pydantic import BaseModel, ValidationError
 
 from soundtouch_watchdog.adapters.aftertouch.client import ServiceCallLimits
 from soundtouch_watchdog.adapters.aftertouch.repair_writer import HttpRepairWriter
@@ -51,6 +56,7 @@ from soundtouch_watchdog.application.account_repair import AccountRepairPorts
 from soundtouch_watchdog.application.watch_pass import PassConfig, PassKind, PassOutcome, run_pass
 from soundtouch_watchdog.application.wedge_repair import WedgePorts
 from soundtouch_watchdog.domain.account_repair import AccountRepairs, latch_words
+from soundtouch_watchdog.domain.account_report import mark_account_reported
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.presence import SlotHeld
 from soundtouch_watchdog.domain.repair_types import RepairAction, RepairResult, RepairWrite
@@ -59,8 +65,6 @@ from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
     from soundtouch_watchdog.application.ports import StateStore
     from soundtouch_watchdog.domain.readings import Preset
@@ -88,6 +92,7 @@ class Rig:
     site: FakeSite
     settings: WatchdogSettings
     shorts: bool = True
+    short_dry: bool = False
     wedge: WedgePolicy | None = None
     waited: list[float] = field(default_factory=list[float])
 
@@ -100,7 +105,7 @@ class Rig:
         plan = policy.plan
         assert plan is not None
         kinds = frozenset({*plan.kinds, FindingKind.SHORT}) if self.shorts else plan.kinds
-        policy = replace(policy, plan=replace(plan, kinds=kinds), short_dry_run=not self.shorts)
+        policy = replace(policy, plan=replace(plan, kinds=kinds), short_dry_run=self.short_dry or not self.shorts)
         config = replace(config, account_repair=replace(config.account_repair, policy=policy))
         if self.wedge is not None:
             words = latch_words({*kinds, FindingKind.WEDGED})
@@ -125,6 +130,15 @@ class Rig:
         store = self.store()
         with store.lock():
             return store.load().account_repairs
+
+    def save(self, repairs: AccountRepairs) -> None:
+        store = self.store()
+        with store.lock():
+            store.save(replace(store.load(), account_repairs=repairs))
+
+    def saved(self) -> dict[str, Any]:
+        saved: dict[str, Any] = pydantic_core.from_json(self.store().path.read_bytes())
+        return saved
 
 
 def _rig(tmp_path: Path, *, shorts: bool = True, peer_had: tuple[Preset, ...] = SIX) -> Rig:
@@ -242,3 +256,93 @@ def test_a_pass_that_pressed_power_leaves_the_short_to_a_later_pass(
         f"account repair refused (one-per-pass) for {PEER.device_id}: "
         f"one repair per pass: {TARGET.name} was pressed POWER on this one"
     ]
+
+
+# --- a rollback after a dry store ------------------------------------------------------------------
+
+
+class _RecordBefore(BaseModel, extra="forbid"):
+    """An account repair record as the builds before the short repair read it: no ``kind``."""
+
+    at: int
+    result: str
+    target: str
+    writes: list[Any]
+    before: dict[str, Any]
+    after: dict[str, Any]
+    pending_verify: list[str]
+    detail: str
+    looked_at: int | None = None
+    reported: bool = False
+    holds_alert: bool = False
+    account_speakers: list[str] = []
+
+
+class _RepairsBeforeWedges(BaseModel, extra="forbid"):
+    """``account_repairs`` as 0.2.0 reads it: no ``wedges``, no ``presence``."""
+
+    records: dict[str, _RecordBefore] = {}
+    views: dict[str, Any] = {}
+    latch: dict[str, Any] | None = None
+
+
+class _RepairsBeforeShort(_RepairsBeforeWedges, extra="forbid"):
+    """``account_repairs`` as the build before the short repair reads it: wedges, no ``presence``."""
+
+    wedges: dict[str, Any] = {}
+
+
+class _StateKeys(BaseModel, extra="forbid"):
+    """The state file's keys every build before the short repair reads, ``extra="forbid"`` included."""
+
+    schema_version: Literal[1]
+    last_pass_at: int | None
+    service_version: str | None
+    version_change: dict[str, Any] | None
+    keys: list[Any]
+    baselines: dict[str, Any]
+    last_seen: dict[str, Any]
+    failing_passes: dict[str, Any] = {}
+    corrupt_notice: dict[str, Any] | None = None
+    first_pass_summary: dict[str, Any] = {}
+    notifier_health: dict[str, Any] = {}
+    clock_repairs: dict[str, Any] = {}
+    message_floors: dict[str, Any] = {}
+
+
+class _StateFileBefore(_StateKeys, extra="forbid"):
+    """The state file as 0.2.0's ``StateDocument`` reads it."""
+
+    account_repairs: _RepairsBeforeWedges = _RepairsBeforeWedges()
+
+
+class _StateFileBeforeShort(_StateKeys, extra="forbid"):
+    """The state file as the build before the short repair reads it."""
+
+    account_repairs: _RepairsBeforeShort = _RepairsBeforeShort()
+
+
+def test_a_rollback_after_a_dry_store_reads_the_state_with_the_previous_builds_models(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.short_dry = True
+    rig.site.speakers[TARGET.ip].presets = presets_body(_without(3))
+    confirmed = _confirmed(rig)
+    record = rig.repairs().records[ACCOUNT]
+    assert (record.kind, record.result) == (FindingKind.SHORT, RepairResult.DRY_RUN)
+    # The pass's message carried the report: its delivery marks it, as serve marks it.
+    rig.save(mark_account_reported(rig.repairs(), [report.key for report in confirmed.account_reports]))
+    # short taken out of kinds: the presence goes at once, the store record once its window is over.
+    rig.shorts = False
+    window_s = rig.config().account_repair.policy.window_s
+    rig.run(at=record.at + window_s - 1)
+    held = rig.saved()
+    assert "presence" not in held["account_repairs"]
+    assert held["account_repairs"]["records"][ACCOUNT]["kind"] == "short"
+    for before in (_StateFileBefore, _StateFileBeforeShort):
+        with pytest.raises(ValidationError, match="kind"):
+            before.model_validate(held)
+    rig.run(at=record.at + window_s)
+    saved = rig.saved()
+    assert ACCOUNT not in saved.get("account_repairs", {}).get("records", {})
+    _StateFileBefore.model_validate(saved)
+    _StateFileBeforeShort.model_validate(saved)

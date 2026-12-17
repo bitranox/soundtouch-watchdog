@@ -281,6 +281,37 @@ class AccountRepairRecord:
         """
         return AlertKey(self.kind, device_id)
 
+    def kept(self, *, known: bool, now: int, window_s: int) -> bool:
+        """Whether the state must keep this record: its report or its window still needs it, or its account is known.
+
+        Every record stays while no notifier took its report (one still in progress or to be
+        verified included) or its window is open. Past that an adopt (``account-short``) stays
+        while its account is known; a store (``short``) goes whether or not its account is known,
+        as a wedge record does, so a state that holds none any more is saved as the builds before
+        the short repair save it.
+
+        Args:
+            known: A speaker is known in the record's account, read or last-known-good.
+            now: Epoch seconds of the pass.
+            window_s: Seconds after a repair before the same account may be repaired again.
+
+        Returns:
+            Whether to keep it.
+
+        Examples:
+            >>> store = AccountRepairRecord(
+            ...     at=0, result=RepairResult.DRY_RUN, target="T", writes=(), before={}, after={},
+            ...     pending_verify=(), detail="", reported=True, kind=FindingKind.SHORT,
+            ... )
+            >>> store.kept(known=True, now=599, window_s=600), store.kept(known=True, now=600, window_s=600)
+            (True, False)
+            >>> replace(store, kind=FindingKind.ACCOUNT_SHORT).kept(known=True, now=600, window_s=600)
+            True
+        """
+        if not self.reported or self.at + window_s > now:
+            return True
+        return known and self.kind is FindingKind.ACCOUNT_SHORT
+
     def __post_init__(self) -> None:
         """Keep read-only copies, so a caller's dict edited later cannot change the record.
 
@@ -985,9 +1016,9 @@ class AccountRepairs:
     def pruned(self, *, accounts: Collection[str], now: int, window_s: int) -> AccountRepairs:
         """These repairs without the records nothing needs any more.
 
-        A record is dropped once its report was taken, its window has ended, and its account has
-        no speaker left in ``accounts``: until then it is the only memory of a window and an owed
-        report. A wedge record goes by its own rule (:meth:`~.wedge_repair.WedgeRecord.kept`): it
+        A record goes by :meth:`AccountRepairRecord.kept`: once its report was taken and its window
+        has ended, an adopt when its account has no speaker left in ``accounts``, a store whether
+        or not it has. A wedge record goes by its own rule (:meth:`~.wedge_repair.WedgeRecord.kept`): it
         stays while its press has not ended, its report is owed, it holds the alert or the speaker,
         or its window is open, and goes once nothing needs it, whether or not the speaker's
         account is still known.
@@ -1003,7 +1034,7 @@ class AccountRepairs:
         records = {
             account: record
             for account, record in self.records.items()
-            if account in accounts or not record.reported or record.at + window_s > now
+            if record.kept(known=account in accounts, now=now, window_s=window_s)
         }
         wedges = {device_id: w for device_id, w in self.wedges.items() if w.kept(now=now, window_s=window_s)}
         return replace(self, records=records, wedges=wedges)
