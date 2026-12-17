@@ -39,7 +39,7 @@ run; while it does, the speaker's wedged alert says why it was not pressed
 Then the account step: every regular pass judges the speakers a repair left
 pending with its own readings and releases the held alert of every repair old enough to judge;
 while account repair is on, the pass keeps its account views, chooses at most one account and
-repairs it with the budget the clock step left. A repair that may have written holds its
+repairs it with the budget the clock and wedge steps left. A repair that may have written holds its
 account's ``account-short`` alerts until the first regular pass at least the last
 ``verify_after_s`` after it, on every pass in between (rechecks and younger regular passes). An
 alert says why repair did not put its fault right, and an alert released by this pass carries the
@@ -183,7 +183,7 @@ class PassConfig:
         routing: Which messages each configured notifier is sent.
         clock_repair: What the owner switched on for the clock repair.
         repair_budget_s: Seconds of wall time the repair steps may take in one pass together, from
-            the clock step's start: the account step gets what the clock step left.
+            the clock step's start: the account step gets what the clock and wedge steps left.
         clock_read_budget_s: The longest one read of a speaker takes (its speaker budget); each
             repair step reserves it before each read.
         account_repair: What the owner switched on for the account repair, and its schedule.
@@ -530,7 +530,7 @@ def account_repair_run(
 ) -> AccountRepairRun:
     """What one account repair step runs on, from the pass's settings: the pass's and the ``repair`` command's.
 
-    Its budget is the whole repair budget; a pass replaces it with what its clock step left.
+    Its budget is the whole repair budget; a pass replaces it with what its clock and wedge steps left.
 
     Args:
         access: Open connections to the site; its clock gives every time.

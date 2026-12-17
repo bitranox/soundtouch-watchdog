@@ -76,7 +76,7 @@ ONE_SLOT_S = 95
 #: The last verify_after_s: the age at which the next regular pass judges the repair.
 MIN_AGE_S = 70
 #: The whole repair budget of a pass, comfortably above any plan here: a plan refused for want of
-#: time then only ran short of what the clock step left.
+#: time then only ran short of what the clock and wedge steps left.
 WHOLE_S = 600.0
 
 
@@ -160,7 +160,7 @@ def test_the_outcome_names_each_pending_speaker_once(rig: _Rig) -> None:
 
 def test_a_plan_the_budget_cannot_carry_is_refused_before_any_request_or_record(rig: _Rig) -> None:
     # The whole budget carries the plan; what is left of it this pass does not: a later pass,
-    # whose clock step takes less, may, so the refusal is no standing one.
+    # whose clock and wedge steps take less, may, so the refusal is no standing one.
     result = run_repair(account_plan(3, 5), rig.run(budget_s=ONE_SLOT_S + 29), AccountRepairs.empty())
     assert result.outcome.refusal is not None
     assert result.outcome.refusal.reason is RefusalReason.NO_TIME

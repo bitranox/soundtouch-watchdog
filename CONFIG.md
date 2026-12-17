@@ -869,9 +869,11 @@ enabled, a pass may press POWER once on one such speaker:
   toggle and a speaker that left setup by itself must not be switched. A cleared step, or a press
   that was never sent, sent no key: it leaves the pass's account repair free, and it holds the
   speaker back for one judging age, the last `verify_after_s` of `[watchdog.repair]`, not for
-  `window_s`. A pass inside that age (a recheck) does not read the speaker for a press, the next
-  regular pass does: a speaker flapping in and out of setup is not read again on every pass, and a
-  read that missed a really wedged speaker costs it one regular pass. A cleared step of a dry run never
+  `window_s`. A pass inside that age (a recheck) does not read the speaker for a press; the next
+  regular pass does, since that age is shorter than a pass. So a read that missed a really wedged
+  speaker costs it one regular pass, and a speaker flapping in and out of setup is read again on
+  every regular pass that confirms its alert: the budget carries those reads beside the account
+  repair (below), so the account repair keeps its pass. A cleared step of a dry run never
   holds back the first live press. Until the speaker may be read again, its `wedged` alert carries
   a note saying why it was not pressed and when it may be tried again. A dry run's report line
   says it would have pressed POWER, and a press never sent says so;

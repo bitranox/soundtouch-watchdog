@@ -8,8 +8,8 @@ One repair per call, for the plan :func:`~..domain.repair_choice.choose_repair` 
    one adopt call per write and the settle. A dry run reserves the same, so it never reports a
    plan the live repair would refuse for want of time. A plan more than the whole repair budget
    is refused ``budget-too-small``, a standing refusal whose alert note says what to raise, since
-   no pass carries it; one that only needs more than this pass left after the clock step is
-   refused ``no-time``, naming the seconds needed and left. Either way nothing is sent and nothing
+   no pass carries it; one that only needs more than this pass left after the clock and wedge
+   steps is refused ``no-time``, naming the seconds needed and left. Either way nothing is sent and nothing
    is recorded;
 2. re-reads every speaker of the account with the service's copy for it, reads the clock once (the
    record's start, from which a later pass measures the repair's age, and the time the
@@ -289,9 +289,10 @@ def repair_reserve_s(
 
 
 def _short_of_time(plan: RepairPlan, run: AccountRepairRun, *, needed: float, left: float, dry: bool) -> Refusal:
-    # A plan the whole budget cannot carry is refused every pass it is due, whatever the clock step
-    # leaves, until a person raises the budget: a standing refusal, whose alert note says what to
-    # raise. One that only ran short of what this pass left clears on a pass the clock step takes less.
+    # A plan the whole budget cannot carry is refused every pass it is due, whatever the clock and
+    # wedge steps leave, until a person raises the budget: a standing refusal, whose alert note says
+    # what to raise. One that only ran short of what this pass left clears on a pass whose clock and
+    # wedge steps take less.
     reserves = " (what the live repair reserves)" if dry else ""
     if needed > run.whole_budget_s:
         detail = (
