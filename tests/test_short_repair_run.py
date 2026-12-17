@@ -363,3 +363,15 @@ def test_a_record_of_a_kind_no_preset_repair_puts_right_is_corrupt(rig: _Rig, tm
         loaded = store.load()
     assert loaded.corrupt_notice is not None
     assert loaded.account_repairs.records == {}
+
+
+def test_a_store_the_speaker_answered_with_an_error_is_not_reported_stored(rig: _Rig) -> None:
+    errors = b'<errors deviceID="F0F000000001"><error name="CLIENT_XML_ERROR">invalid preset</error></errors>'
+    rig.site.store_answers(TARGET.ip, body=errors)
+    result = run_repair(_store_plan(), rig.run(), AccountRepairs.empty())
+    # It may have written, so the next pass judges it; the report says nothing was stored.
+    assert result.outcome.result is RepairResult.NOT_VERIFIED
+    assert result.outcome.detail == (
+        f"stored nothing on {TARGET.name} of account {ENDING}; stopped at button 3: "
+        "POST /storePreset button 3: the speaker answered an error (CLIENT_XML_ERROR)"
+    )

@@ -8,6 +8,9 @@ to every speaker of the account. Built only for a live short repair; no read pat
 A failed store says whether the speaker can have taken it, by the rule an adopt's failure follows
 (:class:`~soundtouch_watchdog.domain.repair_types.AdoptFailure`): a connect that failed sent
 nothing and a client error is the speaker refusing the preset; anything else may have written.
+A 2xx answer whose body is an ``<errors>`` document is not a store taken: the speaker answered
+with an error, and since ``storePreset`` has no published failure shape it may have written
+anyway, as an adopt answered ``success`` false may have.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from soundtouch_watchdog.adapters.deadline_transport import DeadlineTransport, b
 from soundtouch_watchdog.adapters.http_body import UNENCODED, BodyRefusedError, Deadline, read_capped
 from soundtouch_watchdog.domain.readings import RADIO_SOURCE
 from soundtouch_watchdog.domain.repair_types import AdoptAttempt, AdoptFailure
-from soundtouch_watchdog.domain.text import exception_text
+from soundtouch_watchdog.domain.text import clip, exception_text, strip_control_characters
 
 from .parse import MAX_BODY_BYTES
 from .reader import SPEAKER_PORT
@@ -33,7 +36,10 @@ if TYPE_CHECKING:
 
     from soundtouch_watchdog.domain.repair_types import RepairWrite
 
-__all__ = ["HttpPresetStorer", "preset_body"]
+__all__ = ["HttpPresetStorer", "preset_body", "speaker_error"]
+
+#: The most of a speaker's error names a store's detail line carries: it goes into logs and mail.
+_ERROR_TEXT_CHARS = 120
 
 
 def preset_body(write: RepairWrite) -> bytes:
@@ -107,7 +113,8 @@ class HttpPresetStorer:
             write: The store, naming the speaker at the address it answered on.
 
         Returns:
-            The attempt: a success when the speaker answered 2xx, else why not.
+            The attempt: a success when the speaker answered 2xx with anything but an ``<errors>``
+            document, else why not.
         """
         deadline = Deadline.after(self._budget_s, clock=self._monotonic)
         transport = self._transport if self._transport is not None else DeadlineTransport()
@@ -120,7 +127,7 @@ class HttpPresetStorer:
                 bounded_by(deadline),
                 client.stream("POST", url, content=preset_body(write), headers=headers) as response,
             ):
-                read_capped(response, limit=MAX_BODY_BYTES, deadline=deadline)
+                body = read_capped(response, limit=MAX_BODY_BYTES, deadline=deadline)
                 status = response.status_code
         except (httpx2.ConnectError, httpx2.ConnectTimeout) as exc:
             return AdoptAttempt(write, f"{what}: {exception_text(exc)}", AdoptFailure.NOT_SENT)
@@ -130,4 +137,33 @@ class HttpPresetStorer:
             return AdoptAttempt(write, f"{what}: HTTP {status}", AdoptFailure.REFUSED)
         if status >= HTTPStatus.INTERNAL_SERVER_ERROR:
             return AdoptAttempt(write, f"{what}: HTTP {status}", AdoptFailure.UNKNOWN)
+        error = speaker_error(body)
+        if error is not None:
+            return AdoptAttempt(write, f"{what}: the speaker answered an error ({error})", AdoptFailure.UNKNOWN)
         return AdoptAttempt(write, f"{what}: taken")
+
+
+def speaker_error(body: bytes) -> str | None:
+    """The error a speaker's answer names when its body is an ``<errors>`` document; ``None`` otherwise.
+
+    Each ``<error>`` gives its ``name`` attribute, or its text when it has none, one line, clipped.
+    A body that is no XML, or XML of another root, names no error.
+
+    Examples:
+        >>> speaker_error(b'<errors deviceID="F0F000000001"><error name="CLIENT_XML_ERROR">bad</error></errors>')
+        'CLIENT_XML_ERROR'
+        >>> speaker_error(b"<errors><error>busy</error></errors>"), speaker_error(b"<errors/>")
+        ('busy', 'errors')
+        >>> speaker_error(b"<presets/>"), speaker_error(b""), speaker_error(b"not xml")
+        (None, None, None)
+    """
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False)
+    try:
+        root = etree.fromstring(body, parser=parser)
+    except etree.XMLSyntaxError:
+        return None
+    if root.tag != "errors":
+        return None
+    names = [error.get("name") or (error.text or "").strip() for error in root.iter("error")]
+    said = ", ".join(name for name in names if name) or "errors"
+    return clip(strip_control_characters(said), _ERROR_TEXT_CHARS)

@@ -188,6 +188,7 @@ class _StoreScript:
     status: int | None
     presets: dict[str, bytes] = field(default_factory=dict[str, bytes])
     stored: dict[str, bytes] = field(default_factory=dict[str, bytes])
+    body: bytes = b""
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,6 +266,7 @@ class FakeSite:
         status: int | None = 200,
         presets: Mapping[str, bytes] | None = None,
         stored: Mapping[str, bytes] | None = None,
+        body: bytes = b"",
     ) -> None:
         """Script what the speaker at ``ip`` does with a ``storePreset``; unscripted, it answers 200 and keeps nothing.
 
@@ -277,8 +279,11 @@ class FakeSite:
             presets: The ``/presets`` bodies (by speaker IP) the speakers hold once it answered 200:
                 the account's share, which carries the preset to every speaker.
             stored: The stored copies (by speaker IP) the service keeps once it answered 200.
+            body: The body the speaker answers with, an ``<errors>`` document included.
         """
-        self._stores[ip] = _StoreScript(status=status, presets=dict(presets or {}), stored=dict(stored or {}))
+        self._stores[ip] = _StoreScript(
+            status=status, presets=dict(presets or {}), stored=dict(stored or {}), body=body
+        )
 
     def add_speaker(self, ip: str, speaker: FakeSpeaker) -> None:
         """Register a speaker; it appears in the player's device list under its IP.
@@ -443,7 +448,7 @@ class FakeSite:
             for at, body in script.presets.items():
                 self.speakers[at].presets = body
             self.stored.update(script.stored)
-        return httpx2.Response(script.status)
+        return httpx2.Response(script.status, content=script.body)
 
     def _device_list(self, ips: tuple[str, ...] | None = None) -> bytes:
         listed = self.speakers.items() if ips is None else ((ip, self.speakers[ip]) for ip in ips)

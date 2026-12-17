@@ -92,3 +92,29 @@ def test_a_store_that_times_out_may_have_written() -> None:
 
 def test_the_call_budget_is_the_deadline_it_was_built_with() -> None:
     assert _storer(httpx2.MockTransport(lambda _: httpx2.Response(200))).call_budget_s == 30.0
+
+
+#: A speaker's error document, as its API answers a request it could not act on.
+ERRORS = (
+    b'<errors deviceID="F0F000000001"><error value="1019" name="CLIENT_XML_ERROR" severity="Unknown">'
+    b"invalid preset</error></errors>"
+)
+
+
+def test_a_2xx_answer_holding_an_error_document_is_not_a_store_taken() -> None:
+    # storePreset has no published failure shape: an error document may still have written.
+    site = account_site()
+    site.store_answers(TARGET.ip, body=ERRORS)
+    attempt = _storer(site.transport()).store(WRITE)
+    assert (attempt.ok, attempt.failure) == (False, AdoptFailure.UNKNOWN)
+    assert attempt.detail == "POST /storePreset button 3: the speaker answered an error (CLIENT_XML_ERROR)"
+
+
+@pytest.mark.parametrize(
+    "body", [presets_body(), b"", b"<status>/storePreset</status>"], ids=["presets", "empty", "other"]
+)
+def test_a_2xx_answer_with_any_other_body_is_a_store_taken(body: bytes) -> None:
+    site = account_site()
+    site.store_answers(TARGET.ip, body=body)
+    attempt = _storer(site.transport()).store(WRITE)
+    assert (attempt.ok, attempt.detail) == (True, "POST /storePreset button 3: taken")
