@@ -7,21 +7,19 @@ import re
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-import lib_log_rich.runtime
 import rich_click as click
 
 from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.application.release_speaker import ReleaseRequest
 from soundtouch_watchdog.domain.digest import shown_at
 
-from ...signals import SignalStop, stopped_by_signals
 from .. import safe_console
 from ..constants import CLICK_CONTEXT_SETTINGS
 from ..context import get_cli_context
 from ..exit_codes import ExitCode
 from ..json_output import terminal_json
 from ..json_records import held_speaker_json
-from ..state_file import StateFileCheck, run_or_refuse_state, say_waiting
+from ..state_file import StateFileCheck, logged_and_stoppable, run_or_refuse_state, say_waiting
 from ..typed_click import argument, option
 from ..watchdog_settings import settings_or_exit
 
@@ -94,11 +92,7 @@ def cli_release_speaker(ctx: click.Context, device_id: str, as_json: bool) -> No
 
 
 def _run(cli_ctx: CLIContext, settings: WatchdogSettings, *, store: StateStore, device_id: str) -> ReleaseOutcome:
-    with (
-        lib_log_rich.runtime.bind(job_id="cli-release-speaker", extra={"command": _COMMAND}),
-        SignalStop() as stop,
-        stopped_by_signals(stop),
-    ):
+    with logged_and_stoppable(_COMMAND) as stop:
         request = ReleaseRequest(
             device_id=device_id,
             by=cli_ctx.services.who_runs(),

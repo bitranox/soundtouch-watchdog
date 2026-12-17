@@ -1,12 +1,14 @@
 """What a command that writes the state file shares: the check that it may use the file, the lock-wait line,
-and what a refused run exits with and says."""
+the scope its run takes under the lock, and what a refused run exits with and says."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, NoReturn
 
+import lib_log_rich.runtime
 from click.exceptions import Exit
 
 from soundtouch_watchdog.application.check import CheckVerdict
@@ -20,6 +22,7 @@ from soundtouch_watchdog.domain.errors import (
 )
 from soundtouch_watchdog.domain.text import describe_exception, exception_text
 
+from ..signals import SignalStop, stopped_by_signals
 from . import safe_console
 from .context import get_cli_context
 from .exit_codes import ExitCode
@@ -28,7 +31,7 @@ from .watchdog_settings import ERROR_KIND_CONFIG
 
 if TYPE_CHECKING:
     import logging
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
     import rich_click as click
@@ -43,6 +46,7 @@ __all__ = [
     "ErrorKind",
     "StateFileCheck",
     "StateRefusal",
+    "logged_and_stoppable",
     "refuse_state",
     "run_or_refuse_state",
     "say_waiting",
@@ -115,6 +119,28 @@ def say_waiting(lock_path: Path) -> None:
         f"waiting for the state lock {lock_path}: another process holds it (a serve pass or another watchdog command)"
     )
     safe_console.echo(safe_console.strip_control_characters(said), err=True)
+
+
+@contextmanager
+def logged_and_stoppable(command: str) -> Generator[SignalStop]:
+    """Bind the command's log context and let SIGTERM and SIGINT stop it, for the block.
+
+    Every log line inside carries ``job_id`` ``cli-<command>`` and ``command``; the stop it yields
+    is what the run polls (its ``stopping``), and the previous signal handlers are back after the
+    block, however it ends.
+
+    Args:
+        command: The command's name, as the log context names it.
+
+    Yields:
+        The stop signal the handlers set.
+    """
+    with (
+        lib_log_rich.runtime.bind(job_id=f"cli-{command}", extra={"command": command}),
+        SignalStop() as stop,
+        stopped_by_signals(stop),
+    ):
+        yield stop
 
 
 @dataclass(frozen=True, slots=True)

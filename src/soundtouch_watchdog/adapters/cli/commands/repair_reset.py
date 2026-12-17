@@ -6,7 +6,6 @@ import logging
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-import lib_log_rich.runtime
 import rich_click as click
 
 from soundtouch_watchdog.application.check import CheckVerdict
@@ -15,14 +14,13 @@ from soundtouch_watchdog.domain.account_repair import latch_words
 from soundtouch_watchdog.domain.baseline import shortened_account
 from soundtouch_watchdog.domain.digest import shown_at
 
-from ...signals import SignalStop, stopped_by_signals
 from .. import safe_console
 from ..constants import CLICK_CONTEXT_SETTINGS
 from ..context import get_cli_context
 from ..exit_codes import ExitCode
 from ..json_output import terminal_json
 from ..json_records import latch_json, open_press_json, open_repair_json
-from ..state_file import StateFileCheck, run_or_refuse_state, say_waiting
+from ..state_file import StateFileCheck, logged_and_stoppable, run_or_refuse_state, say_waiting
 from ..typed_click import option
 from ..watchdog_settings import settings_or_exit
 
@@ -86,11 +84,7 @@ def cli_repair_reset(ctx: click.Context, as_json: bool) -> None:
 
 
 def _run(cli_ctx: CLIContext, settings: WatchdogSettings, *, store: StateStore) -> ResetOutcome:
-    with (
-        lib_log_rich.runtime.bind(job_id="cli-repair-reset", extra={"command": _COMMAND}),
-        SignalStop() as stop,
-        stopped_by_signals(stop),
-    ):
+    with logged_and_stoppable(_COMMAND) as stop:
         request = ResetRequest(
             by=cli_ctx.services.who_runs(), clock=cli_ctx.services.now, on_wait=say_waiting, stopping=stop.is_set
         )
