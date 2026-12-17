@@ -127,9 +127,10 @@ class Rig:
             return store.load().account_repairs
 
 
-def _rig(tmp_path: Path, *, shorts: bool = True) -> Rig:
+def _rig(tmp_path: Path, *, shorts: bool = True, peer_had: tuple[Preset, ...] = SIX) -> Rig:
     site = account_site()
     site.stored.update(dict.fromkeys(site.stored, WHOLE))
+    site.speakers[PEER.ip].presets = presets_body(peer_had)
     settings = WatchdogSettings(
         service_url=SERVICE,
         intervals=Intervals(site_pass_s=STEP_S, pass_deadline_s=441),
@@ -176,6 +177,21 @@ def test_a_button_lost_on_both_sides_is_restored_from_the_peers_copy_row(tmp_pat
     assert rig.repairs().records[ACCOUNT].kind is FindingKind.SHORT
     row = FULL[2]
     assert rig.site.store_bodies == [preset_body(RepairWrite(RepairAction.STORE, TARGET, 3, row.location, row.name))]
+
+
+def test_a_short_whose_peer_held_another_set_is_alerted_with_why_it_was_not_stored(tmp_path: Path) -> None:
+    # When the target last held button 3 the peer lacked button 5: the sets differed, so the
+    # peers' rows are no evidence of what the target held, and the short stays alert-only.
+    rig = _rig(tmp_path, peer_had=_without(5))
+    rig.site.speakers[PEER.ip].presets = presets_body()
+    rig.site.speakers[TARGET.ip].presets = presets_body(_without(3))
+    rig.site.stored[TARGET.ip] = stored_body(orion_rows(3))
+    confirmed = _confirmed(rig)
+    assert rig.site.stored_presets == []
+    assert KEY in confirmed.folded.alerts
+    message = confirmed.routed["email"].message
+    assert message is not None
+    assert "not repaired (set-differed)" in message.body
 
 
 def test_a_peer_losing_the_button_between_the_read_and_the_re_read_stores_nothing(tmp_path: Path) -> None:

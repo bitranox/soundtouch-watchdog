@@ -1306,6 +1306,9 @@ def outcome_line(record: AccountRepairRecord, names: Mapping[str, str]) -> str:
         >>> set(_SAID) == set(RepairResult)
         True
     """
+    if record.result is RepairResult.DID_NOT_HOLD and record.kind is FindingKind.SHORT:
+        # A store is judged on the speaker's own button as well as on the copy.
+        return f"{_named((record.target,), names)} or the service's copy does not hold every stored button"
     said = _SAID[record.result]
     if said is not None:
         return said

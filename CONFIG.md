@@ -944,6 +944,10 @@ speaker itself (`POST /storePreset` on the speaker's port 8090):
   own button holds the station written and every other speaker of the account still holds it; a
   store that spread or did not hold latches the preset repair off as an adopt does. A store
   holds its speaker's `short` alert until it is judged, and each ended store is reported once.
+- a short refused for a reason no later pass lifts (`no-source`, `set-differed`,
+  `peer-missed-pass`, `account-diverges`, `foreign-location`) is never stored: its `short` alert
+  keeps going out with its fix line and a note saying why it was not stored, until a person puts
+  the button back.
 
 `[watchdog.repair.short]` (shipped in `66-watchdog-repair.toml`) holds its own switch:
 

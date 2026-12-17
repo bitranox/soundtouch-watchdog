@@ -323,8 +323,8 @@ def run_pass(
         config: Thresholds, parallelism, clock tolerance and message naming.
         guard: How ``serve`` bounds the lock wait and the pass's working time.
         clock_repair: The clock setter ``serve`` repairs through; ``None`` runs dry runs only.
-        account_repair: The writer ``serve`` adopts presets through, with the settle's wait;
-            ``None`` runs dry runs only.
+        account_repair: The writer ``serve`` adopts presets through and the storer it stores a
+            speaker's button through, with the settle's wait; ``None`` runs dry runs only.
         wedge_repair: The presser ``serve`` presses POWER through, with the settle's wait (a dry
             run waits its settle too); ``None`` runs dry runs only, waiting with ``time.sleep``.
 
@@ -565,7 +565,8 @@ def account_repair_run(
         access: Open connections to the site; its clock gives every time.
         config: The pass's settings: the account repair's policy and timings, the budgets and the read limits.
         ending_width: How many last characters of an account id the step's refusals and latches show.
-        ports: The writer to adopt through and the settle's wait; ``None`` runs dry.
+        ports: The writer to adopt through, the storer to store through and the settle's wait;
+            ``None`` runs dry.
         save: The write-ahead save (:func:`account_saver`).
 
     Returns:

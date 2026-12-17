@@ -377,7 +377,8 @@ def run_repair_command(
         store: The state store; one that may not create the state file.
         config: The pass's settings, the deadline, the lock-wait bound and the quiet wait.
         request: The speaker, dry run, what to say while waiting, and whether a stop was asked for.
-        ports: The writer to adopt through and the settle's wait; ``None`` writes nothing.
+        ports: The writer to adopt through, the storer to store through and the settle's wait;
+            ``None`` writes nothing.
 
     Returns:
         What it found, chose and did.

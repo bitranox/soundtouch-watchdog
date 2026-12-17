@@ -10,7 +10,8 @@ twice but is never lost; a delivery marks a record by compare and mark, keyed (a
 time), so a newer repair of the same account stays owed.
 
 A report names the account by its ending only, says that preset sharing is account-wide (one adopt
-reaches every speaker of the account), what was adopted (or what a dry run would adopt), the
+reaches every speaker of the account; a store on one speaker's own buttons is judged on every speaker
+of it), what was adopted or stored (or what a dry run would write), the
 outcome with speakers by name, every speaker's buttons before the write and as the judging pass
 read them (an interrupted repair kept none from before the write, and says so for each speaker of
 the account), when the account may be repaired again, and whether account repair is now latched off
@@ -25,12 +26,14 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final, NamedTuple
 
-from .account_repair import LatchReason, latches, outcome_line, repair_alert_key
+from .account_repair import LatchReason, latches, outcome_line
 from .baseline import shortened_account
 from .digest import TOOL, Message, clean_field, shown_at
+from .findings import FindingKind
 from .mail_document import PresetRepair, PresetRepairs, SpeakerPresets
 from .repair_message import ReportSection, with_report_section
 from .repair_types import RefusalReason, RepairResult
+from .watch import AlertKey
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -39,7 +42,6 @@ if TYPE_CHECKING:
     from .account_repair import AccountRepairRecord, AccountRepairs, LatchWords, RepairLatch
     from .readings import Preset
     from .repair_types import Refusal
-    from .watch import AlertKey
 
 __all__ = [
     "SPREAD_BY_HAND",
@@ -63,6 +65,10 @@ STANDING_REFUSALS: Final = frozenset(
         RefusalReason.HOST_MISMATCH,
         RefusalReason.NO_SOURCE,
         RefusalReason.BUDGET_TOO_SMALL,
+        # A short restored from its peers is anchored to the last pass the speaker held the
+        # button; neither fact changes once the speaker lost it, so no later pass lifts these.
+        RefusalReason.SET_DIFFERED,
+        RefusalReason.PEER_MISSED_PASS,
     }
 )
 #: An alert's note while account repair is latched off: the digest's latch line says why, once.
@@ -160,7 +166,10 @@ def repair_notes(
     held_back: Collection[str],
     released: Collection[str] = (),
 ) -> dict[AlertKey, str]:
-    """Why repair did not put an ``account-short`` fault right, for the alerts of this pass.
+    """Why repair did not put an ``account-short`` or ``short`` fault right, for the alerts of this pass.
+
+    Each note goes on the alert of the kind its repair or refusal was for: a store's on ``short``,
+    an adopt's on ``account-short``.
 
     Every speaker of an account whose last repair did not hold, spread or was interrupted gets
     that repair's outcome while the account is held back from a new repair
@@ -200,12 +209,14 @@ def repair_notes(
         # While the latch, the window or the owed report keeps the account from a new repair, the
         # old repair is why the fault stands.
         if (latches(record.result) and account in held_back) or account in released:
-            _note(notes, record.speakers, f"the preset repair {record.result.value}: {outcome_line(record, names)}")
+            said = f"the preset repair {record.result.value}: {outcome_line(record, names)}"
+            _note(notes, record.speakers, said, kind=record.kind)
     for refusal in refused:
+        kind = refusal.kind or FindingKind.ACCOUNT_SHORT
         if refusal.reason in STANDING_REFUSALS:
-            _note(notes, (refusal.subject,), f"not repaired ({refusal.reason.value}): {refusal.detail}")
+            _note(notes, (refusal.subject,), f"not repaired ({refusal.reason.value}): {refusal.detail}", kind=kind)
         elif refusal.reason is RefusalReason.LATCHED and repairs.latch is not None:
-            _note(notes, (refusal.subject,), _LATCHED_NOTE)
+            _note(notes, (refusal.subject,), _LATCHED_NOTE, kind=kind)
     return {key: "; ".join(dict.fromkeys(lines)) for key, lines in notes.items()}
 
 
@@ -243,9 +254,9 @@ def latch_line(latch: RepairLatch, *, tz: tzinfo | None, words: LatchWords) -> s
     )
 
 
-def _note(notes: dict[AlertKey, list[str]], device_ids: Iterable[str], note: str) -> None:
+def _note(notes: dict[AlertKey, list[str]], device_ids: Iterable[str], note: str, *, kind: FindingKind) -> None:
     for device_id in device_ids:
-        notes.setdefault(repair_alert_key(device_id), []).append(note)
+        notes.setdefault(AlertKey(kind, device_id), []).append(note)
 
 
 def with_account_reports(
@@ -312,8 +323,7 @@ def _report(report: AccountReport, tz: tzinfo | None, *, latch_said: bool) -> Pr
         result=record.result.value,
         alerting=latches(record.result),
         dry_run=record.result is RepairResult.DRY_RUN,
-        sharing=f"Preset sharing is account-wide: one adopt into account {report.shown}'s copy reaches every "
-        "speaker of the account.",
+        sharing=_sharing(report),
         written=_written(report),
         outcome=clean_field(outcome_line(record, report.names)),
         speakers=tuple(
@@ -325,6 +335,18 @@ def _report(report: AccountReport, tz: tzinfo | None, *, latch_said: bool) -> Pr
         hint=_hint(record),
         next_repair=_next_repair(report, tz),
         latch=_latch_status(report.latch, latch_said=latch_said),
+    )
+
+
+def _sharing(report: AccountReport) -> str:
+    if report.record.kind is FindingKind.SHORT:
+        return (
+            f"Preset sharing is account-wide: a store on {_name(report, report.record.target)}'s own buttons is "
+            f"judged on every speaker of account {report.shown}."
+        )
+    return (
+        f"Preset sharing is account-wide: one adopt into account {report.shown}'s copy reaches every speaker of "
+        "the account."
     )
 
 
@@ -356,7 +378,9 @@ def _written(report: AccountReport) -> str:
     if not record.writes:
         return "nothing"
     buttons = ", ".join(f"button {w.slot} ({clean_field(w.station.name)})" for w in record.writes)
-    return f"{buttons} from {_name(report, record.target)}"
+    # An adopt copies the target's button into the account's copy; a store writes the target's own.
+    direction = "to" if record.kind is FindingKind.SHORT else "from"
+    return f"{buttons} {direction} {_name(report, record.target)}"
 
 
 def _hint(record: AccountRepairRecord) -> str | None:

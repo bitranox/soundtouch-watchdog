@@ -280,6 +280,8 @@ def test_the_standing_refusals_are_those_a_person_must_clear() -> None:
         "HOST_MISMATCH",
         "NO_SOURCE",
         "BUDGET_TOO_SMALL",
+        "SET_DIFFERED",
+        "PEER_MISSED_PASS",
     }
 
 

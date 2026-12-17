@@ -78,6 +78,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   and owed reports, the notifier streaks and hourly floors, and the repair latch; while account
   repair is on, 0.2.0 starts with automatic account repair latched off (`state-replaced`), so one
   `repair-reset` follows.
+- Rollback to 0.2.0 after `short` was listed: take `short` out of `[watchdog.repair] kinds` and let
+  one pass run, which drops every speaker's presence from the state file. An account whose last
+  repair was a store keeps that record, with its kind, for as long as a speaker of the account is
+  known (it is that account's window and report), until a later adopt of the account replaces it;
+  0.2.0 reads a state file that still holds one as corrupt, with the losses named above. A store
+  never written (a dry run included) leaves the same record.
 
 ## [0.2.0] - 2026-12-14
 
