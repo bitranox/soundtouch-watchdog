@@ -237,7 +237,8 @@ _SENT_NO_KEY: Final = frozenset({WedgeResult.CLEARED, WedgeResult.PRESS_FAILED})
 #: The results of a press that has no verdict yet, whatever its age, and how a refusal says so.
 _NOT_ENDED: Final = {WedgeResult.IN_PROGRESS: "has not ended", WedgeResult.PRESSED: "is not judged yet"}
 
-#: The results that carry what the read right after the press showed.
+#: The results that carry what a read after the press showed: the one right after it, or, for a
+#: press that read could not tell and the judging pass found woken, that pass's.
 _AFTER_A_PRESS: Final = _MAY_HAVE_PRESSED - {WedgeResult.INTERRUPTED}
 
 #: The results of a press that did not clear its speaker: still wedged when judged, or never read

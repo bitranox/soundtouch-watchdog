@@ -9,9 +9,10 @@ stands (:mod:`.wedge_notes`). Each owed report rides in every pass's message unt
 clock and account reports do.
 
 A report is one line per press: the speaker, when it was pressed (a dry run says it would have
-pressed, a press that was never sent says so), the result and what the speaker read 5 s after the
-press, naming the speaker whose stream a speaker in the house zone plays. A speaker that woke makes
-the section urgent: the latched repairs, named from the configured kinds, are off until
+pressed, a press that was never sent says so), the result and what the speaker read after the press
+(``settle_s`` after it, or on the judging pass for a press that read could not tell), naming the
+speaker whose stream a speaker in the house zone plays. A speaker that woke makes the section
+urgent: the latched repairs, named from the configured kinds, are off until
 ``repair-reset``, and only a person can say whether the zone it joined is the house's. A press that
 did not clear its speaker says the watchdog will not press it again and names the manual next step:
 restart it, then ``release-speaker``.

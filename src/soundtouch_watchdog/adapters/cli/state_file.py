@@ -113,7 +113,7 @@ def say_waiting(lock_path: Path) -> None:
     """Tell the caller on stderr, once, that the command waits for the state lock another process holds.
 
     Every writer of the state file takes the lock (a serve pass, ``accept``, ``repair``,
-    ``repair-reset``), and the lock file does not say which one holds it.
+    ``repair-reset``, ``release-speaker``), and the lock file does not say which one holds it.
     """
     said = (
         f"waiting for the state lock {lock_path}: another process holds it (a serve pass or another watchdog command)"
