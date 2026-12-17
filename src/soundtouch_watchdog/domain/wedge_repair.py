@@ -59,7 +59,8 @@ class PressFailure(StrEnum):
     NO_RELEASE = "no-release"
     """The press was taken but its release was not: the key may be held down."""
     UNKNOWN = "unknown"
-    """The press was sent, but no answer said it was taken: a timeout, a cut answer or a server error."""
+    """The press was sent, but no answer said it was taken: a timeout, a cut answer, a server error,
+    or an answer neither 2xx nor 4xx."""
 
 
 @dataclass(frozen=True, slots=True)

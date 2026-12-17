@@ -88,6 +88,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   that holds neither is saved as 0.2.0 saves it. One that still holds a store record is read by
   0.2.0 as corrupt, with the losses named above.
 
+### Fixed
+- An adopt the service answers with a status that is neither 2xx nor 4xx (a 1xx, or a 3xx such as
+  the 303 a server gives a POST it already acted on) is no longer read as adopted from its body:
+  it may have been adopted (`unknown`) and its detail names the status, as a server error's does.
+  A POWER press, its release and a preset store answered so are likewise never counted as taken.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

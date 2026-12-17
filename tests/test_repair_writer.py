@@ -106,6 +106,17 @@ def test_an_http_error_names_the_status_and_whether_the_service_may_have_adopted
     assert attempt.detail == f"POST {PATH}: HTTP {status}"
 
 
+@pytest.mark.parametrize("status", [102, 303, 307], ids=["informational", "see-other", "temporary-redirect"])
+def test_a_1xx_or_3xx_answer_names_its_status_and_may_have_adopted(status: int) -> None:
+    # Neither is the service's answer to the adopt, nor a refusal: a 303 is the answer to a POST
+    # already acted on, so what the service kept is read later. Its body is never read as a copy.
+    site = FakeSite(SERVICE)
+    site.adopt(TARGET.ip, status=status)
+    attempt = _writer(site).adopt(_write())
+    assert (attempt.ok, attempt.failure) == (False, AdoptFailure.UNKNOWN)
+    assert attempt.detail == f"POST {PATH}: HTTP {status}"
+
+
 @pytest.mark.parametrize("status", [401, 403])
 def test_a_control_area_that_asks_for_credentials_is_its_own_failure(status: int) -> None:
     # The service's control area takes no credentials today; an answer asking for them means the

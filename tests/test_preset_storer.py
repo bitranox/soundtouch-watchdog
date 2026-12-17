@@ -81,6 +81,17 @@ def test_each_answer_names_what_the_speaker_can_have_written(
     assert site.speakers[PEER.ip].presets == before
 
 
+@pytest.mark.parametrize("status", [102, 303, 307], ids=["informational", "see-other", "temporary-redirect"])
+def test_a_1xx_or_3xx_answer_is_not_a_store_taken_and_may_have_written(status: int) -> None:
+    # Neither is the speaker's yes, nor a refusal: a 303 is the answer a server gives a POST it
+    # already acted on, so the store may have written.
+    site = account_site()
+    site.store_answers(TARGET.ip, status=status)
+    attempt = _storer(site.transport()).store(WRITE)
+    assert (attempt.ok, attempt.failure) == (False, AdoptFailure.UNKNOWN)
+    assert attempt.detail == f"POST /storePreset button 3: HTTP {status}"
+
+
 def test_a_store_that_times_out_may_have_written() -> None:
     def handle(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ReadTimeout("timed out", request=request)

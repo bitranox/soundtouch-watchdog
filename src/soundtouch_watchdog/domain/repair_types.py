@@ -148,7 +148,8 @@ class AdoptFailure(StrEnum):
     """The service answered 401 or 403: its control area asks for credentials, which no adopt sends."""
     UNKNOWN = "unknown"
     """Sent, but the answer did not say it was kept: a timeout, a cut or oversized answer, a server
-    error (5xx), an answer that is not a stored copy, or one saying ``success`` false."""
+    error (5xx), an answer neither 2xx nor 4xx (a 303 answers a POST already acted on), an answer
+    that is not a stored copy, or one saying ``success`` false."""
 
 
 @dataclass(frozen=True, slots=True)

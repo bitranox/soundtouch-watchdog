@@ -88,6 +88,24 @@ def test_each_answer_names_what_the_speaker_can_have_done(
     assert site.speakers[DEVICE.ip].now_playing == SETUP
 
 
+@pytest.mark.parametrize("status", [102, 303, 307], ids=["informational", "see-other", "temporary-redirect"])
+def test_a_1xx_or_3xx_answer_to_the_press_is_not_a_press_taken_and_the_release_is_sent(status: int) -> None:
+    # Neither is the speaker's yes, nor a refusal: the key may be down, so the release follows.
+    site = _site()
+    site.key_answers(DEVICE.ip, press=status)
+    attempt = _presser(site.transport()).press_power(DEVICE)
+    assert (attempt.failure, attempt.detail) == (PressFailure.UNKNOWN, f"POST /key press: HTTP {status}; release taken")
+    assert site.keys == [PRESS, RELEASE]
+
+
+@pytest.mark.parametrize("status", [102, 303, 307], ids=["informational", "see-other", "temporary-redirect"])
+def test_a_1xx_or_3xx_answer_to_the_release_is_not_a_release_taken(status: int) -> None:
+    site = _site()
+    site.key_answers(DEVICE.ip, release=status)
+    attempt = _presser(site.transport()).press_power(DEVICE)
+    assert (attempt.failure, attempt.detail) == (PressFailure.NO_RELEASE, f"POST /key release: HTTP {status}")
+
+
 def test_an_unreachable_speaker_is_never_pressed() -> None:
     site = _site()
     site.speakers[DEVICE.ip].reachable = False

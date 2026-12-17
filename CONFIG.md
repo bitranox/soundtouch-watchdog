@@ -950,8 +950,8 @@ speaker itself (`POST /storePreset` on the speaker's port 8090):
 - each store re-reads the account first and refuses if a speaker lost the button meanwhile (the
   delete reaching the speakers one by one); stores go 1.5 s apart, and the repair waits
   `[watchdog.repair] settle_s` after the last; a store the speaker answers 2xx with an `<errors>`
-  document stops the repair and is not reported as stored, but counts as one that may have
-  written, so the next regular pass judges it;
+  document, or with a status neither 2xx nor 4xx, stops the repair and is not reported as stored,
+  but counts as one that may have written, so the next regular pass judges it;
 - the next regular pass old enough (the last `verify_after_s`) judges it: held once the speaker's
   own button holds the station written and every other speaker of the account holds it too; a
   store that spread or did not hold latches the preset repair off as an adopt does. A store

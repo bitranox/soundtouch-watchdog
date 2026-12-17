@@ -5,34 +5,31 @@ for byte as its source row holds it and the station's name, the request the guar
 The speaker takes the preset and hands it to its account, which carries it to the stored copy and
 to every speaker of the account. Built only for a live short repair; no read path holds one.
 
-A failed store says whether the speaker can have taken it, by the rule an adopt's failure follows
-(:class:`~soundtouch_watchdog.domain.repair_types.AdoptFailure`): a connect that failed sent
-nothing and a client error is the speaker refusing the preset; anything else may have written.
-A 2xx answer whose body is an ``<errors>`` document is not a store taken: the speaker answered
-with an error, and since ``storePreset`` has no published failure shape it may have written
-anyway, as an adopt answered ``success`` false may have.
+A failed store says whether the speaker can have taken it
+(:class:`~soundtouch_watchdog.domain.repair_types.AdoptFailure`), by the one rule of
+:mod:`soundtouch_watchdog.adapters.http_post` an adopt and a press follow too: a connect that
+failed sent nothing and a client error is the speaker refusing the preset; anything else that is
+not a 2xx may have written. A 2xx answer whose body is an ``<errors>`` document is not a store
+taken either: the speaker answered with an error, and since ``storePreset`` has no published
+failure shape it may have written anyway, as an adopt answered ``success`` false may have.
 """
 
 from __future__ import annotations
 
-import time
-from http import HTTPStatus
-from typing import TYPE_CHECKING
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
 
-import httpx2
 from lxml import etree
 
-from soundtouch_watchdog.adapters.deadline_transport import DeadlineTransport, bounded_by
-from soundtouch_watchdog.adapters.http_body import UNENCODED, BodyRefusedError, Deadline, read_capped
+from soundtouch_watchdog.adapters.http_post import PostFailure
 from soundtouch_watchdog.domain.readings import RADIO_SOURCE
 from soundtouch_watchdog.domain.repair_types import AdoptAttempt, AdoptFailure
-from soundtouch_watchdog.domain.text import clip, exception_text, strip_control_characters
+from soundtouch_watchdog.domain.text import clip, strip_control_characters
 
-from .parse import MAX_BODY_BYTES
-from .reader import SPEAKER_PORT
+from .writer import SpeakerWriter, post_xml
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Mapping
 
     from soundtouch_watchdog.domain.repair_types import RepairWrite
 
@@ -40,6 +37,15 @@ __all__ = ["HttpPresetStorer", "preset_body", "speaker_error"]
 
 #: The most of a speaker's error names a store's detail line carries: it goes into logs and mail.
 _ERROR_TEXT_CHARS = 120
+
+#: What each answer that is no yes says of a store.
+_FAILURES: Final[Mapping[PostFailure, AdoptFailure]] = MappingProxyType(
+    {
+        PostFailure.NOT_SENT: AdoptFailure.NOT_SENT,
+        PostFailure.REFUSED: AdoptFailure.REFUSED,
+        PostFailure.UNKNOWN: AdoptFailure.UNKNOWN,
+    }
+)
 
 
 def preset_body(write: RepairWrite) -> bytes:
@@ -73,38 +79,13 @@ def preset_body(write: RepairWrite) -> bytes:
     return etree.tostring(preset)
 
 
-class HttpPresetStorer:
-    """Stores presets on speakers at their own addresses, each store under one deadline."""
+class HttpPresetStorer(SpeakerWriter):
+    """Stores presets on speakers at their own addresses, each store under one deadline.
 
-    def __init__(
-        self,
-        *,
-        timeout_s: float,
-        budget_s: float,
-        port: int = SPEAKER_PORT,
-        transport: httpx2.BaseTransport | None = None,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        """Keep what bounds each store.
-
-        Args:
-            timeout_s: The client's per-read timeout (``timeouts.speaker_s``).
-            budget_s: The deadline over one store (``timeouts.speaker_budget_s``).
-            port: The speakers' API port.
-            transport: The HTTP transport; the deadline-bounded one when ``None`` (a test passes
-                ``FakeSite.transport()``).
-            clock: The monotonic clock the deadline is measured on.
-        """
-        self._timeout_s = timeout_s
-        self._budget_s = budget_s
-        self._port = port
-        self._transport = transport
-        self._monotonic = clock
-
-    @property
-    def call_budget_s(self) -> float:
-        """The longest one :meth:`store` takes."""
-        return self._budget_s
+    Examples:
+        >>> set(_FAILURES) == set(PostFailure)
+        True
+    """
 
     def store(self, write: RepairWrite) -> AdoptAttempt:
         """Send ``write`` to the speaker it names once; never raises for a failure.
@@ -116,28 +97,14 @@ class HttpPresetStorer:
             The attempt: a success when the speaker answered 2xx with anything but an ``<errors>``
             document, else why not.
         """
-        deadline = Deadline.after(self._budget_s, clock=self._monotonic)
-        transport = self._transport if self._transport is not None else DeadlineTransport()
-        url = httpx2.URL(scheme="http", host=write.device.ip, port=self._port, path="/storePreset")
+        deadline = self._deadline()
         what = f"POST /storePreset button {write.slot}"
-        headers = {**UNENCODED, "Content-Type": "application/xml"}
-        try:
-            with (
-                httpx2.Client(timeout=self._timeout_s, transport=transport) as client,
-                bounded_by(deadline),
-                client.stream("POST", url, content=preset_body(write), headers=headers) as response,
-            ):
-                body = read_capped(response, limit=MAX_BODY_BYTES, deadline=deadline)
-                status = response.status_code
-        except (httpx2.ConnectError, httpx2.ConnectTimeout) as exc:
-            return AdoptAttempt(write, f"{what}: {exception_text(exc)}", AdoptFailure.NOT_SENT)
-        except (BodyRefusedError, httpx2.HTTPError) as exc:
-            return AdoptAttempt(write, f"{what}: {exception_text(exc)}", AdoptFailure.UNKNOWN)
-        if HTTPStatus.BAD_REQUEST <= status < HTTPStatus.INTERNAL_SERVER_ERROR:
-            return AdoptAttempt(write, f"{what}: HTTP {status}", AdoptFailure.REFUSED)
-        if status >= HTTPStatus.INTERNAL_SERVER_ERROR:
-            return AdoptAttempt(write, f"{what}: HTTP {status}", AdoptFailure.UNKNOWN)
-        error = speaker_error(body)
+        with self._client() as client:
+            url = self._url(write.device.ip, "/storePreset")
+            answer = post_xml(client, url, preset_body(write), deadline=deadline)
+        if answer.failure is not None:
+            return AdoptAttempt(write, f"{what}: {answer.said}", _FAILURES[answer.failure])
+        error = speaker_error(answer.body)
         if error is not None:
             return AdoptAttempt(write, f"{what}: the speaker answered an error ({error})", AdoptFailure.UNKNOWN)
         return AdoptAttempt(write, f"{what}: taken")

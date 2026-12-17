@@ -10,39 +10,58 @@ credentials (only ``/api/setup/version`` takes the admin credentials). An answer
 therefore its own failure, ``unauthorized``: the service changed, not this one adopt.
 
 A failed adopt says whether the service can have adopted the preset anyway
-(:class:`~soundtouch_watchdog.domain.repair_types.AdoptFailure`): a connect that failed sent
-nothing, and a client error is the service refusing the request; only an answer that did not come
-whole, a server error or an answer that is not a kept copy leaves it open.
+(:class:`~soundtouch_watchdog.domain.repair_types.AdoptFailure`), by the one rule of
+:mod:`soundtouch_watchdog.adapters.http_post` a store and a press follow too: a connect that
+failed sent nothing, and a client error is the service refusing the request; an answer that did
+not come whole, a server error, any other answer that is not 2xx, or a 2xx that is not a kept
+copy leaves it open.
 """
 
 from __future__ import annotations
 
 import time
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
 
 import httpx2
 from pydantic import ValidationError
 
-from soundtouch_watchdog.adapters.deadline_transport import DeadlineTransport, bounded_by
-from soundtouch_watchdog.adapters.http_body import UNENCODED, BodyRefusedError, Deadline, read_capped
+from soundtouch_watchdog.adapters.deadline_transport import DeadlineTransport
+from soundtouch_watchdog.adapters.http_body import UNENCODED, Deadline
+from soundtouch_watchdog.adapters.http_post import PostFailure, post_once
 from soundtouch_watchdog.domain.repair_types import AdoptAttempt, AdoptFailure
-from soundtouch_watchdog.domain.text import exception_text
 
 from .models import StoredPresetsBody
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
+    from soundtouch_watchdog.adapters.http_post import PostAnswer
     from soundtouch_watchdog.domain.repair_types import RepairWrite
 
     from .client import ServiceCallLimits
 
 __all__ = ["HttpRepairWriter"]
 
+#: What each answer that is no yes says of an adopt, before the statuses the service gives a
+#: meaning of its own (401, 403, 409).
+_FAILURES: Final[Mapping[PostFailure, AdoptFailure]] = MappingProxyType(
+    {
+        PostFailure.NOT_SENT: AdoptFailure.NOT_SENT,
+        PostFailure.REFUSED: AdoptFailure.REFUSED,
+        PostFailure.UNKNOWN: AdoptFailure.UNKNOWN,
+    }
+)
+
 
 class HttpRepairWriter:
-    """Adopts presets into the account's copy at the service ``base_url`` (the watchdog's own view of it)."""
+    """Adopts presets into the account's copy at the service ``base_url`` (the watchdog's own view of it).
+
+    Examples:
+        >>> set(_FAILURES) == set(PostFailure)
+        True
+    """
 
     def __init__(
         self,
@@ -85,43 +104,35 @@ class HttpRepairWriter:
             and whether the service can have adopted it anyway.
         """
         path = f"/api/control/devices/{write.device.ip}/stored-presets/adopt"
-        try:
-            status, content = self._post(path, slot=write.slot)
-        except (httpx2.ConnectError, httpx2.ConnectTimeout) as exc:
-            # No connection was made: not one byte of the request reached the service.
-            return _failed(write, AdoptFailure.NOT_SENT, f"POST {path}: {exception_text(exc)}")
-        except (BodyRefusedError, httpx2.HTTPError) as exc:
-            return _failed(write, AdoptFailure.UNKNOWN, f"POST {path}: {exception_text(exc)}")
-        return _status(write, path, status, content)
+        answer = self._post(path, slot=write.slot)
+        if answer.failure is None:
+            return _answered(write, path, answer.body)
+        return _not_taken(write, path, answer, answer.failure)
 
-    def _post(self, path: str, *, slot: int) -> tuple[int, bytes]:
+    def _post(self, path: str, *, slot: int) -> PostAnswer:
         deadline = Deadline.after(self._limits.budget_s, clock=self._monotonic)
         transport = self._transport if self._transport is not None else DeadlineTransport()
-        with (
-            httpx2.Client(timeout=self._timeout_s, transport=transport) as client,
-            bounded_by(deadline),
-            client.stream("POST", self._base + path, json={"slot": slot}, headers=UNENCODED) as response,
-        ):
-            content = read_capped(response, limit=self._limits.max_body_bytes, deadline=deadline)
-            return response.status_code, content
+        with httpx2.Client(timeout=self._timeout_s, transport=transport) as client:
+            return post_once(
+                lambda: client.stream("POST", self._base + path, json={"slot": slot}, headers=UNENCODED),
+                limit=self._limits.max_body_bytes,
+                deadline=deadline,
+            )
 
 
 def _failed(write: RepairWrite, failure: AdoptFailure, detail: str) -> AdoptAttempt:
     return AdoptAttempt(write=write, detail=detail, failure=failure)
 
 
-def _status(write: RepairWrite, path: str, status: int, content: bytes) -> AdoptAttempt:
-    if status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
-        detail = f"POST {path}: HTTP {status}: the service's control area asks for credentials"
+def _not_taken(write: RepairWrite, path: str, answer: PostAnswer, failure: PostFailure) -> AdoptAttempt:
+    if answer.status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+        detail = f"POST {path}: HTTP {answer.status}: the service's control area asks for credentials"
         return _failed(write, AdoptFailure.UNAUTHORIZED, detail)
-    if status == HTTPStatus.CONFLICT:
+    if answer.status == HTTPStatus.CONFLICT:
         return _failed(write, AdoptFailure.REFUSED, f"the speaker holds nothing in slot {write.slot} (HTTP 409)")
-    if HTTPStatus.BAD_REQUEST <= status < HTTPStatus.INTERNAL_SERVER_ERROR:
-        return _failed(write, AdoptFailure.REFUSED, f"POST {path}: HTTP {status}")
-    if status >= HTTPStatus.INTERNAL_SERVER_ERROR:
-        # A server error can come after the copy changed: what the service kept is read later.
-        return _failed(write, AdoptFailure.UNKNOWN, f"POST {path}: HTTP {status}")
-    return _answered(write, path, content)
+    # A server error, or an answer neither 2xx nor 4xx, can come after the copy changed: what
+    # the service kept is read later.
+    return _failed(write, _FAILURES[failure], f"POST {path}: {answer.said}")
 
 
 def _answered(write: RepairWrite, path: str, content: bytes) -> AdoptAttempt:
