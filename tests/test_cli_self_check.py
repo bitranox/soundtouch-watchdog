@@ -34,6 +34,9 @@ from soundtouch_watchdog.adapters.memory.account_fixtures import (
     TARGET,
     account_plan,
     account_site,
+    orion_rows,
+    presets_body,
+    stored_body,
 )
 from soundtouch_watchdog.adapters.memory.site import FixedClock
 from soundtouch_watchdog.adapters.site_access import site_opener
@@ -66,6 +69,7 @@ if TYPE_CHECKING:
     from click.testing import CliRunner, Result
 
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+    from soundtouch_watchdog.adapters.memory.site import FakeSite
     from soundtouch_watchdog.application.ports import StateStore
     from soundtouch_watchdog.application.self_check import StateAccess
 
@@ -1413,22 +1417,29 @@ _DRY_ACCOUNT = {
 }
 
 
-def _passes_at(path: Path, data: dict[str, Any], *at: int) -> None:
-    """Regular passes over the account's site at ``at``, as serve runs them: they keep the presence."""
+def _whole_site() -> FakeSite:
+    # The account's two speakers with a whole copy: a clean pass takes their last-known-goods.
+    whole = account_site()
+    for ip in whole.speakers:
+        whole.stored[ip] = stored_body(orion_rows())
+    return whole
+
+
+def _passes_at(path: Path, data: dict[str, Any], *at: int, site: FakeSite | None = None) -> None:
+    """Regular passes over ``site`` (:func:`_whole_site` by default) at ``at``, as serve runs them."""
     settings = load_watchdog_settings(data)
+    served = _whole_site() if site is None else site
     for when in at:
         store = FileStateStore(path, clock=FixedClock(when), create=False)
-        opener = site_opener(transport=account_site().transport(), clock=FixedClock(when))
+        opener = site_opener(transport=served.transport(), clock=FixedClock(when))
         with opener(settings) as access:
             run_pass(access, store, kind=PassKind.SITE, config=pass_config(settings, notifiers=("ntfy",)))
 
 
-def _never_seen_holding(state: StoredState) -> StoredState:
-    # What a pass keeps for a speaker it read without trusted presets (wedged, radio source not
-    # READY) or did not read: no button held, no run of answering passes.
-    with_speakers = _with_speakers(3)(state)
-    presence = {device_id: Presence({}, None) for device_id in with_speakers.watch.baselines}
-    return replace(with_speakers, account_repairs=replace(with_speakers.account_repairs, presence=presence))
+def _reachable(site: FakeSite, *, reachable: bool) -> FakeSite:
+    for speaker in site.speakers.values():
+        speaker.reachable = reachable
+    return site
 
 
 def _seen_holding(state: StoredState) -> StoredState:
@@ -1482,6 +1493,20 @@ def test_without_short_listed_a_presence_the_file_still_holds_changes_no_byte_of
         ]
 
 
+#: What every ``peer restore`` line says it is about: the restore from peers handles only this loss.
+_LOST_BOTH = "(a button lost from the speaker and its copy)"
+_NEVER_HELD = "never seen holding a button: not answering as itself, radio source not READY, wedged, or no preset held"
+
+
+def _presence_lines(result: Result) -> list[str]:
+    return [line for line in result.stdout.splitlines() if line.startswith(("short presence:", "peer restore:"))]
+
+
+def _not_restorable(**counts: int) -> dict[str, int]:
+    every = {"no-peer": 0, "never-held": 0, "set-differed": 0, "peer-missed-pass": 0}
+    return {**every, **{cause.replace("_", "-"): count for cause, count in counts.items()}}
+
+
 def test_short_listed_before_any_pass_kept_presence_says_none_yet_and_is_no_problem(
     cli_runner: CliRunner, tmp_path: Path
 ) -> None:
@@ -1490,9 +1515,9 @@ def test_short_listed_before_any_pass_kept_presence_says_none_yet_and_is_no_prob
     _saved(data, _with_speakers(3))
     result = _run(cli_runner, data)
     assert result.exit_code == 0, result.output
-    assert (
+    assert _presence_lines(result) == [
         "short presence:   none kept yet: serve keeps it from its first pass after a start with short listed"
-    ) in result.stdout.splitlines()
+    ]
     assert _problems(result) == []
     as_json = _run(cli_runner, data, as_json=True)
     assert as_json.exit_code == 0, as_json.output
@@ -1500,55 +1525,173 @@ def test_short_listed_before_any_pass_kept_presence_says_none_yet_and_is_no_prob
         "kept": False,
         "speakers": 3,
         "seen_holding": 0,
+        "restorable": 0,
+        "not_restorable": _not_restorable(no_peer=3),
         "answering": 0,
         "answering_since": None,
         "last_held_at": None,
     }
 
 
-def test_short_listed_after_passes_counts_the_speakers_seen_holding_a_button(
+def test_short_listed_after_passes_counts_the_speakers_seen_holding_and_restorable_from_peers(
     cli_runner: CliRunner, tmp_path: Path
 ) -> None:
-    # The presence as two of serve's own passes keep it: it grows with every pass.
+    # The presence as two of serve's own passes keep it, both speakers holding the same set.
     data = _data(tmp_path, **_DRY_SHORT)
     path = _saved(data, lambda state: state)
     _passes_at(path, data, NOW - 900, NOW - 300)
     result = _run(cli_runner, data)
-    assert (
-        "short presence:   2 of 2 speakers seen holding a button, last 2026-09-27 16:20 CEST; 2 answering "
-        "since 2026-09-27 16:10 CEST"
-    ) in result.stdout.splitlines()
-    assert "short-presence-empty" not in _kinds(_run(cli_runner, data, as_json=True))
-    assert _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]["short_presence"] == {
+    assert result.exit_code == 0, result.output
+    assert _presence_lines(result) == [
+        "short presence:   2 of 2 speakers seen holding a button, last 2026-09-27 16:20 CEST; 2 answering since "
+        "2026-09-27 16:10 CEST",
+        f"peer restore:     possible for 2 of 2 speakers now {_LOST_BOTH}",
+    ]
+    as_json = _run(cli_runner, data, as_json=True)
+    assert as_json.exit_code == 0, as_json.output
+    assert _envelope(as_json)["data"]["state"]["short_presence"] == {
         "kept": True,
         "speakers": 2,
         "seen_holding": 2,
+        "restorable": 2,
+        "not_restorable": _not_restorable(),
         "answering": 2,
         "answering_since": NOW - 900,
         "last_held_at": NOW - 300,
     }
 
 
-@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
-def test_short_listed_with_passes_that_saw_no_speaker_holding_a_button_is_a_problem(
-    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+def test_answering_since_is_the_newest_run_start_the_restore_from_peers_binds_on(
+    cli_runner: CliRunner, tmp_path: Path
 ) -> None:
-    # Passes kept presence, and none saw a speaker holding a button: every button lost now would
-    # be refused as never held, which looks like a quiet site unless it is said.
+    # The peer missed the middle pass, so its run starts again at the last one: the line shows
+    # that start, not the target's older one, since every peer must have answered since.
     data = _data(tmp_path, **_DRY_SHORT)
-    _saved(data, _never_seen_holding)
-    result = _run(cli_runner, data, as_json=as_json)
-    assert result.exit_code == 1, result.output
-    said = (
-        "the short repair is listed, but no pass that kept presence saw any of the 3 speakers holding a "
-        "button: a button lost now is refused as never held (no-source); a speaker is seen only while it "
-        "answers as itself, its radio source is READY and it is not wedged"
+    path = _saved(data, lambda state: state)
+    site = _whole_site()
+    _passes_at(path, data, NOW - 900, site=site)
+    site.speakers[PEER.ip].reachable = False
+    _passes_at(path, data, NOW - 600, site=site)
+    site.speakers[PEER.ip].reachable = True
+    _passes_at(path, data, NOW - 300, site=site)
+    result = _run(cli_runner, data)
+    assert _presence_lines(result)[0] == (
+        "short presence:   2 of 2 speakers seen holding a button, last 2026-09-27 16:20 CEST; 2 answering since "
+        "2026-09-27 16:20 CEST"
     )
-    if as_json:
-        assert _kinds(result) == ["short-presence-empty"]
-        assert _envelope(result)["data"]["problems"][0]["message"] == said
-        assert _envelope(result)["data"]["state"]["short_presence"]["seen_holding"] == 0
-    else:
-        lines = result.stdout.splitlines()
-        assert "short presence:   0 of 3 speakers seen holding a button; none answering" in lines
-        assert _problems(result) == [f"problem:          {said}"]
+    presence = _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]["short_presence"]
+    assert (presence["answering"], presence["answering_since"]) == (2, NOW - 300)
+
+
+def _every_speaker_unreachable(path: Path, data: dict[str, Any]) -> None:
+    # A pass without short listed takes the last-known-goods; the passes with it read nobody.
+    _passes_at(path, {**data, "watchdog": {**data["watchdog"], **_DRY_ACCOUNT}}, NOW - 1500)
+    _passes_at(path, data, NOW - 900, NOW - 300, site=_reachable(_whole_site(), reachable=False))
+
+
+def _holding_no_preset(path: Path, data: dict[str, Any]) -> None:
+    site = _whole_site()
+    for speaker in site.speakers.values():
+        speaker.presets = presets_body(())
+    _passes_at(path, data, NOW - 900, NOW - 300, site=site)
+
+
+def _one_speaker(path: Path, data: dict[str, Any]) -> None:
+    site = _whole_site()
+    del site.speakers[PEER.ip]
+    _passes_at(path, data, NOW - 900, NOW - 300, site=site)
+
+
+def _sets_differ(path: Path, data: dict[str, Any]) -> None:
+    site = _whole_site()
+    site.speakers[PEER.ip].presets = presets_body(SIX[:5])
+    _passes_at(path, data, NOW - 900, NOW - 300, site=site)
+
+
+def _peer_missed_a_pass(path: Path, data: dict[str, Any]) -> None:
+    # Both held the same set; then the target holds no preset any more and the peer misses the
+    # pass: the target's buttons were last held before a pass its peer missed.
+    site = _whole_site()
+    _passes_at(path, data, NOW - 900, site=site)
+    site.speakers[TARGET.ip].presets = presets_body(())
+    site.speakers[PEER.ip].reachable = False
+    _passes_at(path, data, NOW - 300, site=site)
+
+
+@pytest.mark.parametrize(
+    ("passes", "lines", "presence"),
+    [
+        pytest.param(
+            _every_speaker_unreachable,
+            [
+                "short presence:   0 of 2 speakers seen holding a button; none answering",
+                f"peer restore:     possible for 0 of 2 speakers now {_LOST_BOTH}; not for 2: {_NEVER_HELD}",
+            ],
+            {"seen_holding": 0, "restorable": 0, "not_restorable": _not_restorable(never_held=2)},
+            id="every-speaker-unreachable",
+        ),
+        pytest.param(
+            _holding_no_preset,
+            [
+                "short presence:   0 of 2 speakers seen holding a button; 2 answering since 2026-09-27 16:10 CEST",
+                f"peer restore:     possible for 0 of 2 speakers now {_LOST_BOTH}; not for 2: {_NEVER_HELD}",
+            ],
+            {"seen_holding": 0, "restorable": 0, "not_restorable": _not_restorable(never_held=2)},
+            id="holding-no-preset",
+        ),
+        pytest.param(
+            _one_speaker,
+            [
+                "short presence:   1 of 1 speakers seen holding a button, last 2026-09-27 16:20 CEST; 1 answering "
+                "since 2026-09-27 16:10 CEST",
+                f"peer restore:     possible for 0 of 1 speakers now {_LOST_BOTH}; not for 1: no other speaker "
+                "known on its account",
+            ],
+            {"seen_holding": 1, "restorable": 0, "not_restorable": _not_restorable(no_peer=1)},
+            id="one-speaker",
+        ),
+        pytest.param(
+            _sets_differ,
+            [
+                "short presence:   2 of 2 speakers seen holding a button, last 2026-09-27 16:20 CEST; 2 answering "
+                "since 2026-09-27 16:10 CEST",
+                f"peer restore:     possible for 0 of 2 speakers now {_LOST_BOTH}; not for 2: last held its "
+                "buttons in a set unlike the other speakers'",
+            ],
+            {"seen_holding": 2, "restorable": 0, "not_restorable": _not_restorable(set_differed=2)},
+            id="sets-differ",
+        ),
+        pytest.param(
+            _peer_missed_a_pass,
+            [
+                "short presence:   2 of 2 speakers seen holding a button, last 2026-09-27 16:10 CEST; 1 answering "
+                "since 2026-09-27 16:10 CEST",
+                f"peer restore:     possible for 1 of 2 speakers now {_LOST_BOTH}; not for 1: another speaker of "
+                "its account missed a pass since it last held a button",
+            ],
+            {"seen_holding": 2, "restorable": 1, "not_restorable": _not_restorable(peer_missed_pass=1)},
+            id="peer-missed-a-pass",
+        ),
+    ],
+)
+def test_short_presence_is_information_that_names_its_causes_and_never_a_problem(
+    cli_runner: CliRunner,
+    tmp_path: Path,
+    passes: Callable[[Path, dict[str, Any]], None],
+    lines: list[str],
+    presence: dict[str, Any],
+) -> None:
+    # Whatever serve's own passes kept, self-check exits 0 for it: a site condition the restore
+    # from peers cannot use is shown with its cause, never reported as a problem, so
+    # install-service, --wait and the updater cannot fail an install over it.
+    data = _data(tmp_path, **_DRY_SHORT)
+    passes(_saved(data, lambda state: state), data)
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert _problems(result) == []
+    assert _presence_lines(result) == lines
+    as_json = _run(cli_runner, data, as_json=True)
+    assert as_json.exit_code == 0, as_json.output
+    assert _kinds(as_json) == []
+    kept = _envelope(as_json)["data"]["state"]["short_presence"]
+    assert {key: kept[key] for key in presence} == presence

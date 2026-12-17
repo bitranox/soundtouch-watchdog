@@ -14,6 +14,7 @@ from soundtouch_watchdog.application.self_check import LockProbe, SelfCheckVerdi
 from soundtouch_watchdog.domain.account_report import latch_line, spread_hint
 from soundtouch_watchdog.domain.baseline import shortened_account
 from soundtouch_watchdog.domain.digest import shown_at
+from soundtouch_watchdog.domain.presence import PeerRestore
 from soundtouch_watchdog.domain.repair_types import repair_modes_text
 from soundtouch_watchdog.domain.wedge_repair import release_step
 
@@ -66,7 +67,7 @@ def render_self_check_text(report: SelfCheckReport, *, tz: tzinfo | None) -> str
         lines.extend(_repair_lines(report.state, tz=tz, words=config.latch_words))
         # Only while short is listed: any other configuration prints the lines 0.3.0 printed.
         if report.state.short_presence is not None:
-            lines.append(_line("short presence", _presence(report.state.short_presence, tz=tz)))
+            lines.extend(_presence_lines(report.state.short_presence, tz=tz))
     lines.extend(_line("problem", problem.message) for problem in report.problems)
     lines.append(_verdict(report))
     return "\n".join(lines)
@@ -225,15 +226,49 @@ def _named(device_ids: tuple[str, ...], names: Mapping[str, str]) -> str:
     return ", ".join(names.get(device_id, device_id) for device_id in device_ids)
 
 
-def _presence(presence: ShortPresence, *, tz: tzinfo | None) -> str:
+#: Why a restore from the peers is not possible for a speaker, in the order the repair checks it.
+_HELD_BACK = tuple(verdict for verdict in PeerRestore if verdict is not PeerRestore.POSSIBLE)
+
+
+def _presence_lines(presence: ShortPresence, *, tz: tzinfo | None) -> list[str]:
     if not presence.kept:
-        return "none kept yet: serve keeps it from its first pass after a start with short listed"
+        return [
+            _line("short presence", "none kept yet: serve keeps it from its first pass after a start with short listed")
+        ]
     seen = f"{presence.seen_holding} of {presence.speakers} speakers seen holding a button"
     if presence.last_held_at is not None:
         seen += f", last {shown_at(presence.last_held_at, tz)}"
     if presence.answering_since is None:
-        return f"{seen}; none answering"
-    return f"{seen}; {presence.answering} answering since {shown_at(presence.answering_since, tz)}"
+        seen += "; none answering"
+    else:
+        seen += f"; {presence.answering} answering since {shown_at(presence.answering_since, tz)}"
+    # The restore from peers handles only a loss on both sides; a button the speaker's own copy
+    # still holds is restored from that copy, which presence does not decide.
+    restore = (
+        f"possible for {presence.count(PeerRestore.POSSIBLE)} of {presence.speakers} speakers now "
+        "(a button lost from the speaker and its copy)"
+    )
+    for verdict in _HELD_BACK:
+        if count := presence.count(verdict):
+            restore += f"; not for {count}: {_held_back(verdict)}"
+    return [_line("short presence", seen), _line("peer restore", restore)]
+
+
+def _held_back(verdict: PeerRestore) -> str:
+    match verdict:
+        case PeerRestore.NO_PEER:
+            return "no other speaker known on its account"
+        case PeerRestore.NEVER_HELD:
+            return (
+                "never seen holding a button: not answering as itself, radio source not READY, wedged, "
+                "or no preset held"
+            )
+        case PeerRestore.SET_DIFFERED:
+            return "last held its buttons in a set unlike the other speakers'"
+        case PeerRestore.PEER_MISSED_PASS:
+            return "another speaker of its account missed a pass since it last held a button"
+        case PeerRestore.POSSIBLE:
+            return "possible now"
 
 
 def _verdict(report: SelfCheckReport) -> str:
@@ -272,6 +307,8 @@ def _presence_json(presence: ShortPresence) -> dict[str, Any]:
         "kept": presence.kept,
         "speakers": presence.speakers,
         "seen_holding": presence.seen_holding,
+        "restorable": presence.count(PeerRestore.POSSIBLE),
+        "not_restorable": {verdict.value: presence.count(verdict) for verdict in _HELD_BACK},
         "answering": presence.answering,
         "answering_since": presence.answering_since,
         "last_held_at": presence.last_held_at,

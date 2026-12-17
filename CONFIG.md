@@ -969,15 +969,20 @@ speaker itself (`POST /storePreset` on the speaker's port 8090):
   the button back.
 
 While `short` is listed (a dry run included), every pass keeps that record of each speaker: the last
-pass it held each button and its run of answering passes. `self-check` shows it on its
-`short presence` line (`data.state.short_presence` under `--json`): how many speakers some pass saw
-holding a button, the latest pass that did, and since when the speakers answer, so a record that
-stops growing shows. Before the first pass after a start with `short` listed it says none is kept
-yet, which is no problem. Once passes kept it and none of them saw any speaker holding a button,
-`self-check` reports `short-presence-empty` (exit 1): every button lost then is refused `no-source`.
-A speaker is seen only while it answers as itself, its radio source is READY and it is not wedged,
-so passes on which every speaker was unreachable count the same, until one sees a speaker holding a
-button. Without `short` listed, `self-check` shows none of this.
+pass it held each button, whether its set then matched the other speakers', and its run of
+answering passes. `self-check` shows it on two lines, `short presence` and `peer restore`
+(`data.state.short_presence` under `--json`): how many speakers some pass saw holding a button and
+the latest pass that did; since when every answering speaker has answered (the newest run start,
+the one a restore from peers waits on); and for how many speakers a button lost from the speaker
+and its copy could be restored from the other speakers now, by the repair's own conditions, with
+the first condition each of the others fails: no other speaker known on its account (a speaker
+alone on it, or one the state file holds no account for), never seen holding a button (a speaker
+counts as seen only while it answers as itself, its radio source is READY and it is not wedged, and
+only for a button it holds), its last set unlike the other speakers', or another speaker that missed
+a pass since. A button the speaker's own copy still holds is restored from that copy and needs none
+of this. Before the first pass after a start with `short` listed it says none is kept yet. None of
+it is ever a problem: what it shows is a condition of the site, so it never makes `self-check` exit
+non-zero or `install-service` fail. Without `short` listed, `self-check` shows none of this.
 
 `[watchdog.repair.short]` (shipped in `66-watchdog-repair.toml`) holds its own switch:
 

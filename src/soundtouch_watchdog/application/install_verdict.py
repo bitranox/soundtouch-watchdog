@@ -92,7 +92,6 @@ HISTORY_KINDS = frozenset(
         ProblemKind.PASSES_FAILING,
         ProblemKind.NOTIFIER_FAILING,
         ProblemKind.CORRUPT_NOT_REPORTED,
-        ProblemKind.SHORT_PRESENCE_EMPTY,
     )
 )
 #: Every exit code a verdict carries: verified or not yet run, problems, could not tell, configuration.

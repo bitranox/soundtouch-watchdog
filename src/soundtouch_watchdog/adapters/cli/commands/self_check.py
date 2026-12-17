@@ -91,8 +91,9 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
     run), whether account repair is latched off, an account repair in progress (shown as the file
     holds it: the next pass turns one a stopped process left into interrupted) and the speakers a
     repair still waits to judge; none of these four is a problem. While short is listed: how many
-    speakers the passes saw holding a button for its restore from the other speakers, a problem
-    (short-presence-empty) once passes kept that and saw none. Run it as the user serve runs as.
+    speakers the passes saw holding a button, for how many a button lost from the speaker and its
+    copy could be restored from the other speakers now and why not for the rest; never a problem.
+    Run it as the user serve runs as.
 
     Exit codes: 0 all good, 1 problems found (each listed), 2 the state file is corrupt or the
     command itself failed, 75 the resolver could not answer for repair.speaker_service_url's name

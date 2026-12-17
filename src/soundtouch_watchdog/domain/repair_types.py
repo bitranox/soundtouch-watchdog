@@ -31,6 +31,7 @@ __all__ = [
     "AccountView",
     "AdoptAttempt",
     "AdoptFailure",
+    "HyphenatedEnum",
     "Refusal",
     "RefusalReason",
     "RepairAction",
@@ -181,21 +182,27 @@ class AdoptAttempt:
         return self.failure is None or self.failure is AdoptFailure.UNKNOWN
 
 
-class RefusalReason(StrEnum):
-    """Why a repair was not planned or not performed. The value is the name logs and messages use.
+class HyphenatedEnum(StrEnum):
+    """A string enum whose ``auto()`` values are the member names in lower case with hyphens.
 
-    Each value is its member's name in lower case with hyphens, by one rule rather than typed out
-    per member, so a value can never drift from its name.
-
-    Examples:
-        >>> RefusalReason.ONE_PER_PASS.value, RefusalReason.HOST_MISMATCH.value
-        ('one-per-pass', 'host-mismatch')
+    One rule rather than values typed out per member, so a value can never drift from its name.
     """
 
     @staticmethod
     def _generate_next_value_(name: str, start: int, count: int, last_values: list[Any]) -> str:
         del start, count, last_values
         return name.lower().replace("_", "-")
+
+
+class RefusalReason(HyphenatedEnum):
+    """Why a repair was not planned or not performed. The value is the name logs and messages use.
+
+    Each value is its member's name in lower case with hyphens (:class:`HyphenatedEnum`).
+
+    Examples:
+        >>> RefusalReason.ONE_PER_PASS.value, RefusalReason.HOST_MISMATCH.value
+        ('one-per-pass', 'host-mismatch')
+    """
 
     DISABLED = auto()
     LATCHED = auto()

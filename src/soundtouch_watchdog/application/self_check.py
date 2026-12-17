@@ -36,12 +36,13 @@ see whether the watchdog is alive. So it judges the user it runs as, and changes
   these is a problem: a latch and an interrupted repair were already told to the owner by the
   messages, and ``serve`` runs with either.
 * While the short repair is listed, the presence history its restore from the other speakers reads
-  (:mod:`~..domain.presence`): how many speakers some pass saw holding a button, and how far back
-  their runs of answering passes reach, so a history that is not growing shows. None kept yet is no
-  problem: a pass keeps it only while ``short`` is listed, so the last pass may be from before. One
-  is: passes kept it and none of them saw any speaker holding a button, since every button lost
-  then is refused as never held. The file is the only witness of a pass, so a pass on which every
-  speaker was unreachable counts the same, until a pass sees one holding a button.
+  (:mod:`~..domain.presence`): how many speakers some pass saw holding a button, for how many a
+  button lost from the speaker and its copy could be restored from the peers now (by the repair's
+  own rule, :func:`~..domain.presence.restore_by_speaker`) and why not for the others, and since
+  when every answering speaker has answered, so a history that is not growing, or one the restore
+  can never use, shows. None of it is a problem, in any state: what it shows is a condition of the
+  site (speakers off, holding no preset, alone on their account, holding different sets), which no
+  install or restart can change, so it must not fail ``install-service``.
 
 Every problem found is listed; the verdict is the most severe of them.
 """
@@ -62,6 +63,7 @@ from ..domain.errors import (
     StateFileUnreadableError,
     StateLockTimeoutError,
 )
+from ..domain.presence import PeerRestore, restore_by_speaker
 from ..domain.text import exception_text
 from .watch_pass import fallback_devices, pass_ending_width
 
@@ -134,8 +136,6 @@ class ProblemKind(StrEnum):
     SENDS_NOTHING = "sends-nothing"
     #: The clock repair is live, but this user finds no program by its ssh's name.
     SSH_MISSING = "ssh-missing"
-    #: The short repair is listed and passes kept presence, but none saw any speaker holding a button.
-    SHORT_PRESENCE_EMPTY = "short-presence-empty"
 
 
 class SelfCheckVerdict(StrEnum):
@@ -253,30 +253,35 @@ class AccountRepairState:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ShortPresence:
-    """The short repair's presence history as the state file holds it: whether it is growing.
+    """The short repair's presence history as the state file holds it: whether it grows, and is usable.
 
     Attributes:
         kept: A pass kept presence: one with ``short`` listed, as a pass without it keeps none.
-        speakers: Every speaker a presence names (each one the pass read, or a last-known-good
-            names) or a last-known-good names.
-        seen_holding: How many of them some pass saw holding a button: the ones a lost button can be
-            restored to from the other speakers.
+        speakers: Every speaker a presence or a last-known-good names (a pass keeps presence for
+            each one it read or a last-known-good names).
+        seen_holding: How many of them some pass saw holding a button.
+        restore: Per speaker, in device id order, whether a button lost from it and its copy could
+            be restored from its peers now as presence stands, else the first condition that fails
+            (:func:`~..domain.presence.restore_by_speaker`; its peers are the other speakers the
+            file places on its account, by their last-known-good or an account view).
         answering: How many of them the latest pass read answering, in a run of answering passes.
-        answering_since: When the oldest of those runs began; ``None`` while none answers.
+        answering_since: When the newest of those runs began, so every one of them has answered
+            since; the restore from peers needs each peer to have answered since the button was
+            last held. ``None`` while none answers.
         last_held_at: The latest pass that saw any of them holding a button; ``None`` while none did.
     """
 
     kept: bool
     speakers: int
     seen_holding: int
+    restore: tuple[PeerRestore, ...]
     answering: int
     answering_since: int | None
     last_held_at: int | None
 
-    @property
-    def never_seen_holding(self) -> bool:
-        """Passes kept presence and none saw a speaker holding a button: the reported problem."""
-        return self.kept and not self.seen_holding
+    def count(self, verdict: PeerRestore) -> int:
+        """How many speakers ``restore`` gives ``verdict``."""
+        return self.restore.count(verdict)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -497,17 +502,29 @@ def _summary(stored: StoredState, *, config: SelfCheckConfig, now: int) -> State
     )
 
 
+def _accounts(stored: StoredState) -> dict[str, str]:
+    # The file holds no reading: a speaker's account is what its last-known-good names, else what an
+    # account view (an account with a fault, as a pass saw it whole) places it in. A view wins, as a
+    # pass's account_devices took it from that pass's readings too.
+    accounts = {device_id: baseline.account for device_id, baseline in stored.watch.baselines.items()}
+    for account, view in sorted(stored.account_repairs.views.items()):
+        accounts.update(dict.fromkeys(view.speakers, account))
+    return accounts
+
+
 def _short_presence(stored: StoredState) -> ShortPresence:
     # As loaded: a time ahead of the clock is the pass's to forget (without_times_ahead), under the lock.
     presence = stored.account_repairs.presence
+    restore = restore_by_speaker(presence, _accounts(stored))
     holding = [seen for seen in presence.values() if seen.last_held]
     runs = [seen.answering_since for seen in presence.values() if seen.answering_since is not None]
     return ShortPresence(
         kept=bool(presence),
-        speakers=len(set(presence) | set(stored.watch.baselines)),
+        speakers=len(restore),
         seen_holding=len(holding),
+        restore=tuple(restore[device_id] for device_id in sorted(restore)),
         answering=len(runs),
-        answering_since=min(runs, default=None),
+        answering_since=max(runs, default=None),
         last_held_at=max((pair.at for seen in holding for pair in seen.last_held.values()), default=None),
     )
 
@@ -553,17 +570,4 @@ def _state_problems(summary: StateSummary, *, config: SelfCheckConfig) -> list[P
     for name, streak in summary.notifier_streaks.items():
         message = f"the {name} notifier failed {streak.failures} delivery(ies) in a row; last: {streak.last_reason}"
         problems.append(Problem(ProblemKind.NOTIFIER_FAILING, message))
-    problems.extend(_presence_problems(summary.short_presence))
     return problems
-
-
-def _presence_problems(presence: ShortPresence | None) -> tuple[Problem, ...]:
-    """Passes kept presence and none saw a speaker holding a button; none kept yet is no problem."""
-    if presence is None or not presence.never_seen_holding:
-        return ()
-    message = (
-        f"the short repair is listed, but no pass that kept presence saw any of the {presence.speakers} "
-        "speakers holding a button: a button lost now is refused as never held (no-source); a speaker is "
-        "seen only while it answers as itself, its radio source is READY and it is not wedged"
-    )
-    return (Problem(ProblemKind.SHORT_PRESENCE_EMPTY, message),)

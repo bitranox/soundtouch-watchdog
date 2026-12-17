@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 from .account_view import short_slots, thin_in_service
 from .classify import compare_stored
 from .findings import FindingKind
+from .presence import PeerRestore, answered_since, peer_restore
 from .readings import RowVerdict
 from .repair import RepairPlan, judgeable, registry_problem, shareable, target_account
 from .repair_types import Refusal, RefusalReason, RepairAction, RepairWrite, StationKey
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from .findings import Finding
-    from .presence import Presence, SlotHeld
+    from .presence import SlotHeld
     from .readings import DeviceRef, SpeakerReading, StoredRow
     from .repair import RepairEvidence
     from .repair_types import RepairPlanSettings
@@ -239,25 +240,36 @@ class _Sources:
         return None
 
     def _held_before(self, slots: tuple[int, ...]) -> Refusal | None:
+        # The presence conditions are peer_restore's, the rule self-check counts by; this names
+        # every button that fails the first of them, and for a missed pass every late peer.
         seen = self._presence.get(self._finding.subject)
+        peers = tuple(self._presence.get(d.device_id) for d in self._peers)
+        verdicts = {s: peer_restore(seen, s, peers) for s in slots}
+        for verdict, reason, said in _HELD_REFUSALS:
+            failing = tuple(s for s in slots if verdicts[s] is verdict)
+            if failing:
+                return _refuse(reason, self._finding, f"button(s) {_buttons(failing)} {said}")
+        late_slots = tuple(s for s in slots if verdicts[s] is PeerRestore.PEER_MISSED_PASS)
         held: Mapping[int, SlotHeld] = {} if seen is None else seen.last_held
-        never = tuple(s for s in slots if s not in held)
-        if never:
-            detail = f"button(s) {_buttons(never)} were never seen held on this speaker"
-            return _refuse(RefusalReason.NO_SOURCE, self._finding, detail)
-        unmatched = tuple(s for s in slots if not held[s].matched)
-        if unmatched:
-            detail = f"button(s) {_buttons(unmatched)} were last held in a set unlike the other speakers'"
-            return _refuse(RefusalReason.SET_DIFFERED, self._finding, detail)
         missed = [
             f"{d.name} ({d.device_id}) button(s) {_buttons(late)}"
             for d in self._peers
-            if (late := tuple(s for s in slots if not _answered_since(self._presence.get(d.device_id), held[s].at)))
+            if (late := tuple(s for s in late_slots if not answered_since(self._presence.get(d.device_id), held[s].at)))
         ]
         if missed:
             detail = f"did not answer on every pass since the button was last held: {'; '.join(missed)}"
             return _refuse(RefusalReason.PEER_MISSED_PASS, self._finding, detail)
         return None
+
+
+#: The presence verdicts that refuse with a per-button detail, in the order they are checked; a
+#: missed pass is named per peer instead. No peer is refused before (``_peer_rows``), kept here so
+#: the rule holds on its own.
+_HELD_REFUSALS = (
+    (PeerRestore.NO_PEER, RefusalReason.NO_SOURCE, "have no other speaker to restore from"),
+    (PeerRestore.NEVER_HELD, RefusalReason.NO_SOURCE, "were never seen held on this speaker"),
+    (PeerRestore.SET_DIFFERED, RefusalReason.SET_DIFFERED, "were last held in a set unlike the other speakers'"),
+)
 
 
 def _location_problem(finding: Finding, rows: tuple[StoredRow, ...], settings: RepairPlanSettings) -> Refusal | None:
@@ -303,10 +315,6 @@ def _peer_row(peers: tuple[DeviceRef, ...], readings: Mapping[str, SpeakerReadin
     if len(found) != 1:
         return None
     return _ok_rows(readings[peers[0].device_id], slot)[0]
-
-
-def _answered_since(seen: Presence | None, held_at: int) -> bool:
-    return seen is not None and seen.answering_since is not None and seen.answering_since <= held_at
 
 
 def _store(device: DeviceRef, row: StoredRow) -> RepairWrite:

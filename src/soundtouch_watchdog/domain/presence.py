@@ -18,25 +18,41 @@ A host clock that stepped back behind any time a presence holds forgets every pr
 (:func:`without_times_ahead`): the restore from peers reads the ORDER of those times (a peer's run
 began no later than the last pass the speaker held the button), and times set back to the clock
 would collapse that order, so a peer that missed a pass could read as having answered on every one.
+
+What presence alone says of a restore from the peers (:func:`peer_restore`, per button, and
+:func:`speaker_restore`, per speaker) is what the short repair refuses on and what ``self-check``
+counts, so the two cannot differ: the peers' own entries and copies are read at the pass and are
+not here.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import auto
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from .account_view import account_devices, account_readings
 from .repair import presets_trusted
-from .repair_types import StationKey
+from .repair_types import HyphenatedEnum, StationKey
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from .readings import SiteReading, SpeakerReading
     from .watch import WatchState
 
-__all__ = ["Presence", "SlotHeld", "observed_presence", "without_times_ahead"]
+__all__ = [
+    "PeerRestore",
+    "Presence",
+    "SlotHeld",
+    "answered_since",
+    "observed_presence",
+    "peer_restore",
+    "restore_by_speaker",
+    "speaker_restore",
+    "without_times_ahead",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +117,120 @@ def without_times_ahead(presences: Mapping[str, Presence], *, now: int) -> Mappi
     if any(seen.ahead_of(now) for seen in presences.values()):
         return {}
     return presences
+
+
+class PeerRestore(HyphenatedEnum):
+    """What presence says of restoring a button from the peers: possible now, or the first condition it fails.
+
+    The conditions in the order the short repair checks them (design 4.3 conditions 1 to 3, as far
+    as presence holds them).
+    """
+
+    #: Presence allows it: held in a set matching the peers', every peer answered on every pass since.
+    POSSIBLE = auto()
+    #: The speaker has no other speaker on its account to restore from.
+    NO_PEER = auto()
+    #: No pass saw the speaker holding the button.
+    NEVER_HELD = auto()
+    #: The last pass that saw it holding the button saw a set unlike its peers'.
+    SET_DIFFERED = auto()
+    #: A peer did not answer on every pass since the button was last held.
+    PEER_MISSED_PASS = auto()
+
+
+#: A speaker's verdict is the furthest any of its buttons gets, furthest first.
+_FURTHEST_FIRST = (
+    PeerRestore.POSSIBLE,
+    PeerRestore.PEER_MISSED_PASS,
+    PeerRestore.SET_DIFFERED,
+    PeerRestore.NEVER_HELD,
+    PeerRestore.NO_PEER,
+)
+
+
+def answered_since(seen: Presence | None, held_at: int) -> bool:
+    """Whether a peer answered on the pass at ``held_at`` and on every pass since.
+
+    Examples:
+        >>> answered_since(Presence({}, 600), 600), answered_since(Presence({}, 601), 600), answered_since(None, 600)
+        (True, False, False)
+    """
+    return seen is not None and seen.answering_since is not None and seen.answering_since <= held_at
+
+
+def peer_restore(seen: Presence | None, slot: int, peers: Sequence[Presence | None]) -> PeerRestore:
+    """What presence says of restoring button ``slot`` of a speaker from its peers now.
+
+    Args:
+        seen: The speaker's presence; ``None`` when none is kept for it.
+        slot: The button.
+        peers: The presence of every other speaker of its account, ``None`` for one with none kept.
+
+    Returns:
+        ``POSSIBLE``, or the first condition that fails.
+
+    Examples:
+        >>> held = Presence({3: SlotHeld(600, matched=True)}, 300)
+        >>> [peer_restore(held, 3, peers).value for peers in ((), (Presence({}, 300),), (Presence({}, 900),))]
+        ['no-peer', 'possible', 'peer-missed-pass']
+        >>> unmatched = Presence({3: SlotHeld(600, matched=False)}, 300)
+        >>> peer_restore(held, 4, (held,)).value, peer_restore(unmatched, 3, (held,)).value
+        ('never-held', 'set-differed')
+    """
+    if not peers:
+        return PeerRestore.NO_PEER
+    held = None if seen is None else seen.last_held.get(slot)
+    if held is None:
+        return PeerRestore.NEVER_HELD
+    if not held.matched:
+        return PeerRestore.SET_DIFFERED
+    if not all(answered_since(peer, held.at) for peer in peers):
+        return PeerRestore.PEER_MISSED_PASS
+    return PeerRestore.POSSIBLE
+
+
+def speaker_restore(seen: Presence | None, peers: Sequence[Presence | None]) -> PeerRestore:
+    """The furthest any button the speaker was seen holding gets in :func:`peer_restore`.
+
+    ``POSSIBLE`` when a button it holds now could, once lost from the speaker and its copy, be
+    restored from its peers as presence stands.
+
+    Examples:
+        >>> held = Presence({3: SlotHeld(600, False), 4: SlotHeld(600, True)}, 300)
+        >>> speaker_restore(held, (Presence({}, 300),)).value, speaker_restore(Presence({}, 300), (held,)).value
+        ('possible', 'never-held')
+    """
+    if not peers:
+        return PeerRestore.NO_PEER
+    slots = () if seen is None else tuple(seen.last_held)
+    verdicts = {peer_restore(seen, slot, peers) for slot in slots}
+    return next((verdict for verdict in _FURTHEST_FIRST if verdict in verdicts), PeerRestore.NEVER_HELD)
+
+
+def restore_by_speaker(presences: Mapping[str, Presence], accounts: Mapping[str, str]) -> dict[str, PeerRestore]:
+    """:func:`speaker_restore` for every speaker ``presences`` or ``accounts`` names.
+
+    Args:
+        presences: Each speaker's presence, by device id.
+        accounts: Each known speaker's account, by device id; an empty account shares with nobody.
+            Its peers are the other speakers named with the same account.
+
+    Returns:
+        The verdicts, by device id.
+
+    Examples:
+        >>> seen = {"A": Presence({3: SlotHeld(600, True)}, 300), "B": Presence({3: SlotHeld(600, True)}, 300)}
+        >>> {d: v.value for d, v in restore_by_speaker(seen, {"A": "x", "B": "x", "C": ""}).items()}
+        {'A': 'possible', 'B': 'possible', 'C': 'no-peer'}
+    """
+    verdicts: dict[str, PeerRestore] = {}
+    for device_id in sorted(set(presences) | set(accounts)):
+        account = accounts.get(device_id, "")
+        peers = tuple(
+            presences.get(o) for o, a in sorted(accounts.items()) if account and a == account and o != device_id
+        )
+        verdicts[device_id] = speaker_restore(presences.get(device_id), peers)
+    return verdicts
 
 
 _NONE = Presence({}, None)
