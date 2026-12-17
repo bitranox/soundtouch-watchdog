@@ -31,6 +31,7 @@ from soundtouch_watchdog.domain.digest import VersionChange
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.floor import HELD_SHOWN, HeldMessage, MessageFloor
 from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
+from soundtouch_watchdog.domain.presence import Presence, SlotHeld
 from soundtouch_watchdog.domain.readings import DeviceRef, Preset, RowVerdict, StoredRow
 from soundtouch_watchdog.domain.repair_types import AccountView, RepairResult, SpeakerView, StationKey
 from soundtouch_watchdog.domain.watch import AlertKey, Baseline, KeyState, WatchState
@@ -295,14 +296,38 @@ class WedgeRecordDoc(_Stored, frozen=True, extra="forbid"):
         return self
 
 
+class SlotHeldDoc(_Stored, frozen=True, extra="forbid"):
+    """One button's last held pass of one speaker: a list entry, since a JSON key is a string."""
+
+    slot: StrictInt
+    at: StrictInt
+    matched: StrictBool
+
+
+class PresenceDoc(_Stored, frozen=True, extra="forbid"):
+    """A ``Presence``; a button held twice is corrupt."""
+
+    last_held: tuple[SlotHeldDoc, ...]
+    answering_since: StrictInt | None
+
+    @model_validator(mode="after")
+    def _one_pass_per_button(self) -> PresenceDoc:
+        slots = [entry.slot for entry in self.last_held]
+        if len(set(slots)) != len(slots):
+            raise ValueError("a presence holds a button's pass twice")
+        return self
+
+
 class AccountRepairsDoc(_Stored, frozen=True, extra="forbid"):
-    """The ``AccountRepairs``: every account's last repair, every account view, the latch and every press."""
+    """The ``AccountRepairs``: every account's last repair, every account view, the latch, every press and presence."""
 
     records: dict[str, AccountRepairRecordDoc] = Field(default_factory=lambda: {})
     views: dict[str, AccountViewDoc] = Field(default_factory=lambda: {})
     latch: RepairLatchDoc | None = None
     # A file saved before the wedge repair existed has none: no speaker was pressed.
     wedges: dict[str, WedgeRecordDoc] = Field(default_factory=lambda: {})
+    # A file saved before the short repair existed has none: no speaker was watched for it.
+    presence: dict[str, PresenceDoc] = Field(default_factory=lambda: {})
 
 
 #: Nothing repaired, nothing seen, not latched: the default a file without the key loads with.
@@ -332,16 +357,17 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
     def saved_form(self) -> dict[str, Any]:
         """The JSON object the state file holds for this document.
 
-        ``account_repairs`` is left out while it holds nothing, and its ``wedges`` while no speaker
-        was pressed. The builds before account repair and before the wedge repair read the file
-        with ``extra="forbid"``, so a file carrying either key, even empty, would be set aside as
-        corrupt after a rollback to them; loading supplies the empty default again. The keys are
-        excluded by name: ``exclude_defaults`` would also drop the defaulted fields those builds
-        always write.
+        ``account_repairs`` is left out while it holds nothing, its ``wedges`` while no speaker
+        was pressed and its ``presence`` while the short repair keeps none. The builds before
+        account repair, the wedge repair and the short repair read the file with
+        ``extra="forbid"``, so a file carrying such a key, even empty, would be set aside as corrupt
+        after a rollback to them; loading supplies the empty default again. The keys are excluded
+        by name: ``exclude_defaults`` would also drop the defaulted fields those builds always
+        write.
 
         Returns:
             The document dumped in JSON mode, without ``account_repairs`` while it is empty and
-            without its ``wedges`` while they are.
+            without each of its keys above while it is.
 
         Examples:
             >>> "account_repairs" in document_of(StoredState.fresh()).saved_form()
@@ -349,11 +375,11 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
             >>> sorted(document_of(StoredState.fresh()).saved_form())[:3]
             ['baselines', 'clock_repairs', 'corrupt_notice']
         """
-        if self.account_repairs == _NO_ACCOUNT_REPAIRS:
+        repairs = self.account_repairs
+        if repairs == _NO_ACCOUNT_REPAIRS:
             return self.model_dump(mode="json", exclude={"account_repairs"})
-        if not self.account_repairs.wedges:
-            return self.model_dump(mode="json", exclude={"account_repairs": {"wedges"}})
-        return self.model_dump(mode="json")
+        empty = {key for key, held in (("wedges", repairs.wedges), ("presence", repairs.presence)) if not held}
+        return self.model_dump(mode="json", exclude={"account_repairs": empty})
 
     @model_validator(mode="after")
     def _one_record_per_key(self) -> StateDocument:
@@ -566,6 +592,7 @@ def _account_repairs_doc(repairs: AccountRepairs) -> AccountRepairsDoc:
         views={account: _view_doc(view) for account, view in repairs.views.items()},
         latch=None if latch is None else RepairLatchDoc(since=latch.since, reason=latch.reason, detail=latch.detail),
         wedges={device_id: _wedge_doc(record) for device_id, record in repairs.wedges.items()},
+        presence={device_id: _presence_doc(seen) for device_id, seen in repairs.presence.items()},
     )
 
 
@@ -576,7 +603,18 @@ def _account_repairs(doc: AccountRepairsDoc) -> AccountRepairs:
         views={account: _view(view) for account, view in doc.views.items()},
         latch=None if latch is None else RepairLatch(since=latch.since, reason=latch.reason, detail=latch.detail),
         wedges={device_id: _wedge(record) for device_id, record in doc.wedges.items()},
+        presence={device_id: _presence(seen) for device_id, seen in doc.presence.items()},
     )
+
+
+def _presence_doc(seen: Presence) -> PresenceDoc:
+    held = tuple(SlotHeldDoc(slot=slot, at=pair.at, matched=pair.matched) for slot, pair in seen.last_held.items())
+    return PresenceDoc(last_held=held, answering_since=seen.answering_since)
+
+
+def _presence(doc: PresenceDoc) -> Presence:
+    held = {entry.slot: SlotHeld(at=entry.at, matched=entry.matched) for entry in doc.last_held}
+    return Presence(held, doc.answering_since)
 
 
 def _wedge_doc(record: WedgeRecord) -> WedgeRecordDoc:

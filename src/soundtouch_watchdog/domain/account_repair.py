@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final
 from .account_view import seen_unchanged
 from .baseline import shortened_account
 from .findings import FindingKind
+from .presence import Presence
 from .readings import RowVerdict
 from .repair import judgeable, presets_trusted
 from .repair_types import AccountView, Refusal, RefusalReason, RepairResult, StationKey
@@ -478,10 +479,11 @@ class AccountRepairPolicy:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AccountRepairs:
-    """Every account's last repair, every speaker's last wedge repair, the site latch, and every account view.
+    """Every account's last repair, every speaker's last wedge repair, the site latch, every account view and presence.
 
     The wedge repairs live here because they share the latch, the write-ahead turned
-    ``interrupted`` at load, ``repair-reset`` and the held alerts with the account repairs.
+    ``interrupted`` at load, ``repair-reset`` and the held alerts with the account repairs. The
+    presences live here beside the views: both are what the repairs observe between passes.
 
     Attributes:
         records: Each account's last repair, by account id; an account never repaired is absent.
@@ -489,18 +491,22 @@ class AccountRepairs:
             period and the per-slot hold are measured from it.
         latch: Why automatic account and wedge repair is off; ``None`` while it is on.
         wedges: Each speaker's last wedge repair, by device id; a speaker never pressed is absent.
+        presence: Each speaker's presence (:mod:`.presence`), by device id; kept only while the
+            short repair is on, empty otherwise.
     """
 
     records: Mapping[str, AccountRepairRecord]
     views: Mapping[str, AccountView]
     latch: RepairLatch | None = None
     wedges: Mapping[str, WedgeRecord] = field(default_factory=dict[str, WedgeRecord])
+    presence: Mapping[str, Presence] = field(default_factory=dict[str, Presence])
 
     def __post_init__(self) -> None:
         """Keep read-only copies of the mappings, sorted, so equal states compare and save equal."""
         object.__setattr__(self, "records", MappingProxyType(dict(sorted(self.records.items()))))
         object.__setattr__(self, "views", MappingProxyType(dict(sorted(self.views.items()))))
         object.__setattr__(self, "wedges", MappingProxyType(dict(sorted(self.wedges.items()))))
+        object.__setattr__(self, "presence", MappingProxyType(dict(sorted(self.presence.items()))))
 
     @classmethod
     def empty(cls) -> AccountRepairs:
@@ -596,8 +602,8 @@ class AccountRepairs:
         A time ahead of the clock was taken while the host's clock ran ahead and was corrected
         since; kept, it would hold a slot, the quiet period or a window for the length of the skew.
         The fold re-arms a confirm hold armed ahead of the clock from now the same way. Covered: each
-        record's start and first look, each wedge record's start, each view's ``at`` and every slot
-        time.
+        record's start and first look, each wedge record's start, each view's ``at``, every slot
+        time and every presence's times.
 
         Args:
             now: Epoch seconds of this pass.
@@ -627,7 +633,8 @@ class AccountRepairs:
             for account, view in self.views.items()
         }
         wedges = {device_id: replace(w, at=min(w.at, now)) for device_id, w in self.wedges.items()}
-        return replace(self, records=records, views=views, wedges=wedges)
+        presence = {device_id: seen.at_most(now) for device_id, seen in self.presence.items()}
+        return replace(self, records=records, views=views, wedges=wedges, presence=presence)
 
     def press_problem(self, subject: str, account: str | None, *, now: int, policy: WedgePolicy) -> Refusal | None:
         """Why the speaker ``subject`` may not be pressed now: the site latch, its account's repair, or its own window.
