@@ -17,13 +17,18 @@ when they were left:
   ``serve`` is what clears them; beside a blocking problem they are still reported apart from it.
 * After the start they count only once serve has run a pass since the start: until then they
   are pending, like "no pass yet", and ``--wait`` keeps waiting for that pass.
-* After a pass since the start, one the check before the start already noted still stands: it is
-  the site's own condition (a mail relay that is down, a message no notifier took), which a
-  release can neither cause nor clear, so it is reported apart (:attr:`Judged.noted`) and does not
-  fail the install. It is the same problem only about the same thing: the same notifier, the
-  same streak of failing passes, the same last completed pass, the same corrupt file moved aside.
-  So a streak or a failing notifier that began since the start, and any of them on a first
-  install or after a check before the start that noted nothing, fails as every problem does.
+* After a pass since the start, a problem of :data:`STANDING_KINDS` that the check before the
+  start already noted, about the same thing, stood before the install: it is reported apart
+  (:attr:`Judged.noted`) and does not fail the install. That is a notifier that keeps failing
+  beside one that delivers (the same notifier, named by the problem's ``notifier``), and a
+  corrupt state file no message has reported yet (the same file moved aside). A site whose only
+  notifier fails never gets here: serve refuses to run when its start message reaches no
+  notifier, so systemd restarts it and the install fails, on every release. A release that breaks
+  a notifier already failing before the install is verified too: the failure looks the same
+  before and after. A notifier failing since the start, another corrupt file, a problem without
+  what names it (a ``self-check`` too old to name the notifier), anything on a first install, and
+  every other kind fails as every problem does: a failing streak or a stale last pass seen after
+  a pass since the start is never the one seen before it.
 
 After the start nothing is verified before a pass has run since it either: a report with nothing to
 say about a state whose last pass is an earlier process's says nothing about what was just
@@ -52,13 +57,16 @@ import math
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
 
 from .install_ports import NO_ENVELOPE
 from .self_check import LOOKUP_UNANSWERED, ProblemKind
 from .unit_status import SHOWN, UnitStatus, parse_unit_status, unit_failure
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
     from .install_ports import CheckedProblem, CommandResult, InstallPlan, SelfCheckRun
 
 __all__ = [
@@ -67,6 +75,7 @@ __all__ = [
     "NOT_YET_RUN_SUMMARY",
     "PENDING_AFTER_AN_EARLIER_SERVE",
     "PENDING_SINCE_START",
+    "STANDING_KINDS",
     "VERIFIED_SUMMARY",
     "Judged",
     "Verification",
@@ -90,8 +99,8 @@ PENDING_AFTER_AN_EARLIER_SERVE = "no pass has completed since the start yet; the
 #: Problems that only describe what earlier passes did or left: before the start they are reported,
 #: not blocking, since starting ``serve`` is what clears them (a re-install after fixing a broken
 #: notifier, or after the service stood still long enough to go stale); after it they count from
-#: the first pass since the start, unless the check before the start already reported the same
-#: one. A corrupt state file (``state-corrupt``) is not among them: it is the file as it is now,
+#: the first pass since the start, unless one of :data:`STANDING_KINDS` stood before the install.
+#: A corrupt state file (``state-corrupt``) is not among them: it is the file as it is now,
 #: not a pass's record.
 HISTORY_KINDS = frozenset(
     kind.value
@@ -102,6 +111,28 @@ HISTORY_KINDS = frozenset(
         ProblemKind.CORRUPT_NOT_REPORTED,
     )
 )
+
+
+def _notifier_named(problem: CheckedProblem, _run: SelfCheckRun) -> str | None:
+    return problem.notifier
+
+
+def _file_moved_to(_problem: CheckedProblem, run: SelfCheckRun) -> str | None:
+    return run.corrupt_moved_to
+
+
+#: What a problem that can stand before the install is about, by its kind: the notifier it names,
+#: or the corrupt file moved aside.
+_ABOUT: Final[Mapping[str, Callable[[CheckedProblem, SelfCheckRun], str | None]]] = MappingProxyType(
+    {
+        ProblemKind.NOTIFIER_FAILING.value: _notifier_named,
+        ProblemKind.CORRUPT_NOT_REPORTED.value: _file_moved_to,
+    }
+)
+#: The history problems that can stand before the install after a pass since the start. A pass
+#: since the start ends a failing streak and freshens the last pass, so passes-failing and
+#: last-pass-stale never can.
+STANDING_KINDS = frozenset(_ABOUT)
 #: Every exit code a verdict carries: verified or not yet run, problems, could not tell, configuration.
 EXIT_CODES = (0, 1, 2, 78)
 
@@ -202,7 +233,8 @@ def judge_after_start(
     ran = any(since_the_start(at, started_at=started_at, now=now) for at in (run.last_pass_at, run.failing_since))
     if ran:
         # A check before the start that blocked never gets here: the install was not started.
-        stood = frozenset(_subject(problem, run=before) for problem in _split_history(before)[0])
+        noted = (_subject(problem, run=before) for problem in _split_history(before)[0])
+        stood = frozenset(subject for subject in noted if subject is not None)
         return _judge_since_the_start(run, stood=stood, plan=plan)
     if run.exit_code == _VERIFIED and not run.problems:
         return Judged(
@@ -284,7 +316,8 @@ def with_unit_status(
     status = read_unit_status(shown, unit_name=unit_name)
     if isinstance(status, Judged):
         if judged.verification is not Verification.FAILED:
-            return status
+            # What stood before the install stays reported beside the could-not-tell.
+            return dataclasses.replace(status, noted=judged.noted)
         return dataclasses.replace(judged, problems=(*judged.problems, *status.problems))
     failure = unit_failure(unit_name, status, baseline=baseline)
     if failure is None:
@@ -357,26 +390,21 @@ def _judge(run: SelfCheckRun, *, plan: InstallPlan, history_left: bool = False) 
 
 @dataclass(frozen=True, slots=True)
 class _Subject:
-    """What one history problem is about: its kind and the record it names."""
+    """What one problem of :data:`STANDING_KINDS` is about: its kind and the notifier or file it names."""
 
     kind: str
-    about: str | int | None
+    about: str | None
 
 
-def _subject(problem: CheckedProblem, *, run: SelfCheckRun) -> _Subject:
-    """The notifier, streak, last pass or corrupt file a history problem of ``run`` is about."""
-    match problem.kind:
-        case ProblemKind.NOTIFIER_FAILING:
-            about: str | int | None = problem.notifier
-        case ProblemKind.PASSES_FAILING:
-            about = run.failing_since
-        case ProblemKind.LAST_COMPLETED_STALE:
-            about = run.last_pass_at
-        case ProblemKind.CORRUPT_NOT_REPORTED:
-            about = run.corrupt_moved_to
-        case _:
-            about = None
-    return _Subject(kind=problem.kind, about=about)
+def _subject(problem: CheckedProblem, *, run: SelfCheckRun) -> _Subject | None:
+    """The notifier or corrupt file a problem of ``run`` is about; ``None`` when it can never stand.
+
+    A problem of another kind, or one that does not name its notifier or file, is ``None``: it
+    fails closed, since nothing tells it from another of its kind.
+    """
+    named = _ABOUT.get(problem.kind)
+    about = None if named is None else named(problem, run)
+    return None if about is None else _Subject(kind=problem.kind, about=about)
 
 
 def _judge_since_the_start(run: SelfCheckRun, *, stood: frozenset[_Subject], plan: InstallPlan) -> Judged:
@@ -395,7 +423,8 @@ def _judge_since_the_start(run: SelfCheckRun, *, stood: frozenset[_Subject], pla
 
 
 def _stands(problem: CheckedProblem, *, run: SelfCheckRun, stood: frozenset[_Subject]) -> bool:
-    return problem.kind in HISTORY_KINDS and _subject(problem, run=run) in stood
+    subject = _subject(problem, run=run)
+    return subject is not None and subject in stood
 
 
 def _split_history(run: SelfCheckRun) -> tuple[tuple[CheckedProblem, ...], SelfCheckRun]:

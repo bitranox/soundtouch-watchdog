@@ -403,15 +403,18 @@ sends; with start off and nothing for a pass to send, a notifier fixed since sti
 after the first pass." So with `start = false`, a pass with nothing to report sends nothing and the
 notifier's failing streak outlives the first pass.
 
-Such a problem, reported by the check before the start and again after a pass since it, about the
-same notifier, the same streak of failing passes, the same last pass or the same corrupt file,
-**stood before the install**: the site's own condition (a mail relay that is down, a token not
-yet fixed), which a re-install can neither cause nor clear. The output lists it on a
-`stood before:` line (`data.verification.stood_before` under `--json`) and the install does not
-fail on it, so an updater that installs each release and rolls back a failing one does not roll
-back a sound release while the condition lasts. A problem that is new since the start still
-fails the install (exit 1): another notifier failing, a streak of failing passes that began
-since the start, another corrupt file, and any of them on a first install.
+Two problems the check before the start reports, and the check after a pass since the start
+reports again, **stood before the install**: a notifier that keeps failing beside one that
+delivers (the same notifier), and a corrupt state file no message has reported yet (the same
+file). The output lists them on a `stood before:` line (`data.verification.stood_before` under
+`--json`) and the install does not fail on them, so an updater that installs each release and
+rolls back a failing one does not roll back a sound release while such a condition lasts. The
+cost: a release that breaks a notifier already failing before the install is verified too, since
+both versions fail to deliver through it. A site whose only notifier fails cannot run `serve` at
+all (its start message reaches no notifier, so it exits 75 and systemd restarts it), so
+`install-service` still fails there, on every release. Every other problem fails the install
+(exit 1): a notifier failing since the start, another corrupt file, a streak of failing passes, a
+stale last pass, a `self-check` too old to name the notifier, and anything on a first install.
 
 #### 6. Run `test-alert` and `self-check` as the run user
 

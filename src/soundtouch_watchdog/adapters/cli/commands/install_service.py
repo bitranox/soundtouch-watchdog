@@ -147,13 +147,16 @@ def cli_install_service(
     until a pass completes); the command also asks systemd whether the unit runs (or restarted).
     Until such a pass, the command ends with "installed, not yet run (first pass pending)", and a
     serve that fails after it ended (a start message no notifier took, minutes later) is not seen.
-    After such a pass, a problem about earlier passes that the check before the start already
-    reported, about the same notifier, the same streak, the same last pass or the same corrupt
-    file, stood before the install: the site's own condition (a mail relay that is down, a token
-    not yet fixed), which a re-install can neither cause nor clear. It is shown as "stood before"
-    and does not fail the install; one that is new since the start fails it, on a first install
-    too. --wait SECONDS keeps checking, self-check and systemd, until self-check reports nothing
-    after a pass since the start but what stood before the install.
+    After such a pass, two problems the check before the start already reported stood before the
+    install: a notifier that keeps failing beside one that delivers (the same notifier), and a
+    corrupt state file no message has reported yet (the same file). They are shown as "stood
+    before" and do not fail the install. So a release that breaks a notifier already failing
+    before it is verified too: both versions fail to deliver through it. A site whose only
+    notifier fails cannot run serve at all (its start message reaches no notifier), so the install
+    still fails there. Every other problem fails the install, also a notifier failing since the
+    start, another corrupt file, a self-check too old to name the notifier, and a first install.
+    --wait SECONDS keeps checking, self-check and systemd, until self-check reports nothing after a
+    pass since the start but what stood before the install.
 
     The stop timeout is the longest stop of serve under the configuration serve sees (as
     self-check computes it as the run user) plus a margin, for the larger of the site

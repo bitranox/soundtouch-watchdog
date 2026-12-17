@@ -1412,8 +1412,9 @@ def _corrupt(moved_to: str) -> str:
     return f"the state file was corrupt and was moved aside to {moved_to}; no message has reported it yet"
 
 
-#: A history problem self-check reported before the start and reports again after a pass since it:
-#: the site's own condition (a mail relay down, a message no notifier took), which no release fixes.
+#: A problem self-check reported before the start and reports again after a pass since it, about
+#: the same thing: a notifier that keeps failing (beside another that delivers, or serve would not
+#: run), and a corrupt state file no message has reported yet.
 _STOOD_BEFORE = {
     "notifier-failing": (
         _report(_notifier("ntfy", _NOTIFIER_LINE), last_pass_at=EARLIER_PASS),
@@ -1462,9 +1463,10 @@ def test_wait_keeps_waiting_for_a_pass_since_the_start_then_lets_what_stood_befo
     )
 
 
-#: A history problem that is new after the start: reported after a pass since the start, but not
-#: before it (another notifier, another streak, another corrupt file). Each fails the install as
-#: any problem does; only a problem that stood before it (the last case's stale pass) is set apart.
+#: A history problem that does not stand before the install: reported after a pass since the
+#: start, but not before it about the same thing (another notifier, another corrupt file), or of a
+#: kind that never stands (a failing streak, a stale last pass: a pass since the start ends the
+#: one and freshens the other). Each fails the install as any problem does.
 _NEW_SINCE_THE_START: dict[str, tuple[CommandResult, CommandResult, list[str], list[str]]] = {
     "another-notifier": (
         _report(_notifier("ntfy", _NOTIFIER_LINE), last_pass_at=EARLIER_PASS),
@@ -1504,20 +1506,18 @@ _NEW_SINCE_THE_START: dict[str, tuple[CommandResult, CommandResult, list[str], l
             last_pass_at=EARLIER_PASS,
             failing_since=STARTED_AT,
         ),
-        [_FAILING_LINE],
-        [_STALE_LINE],
-    ),
-    # The old serve completed one more pass between the check and the restart: a stale last pass,
-    # but not the one the check before the start reported.
-    "stale-about-another-last-pass": (
-        _report((ProblemKind.LAST_COMPLETED_STALE, _STALE_LINE), last_pass_at=EARLIER_PASS),
-        _report(
-            (ProblemKind.LAST_COMPLETED_STALE, _STALE_LINE),
-            (ProblemKind.PASSES_FAILING, _FAILING_LINE),
-            last_pass_at=EARLIER_PASS + 600,
-            failing_since=STARTED_AT,
-        ),
         [_STALE_LINE, _FAILING_LINE],
+        [],
+    ),
+    # An older self-check names no notifier: nothing tells its failing notifiers apart, so none stands.
+    "a-notifier-not-named": (
+        _report((ProblemKind.NOTIFIER_FAILING, _NOTIFIER_LINE), last_pass_at=EARLIER_PASS),
+        _report(
+            (ProblemKind.NOTIFIER_FAILING, _NTFY_AFTER),
+            (ProblemKind.NOTIFIER_FAILING, _EMAIL_AFTER),
+            last_pass_at=STARTED_AT,
+        ),
+        [_NTFY_AFTER, _EMAIL_AFTER],
         [],
     ),
 }
@@ -1563,6 +1563,22 @@ def test_a_check_after_the_start_that_says_more_than_problems_fails_with_its_cod
     assert result.exit_code == 2, result.output
     verification = _envelope(result)["data"]["verification"]
     assert (verification["outcome"], verification.get("stood_before")) == ("failed", [_NTFY_AFTER])
+
+
+def test_what_stood_before_stays_reported_when_systemd_cannot_say_whether_the_unit_runs(
+    cli_runner: CliRunner,
+) -> None:
+    before = _report(_notifier("ntfy", _NOTIFIER_LINE), last_pass_at=EARLIER_PASS)
+    after = _report(_notifier("ntfy", _NTFY_AFTER), last_pass_at=STARTED_AT)
+    host = _host(before, after)
+    host.systemctl.failing[SHOW] = CommandResult(returncode=1, stderr="Failed to connect to bus\n")
+    result = _run(cli_runner, host, "--json")
+    assert result.exit_code == 2, result.output
+    verification = _envelope(result)["data"]["verification"]
+    assert (verification["outcome"], verification["stood_before"]) == ("failed", [_NTFY_AFTER])
+    text_host = _host(before, after)
+    text_host.systemctl.failing[SHOW] = CommandResult(returncode=1, stderr="Failed to connect to bus\n")
+    assert f"stood before:   {_NTFY_AFTER}" in _run(cli_runner, text_host).stdout.splitlines()
 
 
 def test_a_first_install_whose_first_pass_since_the_start_fails_fails_at_once(cli_runner: CliRunner) -> None:

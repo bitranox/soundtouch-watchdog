@@ -193,7 +193,7 @@ class InstallOutcome:
             (:data:`~.install_verdict.HISTORY_KINDS`), which did not block it, also beside a
             problem that did.
         stood_before: What a check after a pass since the start still reported of those, about
-            the same notifier, streak, last pass or corrupt file: the site's own condition, which
+            the same notifier or corrupt file (:data:`~.install_verdict.STANDING_KINDS`), which
             does not fail the install, also beside a problem that did.
         summary: The outcome's last line: ``verified``, ``installed, not yet run (first pass
             pending)``, or the failure.

@@ -50,8 +50,8 @@ def render_install_text(outcome: InstallOutcome) -> str:
     # Reported by the check before the start, which they did not stop: serve clears them once it
     # runs, so after the start they count only from the first pass since the start.
     lines.extend(_line("earlier passes", problem) for problem in outcome.before_start)
-    # Reported again after a pass since the start, about the same thing: the site's own condition,
-    # which does not fail the install.
+    # Reported again after a pass since the start, about the same notifier or corrupt file: it
+    # stood before the install, so it does not fail it.
     lines.extend(_line("stood before", problem) for problem in outcome.stood_before)
     label = "pending" if outcome.verification is Verification.NOT_YET_RUN else "problem"
     lines.extend(_line(label, problem) for problem in outcome.problems)
