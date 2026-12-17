@@ -72,6 +72,7 @@ from ..domain.findings import FindingKind
 from ..domain.notify import notifier_findings
 from ..domain.observe import last_seen_presets, observe
 from ..domain.policy import confirm, fold, withheld
+from ..domain.presence import observed_presence
 from ..domain.readings import DeviceListing, ServiceStatus
 from ..domain.repair_choice import choose_repair
 from ..domain.repair_types import Refusal, RefusalReason
@@ -157,6 +158,8 @@ class AccountRepairConfig:
         service_budget_s: The longest one service call of the re-read takes.
         budget_advice: What a plan the whole repair budget can never carry says to raise, given the
             seconds it needs.
+        site_pass_s: The site pass interval: a gap between passes above twice it breaks every
+            speaker's run of answering passes (:func:`~..domain.presence.observed_presence`).
     """
 
     policy: AccountRepairPolicy
@@ -165,6 +168,7 @@ class AccountRepairConfig:
     min_age_s: int
     service_budget_s: float
     budget_advice: Callable[[float], str]
+    site_pass_s: int
 
 
 #: The wedge repair of a pass configured without one: switched off, a dry run.
@@ -619,12 +623,12 @@ def _account_step(
     # Releasing runs on every regular pass, account repair on or off: a held alert must never stay
     # held. The records come judged (:func:`_judged`); a time ahead of the clock was taken as now
     # there, and the wedge step's records carry this pass's time.
-    repairs = prior.account_repairs
+    repairs = _with_presence(prior.account_repairs, site, prior.watch, this=this, policy=run.policy)
     regular = this.kind is not PassKind.RECHECK
     min_age_s = this.config.account_repair.min_age_s
     refused: tuple[Refusal, ...] = ()
     if run.policy.enabled and pressed is not None:
-        refused = _one_per_pass(findings, pressed)
+        refused = _one_per_pass(findings, pressed, shorts=_repairs_shorts(run.policy))
     elif run.policy.enabled:
         inputs = RepairInputs(findings=findings, site=site, watch=prior.watch, repairs=repairs, now=this.now)
         step = repair_accounts(inputs, run=run, alerts=this.config.policy)
@@ -641,12 +645,45 @@ def _account_step(
     return _Repaired(site, dataclasses.replace(prior, account_repairs=repairs), refused, released)
 
 
-def _one_per_pass(findings: tuple[Finding, ...], pressed: str) -> tuple[Refusal, ...]:
+def _repairs_shorts(policy: AccountRepairPolicy) -> bool:
+    return policy.enabled and policy.plan is not None and FindingKind.SHORT in policy.plan.kinds
+
+
+def _with_presence(
+    repairs: AccountRepairs, site: SiteReading, watch: WatchState, *, this: _Pass, policy: AccountRepairPolicy
+) -> AccountRepairs:
+    # Every pass, recheck included, since each reads the site: the restore from peers needs the
+    # last pass a speaker held a button and whether its peers answered on every pass since. Kept
+    # only while the short repair is on; a site that does not repair short carries none.
+    if not _repairs_shorts(policy):
+        return dataclasses.replace(repairs, presence={}) if repairs.presence else repairs
+    presence = observed_presence(
+        repairs.presence, site, watch, now=this.now, site_pass_s=this.config.account_repair.site_pass_s
+    )
+    return dataclasses.replace(repairs, presence=presence)
+
+
+def _one_per_pass(findings: tuple[Finding, ...], pressed: str, *, shorts: bool) -> tuple[Refusal, ...]:
+    # Every preset fault the account step would have judged: account-short, and short while listed.
     detail = f"one repair per pass: {pressed} was pressed POWER on this one"
-    short = sorted(f.subject for f in findings if f.kind is FindingKind.ACCOUNT_SHORT)
-    for subject in short:
-        logger.info("account repair refused (%s) for %s: %s", RefusalReason.ONE_PER_PASS.value, subject, detail)
-    return tuple(Refusal(RefusalReason.ONE_PER_PASS, subject, detail) for subject in short)
+    kinds = (FindingKind.ACCOUNT_SHORT, FindingKind.SHORT) if shorts else (FindingKind.ACCOUNT_SHORT,)
+    refused = tuple(
+        Refusal(
+            RefusalReason.ONE_PER_PASS,
+            f.subject,
+            detail,
+            kind=FindingKind.SHORT if f.kind is FindingKind.SHORT else None,
+        )
+        for kind in kinds
+        for f in sorted((f for f in findings if f.kind is kind), key=_subject_of)
+    )
+    for refusal in refused:
+        logger.info("account repair refused (%s) for %s: %s", refusal.reason.value, refusal.subject, refusal.detail)
+    return refused
+
+
+def _subject_of(finding: Finding) -> str:
+    return finding.subject
 
 
 def _released(before: AccountRepairs, after: AccountRepairs) -> frozenset[str]:

@@ -1554,6 +1554,7 @@ def pass_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> Pa
             min_age_s=repair.verify_after_s[-1],
             service_budget_s=settings.timeouts.service_call_budget_s,
             budget_advice=budget_advice(settings),
+            site_pass_s=settings.intervals.site_pass_s,
         ),
         wedge_repair=wedge_repair_policy(settings),
         latch_words=latch_words(repair.kinds),

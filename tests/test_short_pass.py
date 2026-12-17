@@ -1,0 +1,228 @@
+"""The short repair inside a watched pass: the real adapters, the in-process site and the real state file.
+
+Every pass runs through ``run_pass`` with the ``FakeSite``, a fixed clock per pass, the file state
+store in ``tmp_path``, the production writer and storer. The pass's account repair policy is built
+from the settings with ``short`` listed and its own dry run off, as a site with it live runs: the
+config that lists it is another task's. A first pass over the whole account takes every
+last-known-good and the presence; then a button goes. The first pass after the loss arms the
+confirm hold; the pass one hold later confirms the fault and stores.
+
+Covered here (design 6.3): cause (a) end to end and judged by the next regular pass; a loss on both
+sides restored from the peers' copy row; the delete's own transient, a peer losing the button
+between the pass's read and the re-read, which stores nothing; the presence kept only while short
+is listed; and a POWER press on the same pass, which leaves the short to a later pass.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
+
+import httpx2
+
+from soundtouch_watchdog.adapters.aftertouch.client import ServiceCallLimits
+from soundtouch_watchdog.adapters.aftertouch.repair_writer import HttpRepairWriter
+from soundtouch_watchdog.adapters.config.watchdog import (
+    AlertSettings,
+    Intervals,
+    RepairSettings,
+    StateSettings,
+    WatchdogSettings,
+    pass_config,
+)
+from soundtouch_watchdog.adapters.memory.account_fixtures import (
+    ACCOUNT,
+    PEER,
+    SERVICE,
+    SIX,
+    TARGET,
+    account_site,
+    orion_rows,
+    presets_body,
+    stored_body,
+)
+from soundtouch_watchdog.adapters.memory.site import FakeSite, FixedClock, ManualMonotonic
+from soundtouch_watchdog.adapters.site_access import site_opener
+from soundtouch_watchdog.adapters.speaker.key_presser import HttpKeyPresser
+from soundtouch_watchdog.adapters.speaker.preset_storer import HttpPresetStorer, preset_body
+from soundtouch_watchdog.adapters.state import state_store_opener
+from soundtouch_watchdog.application.account_repair import AccountRepairPorts
+from soundtouch_watchdog.application.watch_pass import PassConfig, PassKind, PassOutcome, run_pass
+from soundtouch_watchdog.application.wedge_repair import WedgePorts
+from soundtouch_watchdog.domain.account_repair import AccountRepairs, latch_words
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.presence import SlotHeld
+from soundtouch_watchdog.domain.repair_types import RepairAction, RepairResult, RepairWrite
+from soundtouch_watchdog.domain.watch import AlertKey
+from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
+
+    from soundtouch_watchdog.application.ports import StateStore
+    from soundtouch_watchdog.domain.readings import Preset
+
+NOW = 1_790_519_400
+HOLD_S = 300
+STEP_S = 600
+FULL = orion_rows()
+WHOLE = stored_body(FULL)
+KEY = AlertKey(FindingKind.SHORT, TARGET.device_id)
+STEP_LOGGER = "soundtouch_watchdog.application.watch_pass"
+SETUP = f'<nowPlaying deviceID="{TARGET.device_id}" source="SETUP"/>'.encode()
+STANDBY = f'<nowPlaying deviceID="{TARGET.device_id}" source="STANDBY"/>'.encode()
+WEDGE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, back_off_s=70, settle_s=5)
+
+
+def _without(*slots: int) -> tuple[Preset, ...]:
+    return tuple(p for p in SIX if p.slot not in slots)
+
+
+@dataclass
+class Rig:
+    """The account site with every copy whole, its settings, whether short is listed, and the waits."""
+
+    site: FakeSite
+    settings: WatchdogSettings
+    shorts: bool = True
+    wedge: WedgePolicy | None = None
+    waited: list[float] = field(default_factory=list[float])
+
+    def store(self) -> StateStore:
+        return state_store_opener(clock=FixedClock(NOW))(self.settings, create=True)
+
+    def config(self) -> PassConfig:
+        config = pass_config(self.settings, notifiers=("email",))
+        policy = config.account_repair.policy
+        plan = policy.plan
+        assert plan is not None
+        kinds = frozenset({*plan.kinds, FindingKind.SHORT}) if self.shorts else plan.kinds
+        policy = replace(policy, plan=replace(plan, kinds=kinds), short_dry_run=not self.shorts)
+        config = replace(config, account_repair=replace(config.account_repair, policy=policy))
+        if self.wedge is not None:
+            words = latch_words({*kinds, FindingKind.WEDGED})
+            config = replace(config, wedge_repair=self.wedge, latch_words=words)
+        return config
+
+    def run(self, *, at: int, transport: httpx2.MockTransport | None = None) -> PassOutcome:
+        opener = site_opener(transport=transport or self.site.transport(), clock=FixedClock(at))
+        # The account repair stays dry, so the composition builds it no writer; the ports still need one.
+        limits = ServiceCallLimits(budget_s=30.0, max_body_bytes=65_536)
+        writer = HttpRepairWriter(SERVICE, timeout_s=5.0, limits=limits, transport=self.site.transport())
+        storer = HttpPresetStorer(timeout_s=8.0, budget_s=30.0, transport=self.site.transport())
+        ports = AccountRepairPorts(writer=writer, wait=self.waited.append, monotonic=ManualMonotonic(), storer=storer)
+        presser = HttpKeyPresser(timeout_s=8.0, budget_s=30.0, transport=self.site.transport())
+        wedge = WedgePorts(presser=presser, wait=self.waited.append, monotonic=ManualMonotonic())
+        with opener(self.settings) as access:
+            return run_pass(
+                access, self.store(), kind=PassKind.SITE, config=self.config(), account_repair=ports, wedge_repair=wedge
+            )
+
+    def repairs(self) -> AccountRepairs:
+        store = self.store()
+        with store.lock():
+            return store.load().account_repairs
+
+
+def _rig(tmp_path: Path, *, shorts: bool = True) -> Rig:
+    site = account_site()
+    site.stored.update(dict.fromkeys(site.stored, WHOLE))
+    settings = WatchdogSettings(
+        service_url=SERVICE,
+        intervals=Intervals(site_pass_s=STEP_S, pass_deadline_s=441),
+        alerts=AlertSettings(site="home", confirm_hold_s=HOLD_S),
+        state=StateSettings(directory=str(tmp_path / "state")),
+        # The account repair itself stays dry: only the short repair's own flag is turned off.
+        repair=RepairSettings(enabled=True, dry_run=False, speaker_service_url=SERVICE, repair_budget_s=245),
+    )
+    rig = Rig(site=site, settings=settings, shorts=shorts)
+    # The whole account, read once: every last-known-good, and the presence with every button held.
+    rig.run(at=NOW - STEP_S)
+    return rig
+
+
+def _confirmed(rig: Rig, *, transport: httpx2.MockTransport | None = None) -> PassOutcome:
+    first = rig.run(at=NOW)
+    assert KEY not in first.folded.alerts
+    assert rig.site.stored_presets == []
+    return rig.run(at=NOW + HOLD_S, transport=transport)
+
+
+def test_a_button_the_own_copy_still_holds_is_stored_and_judged_by_the_next_regular_pass(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.site.speakers[TARGET.ip].presets = presets_body(_without(3))
+    rig.site.store_answers(TARGET.ip, presets={TARGET.ip: presets_body()})
+    stored = _confirmed(rig)
+    assert rig.site.stored_presets == [(TARGET.ip, 3)]
+    assert rig.site.adopted == []
+    record = rig.repairs().records[ACCOUNT]
+    assert (record.kind, record.result, record.holds_alert) == (FindingKind.SHORT, RepairResult.NOT_VERIFIED, True)
+    assert KEY not in stored.folded.alerts
+    rig.run(at=NOW + HOLD_S + STEP_S)
+    assert rig.repairs().records[ACCOUNT].result is RepairResult.HELD
+
+
+def test_a_button_lost_on_both_sides_is_restored_from_the_peers_copy_row(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    held = rig.repairs().presence[TARGET.device_id].last_held
+    assert held[3] == SlotHeld(NOW - STEP_S, True)
+    rig.site.speakers[TARGET.ip].presets = presets_body(_without(3))
+    rig.site.stored[TARGET.ip] = stored_body(orion_rows(3))
+    _confirmed(rig)
+    assert rig.site.stored_presets == [(TARGET.ip, 3)]
+    assert rig.repairs().records[ACCOUNT].kind is FindingKind.SHORT
+    row = FULL[2]
+    assert rig.site.store_bodies == [preset_body(RepairWrite(RepairAction.STORE, TARGET, 3, row.location, row.name))]
+
+
+def test_a_peer_losing_the_button_between_the_read_and_the_re_read_stores_nothing(tmp_path: Path) -> None:
+    # The delete's own transient: the peer still held it when the pass read it, not at the re-read.
+    rig = _rig(tmp_path)
+    rig.site.speakers[TARGET.ip].presets = presets_body(_without(3))
+    rig.site.stored[TARGET.ip] = stored_body(orion_rows(3))
+    inner = rig.site.transport()
+    reads = {"peer": 0}
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == PEER.ip and request.url.path == "/presets":
+            reads["peer"] += 1
+            if reads["peer"] == 2:
+                rig.site.speakers[PEER.ip].presets = presets_body(_without(3))
+        return inner.handle_request(request)
+
+    _confirmed(rig, transport=httpx2.MockTransport(handle))
+    assert reads["peer"] == 2
+    assert rig.site.stored_presets == []
+    assert ACCOUNT not in rig.repairs().records
+
+
+def test_the_presence_is_kept_only_while_short_is_listed(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    assert set(rig.repairs().presence) == {TARGET.device_id, PEER.device_id}
+    rig.shorts = False
+    rig.run(at=NOW)
+    assert rig.repairs().presence == {}
+
+
+def test_a_pass_that_pressed_power_leaves_the_short_to_a_later_pass(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = _rig(tmp_path)
+    rig.wedge = WEDGE
+    target = rig.site.speakers[TARGET.ip]
+    target.now_playing = SETUP
+    target.after_press = (200, STANDBY)
+    rig.site.speakers[PEER.ip].presets = presets_body(_without(3))
+    caplog.set_level(logging.INFO, logger=STEP_LOGGER)
+    for n in range(3):
+        rig.run(at=NOW + n * STEP_S)
+    assert rig.site.keys
+    assert rig.site.stored_presets == []
+    refused = [r.getMessage() for r in caplog.records if "account repair refused (one-per-pass)" in r.getMessage()]
+    assert refused == [
+        f"account repair refused (one-per-pass) for {PEER.device_id}: "
+        f"one repair per pass: {TARGET.name} was pressed POWER on this one"
+    ]
