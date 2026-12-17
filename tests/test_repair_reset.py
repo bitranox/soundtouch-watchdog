@@ -296,10 +296,10 @@ def test_repair_reset_turns_a_repair_in_progress_interrupted_names_it_and_leaves
         f"state file: {path}",
         "interrupted: the repair of account ...0001 started at 2026-09-27 16:20 CEST; it keeps its record and its "
         "window",
-        "latch: account repair was not latched off; nothing to reset",
-        "latched again: account repair is latched off since 2026-09-27 16:25 CEST: the repair of account(s) ...0001 "
-        "was interrupted. It may have written and was never judged: read its report (the next pass sends it), "
-        "then run `soundtouch-watchdog repair-reset` again.",
+        "latch: preset and POWER-press repair was not latched off; nothing to reset",
+        "latched again: preset and POWER-press repair is latched off since 2026-09-27 16:25 CEST: the repair of "
+        "account(s) ...0001 was interrupted. It may have written and was never judged: read its report (the next "
+        "pass sends it), then run `soundtouch-watchdog repair-reset` again.",
         f"reset by {getpass.getuser()} at 2026-09-27 16:25 CEST (named by SUDO_USER, else the login, else the user "
         "id: not proof of identity)",
     ]
@@ -374,7 +374,7 @@ def test_repair_reset_releases_a_speaker_a_press_did_not_clear_and_names_it(
     text = _run(cli_runner, data)
     assert text.exit_code == 0, text.output
     assert text.stdout.splitlines()[1:3] == [
-        "latch: account repair was not latched off",
+        "latch: preset and POWER-press repair was not latched off",
         f"released: Kitchen ({TARGET.device_id}), held since its POWER press at 2026-09-27 16:10 CEST ended "
         f"{result.value}; it may be pressed again once that press's window ends",
     ]

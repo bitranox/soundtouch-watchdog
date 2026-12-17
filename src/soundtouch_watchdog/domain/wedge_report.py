@@ -8,9 +8,10 @@ and is only logged. Each owed report rides in every pass's message until a notif
 clock and account reports do.
 
 A report is one line per press: the speaker, when it was pressed, the result and what the speaker
-read 5 s after the press. A speaker that woke makes the section urgent: automatic repair is off
-until ``repair-reset``, and only a person can say whether the zone it joined is the house's. A
-press that did not clear its speaker says the speaker is not pressed again until ``repair-reset``.
+read 5 s after the press. A speaker that woke makes the section urgent: the preset and POWER-press
+repairs are off until ``repair-reset`` (the clock repair is not latched), and only a person can say
+whether the zone it joined is the house's. A press that did not clear its speaker says the speaker
+is not pressed again until ``repair-reset``.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
+from .account_repair import CLOCK_NOT_LATCHED, LATCHED_REPAIRS
 from .digest import clean_field, shown_at
 from .mail_document import Note
 from .repair_message import ReportSection, with_report_section
@@ -131,12 +133,14 @@ def mark_wedge_reported(repairs: AccountRepairs, keys: Collection[WedgeRepairKey
     return replace(repairs, wedges=wedges)
 
 
+#: What a latching press's line says of the latch: what it stops, and that the clock repair is outside it.
+_LATCHED = f"{LATCHED_REPAIRS} is off until repair-reset ({CLOCK_NOT_LATCHED})"
 #: What each ended press asks of the owner, after its result.
 _NEXT = {
-    WedgeResult.WOKE: "automatic repair is off until repair-reset; check what the speaker plays",
+    WedgeResult.WOKE: f"{_LATCHED}; check what the speaker plays",
     WedgeResult.DID_NOT_HOLD: "the speaker is still wedged; it is not pressed again until repair-reset",
     WedgeResult.NOT_VERIFIED: "nothing showed the press cleared it; it is not pressed again until repair-reset",
-    WedgeResult.INTERRUPTED: "the watchdog stopped during the press; automatic repair is off until repair-reset",
+    WedgeResult.INTERRUPTED: f"the watchdog stopped during the press; {_LATCHED}",
 }
 
 

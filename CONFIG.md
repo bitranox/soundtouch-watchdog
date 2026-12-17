@@ -856,8 +856,10 @@ enabled, a pass may press POWER once on one such speaker:
   toggle and a speaker that left setup by itself must not be switched;
 - a press is a press and a release; `settle_s` later the speaker is read once more. A speaker that
   woke into playback (its own station, or another speaker's stream: the house zone) ends the
-  repair "woke", latches automatic repair off until `soundtouch-watchdog repair-reset`, and is
-  reported urgently, naming the speaker whose stream it plays. Any other press is judged by the
+  repair "woke", latches the preset and POWER-press repairs off until
+  `soundtouch-watchdog repair-reset` (the clock repair is not latched and keeps running; every line
+  that announces the latch says so), and is reported urgently, naming the speaker whose stream it
+  plays. Any other press is judged by the
   first later regular pass old enough (the last `verify_after_s`): "held" when the speaker answers
   as itself with its radio source READY and not wedged, "did not hold" when it is still wedged,
   "not verified" when no pass read it well enough to judge within an hour;

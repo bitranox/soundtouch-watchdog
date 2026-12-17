@@ -96,7 +96,22 @@ def test_a_report_names_the_speaker_its_press_and_what_it_read() -> None:
     assert line.startswith(f"Kitchen ({SPEAKER}): POWER press at ")
     assert "result woke" in line
     assert f"the house zone ({MASTER})" in line
-    assert "automatic repair is off until repair-reset" in line
+    assert (
+        "preset and POWER-press repair is off until repair-reset (the clock repair is not latched and keeps running)"
+        in line
+    )
+
+
+@pytest.mark.parametrize("result", [WedgeResult.WOKE, WedgeResult.INTERRUPTED], ids=["woke", "interrupted"])
+def test_a_latching_press_says_the_clock_repair_keeps_running(result: WedgeResult) -> None:
+    (report,) = owed_wedge_reports(_repairs(speaker=_record(result)), names=NAMES)
+    message = with_wedge_reports(None, [report], site="home", tz=None)
+    assert message is not None
+    line = message.body.strip().splitlines()[-1]
+    assert (
+        "preset and POWER-press repair is off until repair-reset (the clock repair is not latched and keeps running)"
+        in line
+    )
 
 
 @pytest.mark.parametrize(

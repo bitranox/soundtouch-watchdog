@@ -1100,8 +1100,8 @@ def test_the_start_message_says_account_repair_is_latched_off(home_site: FakeSit
     ntfy = SpyNotifier("ntfy")
     rig.loop(ntfy).run(ClockedStop(rig.clock, waits=0))
     assert ntfy.sent[0].body.splitlines()[1:] == [
-        f"Automatic preset repair is latched off since 2026-09-27 16:24 CEST: {detail}. "
-        "Reset it with `soundtouch-watchdog repair-reset`."
+        f"Automatic preset and POWER-press repair is latched off since 2026-09-27 16:24 CEST: {detail}. "
+        "The clock repair is not latched and keeps running. Reset it with `soundtouch-watchdog repair-reset`."
     ]
 
 
@@ -1118,8 +1118,8 @@ def test_the_start_message_names_each_repair_kind_s_mode_before_the_latch(home_s
     rig.loop(ntfy).run(ClockedStop(rig.clock, waits=0))
     assert ntfy.sent[0].body.splitlines()[1:] == [
         "Repair is on: account-short dry run, clock-reset live.",
-        "Automatic preset repair is latched off since 2026-09-27 16:24 CEST: account ...0001: spread. "
-        "Reset it with `soundtouch-watchdog repair-reset`.",
+        "Automatic preset and POWER-press repair is latched off since 2026-09-27 16:24 CEST: account ...0001: spread. "
+        "The clock repair is not latched and keeps running. Reset it with `soundtouch-watchdog repair-reset`.",
     ]
 
 

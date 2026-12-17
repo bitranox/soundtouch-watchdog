@@ -10,7 +10,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - The `wedged` repair: with `wedged` in `[watchdog.repair] kinds` and repair enabled, a pass may
   press POWER once on one speaker whose confirmed `wedged` alert it read, after two reads 5 s
   apart both read wedged, and reads it again 5 s after the press. A speaker that woke into
-  playback latches automatic repair off until `repair-reset` and is reported urgently, naming
+  playback latches the preset and POWER-press repairs off until `repair-reset` (the clock repair
+  is not latched and keeps running, and the latch line says so) and is reported urgently, naming
   the zone's speaker; a later regular pass judges any other press. A press that did not hold, or
   could not be verified, holds its speaker until `repair-reset`, which names each speaker it
   releases. At most one speaker per pass, none on a pass that repairs an account, each at most

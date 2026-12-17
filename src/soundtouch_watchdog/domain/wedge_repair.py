@@ -9,7 +9,7 @@ was never taken leaves the key held down, and the firmware acts on neither.
 What the speaker does with the key is read right after it (:func:`after_press`) and judged again by
 the next regular pass old enough (:func:`judge_wedge`). A speaker that woke into playback, on its
 own station or in the house zone, was most likely not wedged in the way the reads said, and turns
-automatic repair off until a person resets it (:attr:`WedgeRecord.latches`). A press that did not
+the preset and POWER-press repairs off until a person resets it (:attr:`WedgeRecord.latches`). A press that did not
 clear the speaker, judged still wedged or never read well enough to judge, holds that one speaker
 against any further press until a person resets it (:attr:`WedgeRecord.holds_speaker`): a second
 toggle on a box one press did not fix may switch it off, so such a case only alerts.
@@ -165,7 +165,7 @@ class WedgeResult(StrEnum):
     PRESSED = "pressed"
     """Pressed; the next regular pass old enough judges it."""
     WOKE = "woke"
-    """Pressed, and the speaker woke into playback: automatic repair is off until a reset."""
+    """Pressed, and the speaker woke into playback: the site latch is set until a reset."""
     HELD = "held"
     """A later pass read the speaker answering, radio ready and not wedged."""
     DID_NOT_HOLD = "did-not-hold"
@@ -266,7 +266,7 @@ class WedgeRecord:
 
     @property
     def latches(self) -> bool:
-        """The repair turns automatic repair off until a reset: the speaker woke, or the press was cut off.
+        """The repair sets the site latch until a reset: the speaker woke, or the press was cut off.
 
         Examples:
             >>> WedgeRecord(at=0, name="Speaker 1", account="", result=WedgeResult.INTERRUPTED).latches

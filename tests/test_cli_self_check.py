@@ -293,9 +293,10 @@ def test_the_latch_and_a_repair_waiting_to_be_judged_are_listed_and_are_no_probl
     assert result.exit_code == 0, result.output
     lines = result.stdout.splitlines()
     assert lines[-4:] == [
-        "repair latch:     Automatic preset repair is latched off since 2026-09-27 16:24 CEST: account ...0001: "
-        "spread. Reset it with `soundtouch-watchdog repair-reset`. If you changed a preset yourself in the window, "
-        "reset with `soundtouch-watchdog repair-reset`.",
+        "repair latch:     Automatic preset and POWER-press repair is latched off since 2026-09-27 16:24 CEST: "
+        "account ...0001: spread. The clock repair is not latched and keeps running. Reset it with "
+        "`soundtouch-watchdog repair-reset`. If you changed a preset yourself in the window, reset with "
+        "`soundtouch-watchdog repair-reset`.",
         "repair running:   none",
         f"repair pending:   account ...0001, repaired 2026-09-27 16:23 CEST: {PEER.name} not judged yet",
         "all good",
@@ -320,8 +321,9 @@ def test_only_a_spread_latch_says_a_person_s_own_edit_reads_as_one(
 
     _saved(data, latched)
     assert (
-        "repair latch:     Automatic preset repair is latched off since 2026-09-27 16:24 CEST: account ...0001: why. "
-        "Reset it with `soundtouch-watchdog repair-reset`."
+        "repair latch:     Automatic preset and POWER-press repair is latched off since 2026-09-27 16:24 CEST: "
+        "account ...0001: why. The clock repair is not latched and keeps running. Reset it with "
+        "`soundtouch-watchdog repair-reset`."
     ) in _run(cli_runner, data).stdout.splitlines()
     assert _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]["account_repair"]["latch"]["hint"] is None
 

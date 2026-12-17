@@ -25,7 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final, NamedTuple
 
-from .account_repair import LatchReason, latches, outcome_line, repair_alert_key
+from .account_repair import CLOCK_NOT_LATCHED, LATCHED_REPAIRS, LatchReason, latches, outcome_line, repair_alert_key
 from .baseline import shortened_account
 from .digest import TOOL, Message, clean_field, shown_at
 from .mail_document import PresetRepair, PresetRepairs, SpeakerPresets
@@ -210,26 +210,32 @@ def repair_notes(
 
 
 def latch_line(latch: RepairLatch, *, tz: tzinfo | None) -> str:
-    """The line a digest and the start message carry while account repair is latched off for the site.
+    """The line a digest and the start message carry while the site latch stands.
 
     Args:
         latch: The site's latch.
         tz: The zone times are shown in; ``None`` for the host's own.
 
     Returns:
-        Since when and why, and the command that turns account repair back on; the detail cleaned.
+        What the latch stops and that the clock repair keeps running, since when and why, and the
+        command that turns the latched repairs back on; the detail cleaned.
 
     Examples:
         >>> from datetime import timezone
         >>> from .account_repair import LatchReason, RepairLatch
-        >>> latch = RepairLatch(since=0, reason=LatchReason.STATE_REPLACED, detail="the state file had to be replaced")
+        >>> latch = RepairLatch(since=0, reason=LatchReason.STATE_REPLACED, detail="the state file was replaced")
         >>> for sentence in latch_line(latch, tz=timezone.utc).split(". "):
         ...     print(sentence)
-        Automatic preset repair is latched off since 1970-01-01 00:00 UTC: the state file had to be replaced
+        Automatic preset and POWER-press repair is latched off since 1970-01-01 00:00 UTC: the state file was replaced
+        The clock repair is not latched and keeps running
         Reset it with `soundtouch-watchdog repair-reset`.
     """
     since = shown_at(latch.since, tz)
-    return f"Automatic preset repair is latched off since {since}: {clean_field(latch.detail)}. Reset it with {_RESET}."
+    clock = CLOCK_NOT_LATCHED[0].upper() + CLOCK_NOT_LATCHED[1:]
+    return (
+        f"Automatic {LATCHED_REPAIRS} is latched off since {since}: {clean_field(latch.detail)}. {clock}. "
+        f"Reset it with {_RESET}."
+    )
 
 
 def _note(notes: dict[AlertKey, list[str]], device_ids: Iterable[str], note: str) -> None:

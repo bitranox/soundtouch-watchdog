@@ -205,7 +205,7 @@ def test_a_repair_that_did_not_hold_alerts_on_the_next_regular_pass_with_its_rep
     body = _body(judged)
     assert "Preset repairs:" in body
     assert "      Repair: the preset repair did-not-hold: the service's copy does not hold every written button" in body
-    assert "Automatic preset repair is latched off since" in body
+    assert "Automatic preset and POWER-press repair is latched off since" in body
     assert TARGET.device_id not in body.split("Fix:")[0].split("Repair:", 1)[1]
 
 
@@ -502,7 +502,7 @@ def test_a_latched_pass_says_why_repair_is_latched_off_once_in_its_message(rig: 
     body = _body(judged)
     assert body.count(latch.detail) == 1
     (line,) = [line for line in body.splitlines() if latch.detail in line]
-    assert line.startswith("Automatic preset repair is latched off since")
+    assert line.startswith("Automatic preset and POWER-press repair is latched off since")
     notes = [line for line in body.splitlines() if line.startswith("      Repair: ")]
     assert len(notes) == 2
     assert all("preset repair is latched off" in note for note in notes)

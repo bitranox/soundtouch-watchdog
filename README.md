@@ -49,8 +49,9 @@ reported to you at most once in six hours. Every attempt is logged and every res
 starts as a dry run that only says what it would do; see CONFIG.md, "Repair: the speaker clock".
 With the wedge repair switched on, a speaker that answers but is stuck in setup is pressed POWER
 once, only after two reads 5 s apart both find it stuck, at most one speaker per pass; a speaker
-that wakes into playback switches automatic repair off until you run `repair-reset`, and one the
-press did not clear is not pressed again until then. See
+that wakes into playback switches the preset and POWER-press repairs off until you run
+`repair-reset` (the clock repair keeps running), and one the press did not clear is not pressed
+again until then. See
 CONFIG.md, "Repair: a wedged speaker (POWER)". Every repair starts as a dry run.
 
 ### How it alerts

@@ -11,6 +11,7 @@ from click.exceptions import Exit
 
 from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.application.repair_reset import ResetRequest
+from soundtouch_watchdog.domain.account_repair import LATCHED_REPAIRS
 from soundtouch_watchdog.domain.baseline import shortened_account
 from soundtouch_watchdog.domain.digest import shown_at
 
@@ -134,7 +135,7 @@ def _text(outcome: ResetOutcome, *, tz: tzinfo | None) -> str:
     cleared = outcome.cleared
     if cleared is None:
         nothing = "" if outcome.released else "; nothing to reset"
-        lines.append(f"latch: account repair was not latched off{nothing}")
+        lines.append(f"latch: {LATCHED_REPAIRS} was not latched off{nothing}")
     else:
         lines.append(f"latch: cleared; it was latched off since {shown_at(cleared.since, tz)}: {cleared.detail}")
     lines.extend(_released(device_id, record, tz=tz) for device_id, record in outcome.released)
@@ -148,7 +149,7 @@ def _text(outcome: ResetOutcome, *, tz: tzinfo | None) -> str:
 def _latched_again(latch: RepairLatch, *, tz: tzinfo | None) -> str:
     since = shown_at(latch.since, tz)
     return (
-        f"latched again: account repair is latched off since {since}: {latch.detail}. It may have written and was "
+        f"latched again: {LATCHED_REPAIRS} is latched off since {since}: {latch.detail}. It may have written and was "
         f"never judged: read its report (the next pass sends it), then {_AGAIN}."
     )
 

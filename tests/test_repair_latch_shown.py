@@ -23,8 +23,8 @@ from soundtouch_watchdog.domain.self_report import Start, compose_start
 DETAIL = f"account ...0001, preset repair spread: {PEER.name} lost a button it held before the write"
 LATCH = RepairLatch(since=NOW - 60, reason=LatchReason.SPREAD, detail=DETAIL)
 LINE = (
-    f"Automatic preset repair is latched off since 2026-09-27 14:24 UTC: {DETAIL}. "
-    "Reset it with `soundtouch-watchdog repair-reset`."
+    f"Automatic preset and POWER-press repair is latched off since 2026-09-27 14:24 UTC: {DETAIL}. "
+    "The clock repair is not latched and keeps running. Reset it with `soundtouch-watchdog repair-reset`."
 )
 POLICY = AlertPolicy(
     thresholds=dict.fromkeys(FindingKind, 1),
@@ -65,6 +65,18 @@ def test_the_latch_line_says_since_when_why_and_how_to_reset_it_naming_no_device
     assert PEER.device_id not in LINE
 
 
+def test_the_latch_line_says_what_it_stops_and_that_the_clock_repair_keeps_running() -> None:
+    # The latch stops the preset writers and the POWER press; the clock repair never reads it.
+    line = latch_line(LATCH, tz=UTC)
+    assert line.startswith("Automatic preset and POWER-press repair is latched off since ")
+    assert f"{DETAIL}. The clock repair is not latched and keeps running. Reset it with " in line
+    message = compose_digest(_alerting(), _context(line))
+    assert message is not None
+    assert message.document is not None
+    page = render_html(message.document, footer=MailFooter(host="pi", version="9.9.9", notifier="email"))
+    assert "The clock repair is not latched and keeps running." in page
+
+
 def test_an_alert_digest_carries_the_latch_in_text_and_html() -> None:
     folded = _alerting()
     assert folded.alerts
@@ -73,7 +85,7 @@ def test_an_alert_digest_carries_the_latch_in_text_and_html() -> None:
     assert LINE in message.body
     assert message.document is not None
     page = render_html(message.document, footer=MailFooter(host="pi", version="9.9.9", notifier="email"))
-    assert "Automatic preset repair is latched off since 2026-09-27 14:24 UTC" in page
+    assert "Automatic preset and POWER-press repair is latched off since 2026-09-27 14:24 UTC" in page
 
 
 def test_a_recovery_only_digest_carries_the_latch_too() -> None:

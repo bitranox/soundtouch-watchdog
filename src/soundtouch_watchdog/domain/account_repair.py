@@ -38,7 +38,9 @@ if TYPE_CHECKING:
     from .wedge_repair import WedgePolicy
 
 __all__ = [
+    "CLOCK_NOT_LATCHED",
     "GIVE_UP_AFTER_S",
+    "LATCHED_REPAIRS",
     "AccountRepairPolicy",
     "AccountRepairRecord",
     "AccountRepairs",
@@ -55,6 +57,15 @@ __all__ = [
     "repair_alert_key",
     "spread_speakers",
 ]
+
+
+#: What the site latch stops, as every line that announces the latch names it: the preset writers
+#: and the POWER press. The clock repair never reads the latch, so those lines also say
+#: :data:`CLOCK_NOT_LATCHED`; a reader told only "automatic repair" would take the clock fixes as
+#: stopped too.
+LATCHED_REPAIRS: Final = "preset and POWER-press repair"
+#: The clock repair beside the latch, as the lines that announce the latch say it.
+CLOCK_NOT_LATCHED: Final = "the clock repair is not latched and keeps running"
 
 
 class LatchReason(StrEnum):
