@@ -139,6 +139,12 @@ _SAID: Final = {
     AfterPress.ZONE: "plays another speaker's stream: the house zone",
 }
 
+#: What a read right after a press shows that does not decide whether the press woke the speaker:
+#: no answer, or still wedged at the settle (a box that wakes later than ``settle_s``). The judging
+#: pass ends such a press ``woke`` when it reads the speaker playing. Standby decides (the press
+#: worked, and later playback may be a person's); playback decides at once (``woke``).
+_UNDECIDED_AFTER: Final = frozenset({AfterPress.UNREAD, AfterPress.STILL_WEDGED})
+
 
 def after_press(reading: SpeakerReading | None) -> AfterPress:
     """Classify the read made right after a press.
@@ -491,13 +497,14 @@ def judge_wedge(
     """Judge a press awaiting its verdict by a regular pass's reading of the speaker.
 
     Only a press at least ``min_age_s`` old is judged. ``did-not-hold`` when the speaker answers
-    wedged. ``woke`` when the read right after the press could not decide (``unread``) and this
-    reading finds it playing, read as :func:`after_press` reads it (its own source, or the house
-    zone), exactly as if the read right after the press had seen it; a press that read could
-    decide (standby: the press worked) is not turned ``woke`` by later playback, which may be a
-    person's. ``held`` when it answers with its radio source ready, not wedged, and not woken. A
-    speaker that was not read, or answered with its radio not ready, is waited for, and given up
-    ``not-verified`` once the press is ``give_up_after_s`` old.
+    wedged. ``woke`` when the read right after the press did not decide the wake (``unread``, or
+    ``still-wedged``: a box that wakes later than the settle) and this reading finds it playing,
+    read as :func:`after_press` reads it (its own source, or the house zone), exactly as if the
+    read right after the press had seen it; a press that read saw in standby (the press worked)
+    is not turned ``woke`` by later playback, which may be a person's. ``held`` when it answers
+    with its radio source ready, not wedged, and not woken. A speaker that was not read, or
+    answered with its radio not ready, is waited for, and given up ``not-verified`` once the press
+    is ``give_up_after_s`` old.
 
     Args:
         record: The speaker's record; anything but ``pressed`` is returned unchanged.
@@ -523,12 +530,13 @@ def judge_wedge(
     if reading is not None and reading.reachable and reading.info is not None:
         if reading.wedged:
             return replace(record, result=WedgeResult.DID_NOT_HOLD, detail="the speaker still reads wedged")
-        # The read right after the press can miss a wake (no answer at the settle): a speaker this
-        # pass reads playing then woke as surely as one read so then. A press that read saw in
-        # standby worked; playback since is no wake of its, and latching on it would stop every
-        # repair with an urgent mail each time a person plays something before the judgement.
+        # The read right after the press can miss a wake (no answer at the settle, or a box that
+        # wakes later): a speaker this pass reads playing then woke as surely as one read so then.
+        # A press that read saw in standby worked; playback since is no wake of its, and latching on
+        # it would stop every repair with an urgent mail each time a person plays something before
+        # the judgement.
         seen = after_press(reading)
-        if record.after is AfterPress.UNREAD and seen.latches:
+        if record.after in _UNDECIDED_AFTER and seen.latches:
             said = f"a regular pass {now - record.at} s after the press read the speaker {seen.said}"
             detail = f"{record.detail}; {said}" if record.detail else said
             zone = zone_device(reading, seen)

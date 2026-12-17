@@ -227,6 +227,25 @@ def test_a_press_judged_woke_latches_before_the_same_pass_presses_another_wedged
     assert message.urgent
 
 
+def test_a_press_still_wedged_at_the_settle_then_read_playing_woke_and_latches(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    # A box that wakes later than the settle: the read after the press still finds it wedged.
+    rig.site.speakers[TARGET.ip].after_press = (200, SETUP)
+    for n in range(3):
+        rig.run(at=NOW + n * STEP_S)
+    assert (_wedge(rig).result, _wedge(rig).after) == (WedgeResult.PRESSED, AfterPress.STILL_WEDGED)
+    own = f'<nowPlaying deviceID="{TARGET.device_id}" source="LOCAL_INTERNET_RADIO"/>'.encode()
+    rig.site.speakers[TARGET.ip].now_playing = own
+    judged = rig.run(at=NOW + 3 * STEP_S)
+    assert (_wedge(rig).result, _wedge(rig).after) == (WedgeResult.WOKE, AfterPress.PLAYING)
+    latch = rig.repairs().latch
+    assert latch is not None
+    assert latch.reason is LatchReason.WOKE_AFTER_PRESS
+    message = judged.routed["email"].message
+    assert message is not None
+    assert message.urgent
+
+
 def test_a_press_read_in_standby_then_played_by_a_person_is_held_and_latches_nothing(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     for n in range(3):

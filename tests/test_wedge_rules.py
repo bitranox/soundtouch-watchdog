@@ -333,10 +333,11 @@ def test_a_press_its_after_press_read_saw_in_standby_is_judged_by_a_later_readin
         pytest.param(replace(ANSWERS, wedged=True), WedgeResult.DID_NOT_HOLD, id="still-wedged"),
     ],
 )
-def test_a_press_its_after_press_read_left_unread_is_judged_woke_by_a_later_playing_reading(
-    reading: SpeakerReading, expected: WedgeResult
+@pytest.mark.parametrize("after", [AfterPress.UNREAD, AfterPress.STILL_WEDGED], ids=["unread", "still-wedged-then"])
+def test_a_press_its_after_press_read_did_not_decide_is_judged_woke_by_a_later_playing_reading(
+    reading: SpeakerReading, expected: WedgeResult, after: AfterPress
 ) -> None:
-    pressed = replace(_record(WedgeResult.PRESSED, at=1000), after=AfterPress.UNREAD)
+    pressed = replace(_record(WedgeResult.PRESSED, at=1000), after=after)
     judged = judge_wedge(pressed, reading, now=1000 + MIN_AGE_S, min_age_s=MIN_AGE_S, give_up_after_s=GIVE_UP_S)
     assert judged.result is expected
 

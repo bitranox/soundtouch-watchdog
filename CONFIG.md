@@ -886,11 +886,11 @@ enabled, a pass may press POWER once on one such speaker:
   repair is not latched and keeps running. Any other press is judged by the
   first later regular pass old enough (the last `verify_after_s`), before that pass presses any
   speaker: "woke", with the same latch and urgent report, when that pass reads the speaker playing
-  and the read `settle_s` after the press could not tell (no answer, or nothing named); a press
-  that read saw in standby worked, so playback that pass reads (a person may have started it) does
-  not end it "woke". "held" when the speaker answers as itself with its radio source READY, not
-  wedged and not woken; "did not hold" when it is still wedged, "not verified" when no pass read
-  it well enough to judge within an hour;
+  and the read `settle_s` after the press could not tell (no answer, nothing named, or still
+  wedged: a box that wakes later than the settle); a press that read saw in standby worked, so
+  playback that pass reads (a person may have started it) does not end it "woke". "held" when the
+  speaker answers as itself with its radio source READY, not wedged and not woken; "did not hold"
+  when it is still wedged, "not verified" when no pass read it well enough to judge within an hour;
 - a press that did not hold, or was not verified, holds its speaker: POWER is a toggle, so the
   watchdog does not press that speaker again, however long ago the press was. Its `wedged` alert
   keeps going out with a note saying so and naming the manual next step: restart the speaker (pull
