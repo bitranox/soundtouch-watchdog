@@ -1,26 +1,28 @@
-"""Choosing the one account repair a pass may make, or why it makes none.
+"""Choosing the one preset repair a pass may make, or why it makes none.
 
-Pure. A pass repairs at most one account, and only a fault that the alert policy confirms on this
-pass (the same decision as the fold's, :func:`~.policy.is_confirmed`), outside the account's window
-and the site latch, whose account was read whole since the fault (:func:`~.account_view.observe_accounts`)
-and whose every slot to write has been faulty for a confirm hold of its own. Planning itself is
-:func:`~.repair.plan_repair`. The quiet period is judged later, on the precondition re-read right
-before the first write; here the account's view is only copied into the plan.
+Pure. A pass repairs at most one account, an ``account-short`` adopt or a ``short`` store, and only
+a fault that the alert policy confirms on this pass (the same decision as the fold's,
+:func:`~.policy.is_confirmed`), outside the account's window and the site latch, whose account was
+read whole since the fault (:func:`~.account_view.observe_accounts`) and whose every slot to write
+has been faulty for a confirm hold of its own. Planning itself is :func:`~.repair.plan_repair` and
+:func:`~.short_repair.plan_short`. The quiet period is judged later, on the precondition re-read
+right before the first write; here the account's view is only copied into the plan.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC
 from typing import TYPE_CHECKING
 
-from .account_view import account_devices, account_of, account_readings, thin_in_service
+from .account_view import account_devices, account_of, account_readings, short_slots, thin_in_service
 from .baseline import shortened_account
 from .digest import shown_at
 from .findings import FindingKind
 from .policy import cooldown_ends_at, is_confirmed
 from .repair import RepairEvidence, RepairPlan, judgeable, plan_repair
 from .repair_types import Refusal, RefusalReason
+from .short_repair import plan_short
 from .watch import AlertKey
 
 if TYPE_CHECKING:
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
     from .policy import AlertPolicy
     from .readings import SpeakerReading
     from .repair_types import AccountView
+    from .watch import Baseline
 
 __all__ = ["RepairChoice", "choose_repair", "confirmed_problem"]
 
@@ -40,8 +43,9 @@ class RepairChoice:
 
     Attributes:
         plan: The one repair to attempt; ``None`` when none may be made.
-        refused: Every ``account-short`` finding not planned, and why, in subject order; they go
-            into the pass's log line, never into a message of their own.
+        refused: Every ``account-short`` finding not planned, and why, in subject order, then every
+            ``short`` one the same way; they go into the pass's log line, never into a message of
+            their own.
     """
 
     plan: RepairPlan | None
@@ -56,20 +60,24 @@ def choose_repair(
     ending_width: int,
     only_account: str | None = None,
 ) -> RepairChoice:
-    """Choose at most one account repair for this pass.
+    """Choose at most one preset repair for this pass.
 
-    Each ``account-short`` finding is judged in subject order, the checks refusing in this order:
+    Each ``account-short`` finding is judged in subject order, then, while ``short`` is listed in
+    the kinds, each ``short`` finding the same way: an account's copy is put right before any
+    speaker's button is stored. The checks refuse in this order:
     repair switched off or no speaker-reachable service set (``DISABLED``); no account known for
     the speaker (``NO_ACCOUNT``); the site latch (``LATCHED``) and the account's window
     (``IN_WINDOW``); a key the fold does not confirm on this pass, because the fault came back inside
     the alert cooldown (``IN_COOLDOWN``, naming when it ends: :func:`~.policy.cooldown_ends_at`) or
     for any other reason (``NOT_CONFIRMED``); an account not read whole since the fault
-    (``NOT_QUIET``); a slot to write that has not been faulty for ``alerts.confirm_hold_s``, or that
+    (``NOT_QUIET``); a slot to write (thin in the copy, or short on the speaker) that has not been
+    faulty for ``alerts.confirm_hold_s``, or that
     the view has no time for (``SLOT_NOT_CONFIRMED``, which refuses the whole plan: a young slot
     beside an old one is the moment a person may be editing); the speaker not read this pass
-    (``NOT_ANSWERING``); then :func:`~.repair.plan_repair`.
+    (``NOT_ANSWERING``); then :func:`~.repair.plan_repair` or :func:`~.short_repair.plan_short`.
     Once one finding is planned, every later one is refused ``ONE_PER_PASS``, naming the planned
-    account by its ending (``ending_width``), as every message does.
+    account by its ending (``ending_width``), as every message does. A ``short`` finding's refusal
+    names ``short`` as its kind.
 
     Args:
         inputs: What the pass knows, with the account views as :func:`~.account_view.observe_accounts`
@@ -85,21 +93,34 @@ def choose_repair(
     """
     plan: RepairPlan | None = None
     refused: list[Refusal] = []
-    for finding in sorted((f for f in inputs.findings if f.kind is FindingKind.ACCOUNT_SHORT), key=_subject):
+    for finding in _judged(inputs.findings, policy):
         account = account_of(finding.subject, inputs.site, inputs.watch)
         if only_account is not None and account != only_account:
             continue
         if plan is not None:
             shown = shortened_account(plan.account, width=ending_width)
             detail = f"one repair per pass: account {shown} is repaired on this one"
-            refused.append(Refusal(RefusalReason.ONE_PER_PASS, finding.subject, detail))
+            refused.append(_of(finding, Refusal(RefusalReason.ONE_PER_PASS, finding.subject, detail)))
             continue
         chosen = _choose(finding, account, inputs, policy=policy, alerts=alerts)
         if isinstance(chosen, Refusal):
-            refused.append(chosen)
+            refused.append(_of(finding, chosen))
         else:
             plan = chosen
     return RepairChoice(plan=plan, refused=tuple(refused))
+
+
+def _judged(findings: tuple[Finding, ...], policy: AccountRepairPolicy) -> list[Finding]:
+    # A short finding is judged only while short is listed: on a site that repairs account-short
+    # alone, every short finding would otherwise add a kind-not-enabled refusal to each pass's log.
+    kinds = [FindingKind.ACCOUNT_SHORT]
+    if policy.plan is not None and FindingKind.SHORT in policy.plan.kinds:
+        kinds.append(FindingKind.SHORT)
+    return [f for kind in kinds for f in sorted((f for f in findings if f.kind is kind), key=_subject)]
+
+
+def _of(finding: Finding, refusal: Refusal) -> Refusal:
+    return replace(refusal, kind=FindingKind.SHORT) if finding.kind is FindingKind.SHORT else refusal
 
 
 def _subject(finding: Finding) -> str:
@@ -120,6 +141,8 @@ def _choose(
         return ready
     baseline = inputs.watch.baselines.get(finding.subject)
     evidence = _evidence(account, ready.view, inputs)
+    if finding.kind is FindingKind.SHORT:
+        return plan_short(finding, ready.reading, baseline, evidence=evidence, settings=settings)
     return plan_repair(finding, ready.reading, baseline, evidence=evidence, settings=settings)
 
 
@@ -146,8 +169,16 @@ def _ready(
     reading = account_readings(inputs.site).get(finding.subject)
     if reading is None:
         return Refusal(RefusalReason.NOT_ANSWERING, finding.subject, "the speaker was not read this pass")
-    young = _slot_problem(finding, reading, view, now=inputs.now, hold_s=alerts.confirm_hold_s)
+    slots = _faulty(finding, reading, inputs.watch.baselines.get(finding.subject))
+    young = _slot_problem(finding, slots, view, now=inputs.now, hold_s=alerts.confirm_hold_s)
     return _Ready(view=view, reading=reading) if young is None else young
+
+
+def _faulty(finding: Finding, reading: SpeakerReading, baseline: Baseline | None) -> tuple[int, ...]:
+    # The slots the repair of this kind would write, which the view times alike.
+    if finding.kind is FindingKind.SHORT:
+        return short_slots(reading.resolved(), baseline)
+    return thin_in_service(reading)
 
 
 def _not_read_whole(finding: Finding, account: str, inputs: RepairInputs) -> Refusal:
@@ -186,10 +217,10 @@ def confirmed_problem(finding: Finding, inputs: RepairInputs, *, alerts: AlertPo
 
 
 def _slot_problem(
-    finding: Finding, reading: SpeakerReading, view: AccountView, *, now: int, hold_s: int
+    finding: Finding, slots: tuple[int, ...], view: AccountView, *, now: int, hold_s: int
 ) -> Refusal | None:
     since = view.slot_since(finding.subject)
-    young = tuple(slot for slot in thin_in_service(reading) if slot not in since or now - since[slot] < hold_s)
+    young = tuple(slot for slot in slots if slot not in since or now - since[slot] < hold_s)
     if not young:
         return None
     detail = f"button(s) {', '.join(str(slot) for slot in young)} faulty for less than {hold_s} s"
@@ -204,4 +235,5 @@ def _evidence(account: str, view: AccountView, inputs: RepairInputs) -> RepairEv
         account_readings={d.device_id: readings[d.device_id] for d in devices if d.device_id in readings},
         quiet_view=view,
         registry=inputs.site.service.registry,
+        presence=inputs.repairs.presence,
     )

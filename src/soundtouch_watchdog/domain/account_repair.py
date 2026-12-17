@@ -458,11 +458,15 @@ class OpenRepair:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AccountRepairPolicy:
-    """What the owner switched on for the account repair.
+    """What the owner switched on for the preset repairs: the account repair and the short repair.
+
+    Both run in the account step on one window per account; which kinds are listed is in
+    ``plan.kinds``.
 
     Attributes:
-        enabled: The account repair may plan at all: repair enabled with ``account-short`` listed.
-        dry_run: Plan and re-read, but write nothing.
+        enabled: A preset repair may plan at all: repair enabled with ``account-short`` or
+            ``short`` listed.
+        dry_run: The account repair plans and re-reads, but writes nothing.
         window_s: Seconds after a repair before the same account may be repaired again.
         plan: What planning needs (the speaker-reachable service and the kinds); ``None`` while no
             ``speaker_service_url`` is set, which plans nothing.
@@ -475,6 +479,19 @@ class AccountRepairPolicy:
     window_s: int
     plan: RepairPlanSettings | None
     ending_chars: int
+    short_dry_run: bool = True
+
+    def dry_for(self, kind: FindingKind) -> bool:
+        """Whether a repair of ``kind`` runs dry: ``short_dry_run`` for ``short``, ``dry_run`` for the rest.
+
+        Examples:
+            >>> policy = AccountRepairPolicy(
+            ...     enabled=True, dry_run=False, window_s=60, plan=None, ending_chars=4, short_dry_run=True
+            ... )
+            >>> policy.dry_for(FindingKind.SHORT), policy.dry_for(FindingKind.ACCOUNT_SHORT)
+            (True, False)
+        """
+        return self.short_dry_run if kind is FindingKind.SHORT else self.dry_run
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -538,7 +555,8 @@ class AccountRepairs:
         old, or no regular pass has looked at it yet): then only the window counts, whether or not
         a pass has given its speakers up yet. A ``dry-run`` record's window counts only for another
         dry run, which it keeps from planning the same account again within the window; it never
-        delays a live repair. A record whose report is still owed refuses ``report-owed`` until a
+        delays a live repair. Whether the repair asking runs dry is the policy's for the finding's
+        kind (:meth:`AccountRepairPolicy.dry_for`). A record whose report is still owed refuses ``report-owed`` until a
         notifier took it, a dry run's under a live policy included: a new repair would replace the
         record the report is made from, and the report would be lost.
 
@@ -551,7 +569,8 @@ class AccountRepairs:
         Returns:
             ``LATCHED``, ``REPORT_OWED`` or ``IN_WINDOW``; ``None`` when it may be repaired.
         """
-        return self._held(account, subject=finding.subject, now=now, policy=policy)
+        dry_run = policy.dry_for(finding.kind)
+        return self._held(account, subject=finding.subject, now=now, window_s=policy.window_s, dry_run=dry_run)
 
     def held_back(self, *, now: int, policy: AccountRepairPolicy) -> frozenset[str]:
         """The accounts a record is kept for that a repair would be refused now, by :meth:`window_problem`'s rule.
@@ -575,16 +594,17 @@ class AccountRepairs:
         return frozenset(
             account
             for account in self.records
-            if self._held(account, subject=account, now=now, policy=policy) is not None
+            if self._held(account, subject=account, now=now, window_s=policy.window_s, dry_run=policy.dry_run)
+            is not None
         )
 
-    def _held(self, account: str, *, subject: str, now: int, policy: AccountRepairPolicy) -> Refusal | None:
+    def _held(self, account: str, *, subject: str, now: int, window_s: int, dry_run: bool) -> Refusal | None:
         if self.latch is not None:
             return Refusal(RefusalReason.LATCHED, subject, f"repair is latched off: {self.latch.detail}")
         record = self.records.get(account)
         if record is None:
             return None
-        hold = record.holds_account(now=now, window_s=policy.window_s, dry_run=policy.dry_run)
+        hold = record.holds_account(now=now, window_s=window_s, dry_run=dry_run)
         if hold is AccountHold.UNVERIFIED:
             names = ", ".join(record.pending_verify)
             return Refusal(RefusalReason.IN_WINDOW, subject, f"speaker(s) {names} not verified yet")

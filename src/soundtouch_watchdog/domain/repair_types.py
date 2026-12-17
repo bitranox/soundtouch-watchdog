@@ -230,6 +230,16 @@ class RefusalReason(StrEnum):
     # release-speaker does, because POWER is a toggle and a second press on a box one press did not
     # fix may switch it off.
     HELD_UNTIL_RELEASED = auto()
+    # A short store while a speaker of the account (the target included) has a thin copy: a preset
+    # edit fires an account sync, and such a sync emptied the one speaker whose copy was missing.
+    # The account repair puts the copy right first.
+    COPY_THIN = auto()
+    # A button restored from the peers that the speaker, on the last pass it held it, held in a set
+    # unlike its peers': sharing is conditional on equal sets.
+    SET_DIFFERED = auto()
+    # A peer that did not answer on the last pass the speaker held the button, or on a pass since:
+    # a peer switched off during a delete would still hold the button.
+    PEER_MISSED_PASS = auto()
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,11 +250,15 @@ class Refusal:
         reason: Which check refused.
         subject: Who the refused repair was for, as ``Finding.subject`` names it.
         detail: What the check saw, in one line.
+        kind: ``short`` for a refusal of the short repair, whose step also repairs
+            ``account-short``: the alert the refusal is told on. ``None`` for every other step's
+            refusal, which is about the one kind that step repairs.
     """
 
     reason: RefusalReason
     subject: str
     detail: str
+    kind: FindingKind | None = None
 
 
 class RepairResult(StrEnum):

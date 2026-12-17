@@ -973,5 +973,8 @@ def test_every_refusal_reason_has_its_wire_name() -> None:
         "report-owed",
         "nothing-written",
         "held-until-released",
+        "copy-thin",
+        "set-differed",
+        "peer-missed-pass",
     ]
     assert all(isinstance(r.value, str) for r in RefusalReason)

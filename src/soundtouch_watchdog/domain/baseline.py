@@ -38,6 +38,7 @@ __all__ = [
     "baseline_findings",
     "incomplete",
     "is_unlisted",
+    "lost_on_both_sides",
     "merge_findings",
     "promote",
     "shortened_account",
@@ -260,14 +261,23 @@ def _against(reading: SpeakerReading, baseline: Baseline, *, account_ending_char
             else f"account binding lost (was {was})"
         )
         found.append(_about(reading, FindingKind.FELL_OFF, detail))
-    lost = _lost_on_both_sides(reading, baseline)
+    lost = lost_on_both_sides(reading, baseline)
     if lost:
         detail = f"button(s) {', '.join(map(str, lost))} gone from the speaker and the service since last-known-good"
         found.append(_about(reading, FindingKind.SHORT, detail))
     return found
 
 
-def _lost_on_both_sides(reading: SpeakerReading, baseline: Baseline) -> tuple[int, ...]:
+def lost_on_both_sides(reading: SpeakerReading, baseline: Baseline) -> tuple[int, ...]:
+    """The buttons ``baseline`` holds that ``reading`` holds neither on the speaker nor as an OK copy row.
+
+    Args:
+        reading: The speaker as a pass read it.
+        baseline: Its last-known-good.
+
+    Returns:
+        The buttons, in order; none when the speaker reports no account or its copy was not read.
+    """
     info = reading.info
     # Without an account the service's copy is 'default', not this speaker's: no claim about it.
     if info is None or not info.account or reading.stored_rows is None:

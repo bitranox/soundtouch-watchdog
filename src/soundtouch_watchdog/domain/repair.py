@@ -17,7 +17,7 @@ does the ``repair`` command; both plan only when ``account-short`` is in ``[watc
 from __future__ import annotations
 
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .classify import compare_stored, thin_and_unrecallable
@@ -30,14 +30,22 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from .findings import Finding
+    from .presence import Presence
     from .readings import BmxService, DeviceRef, Preset, SpeakerReading
     from .repair_types import AccountView, RepairPlanSettings, RepairResult
     from .watch import Baseline
 
-__all__ = ["RepairEvidence", "RepairOutcome", "RepairPlan", "judgeable", "plan_repair", "presets_trusted"]
-
-#: The kinds this module plans: a preset adopt. Other repairable kinds have their own planner.
-_PRESET_KINDS = frozenset({FindingKind.ACCOUNT_SHORT})
+__all__ = [
+    "RepairEvidence",
+    "RepairOutcome",
+    "RepairPlan",
+    "judgeable",
+    "plan_repair",
+    "presets_trusted",
+    "registry_problem",
+    "shareable",
+    "target_account",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +61,8 @@ class RepairPlan:
             still match it.
         account_devices: Every speaker of the account, the target included.
         quiet_view: The account as last seen whole, which the quiet period is measured from.
+        from_peers: For a ``short`` plan, the buttons restored from the other speakers; every other
+            store is from the target's own copy. Empty for an adopt.
     """
 
     account: str
@@ -62,6 +72,7 @@ class RepairPlan:
     planned_from: SpeakerReading
     account_devices: tuple[DeviceRef, ...]
     quiet_view: AccountView
+    from_peers: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse a plan with no write: the repair step reads how its last adopt ended.
@@ -79,7 +90,7 @@ class RepairPlan:
 class RepairEvidence:
     """What a pass knows about an account and the service that a plan is judged against.
 
-    Bundled because every plan needs all four together and they come from the same pass.
+    Bundled because every plan needs them together and they come from the same pass.
 
     Attributes:
         account_devices: Every speaker of the account, the target included, including those that
@@ -87,12 +98,15 @@ class RepairEvidence:
         account_readings: This pass's readings of the account's speakers, by device id.
         quiet_view: The account as last seen whole, copied into the plan for the precondition.
         registry: The BMX registry as this pass read it; ``None`` when it could not be read.
+        presence: Every speaker's presence (:mod:`.presence`), by device id, which a ``short``
+            restore from peers is anchored to; an adopt does not read it.
     """
 
     account_devices: tuple[DeviceRef, ...]
     account_readings: Mapping[str, SpeakerReading]
     quiet_view: AccountView
     registry: tuple[BmxService, ...] | None
+    presence: Mapping[str, Presence] = field(default_factory=dict[str, "Presence"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,7 +184,7 @@ def plan_repair(
     _require_about(reading, finding.subject, "finding")
     if baseline is not None:
         _require_about(reading, baseline.device.device_id, "last-known-good")
-    account = _account_of(finding, reading, settings)
+    account = target_account(finding, reading, settings, planned=FindingKind.ACCOUNT_SHORT)
     if isinstance(account, Refusal):
         return account
     slots = _slots_to_adopt(finding, reading)
@@ -180,7 +194,7 @@ def plan_repair(
     for check in (
         lambda: _source_problem(finding, held, slots, baseline),
         lambda: _location_problem(finding, held, slots, settings.speaker_service),
-        lambda: _registry_problem(finding, evidence.registry, settings.speaker_service),
+        lambda: registry_problem(finding, evidence.registry, settings.speaker_service),
         lambda: _account_problem(finding, held, slots, evidence),
     ):
         problem = check()
@@ -204,8 +218,22 @@ def _require_about(reading: SpeakerReading, subject: str, what: str) -> None:
         raise ValueError(msg)
 
 
-def _account_of(finding: Finding, reading: SpeakerReading, settings: RepairPlanSettings) -> Refusal | str:
-    """The target's account, once it answered, is readable, reports one, and its finding's kind may be repaired."""
+def target_account(
+    finding: Finding, reading: SpeakerReading, settings: RepairPlanSettings, *, planned: FindingKind
+) -> Refusal | str:
+    """The target's account, once it answered, is readable, reports one, and its finding's kind may be repaired.
+
+    The checks every preset write's planner starts with, the adopt's and the store's alike.
+
+    Args:
+        finding: The repairable finding, about ``reading``'s speaker.
+        reading: The target speaker as this pass read it, resolved.
+        settings: The kinds repair is on for.
+        planned: The kind the calling planner plans; any other is refused ``kind-not-enabled``.
+
+    Returns:
+        The account, or the refusal.
+    """
     info = reading.info
     if not reading.reachable or info is None:
         return _refuse(RefusalReason.NOT_ANSWERING, finding, reading.error or "the speaker did not answer")
@@ -220,7 +248,7 @@ def _account_of(finding: Finding, reading: SpeakerReading, settings: RepairPlanS
         # Preset sharing skips a speaker reporting no account, and what an adopt does there was
         # never measured (decision 1).
         return _refuse(RefusalReason.NO_ACCOUNT, finding, "the speaker reports no account")
-    if not (finding.kind in _PRESET_KINDS and finding.kind in settings.kinds):
+    if not (finding.kind is planned and finding.kind in settings.kinds):
         return _refuse(RefusalReason.KIND_NOT_ENABLED, finding, f"{finding.kind.value} is not repaired")
     return info.account
 
@@ -259,7 +287,7 @@ def _source_problem(
 def _location_problem(
     finding: Finding, held: Mapping[int, Preset], slots: tuple[int, ...], origin: ServiceOrigin
 ) -> Refusal | None:
-    foreign = tuple(slot for slot in slots if not _shareable(held[slot].location, origin))
+    foreign = tuple(slot for slot in slots if not shareable(held[slot].location, origin))
     if foreign:
         return _refuse(
             RefusalReason.FOREIGN_LOCATION,
@@ -270,7 +298,7 @@ def _location_problem(
     return None
 
 
-def _shareable(location: str, origin: ServiceOrigin) -> bool:
+def shareable(location: str, origin: ServiceOrigin) -> bool:
     """Is this a location every speaker of the account may be given?
 
     Adopt copies it byte for byte into the account's copy, and sharing writes it to every speaker.
@@ -288,7 +316,7 @@ def _shareable(location: str, origin: ServiceOrigin) -> bool:
     return ServiceOrigin.of_url(location) == origin
 
 
-def _registry_problem(
+def registry_problem(
     finding: Finding, registry: tuple[BmxService, ...] | None, origin: ServiceOrigin
 ) -> Refusal | None:
     # A relative location resolves against the Orion base URL the registry advertises, so the

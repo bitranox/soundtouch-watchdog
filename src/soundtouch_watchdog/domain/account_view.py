@@ -2,15 +2,15 @@
 
 Pure. A repair must not act on the first faulty reading: a deliberate delete in the player reaches
 the account's stored copy some seconds before every speaker, and in that gap it reads exactly like
-the fault a repair puts right. So every pass keeps, per account with a repairable fault, an
-:class:`.AccountView`: what each speaker of the account held when the account was last read whole,
-since when nothing changed (``at``), and since when each repairable slot has been faulty
-(``slot_since``). The repair then waits until the account stood unchanged for the quiet period and
-every slot it would write passed a confirm hold of its own. A pass that reads only part of the
-account cannot take it whole, but what it did read still counts against the view: a slot seen
-healthy loses its time on every speaker of the account (the service's copy is one per account) and
-a speaker seen changed restarts the quiet period, so the memory of an earlier fault never lets a
-later one pass.
+the fault a repair puts right. So every pass keeps, per account with a preset fault a repair puts
+right (``account-short`` or ``short``), an :class:`.AccountView`: what each speaker of the account
+held when the account was last read whole, since when nothing changed (``at``), and since when each
+repairable slot has been faulty (``slot_since``). The repair then waits until the account stood
+unchanged for the quiet period and every slot it would write passed a confirm hold of its own. A
+pass that reads only part of the account cannot take it whole, but what it did read still counts
+against the view: a slot seen healthy loses its time on every speaker of the account (the service's
+copy is one per account) and a speaker seen changed restarts the quiet period, so the memory of an
+earlier fault never lets a later one pass.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from .baseline import lost_on_both_sides
 from .classify import compare_stored
 from .findings import FindingKind
 from .locations import comparison_key
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
     from .account_repair import AccountRepairs
     from .findings import Finding
     from .readings import DeviceRef, Preset, RowVerdict, SiteReading, SpeakerReading, StoredRow
-    from .watch import WatchState
+    from .watch import Baseline, WatchState
 
 __all__ = [
     "RepairInputs",
@@ -41,8 +42,12 @@ __all__ = [
     "merged_view",
     "observe_accounts",
     "seen_unchanged",
+    "short_slots",
     "thin_in_service",
 ]
+
+#: The preset faults a repair puts right, whose accounts the views are kept for.
+_VIEWED = frozenset({FindingKind.ACCOUNT_SHORT, FindingKind.SHORT})
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -133,14 +138,36 @@ def thin_in_service(reading: SpeakerReading) -> tuple[int, ...]:
     return compare_stored(reading.presets, reading.stored_rows).thin_in_service
 
 
+def short_slots(reading: SpeakerReading, baseline: Baseline | None) -> tuple[int, ...]:
+    """The buttons ``reading``'s speaker lacks that a short repair would store: the ``short`` slots.
+
+    A button the account's copy holds and the speaker lacks (cause (a), stored from the speaker's
+    own copy), and a button its last-known-good holds that neither holds (a loss on both sides,
+    stored from its peers). None when the copy was not read, since nothing then tells the two apart.
+
+    Args:
+        reading: One speaker as a pass read it.
+        baseline: Its last-known-good; ``None`` before one was taken, which finds no loss on both sides.
+
+    Returns:
+        The slots, in button order.
+    """
+    if reading.stored_rows is None:
+        return ()
+    own = compare_stored(reading.presets, reading.stored_rows).missing_on_speaker
+    lost = () if baseline is None else lost_on_both_sides(reading, baseline)
+    return tuple(sorted({*own, *lost}))
+
+
 def observe_accounts(inputs: RepairInputs) -> AccountRepairs:
     """The account views after this pass.
 
-    For each account with an ``account-short`` finding whose every speaker this pass read well
-    enough to judge (:func:`~.repair.judgeable`), the view is taken when there is none, and
-    replaced with ``at`` set to now when any speaker differs from it; otherwise ``at`` is kept.
-    ``slot_since`` is kept apart from ``at``: a slot still faulty keeps its time, a newly faulty
-    one gets now, a cleared one is dropped. An account this pass read whole and found no such
+    For each account with an ``account-short`` or ``short`` finding whose every speaker this pass
+    read well enough to judge (:func:`~.repair.judgeable`), the view is taken when there is none,
+    and replaced with ``at`` set to now when any speaker differs from it; otherwise ``at`` is kept.
+    ``slot_since`` is kept apart from ``at``: a slot still faulty (thin in the copy, or a
+    :func:`short_slots` slot) keeps its time, a newly faulty one gets now, a cleared one is
+    dropped. An account this pass read whole and found no such
     fault in loses its view, and so does an account no speaker belongs to any more. An account it
     did not read whole keeps its speakers as last seen whole, but a slot that a speaker it did
     judge shows healthy (it holds the button and the copy an OK row for it) loses its time on every
@@ -164,8 +191,7 @@ def observe_accounts(inputs: RepairInputs) -> AccountRepairs:
     faulty = {
         account
         for finding in inputs.findings
-        if finding.kind is FindingKind.ACCOUNT_SHORT
-        and (account := account_of(finding.subject, inputs.site, inputs.watch)) is not None
+        if finding.kind in _VIEWED and (account := account_of(finding.subject, inputs.site, inputs.watch)) is not None
     }
     repairs = inputs.repairs.with_future_times_reset(now=inputs.now)
     views = dict(repairs.views)
@@ -179,7 +205,8 @@ def observe_accounts(inputs: RepairInputs) -> AccountRepairs:
             if account in views:
                 views[account] = _partly_seen(views[account], judged, readings, now=inputs.now)
         else:
-            views[account] = _observed(views.get(account), devices, readings, now=inputs.now)
+            baselines = inputs.watch.baselines
+            views[account] = _observed(views.get(account), devices, readings, baselines, now=inputs.now)
     return replace(repairs, views=views)
 
 
@@ -231,13 +258,20 @@ def merged_view(seen: AccountView, stored: AccountView | None) -> AccountView:
 
 
 def _observed(
-    view: AccountView | None, devices: tuple[DeviceRef, ...], readings: Mapping[str, SpeakerReading], *, now: int
+    view: AccountView | None,
+    devices: tuple[DeviceRef, ...],
+    readings: Mapping[str, SpeakerReading],
+    baselines: Mapping[str, Baseline],
+    *,
+    now: int,
 ) -> AccountView:
     speakers: dict[str, SpeakerView] = {}
     for d in devices:
         reading = readings[d.device_id]
         known: Mapping[int, int] = view.slot_since(d.device_id) if view is not None else {}
-        slot_since = {slot: known.get(slot, now) for slot in thin_in_service(reading)}
+        # A slot is thin in the copy or short on the speaker, never both: one map times both.
+        faulty = (*thin_in_service(reading), *short_slots(reading, baselines.get(d.device_id)))
+        slot_since = {slot: known.get(slot, now) for slot in faulty}
         speakers[d.device_id] = SpeakerView(
             presets=reading.presets, stored=reading.stored_rows or (), slot_since=slot_since
         )
