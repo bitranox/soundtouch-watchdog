@@ -5,7 +5,8 @@ chose the speaker):
 
 1. Read the speaker, wait ``settle_s``, read it again. Either read that does not read wedged (or
    gets no answer) ends the step ``cleared``: POWER is a toggle, and a speaker that flips out of the
-   fault by itself, or was only asleep, must not be switched.
+   fault by itself, or was only asleep, must not be switched. A dry run's ``cleared`` record says
+   so (``dry_reads``), so it never holds back the first live press.
 2. On a dry run (the policy's, or no presser in :class:`WedgePorts`, which allows dry runs only)
    the step ends ``dry-run``: both reads were wedged, nothing is sent.
 3. Save the write-ahead record (``in-progress``), then press POWER once, press and release. A
@@ -140,13 +141,16 @@ def run_press(plan: PressPlan, repairs: AccountRepairs, *, run: WedgeRepairRun) 
 def _pressed(plan: PressPlan, repairs: AccountRepairs, *, run: WedgeRepairRun) -> WedgeRecord:
     at = run.clock.now()
     wait = run.ports.wait
+    # A dry-run policy sends no key, as a step given no presser cannot: both are a dry run.
+    presser = None if run.policy.dry_run else run.ports.presser
     for read in (1, 2):
         if read == 2:  # noqa: PLR2004 - the second of the two reads
             wait(run.policy.settle_s)
         if not _wedged(run.reader.read(plan.device)):
-            return _record(plan, at, WedgeResult.CLEARED, f"read {read} before the press did not read wedged")
-    presser = run.ports.presser
-    if presser is None or run.policy.dry_run:
+            detail = f"read {read} before the press did not read wedged"
+            # A dry run's cleared step must never hold back the first live press: the record says so.
+            return _record(plan, at, WedgeResult.CLEARED, detail, dry_reads=presser is None)
+    if presser is None:
         return _record(plan, at, WedgeResult.DRY_RUN, "both reads were wedged; a dry run sends no key")
     run.save(repairs.wedge_recorded(plan.device.device_id, _record(plan, at, WedgeResult.IN_PROGRESS, "")))
     attempt = presser.press_power(plan.device)
@@ -189,5 +193,7 @@ def _after(plan: PressPlan, at: int, attempt: PressAttempt, reading: SpeakerRead
     )
 
 
-def _record(plan: PressPlan, at: int, result: WedgeResult, detail: str) -> WedgeRecord:
-    return WedgeRecord(at=at, name=plan.device.name, account=plan.account, result=result, detail=detail)
+def _record(plan: PressPlan, at: int, result: WedgeResult, detail: str, *, dry_reads: bool = False) -> WedgeRecord:
+    return WedgeRecord(
+        at=at, name=plan.device.name, account=plan.account, result=result, detail=detail, dry_reads=dry_reads
+    )

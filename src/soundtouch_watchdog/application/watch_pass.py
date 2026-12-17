@@ -32,7 +32,8 @@ wedge repair reports (:attr:`PassOutcome.wedge_reports`).
 
 After the clock step, the wedge step, which may press POWER on one speaker; only a press that may
 have reached the speaker is the pass's one repair, so a step that sent no key leaves the account
-step free. A wedged alert says why its speaker was not pressed while such a step's window stands
+step free. Such a step holds its speaker back one judging age, a dry run's only from another dry
+run; while it does, the speaker's wedged alert says why it was not pressed
 (:func:`~soundtouch_watchdog.domain.wedge_notes.wedge_notes`).
 
 Then the account step: every regular pass judges the speakers a repair left
@@ -164,7 +165,7 @@ class AccountRepairConfig:
 
 
 #: The wedge repair of a pass configured without one: switched off, a dry run.
-NO_WEDGE_REPAIR = WedgePolicy(enabled=False, dry_run=True, window_s=21_600, settle_s=5)
+NO_WEDGE_REPAIR = WedgePolicy(enabled=False, dry_run=True, window_s=21_600, back_off_s=70, settle_s=5)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

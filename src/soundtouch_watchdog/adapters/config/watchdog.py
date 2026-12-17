@@ -1544,18 +1544,20 @@ def wedge_repair_policy(settings: WatchdogSettings) -> WedgePolicy:
     """What the owner switched on for the wedge repair, as the pass's wedge step reads it.
 
     Its dry run follows both switches (:attr:`RepairSettings.presses_power`); its window is
-    ``repair.window_s``, the one window every repair kind keeps.
+    ``repair.window_s``, the one window every repair kind keeps; a step that sent no key backs off
+    one judging age, the account repair's ``min_age_s`` (the last ``verify_after_s``).
 
     Examples:
         >>> policy = wedge_repair_policy(WatchdogSettings())
-        >>> policy.enabled, policy.dry_run, policy.window_s, policy.settle_s
-        (False, True, 21600, 5)
+        >>> policy.enabled, policy.dry_run, policy.window_s, policy.back_off_s, policy.settle_s
+        (False, True, 21600, 70, 5)
     """
     repair = settings.repair
     return WedgePolicy(
         enabled=repair.repairs_wedges,
         dry_run=not repair.presses_power,
         window_s=repair.window_s,
+        back_off_s=repair.verify_after_s[-1],
         settle_s=repair.wedged.settle_s,
     )
 

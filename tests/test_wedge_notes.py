@@ -19,7 +19,7 @@ from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgePolicy, Wed
 
 TARGET = "F0F000000001"
 AT = 1_790_519_120
-LIVE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, settle_s=5)
+LIVE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, back_off_s=70, settle_s=5)
 DRY = replace(LIVE, dry_run=True)
 KEY = AlertKey(FindingKind.WEDGED, TARGET)
 AFTER = {
@@ -31,7 +31,10 @@ AFTER = {
 }
 DETAIL = "read 2 before the press did not read wedged"
 
+#: When each kept-back speaker may be read for a press again: a dry run's press after its window,
+#: a step that sent no key after one judging age (``back_off_s``).
 UNTIL = "; it may be read for a press again after 2026-09-27 20:25 UTC"
+BACK_OFF_UNTIL = "; it may be read for a press again after 2026-09-27 14:26 UTC"
 RELEASE = (
     "the watchdog will not press it again (POWER is a toggle); restart the speaker (pull its power plug, then "
     f"plug it back in), then run `soundtouch-watchdog release-speaker {TARGET}`"
@@ -40,12 +43,14 @@ RELEASE = (
 #: result: the note under a live policy and under a dry run; "" when none
 NOTED = {
     WedgeResult.IN_PROGRESS: ("", ""),
-    WedgeResult.CLEARED: (f"not pressed: at 2026-09-27 14:25 UTC {DETAIL}, so no key was sent{UNTIL}",) * 2,
+    WedgeResult.CLEARED: (f"not pressed: at 2026-09-27 14:25 UTC {DETAIL}, so no key was sent{BACK_OFF_UNTIL}",) * 2,
     WedgeResult.DRY_RUN: (
         "",
         f"dry run: at 2026-09-27 14:25 UTC both reads read it wedged; a live repair would have pressed POWER{UNTIL}",
     ),
-    WedgeResult.PRESS_FAILED: (f"not pressed: the POWER press at 2026-09-27 14:25 UTC was not sent ({DETAIL}){UNTIL}",)
+    WedgeResult.PRESS_FAILED: (
+        f"not pressed: the POWER press at 2026-09-27 14:25 UTC was not sent ({DETAIL}){BACK_OFF_UNTIL}",
+    )
     * 2,
     WedgeResult.PRESSED: ("", ""),
     WedgeResult.WOKE: ("", ""),
@@ -56,9 +61,16 @@ NOTED = {
 }
 
 
-def _repairs(result: WedgeResult) -> AccountRepairs:
+def _repairs(result: WedgeResult, *, dry_reads: bool = False) -> AccountRepairs:
     record = WedgeRecord(
-        at=AT, name="Speaker 1", account=None, result=result, after=AFTER.get(result), detail=DETAIL, reported=True
+        at=AT,
+        name="Speaker 1",
+        account=None,
+        result=result,
+        after=AFTER.get(result),
+        detail=DETAIL,
+        reported=True,
+        dry_reads=dry_reads,
     )
     return AccountRepairs.empty().wedge_recorded(TARGET, record)
 
@@ -74,7 +86,7 @@ def test_a_hold_or_a_step_that_sent_no_key_is_noted_on_the_wedged_alert(
 ) -> None:
     live, dry = NOTED[result]
     said = dry if policy.dry_run else live
-    notes = wedge_notes(_repairs(result), now=AT + policy.window_s - 1, policy=policy, tz=UTC)
+    notes = wedge_notes(_repairs(result), now=AT + 1, policy=policy, tz=UTC)
     assert notes == ({KEY: said} if said else {})
 
 
@@ -87,8 +99,21 @@ def test_a_held_speaker_s_note_stands_past_the_window_until_it_is_released(resul
 
 
 @pytest.mark.parametrize("result", [WedgeResult.CLEARED, WedgeResult.PRESS_FAILED])
-def test_the_note_ends_with_the_window(result: WedgeResult) -> None:
-    assert wedge_notes(_repairs(result), now=AT + LIVE.window_s, policy=LIVE, tz=UTC) == {}
+def test_a_no_key_note_ends_with_its_back_off(result: WedgeResult) -> None:
+    assert KEY in wedge_notes(_repairs(result), now=AT + LIVE.back_off_s - 1, policy=LIVE, tz=UTC)
+    assert wedge_notes(_repairs(result), now=AT + LIVE.back_off_s, policy=LIVE, tz=UTC) == {}
+
+
+def test_a_dry_run_s_note_ends_with_the_window() -> None:
+    assert KEY in wedge_notes(_repairs(WedgeResult.DRY_RUN), now=AT + DRY.window_s - 1, policy=DRY, tz=UTC)
+    assert wedge_notes(_repairs(WedgeResult.DRY_RUN), now=AT + DRY.window_s, policy=DRY, tz=UTC) == {}
+
+
+def test_a_dry_run_s_cleared_step_is_not_noted_once_the_repair_is_live() -> None:
+    # It holds a live press back from nothing, so the alert has nothing to explain.
+    dry_cleared = _repairs(WedgeResult.CLEARED, dry_reads=True)
+    assert wedge_notes(dry_cleared, now=AT + 1, policy=LIVE, tz=UTC) == {}
+    assert KEY in wedge_notes(dry_cleared, now=AT + 1, policy=DRY, tz=UTC)
 
 
 def test_nothing_is_noted_while_the_wedge_repair_is_off() -> None:

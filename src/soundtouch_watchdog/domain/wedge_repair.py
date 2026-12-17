@@ -189,9 +189,10 @@ _MAY_HAVE_PRESSED: Final = frozenset(
     }
 )
 
-#: The results of a step that sent no key: both reads did not read wedged, or the press was never
-#: sent. Their window counts for a live repair and a dry run alike, so a speaker that flaps in and
-#: out of setup is read for a press once per window, not on every pass.
+#: The results of a step that sent no key: a read did not read wedged, or the press was never sent.
+#: They hold their speaker back one judging age (``back_off_s``), not a window: a read that missed
+#: a really wedged speaker costs it one regular pass, while a pass inside that age (a recheck)
+#: does not spend the step's reads on a speaker flapping in and out of setup again.
 _SENT_NO_KEY: Final = frozenset({WedgeResult.CLEARED, WedgeResult.PRESS_FAILED})
 
 #: The results of a press that has no verdict yet, whatever its age, and how a refusal says so.
@@ -217,12 +218,15 @@ class WedgePolicy:
         enabled: The wedge repair may run at all: repair enabled with ``wedged`` listed.
         dry_run: Read twice, but send no key.
         window_s: Seconds after a press before the same speaker may be pressed again.
+        back_off_s: Seconds a step that sent no key holds its speaker back from the next one: the
+            account repair's judging age (the last ``verify_after_s``).
         settle_s: Seconds between the two reads, and between the press and the read after it.
     """
 
     enabled: bool
     dry_run: bool
     window_s: int
+    back_off_s: int
     settle_s: int
 
 
@@ -241,6 +245,8 @@ class WedgeRecord:
         reported: A notifier took its report.
         released: ``release-speaker`` released the speaker this press held; only a press that did not
             clear it (``did-not-hold``, ``not-verified``) is ever released.
+        dry_reads: A ``cleared`` step's reads were a dry run's; ``False`` for every other result (a
+            ``dry-run`` record is a dry run's by its result). See :attr:`by_dry_run`.
     """
 
     at: int
@@ -252,6 +258,7 @@ class WedgeRecord:
     detail: str = ""
     reported: bool = False
     released: bool = False
+    dry_reads: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a record no repair writes: one that cannot be told apart from another result.
@@ -260,8 +267,10 @@ class WedgeRecord:
             ValueError: The read after the press is missing after a press, or kept without one;
                 a speaker read awake not recorded woke, or one recorded woke not read awake; a
                 playing device named without the house zone; a release of a press that held no
-                speaker.
+                speaker; a dry run's reads kept on a record that is not ``cleared``.
         """
+        if self.dry_reads and self.result is not WedgeResult.CLEARED:
+            raise ValueError(f"only a cleared step records that its reads were a dry run's, not {self.result.value}")
         if self.released and self.result not in _HOLDS_SPEAKER:
             raise ValueError(f"a {self.result.value} wedge record held no speaker, so none was released")
         if (self.after is not None) != (self.result in _AFTER_A_PRESS):
@@ -301,6 +310,47 @@ class WedgeRecord:
             (False, True)
         """
         return self.result in _MAY_HAVE_PRESSED
+
+    @property
+    def by_dry_run(self) -> bool:
+        """The step ran under a dry-run policy: a ``dry-run`` record, or a ``cleared`` one whose reads were a dry run's.
+
+        Examples:
+            >>> cleared = WedgeRecord(at=0, name="Speaker 1", account=None, result=WedgeResult.CLEARED)
+            >>> cleared.by_dry_run, replace(cleared, dry_reads=True).by_dry_run
+            (False, True)
+        """
+        return self.result is WedgeResult.DRY_RUN or self.dry_reads
+
+    def window_end(self, policy: WedgePolicy) -> int | None:
+        """When this record stops holding its speaker back from a step run under ``policy``.
+
+        A step that may have pressed keeps ``window_s``; a dry run's keeps it only against another
+        dry run, so it never holds back the first live press; a step that sent no key keeps one
+        judging age (``back_off_s``). A press not ended and a held speaker are not windows: see
+        :meth:`window_problem`.
+
+        Args:
+            policy: The window, the back-off and whether this step is a dry run.
+
+        Returns:
+            Epoch seconds the hold ends; ``None`` when this record holds back no step under ``policy``.
+
+        Examples:
+            >>> live = WedgePolicy(enabled=True, dry_run=False, window_s=600, back_off_s=70, settle_s=5)
+            >>> cleared = WedgeRecord(at=0, name="Speaker 1", account=None, result=WedgeResult.CLEARED)
+            >>> cleared.window_end(live), replace(cleared, dry_reads=True).window_end(live)
+            (70, None)
+        """
+        if self.result in _MAY_HAVE_PRESSED:
+            return self.at + policy.window_s
+        if self.by_dry_run and not policy.dry_run:
+            return None
+        if self.result is WedgeResult.DRY_RUN:
+            return self.at + policy.window_s
+        if self.result in _SENT_NO_KEY:
+            return self.at + policy.back_off_s
+        return None
 
     def kept(self, *, now: int, window_s: int) -> bool:
         """Whether the state must keep this record: something still needs it.
@@ -352,21 +402,20 @@ class WedgeRecord:
         A press still to be judged, or not ended, keeps the window open however old it is: an
         ``in-progress`` record is the write-ahead of a press that may be running; a press that did not
         clear the speaker holds it however old it is, until ``release-speaker`` releases it, and its
-        window still counts after that; a step that sent no key (cleared, or a press never sent)
-        keeps a window too, so a flapping speaker costs the step's reads once per window; a dry
-        run's window counts only for another dry run, as the account repair's does.
+        window still counts after that; any other record holds its speaker back until its
+        :meth:`window_end`.
 
         Args:
             subject: The speaker's device id, as the finding names it.
             now: Epoch seconds of this pass.
-            policy: The window and whether this is a dry run.
+            policy: The window, the back-off and whether this is a dry run.
 
         Returns:
             ``IN_WINDOW``, ``HELD_UNTIL_RELEASED`` or ``REPORT_OWED``; ``None`` when this record does
             not stop a press.
 
         Examples:
-            >>> policy = WedgePolicy(enabled=True, dry_run=False, window_s=600, settle_s=5)
+            >>> policy = WedgePolicy(enabled=True, dry_run=False, window_s=600, back_off_s=70, settle_s=5)
             >>> record = WedgeRecord(
             ...     at=0, name="Speaker 1", account=None, result=WedgeResult.HELD, after=AfterPress.STANDBY,
             ...     reported=True,
@@ -376,8 +425,6 @@ class WedgeRecord:
             >>> record.window_problem("F0F000000001", now=600, policy=policy) is None
             True
         """
-        dry = self.result is WedgeResult.DRY_RUN and policy.dry_run
-        windowed = self.result in _MAY_HAVE_PRESSED or self.result in _SENT_NO_KEY or dry
         if self.result in _NOT_ENDED:
             return Refusal(
                 RefusalReason.IN_WINDOW, subject, f"the press {now - self.at} s ago {_NOT_ENDED[self.result]}"
@@ -387,7 +434,8 @@ class WedgeRecord:
                 f"the {self.result.value} press {now - self.at} s ago did not clear it; release-speaker releases it"
             )
             return Refusal(RefusalReason.HELD_UNTIL_RELEASED, subject, detail)
-        if windowed and self.at + policy.window_s > now:
+        end = self.window_end(policy)
+        if end is not None and end > now:
             detail = f"the {self.result.value} wedge repair was {now - self.at} s ago"
             return Refusal(RefusalReason.IN_WINDOW, subject, detail)
         if self.owes_report:

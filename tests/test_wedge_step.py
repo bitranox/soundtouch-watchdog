@@ -44,7 +44,7 @@ ALERTS = AlertPolicy(
     confirm_hold_s=HOLD_S,
     unreachable_scope=UnreachableScope.SPEAKER,
 )
-LIVE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, settle_s=5)
+LIVE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, back_off_s=70, settle_s=5)
 MASTER = "F0F000000009"
 
 
@@ -227,19 +227,34 @@ def test_a_read_that_is_not_wedged_presses_nothing(reads: list[tuple[int, bytes]
     result = run_press(PLAN, repairs, run=run)
     assert step.events() == events
     assert step.site.keys == []
-    assert result.repairs.wedges[TARGET.device_id].result is WedgeResult.CLEARED
+    record = result.repairs.wedges[TARGET.device_id]
+    assert (record.result, record.by_dry_run) == (WedgeResult.CLEARED, False)
 
 
-@pytest.mark.parametrize(
+DRY_STEPS = pytest.mark.parametrize(
     ("policy", "live"), [(replace(LIVE, dry_run=True), True), (LIVE, False)], ids=["dry-run", "no-presser"]
 )
+
+
+@DRY_STEPS
 def test_a_dry_run_reads_twice_and_sends_no_key(policy: WedgePolicy, live: bool) -> None:
     step = _Step(reads=[SETUP, SETUP])
     run, repairs = step.run(policy=policy, live=live)
     result = run_press(PLAN, repairs, run=run)
     assert step.events() == [NP, "WAIT 5", NP]
     assert step.site.keys == []
-    assert result.repairs.wedges[TARGET.device_id].result is WedgeResult.DRY_RUN
+    record = result.repairs.wedges[TARGET.device_id]
+    assert (record.result, record.by_dry_run) == (WedgeResult.DRY_RUN, True)
+
+
+@DRY_STEPS
+def test_a_dry_run_s_cleared_step_is_recorded_as_a_dry_run_s(policy: WedgePolicy, live: bool) -> None:
+    # So it never holds back the first live press once the repair goes live.
+    step = _Step(reads=[SETUP, STANDBY])
+    run, repairs = step.run(policy=policy, live=live)
+    result = run_press(PLAN, repairs, run=run)
+    record = result.repairs.wedges[TARGET.device_id]
+    assert (record.result, record.by_dry_run) == (WedgeResult.CLEARED, True)
 
 
 def test_a_press_that_never_landed_is_not_read_after() -> None:

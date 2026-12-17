@@ -28,7 +28,7 @@ LINE = (
     f"Automatic preset and POWER-press repair is latched off since 2026-09-27 14:24 UTC: {DETAIL}. "
     "The clock repair is not latched and keeps running. Reset it with `soundtouch-watchdog repair-reset`."
 )
-#: Home's shape: every repair kind listed.
+#: A site that lists every repair kind.
 EVERY = latch_words({FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED, FindingKind.CLOCK_RESET})
 POLICY = AlertPolicy(
     thresholds=dict.fromkeys(FindingKind, 1),

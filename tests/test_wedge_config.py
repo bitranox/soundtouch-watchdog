@@ -117,8 +117,9 @@ def test_the_shipped_wedged_table_is_a_dry_run_with_a_five_second_settle() -> No
 
 
 def test_the_pass_reads_the_wedge_policy_from_the_settings() -> None:
-    settings = _load(_repair(wedged={"dry_run": False, "settle_s": 7}, window_s=7200))
-    expected = WedgePolicy(enabled=True, dry_run=False, window_s=7200, settle_s=7)
+    settings = _load(_repair(wedged={"dry_run": False, "settle_s": 7}, window_s=7200, verify_after_s=[10, 90]))
+    # A step that sent no key holds its speaker back one judging age: the last verify_after_s.
+    expected = WedgePolicy(enabled=True, dry_run=False, window_s=7200, back_off_s=90, settle_s=7)
     assert wedge_repair_policy(settings) == expected
     assert pass_config(settings, notifiers=()).wedge_repair == expected
     assert pass_config(WatchdogSettings(), notifiers=()).wedge_repair.enabled is False

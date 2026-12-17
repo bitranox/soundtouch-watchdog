@@ -26,7 +26,7 @@ MASTER = "F0F000000009"
 DEVICE = DeviceRef("192.0.2.11", OWN, "Speaker 1")
 INFO = SpeakerInfo(OWN, "Speaker 1", "1000001", "http://192.0.2.10:8000")
 ANSWERS = SpeakerReading(DEVICE, reachable=True, info=INFO, radio_ready=True, playing=NowPlaying("STANDBY", OWN))
-LIVE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, settle_s=5)
+LIVE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, back_off_s=70, settle_s=5)
 DRY = replace(LIVE, dry_run=True)
 MIN_AGE_S = 70
 GIVE_UP_S = 3600
@@ -138,13 +138,13 @@ def test_what_each_result_latches_holds_and_owes(result: WedgeResult) -> None:
     assert not replace(record, reported=True).owes_report
 
 
-#: result: does its window stand for a live press, and for a dry run. A step that sent no key keeps
-#: one too, so a speaker flapping in and out of setup costs the step's reads once per window.
+#: result: does its window stand for a live press, and for a dry run, one judging age short of
+#: ``window_s``. A step that sent no key holds its speaker back for one judging age only.
 WINDOWED = {
     WedgeResult.IN_PROGRESS: (True, True),
-    WedgeResult.CLEARED: (True, True),
+    WedgeResult.CLEARED: (False, False),
     WedgeResult.DRY_RUN: (False, True),
-    WedgeResult.PRESS_FAILED: (True, True),
+    WedgeResult.PRESS_FAILED: (False, False),
     WedgeResult.PRESSED: (True, True),
     WedgeResult.WOKE: (True, True),
     WedgeResult.HELD: (True, True),
@@ -161,6 +161,53 @@ def test_a_window_stands_for_what_may_have_pressed_or_sent_no_key(result: WedgeR
     live, dry = WINDOWED[result]
     assert (record.window_problem(OWN, now=inside, policy=LIVE) is not None) is live
     assert (record.window_problem(OWN, now=inside, policy=DRY) is not None) is dry
+
+
+#: The results of a step that sent no key.
+SENT_NO_KEY = [WedgeResult.CLEARED, WedgeResult.PRESS_FAILED]
+
+
+@pytest.mark.parametrize("result", SENT_NO_KEY, ids=[r.value for r in SENT_NO_KEY])
+@pytest.mark.parametrize("policy", [LIVE, DRY], ids=["live", "dry-run"])
+def test_a_step_that_sent_no_key_holds_its_speaker_back_one_judging_age(
+    result: WedgeResult, policy: WedgePolicy
+) -> None:
+    # A read that missed a really wedged speaker must not keep it unpressed for a whole window: it
+    # is read for a press again once the step is one judging age old.
+    record = _record(result, reported=True)
+    inside = record.window_problem(OWN, now=LIVE.back_off_s - 1, policy=policy)
+    assert inside is not None
+    assert inside.reason is RefusalReason.IN_WINDOW
+    assert record.window_problem(OWN, now=LIVE.back_off_s, policy=policy) is None
+
+
+def test_a_dry_run_s_cleared_step_never_holds_back_a_live_press() -> None:
+    cleared = _record(WedgeResult.CLEARED, reported=True)
+    dry = replace(cleared, dry_reads=True)
+    assert dry.window_problem(OWN, now=1, policy=LIVE) is None
+    # It holds back the next dry run, as a live step's back-off does.
+    assert dry.window_problem(OWN, now=1, policy=DRY) is not None
+    assert cleared.window_problem(OWN, now=1, policy=DRY) is not None
+
+
+@pytest.mark.parametrize("result", [r for r in WedgeResult if r is not WedgeResult.CLEARED])
+def test_only_a_cleared_step_records_whether_its_reads_were_a_dry_run_s(result: WedgeResult) -> None:
+    # A dry-run record is a dry run's by its result; no other step ran with a dry run's reads.
+    with pytest.raises(ValueError, match="dry run"):
+        replace(_record(result), dry_reads=True)
+
+
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        pytest.param(_record(WedgeResult.DRY_RUN), True, id="dry-run"),
+        pytest.param(replace(_record(WedgeResult.CLEARED), dry_reads=True), True, id="cleared-dry"),
+        pytest.param(_record(WedgeResult.CLEARED), False, id="cleared-live"),
+        pytest.param(_record(WedgeResult.PRESS_FAILED), False, id="press-failed"),
+    ],
+)
+def test_a_record_names_a_step_a_dry_run_ran(record: WedgeRecord, expected: bool) -> None:
+    assert record.by_dry_run is expected
 
 
 def test_a_window_ends_after_window_s() -> None:

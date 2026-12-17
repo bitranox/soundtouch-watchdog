@@ -24,14 +24,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   each held speaker on a "repair held" line and, in `--json`, under `held_speakers`; `repair-reset`
   releases none. At most one speaker per pass, each at most once per `window_s`. A press that may have
   reached the speaker is the pass's one repair: no account is repaired on that pass. A step that
-  sent no key (the second read did not read wedged, or the press was never sent) leaves the account
-  repair free and keeps the speaker's window like a press, so a speaker flapping in and out of
-  setup is read for a press once per `window_s`; its `wedged` alert then says why it was not pressed
-  and when it may be tried again. It presses only
+  sent no key (a read did not read wedged or got no answer, or the press was never sent) leaves the
+  account repair free and holds the speaker back for one judging age, the last `verify_after_s`
+  (70 s by default): a pass inside that age does not read the speaker for a press, the next
+  regular pass does, so a read that missed a really wedged speaker costs it one regular pass, not a
+  `window_s`. A dry run's cleared step never holds back the first live press. Until the speaker
+  may be read again, its `wedged` alert says why it was not pressed and when it may be tried again. It presses only
   while `[watchdog.repair] dry_run` and the new `[watchdog.repair.wedged] dry_run` are both
   false; the wedged switch defaults to true. The load refuses it with `alerts.confirm_hold_s = 0`
   or a `repair_budget_s` below one press: 130 s at the default timeouts, counted after the clock
-  step's share where the clock repair is live, so a site with `clock-reset` live (home's shape)
+  step's share where the clock repair is live, so a site with `clock-reset` live
   needs `repair_budget_s` at least 225 s and `intervals.pass_deadline_s` at least 421 s at the
   default timeouts, two changes beside listing `wedged`; `serve` and
   `self-check` refuse it when no notifier carries both the `wedged` alert and the repair reports.

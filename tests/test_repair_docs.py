@@ -67,7 +67,7 @@ def test_the_figures_are_the_loads_own() -> None:
 
 
 def _press_figures() -> tuple[str, ...]:
-    # What listing wedged needs beside the live clock repair at the default timeouts (home's shape).
+    # What listing wedged needs beside the live clock repair at the default timeouts (a site with clock-reset live).
     repair = {"enabled": True, "dry_run": False, "kinds": ["clock-reset", "wedged"], "speaker_service_url": _URL}
     with pytest.raises(ValueError, match="to cover one press") as refused:
         load_watchdog_settings({"watchdog": {"service_url": _URL, "repair": repair}})

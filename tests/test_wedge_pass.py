@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 
 NOW = 1_790_519_400
 STEP_S = 600
-WEDGE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, settle_s=5)
+WEDGE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, back_off_s=70, settle_s=5)
 KEY = AlertKey(FindingKind.WEDGED, TARGET.device_id)
 SETUP = f'<nowPlaying deviceID="{TARGET.device_id}" source="SETUP"/>'.encode()
 STANDBY = f'<nowPlaying deviceID="{TARGET.device_id}" source="STANDBY"/>'.encode()
@@ -214,7 +214,7 @@ def test_a_pass_that_read_for_a_press_repairs_no_account(tmp_path: Path, caplog:
     ]
 
 
-def test_a_step_that_sent_no_key_leaves_the_account_repair_free_and_waits_out_its_window(
+def test_a_step_that_sent_no_key_leaves_the_account_repair_free_and_backs_off_one_judging_age(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     repair = RepairSettings(enabled=True, speaker_service_url=SERVICE, repair_budget_s=245)
@@ -236,11 +236,30 @@ def test_a_step_that_sent_no_key_leaves_the_account_repair_free_and_waits_out_it
     assert message is not None
     assert "Repair: not pressed: at " in message.body
     assert "did not read wedged, so no key was sent; it may be read for a press again after " in message.body
-    # Wedged again on the next pass: inside the step's window, only the pass's own read reads it.
+    # Still wedged a moment later: inside the step's back-off, only the pass's own read reads it.
     before = len(rig.site.requests)
-    rig.run(at=NOW + 3 * STEP_S)
+    rig.run(at=NOW + 2 * STEP_S + WEDGE.back_off_s - 1)
     assert rig.site.requests[before:].count(READ_NOW_PLAYING) == 1
     assert rig.site.keys == []
+    # One judging age after the step, the speaker is read for a press again and pressed.
+    rig.run(at=NOW + 2 * STEP_S + WEDGE.back_off_s)
+    assert rig.site.keys == PRESS
+    assert _wedge(rig).result is WedgeResult.PRESSED
+
+
+def test_a_dry_run_s_cleared_step_does_not_hold_back_the_first_live_press(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.policy = replace(WEDGE, dry_run=True)
+    rig.run(at=NOW)
+    rig.run(at=NOW + STEP_S)
+    rig.site.speakers[TARGET.ip].now_playing_next = [(200, SETUP), (200, SETUP), (200, STANDBY)]
+    rig.run(at=NOW + 2 * STEP_S)
+    assert _wedge(rig).result is WedgeResult.CLEARED
+    # The repair goes live inside that step's back-off: the first live pass presses all the same.
+    rig.policy = WEDGE
+    rig.run(at=NOW + 2 * STEP_S + 1)
+    assert rig.site.keys == PRESS
+    assert _wedge(rig).result is WedgeResult.PRESSED
 
 
 class _AccountRepairsBefore(BaseModel, extra="forbid"):

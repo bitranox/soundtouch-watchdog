@@ -867,9 +867,12 @@ enabled, a pass may press POWER once on one such speaker:
 - only after two reads `[watchdog.repair.wedged] settle_s` (5 s) apart both read wedged: a read
   that does not, or gets no answer, ends the repair "cleared" and sends no key, since POWER is a
   toggle and a speaker that left setup by itself must not be switched. A cleared step, or a press
-  that was never sent, sent no key: it leaves the pass's account repair free, and it keeps the
-  speaker's window like a press, so a speaker flapping in and out of setup is read for a press once
-  per `window_s`, not on every pass. Until that window ends, the speaker's `wedged` alert carries
+  that was never sent, sent no key: it leaves the pass's account repair free, and it holds the
+  speaker back for one judging age, the last `verify_after_s` of `[watchdog.repair]`, not for
+  `window_s`. A pass inside that age (a recheck) does not read the speaker for a press, the next
+  regular pass does: a speaker flapping in and out of setup is not read again on every pass, and a
+  read that missed a really wedged speaker costs it one regular pass. A cleared step of a dry run never
+  holds back the first live press. Until the speaker may be read again, its `wedged` alert carries
   a note saying why it was not pressed and when it may be tried again. A dry run's report line
   says it would have pressed POWER, and a press never sent says so;
 - a press is a press and a release; `settle_s` later the speaker is read once more. A speaker that

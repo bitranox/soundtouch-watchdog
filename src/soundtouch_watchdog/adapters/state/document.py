@@ -286,6 +286,7 @@ class WedgeRecordDoc(_Stored, frozen=True, extra="forbid"):
     detail: StrictStr
     reported: StrictBool
     released: StrictBool
+    dry_reads: StrictBool
 
     @model_validator(mode="after")
     def _as_recorded(self) -> WedgeRecordDoc:
@@ -589,6 +590,7 @@ def _wedge_doc(record: WedgeRecord) -> WedgeRecordDoc:
         detail=record.detail,
         reported=record.reported,
         released=record.released,
+        dry_reads=record.dry_reads,
     )
 
 
@@ -603,6 +605,7 @@ def _wedge(doc: WedgeRecordDoc) -> WedgeRecord:
         detail=doc.detail,
         reported=doc.reported,
         released=doc.released,
+        dry_reads=doc.dry_reads,
     )
 
 

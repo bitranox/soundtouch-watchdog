@@ -41,7 +41,7 @@ SPEAKER = "F0F000000001"
 OTHER = "F0F000000002"
 MASTER = "F0F000000009"
 NAMES = {SPEAKER: "Kitchen", OTHER: "Hall", MASTER: "Living room"}
-#: Home's shape: every repair kind listed.
+#: A site that lists every repair kind.
 EVERY = latch_words({FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED, FindingKind.CLOCK_RESET})
 
 

@@ -123,7 +123,7 @@ def test_release_speaker_releases_only_the_speaker_it_names(
     assert replace(after.wedges[KITCHEN], released=False) == HELD.wedges[KITCHEN]
     assert after.wedges[PRESSING] == HELD.wedges[PRESSING]
     # Its press's window still counts from the press.
-    policy = WedgePolicy(enabled=True, dry_run=False, window_s=WINDOW_S, settle_s=5)
+    policy = WedgePolicy(enabled=True, dry_run=False, window_s=WINDOW_S, back_off_s=70, settle_s=5)
     inside = after.press_problem(KITCHEN, "1000001", now=NOW, policy=policy)
     assert inside is not None
     assert inside.reason is RefusalReason.IN_WINDOW

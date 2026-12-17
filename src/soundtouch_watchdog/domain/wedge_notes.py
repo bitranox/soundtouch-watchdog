@@ -2,12 +2,12 @@
 
 A speaker a press did not clear is held: the watchdog will not press it again, and its ``wedged``
 alert keeps going out with a note naming the manual next step (restart it, then
-``release-speaker``). A wedge record whose step sent no key keeps the speaker's window open
-(``window_s``), so a speaker that flaps in and out of setup is read for a press once per window
-rather than on every pass. While that window stands, the speaker's ``wedged`` alert carries a note
-saying why it was not pressed and when it may be tried again: its last step read it not wedged, or
-its press was never sent, or (in a dry run) a live repair would have pressed it. Notes are taken
-afresh each pass, so one never outlives the record it names.
+``release-speaker``). A wedge record whose step sent no key holds the speaker back one judging age
+(``back_off_s``), and a dry run's press holds back the next dry run for its window (``window_s``).
+While that stands, the speaker's ``wedged`` alert carries a note saying why it was not pressed and
+when it may be tried again: its last step read it not wedged, or its press was never sent, or (in
+a dry run) a live repair would have pressed it. Notes are taken afresh each pass, so one never
+outlives the hold it names.
 """
 
 from __future__ import annotations
@@ -54,12 +54,12 @@ def wedge_notes(repairs: AccountRepairs, *, now: int, policy: WedgePolicy, tz: t
         ...     at=0, name="Speaker 1", account=None, result=WedgeResult.CLEARED,
         ...     detail="read 2 before the press did not read wedged",
         ... )
-        >>> policy = WedgePolicy(enabled=True, dry_run=False, window_s=3600, settle_s=5)
+        >>> policy = WedgePolicy(enabled=True, dry_run=False, window_s=3600, back_off_s=70, settle_s=5)
         >>> repairs = AccountRepairs.empty().wedge_recorded("F0F000000001", cleared)
-        >>> list(wedge_notes(repairs, now=60, policy=policy, tz=UTC).values())  # doctest: +NORMALIZE_WHITESPACE
+        >>> list(wedge_notes(repairs, now=10, policy=policy, tz=UTC).values())  # doctest: +NORMALIZE_WHITESPACE
         ['not pressed: at 1970-01-01 00:00 UTC read 2 before the press did not read wedged, so no key was sent;
-          it may be read for a press again after 1970-01-01 01:00 UTC']
-        >>> wedge_notes(repairs, now=3600, policy=policy, tz=UTC)
+          it may be read for a press again after 1970-01-01 00:01 UTC']
+        >>> wedge_notes(repairs, now=70, policy=policy, tz=UTC)
         {}
     """
     if not policy.enabled:
@@ -79,10 +79,10 @@ def _note(device_id: str, record: WedgeRecord, *, now: int, policy: WedgePolicy,
             f"held: its POWER press at {at} ended {record.result.value}, and the watchdog will not press it again "
             f"(POWER is a toggle); {release_step(device_id)}"
         )
-    until = record.at + policy.window_s
-    if until <= now:
+    until = record.window_end(policy)
+    if until is None or until <= now:
         return ""
-    if record.result is WedgeResult.DRY_RUN and policy.dry_run:
+    if record.result is WedgeResult.DRY_RUN:
         said = _DRY_RUN
     elif record.result in _NO_KEY:
         said = _NO_KEY[record.result]

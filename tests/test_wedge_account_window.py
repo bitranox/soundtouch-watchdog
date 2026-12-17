@@ -19,7 +19,7 @@ from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
 NOW = 1_790_519_120
 TARGET = "F0F000000001"
 ACCOUNT = "ACCOUNT-0001"
-LIVE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, settle_s=5)
+LIVE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, back_off_s=70, settle_s=5)
 
 
 def _record(result: RepairResult, *, at: int, pending: bool) -> AccountRepairRecord:

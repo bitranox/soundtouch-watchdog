@@ -37,11 +37,12 @@ if TYPE_CHECKING:
 NOW = 1_790_519_120
 TARGET = "F0F000000001"
 ACCOUNT = "ACCOUNT-0001"
-LIVE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, settle_s=5)
+LIVE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, back_off_s=70, settle_s=5)
 DRY = replace(LIVE, dry_run=True)
 NONE_KNOWN: frozenset[str] = frozenset()
 PRESSED = WedgeRecord(at=NOW, name="Speaker 1", account=ACCOUNT, result=WedgeResult.PRESSED, after=AfterPress.STANDBY)
 IN_PROGRESS = WedgeRecord(at=NOW, name="Speaker 1", account=ACCOUNT, result=WedgeResult.IN_PROGRESS)
+DRY_CLEARED = WedgeRecord(at=NOW, name="Speaker 1", account=ACCOUNT, result=WedgeResult.CLEARED, dry_reads=True)
 WOKE = WedgeRecord(
     at=NOW,
     name="Speaker 1",
@@ -288,8 +289,8 @@ def _store(tmp_path: Path) -> FileStateStore:
 
 @pytest.mark.parametrize(
     ("record", "release"),
-    [(IN_PROGRESS, False), (PRESSED, False), (WOKE, False), (STUCK, False), (STUCK, True)],
-    ids=["write-ahead", "pressed", "woke", "held", "released"],
+    [(IN_PROGRESS, False), (PRESSED, False), (WOKE, False), (STUCK, False), (STUCK, True), (DRY_CLEARED, False)],
+    ids=["write-ahead", "pressed", "woke", "held", "released", "dry-run-cleared"],
 )
 def test_a_wedge_record_survives_a_reload(tmp_path: Path, record: WedgeRecord, release: bool) -> None:
     repairs = AccountRepairs.empty().wedge_recorded(TARGET, record)
@@ -335,6 +336,7 @@ def test_a_press_is_saved_under_wedges(tmp_path: Path) -> None:
         "detail": "",
         "reported": False,
         "released": False,
+        "dry_reads": False,
     }
 
 
@@ -348,6 +350,7 @@ def test_a_press_is_saved_under_wedges(tmp_path: Path) -> None:
         pytest.param({"result": "pressed", "after": "standby", "playing_device": "F0F000000009"}, id="device-no-zone"),
         pytest.param({"result": "pushed", "after": "standby"}, id="unknown-result"),
         pytest.param({"result": "pressed", "after": "standby", "released": True}, id="released-without-a-hold"),
+        pytest.param({"result": "pressed", "after": "standby", "dry_reads": True}, id="dry-run-press"),
     ],
 )
 def test_a_wedge_record_the_watchdog_never_writes_is_corrupt(tmp_path: Path, stored: dict[str, Any]) -> None:
