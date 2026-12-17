@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-17
+
 ### Added
 - `self-check` shows the short repair's presence history while `short` is listed, on a
   `short presence` and a `peer restore` line and as `data.state.short_presence` under `--json`
