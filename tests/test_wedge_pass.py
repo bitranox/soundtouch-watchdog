@@ -205,6 +205,44 @@ def test_a_press_judged_playing_its_own_station_woke_and_latches(tmp_path: Path)
     assert latch.reason is LatchReason.WOKE_AFTER_PRESS
 
 
+def test_a_press_judged_woke_latches_before_the_same_pass_presses_another_wedged_speaker(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    # A power cut wedged both: the pass that judges the first press is also the second speaker's turn.
+    peer = rig.site.speakers[PEER.ip]
+    peer.now_playing = f'<nowPlaying deviceID="{PEER.device_id}" source="SETUP"/>'.encode()
+    peer.after_press = (200, f'<nowPlaying deviceID="{PEER.device_id}" source="STANDBY"/>'.encode())
+    own = f'<nowPlaying deviceID="{TARGET.device_id}" source="LOCAL_INTERNET_RADIO"/>'.encode()
+    judged = _pressed_unread_then(rig, own)
+    peer_key = judged.folded.keys.get(AlertKey(FindingKind.WEDGED, PEER.device_id))
+    assert peer_key is not None, "the peer does not read wedged"
+    assert peer_key.confirm_at is not None, "the peer's wedge has no confirm time"
+    assert peer_key.confirm_at <= judged.now, "the peer's wedge is not confirmed: no press was ever due"
+    assert _wedge(rig).result is WedgeResult.WOKE
+    latch = rig.repairs().latch
+    assert latch is not None
+    assert latch.reason is LatchReason.WOKE_AFTER_PRESS
+    assert rig.site.keys == PRESS, "the pass that latched still pressed POWER on another speaker"
+    message = judged.routed["email"].message
+    assert message is not None
+    assert message.urgent
+
+
+def test_a_press_read_in_standby_then_played_by_a_person_is_held_and_latches_nothing(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    for n in range(3):
+        rig.run(at=NOW + n * STEP_S)
+    assert (_wedge(rig).result, _wedge(rig).after) == (WedgeResult.PRESSED, AfterPress.STANDBY)
+    # The press worked; someone then starts the speaker's own station before the judging pass.
+    own = f'<nowPlaying deviceID="{TARGET.device_id}" source="LOCAL_INTERNET_RADIO"/>'.encode()
+    rig.site.speakers[TARGET.ip].now_playing = own
+    judged = rig.run(at=NOW + 3 * STEP_S)
+    assert (_wedge(rig).result, _wedge(rig).after) == (WedgeResult.HELD, AfterPress.STANDBY)
+    assert rig.repairs().latch is None
+    message = judged.routed["email"].message
+    assert message is not None
+    assert not message.urgent
+
+
 def test_a_press_judged_in_standby_held_and_latches_nothing(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     judged = _pressed_unread_then(rig, STANDBY)

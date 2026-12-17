@@ -30,15 +30,18 @@ Every clock repair record not yet reported rides in the pass's messages where a 
 Account repair reports ride the same way (:attr:`PassOutcome.account_reports`), and so do the
 wedge repair reports (:attr:`PassOutcome.wedge_reports`).
 
-After the clock step, the wedge step, which may press POWER on one speaker; only a press that may
-have reached the speaker is the pass's one repair, so a step that sent no key leaves the account
-step free. Such a step holds its speaker back one judging age, a dry run's only from another dry
-run; while it does, the speaker's wedged alert says why it was not pressed
+After the clock step, every regular pass judges the speakers an account repair left pending and
+every press awaiting its verdict with its own readings, before either repair step chooses: a latch
+a verdict sets (a press read woken) stops this pass's press and account repair too.
+
+Then the wedge step, which may press POWER on one speaker; only a press that may have reached the
+speaker is the pass's one repair, so a step that sent no key leaves the account step free. Such a
+step holds its speaker back one judging age, a dry run's only from another dry run; while it does,
+the speaker's wedged alert says why it was not pressed
 (:func:`~soundtouch_watchdog.domain.wedge_notes.wedge_notes`).
 
-Then the account step: every regular pass judges the speakers a repair left
-pending with its own readings and releases the held alert of every repair old enough to judge;
-while account repair is on, the pass keeps its account views, chooses at most one account and
+Then the account step: every regular pass releases the held alert of every repair old enough to
+judge; while account repair is on, the pass keeps its account views, chooses at most one account and
 repairs it with the budget the clock and wedge steps left. A repair that may have written holds its
 account's ``account-short`` alerts until the first regular pass at least the last
 ``verify_after_s`` after it, on every pass in between (rechecks and younger regular passes). An
@@ -304,8 +307,10 @@ def run_pass(
     hold keeps its finding. A clock repair record left ``in-progress`` by a pass that was killed
     is marked ``interrupted`` first, keeping its window; an account repair record or a press left
     so is marked ``interrupted`` once the site is read, and latches account and wedge repair off.
-    The wedge step (:mod:`.wedge_repair`) runs before the account step; a pass whose wedge step
-    ran repairs no account: one repair per pass, site-wide.
+    A regular pass then judges every earlier account repair and press by what it read, before
+    either repair step chooses: a latch a verdict sets (a press read woken) stops this pass's
+    repairs too. The wedge step (:mod:`.wedge_repair`) runs before the account step; a pass whose
+    wedge step ran repairs no account: one repair per pass, site-wide.
 
     Args:
         access: Open connections for this pass; its clock supplies the pass's time.
@@ -343,7 +348,7 @@ def run_pass(
         this = _Pass(kind, now, probe_stations, config, width)
         prior = _interrupted(prior, site, this)
         run = _clock_repair_run(access, this, ports=clock_repair, save=_saver(store, prior))
-        clocked = _repaired(site, prior, this=this, run=run)
+        clocked = _judged(_repaired(site, prior, this=this, run=run), this)
         findings = _findings(clocked.site, clocked.state, this)
         pressed = _wedge_step(
             clocked,
@@ -464,6 +469,26 @@ def _repaired(site: SiteReading, prior: StoredState, *, this: _Pass, run: ClockR
     repaired = repair_clocks(candidates, site=site, records=prior.clock_repairs, run=run)
     state = dataclasses.replace(prior, clock_repairs=repaired.records)
     return _Clocked(_with_verified(site, repaired.held), state, repaired.left_s)
+
+
+def _judged(clocked: _Clocked, this: _Pass) -> _Clocked:
+    # Judged before either repair step chooses: a press this pass reads woken latches before the
+    # wedge step could press another speaker (OQ-B: a wrong press stops further presses at once),
+    # and the account step sees the same latch. Judging runs on every regular pass, repair on or
+    # off: a record left from before is still owed its verdict. A time ahead of the clock (the host
+    # clock stepped back) is taken as now first, so a hold ends on the first pass a judging age
+    # after this one, not when the clock catches up again. A recheck can run seconds after a
+    # repair, inside the player's cache lag: only a regular pass judges.
+    repairs = clocked.state.account_repairs.with_future_times_reset(now=this.now)
+    if this.kind is not PassKind.RECHECK:
+        repairs = repairs.judged(
+            account_readings(clocked.site),
+            now=this.now,
+            min_age_s=this.config.account_repair.min_age_s,
+            ending_chars=this.ending_width,
+        )
+    state = dataclasses.replace(clocked.state, account_repairs=repairs)
+    return dataclasses.replace(clocked, state=state)
 
 
 @dataclass(frozen=True, slots=True)
@@ -591,20 +616,12 @@ def _account_step(
     run: AccountRepairRun,
     pressed: str | None = None,
 ) -> _Repaired:
-    # Judging and releasing run on every regular pass, account repair on or off: a record left
-    # from before is still owed its verdict, and a held alert must never stay held. A time ahead of
-    # the clock (the host clock stepped back) is taken as now first, repair on or off, so the hold
-    # ends on the first pass a judging age after this one, not when the clock catches up again.
-    repairs = prior.account_repairs.with_future_times_reset(now=this.now)
+    # Releasing runs on every regular pass, account repair on or off: a held alert must never stay
+    # held. The records come judged (:func:`_judged`); a time ahead of the clock was taken as now
+    # there, and the wedge step's records carry this pass's time.
+    repairs = prior.account_repairs
     regular = this.kind is not PassKind.RECHECK
     min_age_s = this.config.account_repair.min_age_s
-    if regular:
-        # A recheck can run seconds after a repair, inside the player's cache lag: only a regular
-        # pass judges, and only one old enough to judge releases a hold, so the alert, when it
-        # comes, carries the repair's outcome.
-        repairs = repairs.judged(
-            account_readings(site), now=this.now, min_age_s=min_age_s, ending_chars=run.ending_width
-        )
     refused: tuple[Refusal, ...] = ()
     if run.policy.enabled and pressed is not None:
         refused = _one_per_pass(findings, pressed)

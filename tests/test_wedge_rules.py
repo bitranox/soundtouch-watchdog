@@ -297,22 +297,47 @@ def test_only_a_press_that_held_its_speaker_is_ever_released(result: WedgeResult
         pytest.param(SpeakerReading(DEVICE, reachable=False), GIVE_UP_S, WedgeResult.NOT_VERIFIED, id="given-up"),
         pytest.param(None, GIVE_UP_S, WedgeResult.NOT_VERIFIED, id="not-read-given-up"),
         pytest.param(replace(ANSWERS, info=None), MIN_AGE_S, WedgeResult.PRESSED, id="no-info"),
+        # The read right after the press saw standby, so the press worked: playback a later pass
+        # reads is a person's (a station, the zone, AUX), and the press is judged as any other.
         pytest.param(
-            replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, OWN)), MIN_AGE_S, WedgeResult.WOKE, id="own-station"
+            replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, OWN)), MIN_AGE_S, WedgeResult.HELD, id="own-station"
         ),
         pytest.param(
-            replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, MASTER)), MIN_AGE_S, WedgeResult.WOKE, id="house-zone"
+            replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, MASTER)), MIN_AGE_S, WedgeResult.HELD, id="house-zone"
         ),
         pytest.param(
-            replace(ANSWERS, radio_ready=False, playing=NowPlaying("AUX", OWN)), MIN_AGE_S, WedgeResult.WOKE, id="aux"
+            replace(ANSWERS, radio_ready=False, playing=NowPlaying("AUX", OWN)),
+            MIN_AGE_S,
+            WedgeResult.PRESSED,
+            id="aux",
         ),
         pytest.param(replace(ANSWERS, playing=None), MIN_AGE_S, WedgeResult.HELD, id="named-nothing-ready"),
     ],
 )
-def test_a_press_is_judged_by_a_later_reading(reading: SpeakerReading | None, age: int, expected: WedgeResult) -> None:
-    judged = judge_wedge(
-        _record(WedgeResult.PRESSED, at=1000), reading, now=1000 + age, min_age_s=MIN_AGE_S, give_up_after_s=GIVE_UP_S
-    )
+def test_a_press_its_after_press_read_saw_in_standby_is_judged_by_a_later_reading(
+    reading: SpeakerReading | None, age: int, expected: WedgeResult
+) -> None:
+    pressed = _record(WedgeResult.PRESSED, at=1000)
+    assert pressed.after is AfterPress.STANDBY
+    judged = judge_wedge(pressed, reading, now=1000 + age, min_age_s=MIN_AGE_S, give_up_after_s=GIVE_UP_S)
+    assert judged.result is expected
+
+
+@pytest.mark.parametrize(
+    ("reading", "expected"),
+    [
+        pytest.param(replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, OWN)), WedgeResult.WOKE, id="own-station"),
+        pytest.param(replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, MASTER)), WedgeResult.WOKE, id="house-zone"),
+        pytest.param(replace(ANSWERS, radio_ready=False, playing=NowPlaying("AUX", OWN)), WedgeResult.WOKE, id="aux"),
+        pytest.param(ANSWERS, WedgeResult.HELD, id="held"),
+        pytest.param(replace(ANSWERS, wedged=True), WedgeResult.DID_NOT_HOLD, id="still-wedged"),
+    ],
+)
+def test_a_press_its_after_press_read_left_unread_is_judged_woke_by_a_later_playing_reading(
+    reading: SpeakerReading, expected: WedgeResult
+) -> None:
+    pressed = replace(_record(WedgeResult.PRESSED, at=1000), after=AfterPress.UNREAD)
+    judged = judge_wedge(pressed, reading, now=1000 + MIN_AGE_S, min_age_s=MIN_AGE_S, give_up_after_s=GIVE_UP_S)
     assert judged.result is expected
 
 

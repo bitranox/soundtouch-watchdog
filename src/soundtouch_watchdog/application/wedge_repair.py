@@ -14,7 +14,8 @@ chose the speaker):
 4. A press that provably never landed ends ``press-failed``. Otherwise wait ``settle_s`` and read
    once more (:func:`~soundtouch_watchdog.domain.wedge_repair.after_press`): a speaker that woke into
    playback ends ``woke`` and latches; anything else ends ``pressed``, for the next regular pass old
-   enough to judge, which ends it ``woke`` and latches in turn when that pass reads it playing.
+   enough to judge. When this read could not tell (``unread``), that pass ends it ``woke`` and
+   latches in turn if it reads the speaker playing, before it chooses any press.
 
 The step starts only while the repair budget covers it whole: three reads, the press and both
 settles, each at its own bound.

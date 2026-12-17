@@ -7,13 +7,13 @@ window. The key is sent as the button sends it, a press and then its release: a 
 was never taken leaves the key held down, and the firmware acts on neither.
 
 What the speaker does with the key is read right after it (:func:`after_press`) and judged again by
-the next regular pass old enough (:func:`judge_wedge`). A speaker either read finds woken into
-playback, on its own station or in the house zone, was most likely not wedged in the way the reads
-said, and turns the preset and POWER-press repairs off until a person resets it
-(:attr:`WedgeRecord.latches`). A press that did not
-clear the speaker, judged still wedged or never read well enough to judge, holds that one speaker
-against any further press until a person resets it (:attr:`WedgeRecord.holds_speaker`): a second
-toggle on a box one press did not fix may switch it off, so such a case only alerts.
+the next regular pass old enough (:func:`judge_wedge`). A speaker the read right after the press
+finds woken into playback, on its own station or in the house zone, or the judging pass finds so
+when that read could not tell, was most likely not wedged in the way the reads said, and turns the
+preset and POWER-press repairs off until a person resets it (:attr:`WedgeRecord.latches`). A press
+that did not clear the speaker, judged still wedged or never read well enough to judge, holds that
+one speaker against any further press until a person resets it (:attr:`WedgeRecord.holds_speaker`):
+a second toggle on a box one press did not fix may switch it off, so such a case only alerts.
 """
 
 from __future__ import annotations
@@ -490,11 +490,13 @@ def judge_wedge(
     """Judge a press awaiting its verdict by a regular pass's reading of the speaker.
 
     Only a press at least ``min_age_s`` old is judged. ``did-not-hold`` when the speaker answers
-    wedged; ``woke`` when it answers playing, read as :func:`after_press` reads it (its own source,
-    or the house zone), exactly as if the read right after the press had seen it; ``held`` when it
-    answers with its radio source ready, not wedged and not playing. A speaker that was
-    not read, or answered with its radio not ready, is waited for, and given up ``not-verified``
-    once the press is ``give_up_after_s`` old.
+    wedged. ``woke`` when the read right after the press could not decide (``unread``) and this
+    reading finds it playing, read as :func:`after_press` reads it (its own source, or the house
+    zone), exactly as if the read right after the press had seen it; a press that read could
+    decide (standby: the press worked) is not turned ``woke`` by later playback, which may be a
+    person's. ``held`` when it answers with its radio source ready, not wedged, and not woken. A
+    speaker that was not read, or answered with its radio not ready, is waited for, and given up
+    ``not-verified`` once the press is ``give_up_after_s`` old.
 
     Args:
         record: The speaker's record; anything but ``pressed`` is returned unchanged.
@@ -520,10 +522,12 @@ def judge_wedge(
     if reading is not None and reading.reachable and reading.info is not None:
         if reading.wedged:
             return replace(record, result=WedgeResult.DID_NOT_HOLD, detail="the speaker still reads wedged")
-        # The read right after the press can miss a wake (no answer at the settle, or a box that
-        # wakes later): a speaker this pass reads playing woke as surely as one read so then.
+        # The read right after the press can miss a wake (no answer at the settle): a speaker this
+        # pass reads playing then woke as surely as one read so then. A press that read saw in
+        # standby worked; playback since is no wake of its, and latching on it would stop every
+        # repair with an urgent mail each time a person plays something before the judgement.
         seen = after_press(reading)
-        if seen.latches:
+        if record.after is AfterPress.UNREAD and seen.latches:
             said = f"a regular pass {now - record.at} s after the press read the speaker {seen.said}"
             detail = f"{record.detail}; {said}" if record.detail else said
             zone = zone_device(reading, seen)

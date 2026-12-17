@@ -218,9 +218,10 @@ def test_a_regular_pass_judges_a_press_held_or_not_and_neither_latches(wedged: b
     assert judged.latch is None
 
 
-def test_a_press_a_regular_pass_reads_in_the_zone_woke_and_latches_from_that_pass() -> None:
+def test_a_press_left_unread_a_regular_pass_reads_in_the_zone_woke_and_latches_from_that_pass() -> None:
     zone = replace(_reading(wedged=False), playing=NowPlaying("LOCAL_INTERNET_RADIO", "F0F000000009"))
-    judged = _repairs(**{TARGET: PRESSED}).judged({TARGET: zone}, now=NOW + 70, min_age_s=70, ending_chars=4)
+    unread = replace(PRESSED, after=AfterPress.UNREAD)
+    judged = _repairs(**{TARGET: unread}).judged({TARGET: zone}, now=NOW + 70, min_age_s=70, ending_chars=4)
     woke = judged.wedges[TARGET]
     assert (woke.result, woke.after, woke.playing_device) == (WedgeResult.WOKE, AfterPress.ZONE, "F0F000000009")
     assert judged.latch is not None

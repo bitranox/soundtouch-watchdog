@@ -12,11 +12,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   apart both read wedged, and reads it again 5 s after the press. A speaker that woke into
   playback latches the preset and POWER-press repairs off until `repair-reset` and is reported
   urgently, naming the zone's speaker by name and device id; a later regular pass judges any
-  other press, and one that reads the speaker playing ends it the same way. The latch line, a press's report and `repair-reset` name only the repairs
-  `[watchdog.repair] kinds` lists (a site without `wedged` keeps 0.2.0's "preset repair" and
-  "account repair"), and only a site that lists `clock-reset` is told the clock repair is not
-  latched and keeps running. A dry run's report line says it would have pressed POWER, and a press
-  that was never sent says so. A press that did not hold, or
+  other press, and ends it the same way, before that pass presses any speaker, when it reads the
+  speaker playing and the read 5 s after the press could not tell (no answer, or nothing named);
+  a press that read saw in standby worked, and later playback does not end it woke. The latch
+  line, a press's report and `repair-reset` name only the repairs `[watchdog.repair] kinds` lists
+  (a site without `wedged` keeps 0.2.0's "preset repair" and "account repair"), and only a site
+  that lists `clock-reset` is told the clock repair is not latched and keeps running. A dry run's
+  report line says it would have pressed POWER, and a press that was never sent says so. A press
+  that did not hold, or
   could not be verified, holds its speaker: the watchdog does not press it again, and its `wedged`
   alert keeps going out with a note naming the manual next step, restart the speaker and run the
   new `soundtouch-watchdog release-speaker <device id> [--json]`, which releases that one speaker

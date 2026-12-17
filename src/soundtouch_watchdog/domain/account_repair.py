@@ -876,7 +876,8 @@ class AccountRepairs:
             if record != self.records[account]:
                 latch = _first_latch(latch, judged_latch(account, record, names, now=now, ending_width=ending_chars))
         # A press that did not clear stays an alert with its fix line and latches nothing; a press
-        # this pass reads awake latches from now, as one the read right after it saw awake.
+        # this pass judges woke (:func:`judge_wedge`) latches from now, as one the read right after
+        # it saw awake.
         wedges = {
             device_id: judge_wedge(
                 record, readings.get(device_id), now=now, min_age_s=min_age_s, give_up_after_s=GIVE_UP_AFTER_S
