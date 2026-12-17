@@ -169,7 +169,7 @@ configs:
     # only widens the window soundtouch-watchdog itself may resolve from; every other dependency
     # stays bounded by exclude-newer above.
     content: |
-      exclude-newer = "2026-12-14T20:00:00Z"
+      exclude-newer = "2026-12-17T15:45:00Z"
 
       [exclude-newer-package]
       soundtouch-watchdog = "2099-01-01T00:00:00Z"
