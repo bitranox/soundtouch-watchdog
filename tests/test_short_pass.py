@@ -7,12 +7,14 @@ config that lists it is another task's. A first pass over the whole account take
 last-known-good and the presence; then a button goes. The first pass after the loss arms the
 confirm hold; the pass one hold later confirms the fault and stores.
 
-Covered here (design 6.3): cause (a) end to end and judged by the next regular pass; a loss on both
-sides restored from the peers' copy row; the delete's own transient, a peer losing the button
-between the pass's read and the re-read, which stores nothing; the presence kept only while short
-is listed; a POWER press on the same pass, which leaves the short to a later pass; and the 09-20
-shape end to end: the target emptied while its peers took a new order, wedged, pressed, then
-restored from the peers' new order on a later pass. A rollback
+Covered here (design 6.3): cause (a) end to end and judged by the next regular pass; two speakers
+short of one button, whose store the share does not pass on, judged held and the other stored once
+the window ends; a loss on both sides restored from the peers' copy row; the delete's own
+transient, a peer losing the button between the pass's read and the re-read, which stores
+nothing; the presence kept only while short is listed; a POWER press on the same pass, which
+leaves the short to a later pass; and the 09-20 shape end to end: the target emptied while its
+peers took a new order, wedged, pressed, then restored from the peers' new order on a later pass.
+A rollback
 after a dry store: once the store's report was sent and its window is over, a pass with ``short``
 taken out saves a file the builds before the short repair read.
 """
@@ -208,6 +210,33 @@ def test_a_button_lost_on_both_sides_is_restored_from_the_peers_copy_row(tmp_pat
     assert rig.repairs().records[ACCOUNT].kind is FindingKind.SHORT
     row = FULL[2]
     assert rig.site.store_bodies == [preset_body(RepairWrite(RepairAction.STORE, TARGET, 3, row.location, row.name))]
+
+
+def test_two_speakers_short_of_one_button_a_store_the_share_does_not_pass_on_holds_and_the_other_is_stored_later(
+    tmp_path: Path,
+) -> None:
+    # Both lost button 3 while every copy holds it. Whether the share passes a stored preset on to
+    # a speaker that lacked the button is not known; here it does not. The store put its own
+    # speaker right and holds; the other stays short and gets its own store once the window ends.
+    rig = _rig(tmp_path)
+    for speaker in (TARGET, PEER):
+        rig.site.speakers[speaker.ip].presets = presets_body(_without(3))
+        rig.site.store_answers(speaker.ip, presets={speaker.ip: presets_body()})
+    _confirmed(rig)
+    assert len(rig.site.stored_presets) == 1
+    first_ip, slot = rig.site.stored_presets[0]
+    assert slot == 3
+    judged = rig.run(at=NOW + HOLD_S + STEP_S)
+    repairs = rig.repairs()
+    record = repairs.records[ACCOUNT]
+    assert (record.result, repairs.latch) == (RepairResult.HELD, None)
+    # The pass's message carried the report: its delivery marks it, as serve marks it.
+    rig.save(mark_account_reported(repairs, [report.key for report in judged.account_reports]))
+    window_s = rig.config().account_repair.policy.window_s
+    rig.run(at=record.at + window_s)
+    other_ip = PEER.ip if first_ip == TARGET.ip else TARGET.ip
+    assert rig.site.stored_presets == [(first_ip, 3), (other_ip, 3)]
+    assert rig.repairs().records[ACCOUNT].kind is FindingKind.SHORT
 
 
 def test_a_short_whose_peer_held_another_set_is_alerted_with_why_it_was_not_stored(tmp_path: Path) -> None:

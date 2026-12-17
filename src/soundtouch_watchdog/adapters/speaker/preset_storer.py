@@ -2,8 +2,8 @@
 
 The body is one ``<preset>`` holding a ``ContentItem`` of the radio source with the location byte
 for byte as its source row holds it and the station's name, the request the guard's restore sends.
-The speaker takes the preset and hands it to its account, which carries it to the stored copy and
-to every speaker of the account. Built only for a live short repair; no read path holds one.
+The speaker takes the preset and hands it to its account, which carries it to the stored copy and,
+as the share allows, to the account's other speakers. Built only for a live short repair; no read path holds one.
 
 A failed store says whether the speaker can have taken it
 (:class:`~soundtouch_watchdog.domain.repair_types.AdoptFailure`), by the one rule of

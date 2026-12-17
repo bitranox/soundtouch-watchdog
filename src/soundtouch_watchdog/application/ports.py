@@ -194,10 +194,10 @@ class RepairWriter(Protocol):
 class PresetStorer(Protocol):
     """Writes one preset to a speaker's own button with its ``storePreset``: the one short repair write.
 
-    The speaker then hands the preset to its account, which carries it to the stored copy and to
-    every speaker of the account. An attempt never raises for a failure: a refusal, an HTTP error, a
-    speaker that cannot be reached or a deadline that passes is an attempt that did not succeed,
-    with one line saying why, told apart as an adopt's failures are.
+    The speaker then hands the preset to its account, which carries it to the stored copy and, as
+    the share allows, to the account's other speakers. An attempt never raises for a failure: a
+    refusal, an HTTP error, a speaker that cannot be reached or a deadline that passes is an
+    attempt that did not succeed, with one line saying why, told apart as an adopt's failures are.
     """
 
     @property

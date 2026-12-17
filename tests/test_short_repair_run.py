@@ -308,7 +308,7 @@ def test_a_peer_that_lost_the_station_by_the_re_read_refuses_the_store(
 
 
 def test_a_peer_lacking_the_button_since_the_pass_does_not_refuse_a_store_from_the_own_copy(rig: _Rig) -> None:
-    # Both speakers lost button 3 while every copy holds it: the share restores the peer too.
+    # Both speakers lost button 3 while every copy holds it: the peer lacking it does not block.
     rig.site.speakers[PEER.ip].presets = presets_body(_without(3))
     result = run_repair(_store_plan(peer=_without(3)), rig.run(), AccountRepairs.empty())
     assert result.outcome.refusal is None, result.outcome.refusal

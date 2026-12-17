@@ -1,14 +1,15 @@
 """Deciding what a ``short`` repair stores: a plan, or the reason there is none.
 
 Pure. A ``short`` speaker lacks a button its account still has a use for, and the repair writes the
-button back to that one speaker with its own ``storePreset``. Preset sharing then copies the write
-to every speaker of the account, so the store is as account-wide as an adopt, and every check the
-adopt makes holds here too. Two shapes, each from its own source:
+button back to that one speaker with its own ``storePreset``. Preset sharing may then copy the
+write to the account's other speakers, so every check the adopt makes holds here too. Whether it
+does for a speaker that lacks the button is not known: decloud documents sharing to speakers that
+already hold the same presets, or none. Two shapes, each from its own source:
 
 - the speaker's own copy still holds the button as an OK row (cause (a)): the row's bytes are
   written back, never a converted form, only when no other speaker holds another station there
-  and the copy read through each holds it; another speaker lacking the button too gets it back
-  from the same share;
+  and the copy read through each holds it; another speaker lacking the button too does not block
+  it, and if the share does not pass the store on, it stays its own short for a later pass;
 - the button is gone from the speaker and from its copy, but its last-known-good held it (a loss on
   both sides): it is restored from the other speakers, only when every peer and every peer's copy
   hold the same entry, the speaker held the button on its last pass before the loss in a set
@@ -62,8 +63,8 @@ def plan_short(
     were all read (``ACCOUNT_NOT_READ``); a button is still short (``PLAN_STALE``); no speaker of
     the account has a thin copy (``COPY_THIN``); a button from the own copy has exactly one OK row
     there (``BOTH_KINDS``), no peer holds another station on that button and the copy read through
-    every peer holds the station (``ACCOUNT_DIVERGES``; a peer lacking the button does not block,
-    since the share restores it too); a button
+    every peer holds the station (``ACCOUNT_DIVERGES``; a peer lacking the button does not block:
+    the share may restore it too, and if not it stays its own short); a button
     restored from the peers has at least one peer (``NO_SOURCE``), every peer holds it on the
     speaker and as one OK copy row, the same station and the same row bytes
     (``ACCOUNT_DIVERGES``), the speaker was seen holding it (``NO_SOURCE``) in a set matching its
@@ -202,11 +203,14 @@ class _Sources:
         return None
 
     def _peers_hold(self, slots: tuple[int, ...], rows: Mapping[int, StoredRow]) -> Refusal | None:
-        # Sharing writes the stored button to every speaker of the account: a peer holding another
-        # station there would be overwritten by a write the copy alone vouched for. A peer lacking
-        # the button gets it back from the same share, so it does not block (design 4.2, owner Q1):
-        # two speakers that lost one button would otherwise refuse each other for good. The copy
-        # read through each peer must still hold the station, as the re-read asks of it.
+        # Sharing may write the stored button to the other speakers of the account: a peer holding
+        # another station there could be overwritten by a write the copy alone vouched for. A peer
+        # lacking the button does not block (design 4.2, owner Q1): two speakers that lost one
+        # button would otherwise refuse each other for good. Whether the share passes the store on
+        # to it is not known (decloud documents sharing to speakers already holding the same
+        # presets, or none); if it does not, the judge leaves it out (account_repair._on_buttons)
+        # and it stays its own short, planned from its own copy by a later pass. The copy read
+        # through each peer must still hold the station, as the re-read asks of it.
         for differs, said in (
             (_holds_another, "holds another station"),
             (_copy_lacks, "the copy read through it does not hold the station"),

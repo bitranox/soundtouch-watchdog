@@ -15,7 +15,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   every pass since this speaker last held it, and held the same set of buttons then. Every other
   case is refused and alerted with its fix line. Stores go 1.5 s apart after a re-read that refuses
   a button lost meanwhile; the next regular pass judges the store, which holds the speaker's
-  `short` alert until then and latches the preset repair off when it spread or did not hold. It
+  `short` alert until then and latches the preset repair off when it spread or did not hold;
+  another speaker that lacked the button before the store and still lacks it after is no verdict
+  on the store (whether the account's share passes a stored preset on to it is not known) and
+  stays `short` for a later pass of its own. It
   stores only while `[watchdog.repair] dry_run` and the new `[watchdog.repair.short] dry_run` are
   both false; the short switch defaults to true and `short` is not listed by default. `repair`
   without `--dry-run` runs once either preset writer is live, and refuses (exit 78) a repair it

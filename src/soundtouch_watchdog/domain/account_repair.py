@@ -1105,9 +1105,9 @@ def precondition(plan: RepairPlan, fresh: Mapping[str, SpeakerReading], *, now: 
     the station each write adopts (``account-diverges``), and for a ``short`` store every speaker
     but the target, which lacks it by definition, holds it as an OK row of its copy and, on the
     speaker, holds it for a button restored from the peers or holds no other station there for
-    one stored from the own copy (the share restores a speaker lacking it too); the account last
-    changed at least
-    ``quiet_s`` ago and nothing changed since it was last seen whole (``not-quiet``).
+    one stored from the own copy (a speaker lacking it does not block: the share may restore it,
+    and if not it stays its own short); the account last changed at least ``quiet_s`` ago and
+    nothing changed since it was last seen whole (``not-quiet``).
 
     Args:
         plan: The plan about to be performed.
@@ -1222,8 +1222,9 @@ def _speaker_diverges(plan: RepairPlan, device: DeviceRef, write: RepairWrite, r
     if held == [StationKey.of_write(write)]:
         return None
     if plan.kind is FindingKind.SHORT and write.slot not in plan.from_peers:
-        # A store from the own copy (design 4.2, owner Q1): the share restores a peer lacking the
-        # button too, so only a peer holding another station there would be overwritten.
+        # A store from the own copy (design 4.2, owner Q1): only a peer holding another station
+        # there could be overwritten by the share; a peer lacking the button may get it from the
+        # share too, and if not it stays its own short (the judge leaves it out, _on_buttons).
         return f"{device.name} holds another station than {write.name} on button {write.slot}" if held else None
     return f"{device.name} does not hold {write.name} on button {write.slot}"
 
@@ -1258,6 +1259,9 @@ def judge_repair(
     lacks a row judged OK with each written station, or whose own buttons lack one, did not hold.
     The buttons matter for a store, whose target lacked the button before the write; after an adopt
     a speaker lacking a written station lost a button it held, which is SPREAD and outranks it. A
+    store judges another speaker's own buttons only on a written button it held something on
+    before the write: whether the account's share passes the stored preset on to a speaker that
+    lacked the button is not known, so one still lacking it stays its own short for a later pass. A
     copy that was not read never judges a write as not held. The worst of those wins and is final:
     the speakers still pending are judged no more, and the site latches on this pass. With neither,
     a speaker whose copy was read is done, the others stay pending, and the repair HELD once none
@@ -1302,7 +1306,9 @@ def judge_repair(
     copied = {d: reading for d, reading in trusted.items() if reading.stored_rows is not None}
     spread = [d for d, reading in trusted.items() if _lost(record.before[d], reading.presets)]
     not_held = {
-        d: where for d, reading in copied.items() if (where := _not_held_in(record.writes, reading)) is not None
+        d: where
+        for d, reading in copied.items()
+        if (where := _not_held_in(record.writes, _on_buttons(record, d), reading)) is not None
     }
     pending = tuple(d for d in record.pending_verify if d not in copied)
     result, detail = _verdict(spread=spread, not_held=not_held, pending=pending)
@@ -1460,9 +1466,26 @@ def _holds(writes: tuple[WrittenSlot, ...], reading: SpeakerReading) -> bool:
     return all((write.slot, write.station) in kept for write in writes)
 
 
-def _not_held_in(writes: tuple[WrittenSlot, ...], reading: SpeakerReading) -> NotHeldIn | None:
-    # Held after a write: the copy keeps each written station and so does the speaker's own button.
-    buttons = all(_held(reading.presets, w.slot) == w.station for w in writes)
+def _on_buttons(record: AccountRepairRecord, device_id: str) -> tuple[WrittenSlot, ...]:
+    # The writes a speaker's own buttons are judged on. A store is known to reach its target's
+    # button; whether the share passes it on to a speaker that lacked the button is not known
+    # (decloud's documented rule passes it on when the speakers already hold the same presets, or
+    # none), so such a speaker still lacking it is its own short, not a store that did not hold.
+    # Any other speaker is judged on every written button it held something on before the write:
+    # still holding another station there, the share did not replace it; having lost the written
+    # station it held, it is SPREAD, which outranks this.
+    if record.kind is not FindingKind.SHORT or device_id == record.target:
+        return record.writes
+    held = {preset.slot for preset in record.before[device_id]}
+    return tuple(w for w in record.writes if w.slot in held)
+
+
+def _not_held_in(
+    writes: tuple[WrittenSlot, ...], on_buttons: tuple[WrittenSlot, ...], reading: SpeakerReading
+) -> NotHeldIn | None:
+    # Held after a write: the copy keeps each written station and so does the speaker's own button
+    # for each write in ``on_buttons``.
+    buttons = all(_held(reading.presets, w.slot) == w.station for w in on_buttons)
     copy = _holds(writes, reading)
     if buttons and copy:
         return None

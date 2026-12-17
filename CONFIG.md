@@ -953,8 +953,13 @@ speaker itself (`POST /storePreset` on the speaker's port 8090):
   document, or with a status neither 2xx nor 4xx, stops the repair and is not reported as stored,
   but counts as one that may have written, so the next regular pass judges it;
 - the next regular pass old enough (the last `verify_after_s`) judges it: held once the speaker's
-  own button holds the station written and every other speaker of the account holds it too; a
-  store that spread or did not hold latches the preset repair off as an adopt does. A store
+  own button holds the station written, the account's copy read through every speaker holds it,
+  and every other speaker that held something on that button before the store holds it there; a
+  store that spread or did not hold latches the preset repair off as an adopt does. Whether the
+  account's share passes the store on to another speaker that lacked the button too is not known
+  (decloud documents sharing to speakers that already hold the same presets, or none): one still
+  lacking it is not counted against the store and stays `short`, stored on its own by a later
+  pass. A store
   holds its speaker's `short` alert until it is judged, and each ended store is reported once.
 - a short refused for a reason no later pass lifts (`no-source`, `set-differed`,
   `peer-missed-pass`, `account-diverges`, `foreign-location`) is never stored: its `short` alert

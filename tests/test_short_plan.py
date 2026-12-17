@@ -438,8 +438,8 @@ def test_an_account_short_is_planned_before_any_short_and_the_short_waits_one_pe
 
 
 def test_two_speakers_short_of_the_same_button_get_one_store_and_never_refuse_each_other() -> None:
-    # Both lost button 3 while every copy holds it: one store this pass (the share carries it to
-    # the other), the other waits one-per-pass instead of a standing account-diverges.
+    # Both lost button 3 while every copy holds it: one store this pass (the share may or may not
+    # carry it to the other), the other waits one-per-pass instead of a standing account-diverges.
     target = speaker_reading(TARGET, presets=WITHOUT_3, rows=FULL)
     peer = speaker_reading(PEER, presets=WITHOUT_3, rows=FULL)
     since = {TARGET.device_id: {3: NOW - HOLD_S}, PEER.device_id: {3: NOW - HOLD_S}}
