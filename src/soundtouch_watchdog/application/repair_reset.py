@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from ..domain.account_repair import OpenRepair, RepairLatch
+    from ..domain.account_repair import OpenPress, OpenRepair, RepairLatch
     from ..domain.wedge_repair import WedgeRecord
     from .pass_guard import DeadlineBudget, ProcessDeadline
     from .ports import Now, StateStore
@@ -90,6 +90,8 @@ class ResetOutcome:
             account repair was not latched off then.
         interrupted: Every repair it found in progress and turned interrupted, in account order,
             with every speaker of its account.
+        interrupted_presses: Every POWER press it found in progress and turned interrupted, in
+            device id order.
         released: Every speaker a press that did not clear it held, which it released: its device
             id and that press's record, as loaded.
         latched: The latch those interruptions set, which stays until the next reset; ``None``
@@ -104,6 +106,7 @@ class ResetOutcome:
     state_path: Path
     cleared: RepairLatch | None
     interrupted: tuple[OpenRepair, ...]
+    interrupted_presses: tuple[OpenPress, ...]
     released: tuple[tuple[str, WedgeRecord], ...]
     latched: RepairLatch | None
     ending_width: int
@@ -154,6 +157,7 @@ def _reset_held(store: StateStore, *, config: ResetConfig, request: ResetRequest
         state_path=store.path,
         cleared=repairs.latch,
         interrupted=repairs.in_progress(),
+        interrupted_presses=repairs.presses_in_progress(),
         released=repairs.held_speakers(),
         latched=after.latch,
         ending_width=width,

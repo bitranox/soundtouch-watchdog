@@ -18,7 +18,7 @@ from soundtouch_watchdog.domain.repair_types import repair_modes_text
 
 from . import safe_console
 from .json_output import terminal_json
-from .json_records import latch_json, open_repair_json
+from .json_records import latch_json, open_press_json, open_repair_json
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
         StateSummary,
     )
     from soundtouch_watchdog.application.state import FailingPasses
-    from soundtouch_watchdog.domain.account_repair import OpenRepair, RepairLatch
+    from soundtouch_watchdog.domain.account_repair import OpenPress, OpenRepair, RepairLatch
 
 __all__ = ["render_self_check_json", "render_self_check_text"]
 
@@ -160,7 +160,12 @@ def _repair_lines(state: StateSummary, *, tz: tzinfo | None) -> list[str]:
     repair = state.account_repair
     width = repair.ending_width
     names = {device.device_id: device.name for device in state.known_speakers}
-    running = "; ".join(_running(open_repair, names=names, width=width, tz=tz) for open_repair in repair.in_progress)
+    running = "; ".join(
+        [
+            *(_running(open_repair, names=names, width=width, tz=tz) for open_repair in repair.in_progress),
+            *(_press_running(press, tz=tz) for press in repair.presses),
+        ]
+    )
     pending = "; ".join(_pending(open_repair, names=names, width=width, tz=tz) for open_repair in repair.pending)
     return [
         _line("repair latch", "none" if repair.latch is None else _latched(repair.latch, tz=tz)),
@@ -182,6 +187,13 @@ def _running(repair: OpenRepair, *, names: Mapping[str, str], width: int, tz: tz
         f"account {shortened_account(repair.account, width=width)} since {shown_at(repair.at, tz)} "
         f"({_named(repair.speakers, names)}): running while another process holds the state lock, else "
         "stopped, and the next pass latches it interrupted"
+    )
+
+
+def _press_running(press: OpenPress, *, tz: tzinfo | None) -> str:
+    return (
+        f"POWER press on {press.name} ({press.device_id}) since {shown_at(press.at, tz)}: running while another "
+        "process holds the state lock, else stopped, and the next pass latches it interrupted"
     )
 
 
@@ -225,8 +237,12 @@ def _state_json(state: StateSummary) -> dict[str, Any]:
 
 def _account_repair_json(repair: AccountRepairState) -> dict[str, Any]:
     width = repair.ending_width
-    return {
+    document: dict[str, Any] = {
         "latch": None if repair.latch is None else latch_json(repair.latch),
         "in_progress": [open_repair_json(open_repair, width=width) for open_repair in repair.in_progress],
         "pending": [open_repair_json(open_repair, width=width) for open_repair in repair.pending],
     }
+    # Only while a press is open: a state without one prints the object 0.2.0 printed, byte for byte.
+    if repair.presses:
+        document["presses_in_progress"] = [open_press_json(press) for press in repair.presses]
+    return document

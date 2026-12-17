@@ -21,7 +21,7 @@ from ..constants import CLICK_CONTEXT_SETTINGS
 from ..context import get_cli_context
 from ..exit_codes import ExitCode
 from ..json_output import terminal_json
-from ..json_records import latch_json, open_repair_json
+from ..json_records import latch_json, open_press_json, open_repair_json
 from ..state_file import StateFileCheck, refuse_state, say_waiting
 from ..typed_click import option
 from ..watchdog_settings import settings_or_exit
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
     from soundtouch_watchdog.application.ports import StateStore
     from soundtouch_watchdog.application.repair_reset import ResetOutcome
-    from soundtouch_watchdog.domain.account_repair import RepairLatch
+    from soundtouch_watchdog.domain.account_repair import OpenPress, RepairLatch
     from soundtouch_watchdog.domain.wedge_repair import WedgeRecord
 
     from ..context import CLIContext
@@ -116,6 +116,7 @@ def _run(cli_ctx: CLIContext, settings: WatchdogSettings, *, store: StateStore) 
                 "reset_at": outcome.at,
                 "latch_cleared": None if outcome.cleared is None else outcome.cleared.detail,
                 "interrupted": [repair.account for repair in outcome.interrupted],
+                "interrupted_presses": [press.device_id for press in outcome.interrupted_presses],
                 "released": [device_id for device_id, _ in outcome.released],
                 "latched": None if outcome.latched is None else outcome.latched.detail,
                 "saved": outcome.saved,
@@ -132,6 +133,7 @@ def _text(outcome: ResetOutcome, *, tz: tzinfo | None) -> str:
         lines.append(
             f"interrupted: the repair of account {shown} started at {started}; it keeps its record and its window"
         )
+    lines.extend(_interrupted_press(press, tz=tz) for press in outcome.interrupted_presses)
     cleared = outcome.cleared
     if cleared is None:
         nothing = "" if outcome.released else "; nothing to reset"
@@ -154,6 +156,14 @@ def _latched_again(latch: RepairLatch, *, tz: tzinfo | None) -> str:
     )
 
 
+def _interrupted_press(press: OpenPress, *, tz: tzinfo | None) -> str:
+    started = shown_at(press.at, tz)
+    return (
+        f"interrupted: the POWER press on {press.name} ({press.device_id}) started at {started}; it keeps its record "
+        "and its window"
+    )
+
+
 def _released(device_id: str, record: WedgeRecord, *, tz: tzinfo | None) -> str:
     pressed = shown_at(record.at, tz)
     return (
@@ -172,10 +182,14 @@ def _envelope(outcome: ResetOutcome) -> dict[str, Any]:
         "state_file": str(outcome.state_path),
         "cleared": None if outcome.cleared is None else latch_json(outcome.cleared),
         "interrupted": [open_repair_json(repair, width=width) for repair in outcome.interrupted],
-        "released": [_released_json(device_id, record) for device_id, record in outcome.released],
         "latched": None if outcome.latched is None else latch_json(outcome.latched),
         "reset_by": outcome.by,
         "reset_at": outcome.at,
         "saved": outcome.saved,
     }
+    # Only while there is one: a reset that met no press prints the envelope 0.2.0 printed, byte for byte.
+    if outcome.interrupted_presses:
+        data["interrupted_presses"] = [open_press_json(press) for press in outcome.interrupted_presses]
+    if outcome.released:
+        data["released"] = [_released_json(device_id, record) for device_id, record in outcome.released]
     return {"ok": outcome.latched is None, "command": _COMMAND, "data": data, "skipped": []}

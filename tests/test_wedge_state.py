@@ -22,7 +22,6 @@ from soundtouch_watchdog.domain.account_repair import (
     AccountRepairRecord,
     AccountRepairs,
     LatchReason,
-    OpenRepair,
     RepairLatch,
 )
 from soundtouch_watchdog.domain.findings import FindingKind
@@ -168,7 +167,11 @@ def test_a_record_that_did_not_wake_the_speaker_latches_nothing(record: WedgeRec
 
 def test_a_press_left_in_progress_is_interrupted_at_load_and_latches() -> None:
     loaded = _repairs(**{TARGET: IN_PROGRESS})
-    assert loaded.in_progress() == (OpenRepair(ACCOUNT, NOW, (TARGET,)),)
+    # A press is never shown as an account repair: it has its own list.
+    assert loaded.in_progress() == ()
+    assert [(press.device_id, press.name, press.at) for press in loaded.presses_in_progress()] == [
+        (TARGET, "Speaker 1", NOW)
+    ]
     after = loaded.interrupted(now=NOW + 60, ending_chars=4)
     assert after.wedges[TARGET].result is WedgeResult.INTERRUPTED
     assert after.latch is not None
@@ -176,7 +179,7 @@ def test_a_press_left_in_progress_is_interrupted_at_load_and_latches() -> None:
         LatchReason.INTERRUPTED,
         "the POWER press on Speaker 1 was interrupted",
     )
-    assert after.in_progress() == ()
+    assert after.presses_in_progress() == ()
 
 
 def test_an_interrupted_account_repair_and_press_are_named_together() -> None:

@@ -50,6 +50,7 @@ from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
 from soundtouch_watchdog.domain.readings import DeviceRef
 from soundtouch_watchdog.domain.repair_types import RepairResult
 from soundtouch_watchdog.domain.watch import AlertKey, KeyState
+from soundtouch_watchdog.domain.wedge_repair import WedgeRecord, WedgeResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -358,6 +359,34 @@ def test_an_account_is_shown_by_the_configured_ending(cli_runner: CliRunner, tmp
     )
     pending = _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]["account_repair"]["pending"]
     assert [repair["account"] for repair in pending] == ["...000001"]
+
+
+def test_a_press_in_progress_is_shown_as_a_press_beside_the_account_repair(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    # A POWER press keeps its own entry: the account repair's entry and its words stay as they were.
+    data = _data(tmp_path)
+
+    def running(state: StoredState) -> StoredState:
+        begun = AccountRepairs.empty().begun(account_plan(), at=NOW - 30)
+        pressing = WedgeRecord(at=NOW - 20, name="Kitchen", account=OTHER_ACCOUNT, result=WedgeResult.IN_PROGRESS)
+        return replace(_with_speakers(3)(state), account_repairs=begun.wedge_recorded("F0F000000003", pressing))
+
+    _saved(data, running)
+    state = _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]
+    assert state["account_repair"] == {
+        "latch": None,
+        "in_progress": [{"account": "...0001", "at": NOW - 30, "speakers": [TARGET.device_id, PEER.device_id]}],
+        "pending": [],
+        "presses_in_progress": [{"device_id": "F0F000000003", "name": "Kitchen", "at": NOW - 20}],
+    }
+    (line,) = [line for line in _run(cli_runner, data).stdout.splitlines() if line.startswith("repair running:")]
+    assert line == (
+        f"repair running:   account ...0001 since 2026-09-27 16:24 CEST ({TARGET.name}, {PEER.name}): running while "
+        "another process holds the state lock, else stopped, and the next pass latches it interrupted; POWER press "
+        "on Kitchen (F0F000000003) since 2026-09-27 16:25 CEST: running while another process holds the state "
+        "lock, else stopped, and the next pass latches it interrupted"
+    )
 
 
 def test_a_lock_free_reader_shows_a_repair_in_progress_not_a_latch(cli_runner: CliRunner, tmp_path: Path) -> None:

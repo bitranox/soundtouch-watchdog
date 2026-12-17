@@ -20,7 +20,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   false; the wedged switch defaults to true. The load refuses it with `alerts.confirm_hold_s = 0`
   or a `repair_budget_s` below one press (130 s at the default timeouts); `serve` and
   `self-check` refuse it when no notifier carries both the `wedged` alert and the repair reports.
-  The mail preview gains a `power-presses` sample.
+  The mail preview gains a `power-presses` sample. A press found in progress is named as a press
+  by its speaker: `self-check` adds it to its "repair running" line and, in `--json`,
+  `presses_in_progress`; `repair-reset` prints its own "interrupted: the POWER press on ..." line
+  and, in `--json`, `interrupted_presses`. Those keys and `released` appear only when they list
+  something, so a state without a press prints the same JSON as 0.2.0.
 - Rollback: take `wedged` out of `kinds` before installing an older build. A state file that holds
   a wedge record is set aside by an older build, so one `repair-reset` follows.
 

@@ -821,9 +821,13 @@ left in progress is turned interrupted and named, and, as when a pass finds one,
 latches account repair off again: that repair may have written and was never judged. The output
 says so and exits 1; read the interrupted repair's report (the next pass sends it), then run
 `repair-reset` again. So after a crash in the middle of a repair it takes two runs, and a reset run
-to clear another latch never clears that one by accident. It also releases every speaker a POWER
-press that did not clear holds, and names each (`released` in `--json`); each still waits out its
-press's `window_s`. It logs and prints who ran it and when:
+to clear another latch never clears that one by accident. A POWER press it finds left in progress
+is turned interrupted the same way and named as a press, by its speaker (`interrupted_presses` in
+`--json`, beside `interrupted`, which lists account repairs only). It also releases every speaker a
+POWER press that did not clear holds, and names each (`released` in `--json`); each still waits out
+its press's `window_s`. `interrupted_presses` and `released` appear only when they list something,
+as `self-check --json`'s `presses_in_progress` does, so a state without a press prints the JSON
+0.2.0 printed. It logs and prints who ran it and when:
 the name is `SUDO_USER`, else the login name, else `uid N` when neither names the user (a
 container run as a bare user id), with control characters taken out; anyone can set the first
 two, so it is a name, not proof of identity, and a missing name never fails the reset. Exit 0 reset or nothing latched off, 1 latched off

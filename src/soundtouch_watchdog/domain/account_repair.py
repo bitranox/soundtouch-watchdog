@@ -45,6 +45,7 @@ __all__ = [
     "AccountRepairRecord",
     "AccountRepairs",
     "LatchReason",
+    "OpenPress",
     "OpenRepair",
     "RepairLatch",
     "WrittenSlot",
@@ -322,6 +323,23 @@ class RepairLatch:
     since: int
     reason: LatchReason
     detail: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OpenPress:
+    """A POWER press the state holds as in progress: its write-ahead record, saved before the key.
+
+    Kept apart from :class:`OpenRepair`, so no output names a press as a preset repair of an account.
+
+    Attributes:
+        device_id: The pressed speaker's device id.
+        name: The speaker's name, as its record keeps it.
+        at: Epoch seconds the repair started.
+    """
+
+    device_id: str
+    name: str
+    at: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -638,8 +656,8 @@ class AccountRepairs:
         Returns:
             The repairs after it; unchanged when nothing was in progress.
         """
-        stale = [account for account, record in self.records.items() if record.result is RepairResult.IN_PROGRESS]
-        pressing = [device_id for device_id, w in self.wedges.items() if w.result is WedgeResult.IN_PROGRESS]
+        stale = [repair.account for repair in self.in_progress()]
+        pressing = [press.device_id for press in self.presses_in_progress()]
         if not stale and not pressing:
             return self
         records = {**self.records}
@@ -659,27 +677,39 @@ class AccountRepairs:
         return replace(self, records=records, wedges=wedges, latch=_first_latch(self.latch, latched))
 
     def in_progress(self) -> tuple[OpenRepair, ...]:
-        """Every repair held as in progress: the account repairs in account order, then the presses.
+        """Every account repair held as in progress, in account order, with every speaker of its account.
 
-        An account repair names every speaker of its account; a press names its speaker, under its
-        account (empty when it reported none). As loaded: ``self-check`` shows them,
-        ``repair-reset`` names those it turns interrupted, and :meth:`interrupted` turns exactly these.
+        As loaded: ``self-check`` shows them, ``repair-reset`` names those it turns interrupted, and
+        :meth:`interrupted` turns exactly these. A press is never one of them
+        (:meth:`presses_in_progress`).
 
         Examples:
             >>> AccountRepairs.empty().in_progress()
             ()
         """
-        accounts = (
+        return tuple(
             OpenRepair(account, record.at, record.speakers)
             for account, record in self.records.items()
             if record.result is RepairResult.IN_PROGRESS
         )
-        presses = (
-            OpenRepair(w.account, w.at, (device_id,))
+
+    def presses_in_progress(self) -> tuple[OpenPress, ...]:
+        """Every POWER press held as in progress, in device id order.
+
+        As loaded: ``self-check`` shows them, ``repair-reset`` names those it turns interrupted, and
+        :meth:`interrupted` turns exactly these.
+
+        Examples:
+            >>> from soundtouch_watchdog.domain.wedge_repair import WedgeRecord, WedgeResult
+            >>> pressing = WedgeRecord(at=60, name="Speaker 1", account="", result=WedgeResult.IN_PROGRESS)
+            >>> AccountRepairs.empty().wedge_recorded("F0F000000001", pressing).presses_in_progress()
+            (OpenPress(device_id='F0F000000001', name='Speaker 1', at=60),)
+        """
+        return tuple(
+            OpenPress(device_id=device_id, name=w.name, at=w.at)
             for device_id, w in self.wedges.items()
             if w.result is WedgeResult.IN_PROGRESS
         )
-        return (*accounts, *presses)
 
     def latch_reset(self) -> AccountRepairs:
         """These repairs with the latch cleared, and nothing else: every record and its window stays."""

@@ -4,6 +4,7 @@ Contents
 --------
 * :func:`latch_json` - a repair latch: since, reason, detail and the hint a person reads beside it
 * :func:`open_repair_json` - a repair the state holds as not ended: account, start and speakers
+* :func:`open_press_json` - a POWER press the state holds as not ended: device id, name and start
 * :func:`device_json` - a speaker: device id, name and address
 """
 
@@ -15,10 +16,10 @@ from soundtouch_watchdog.domain.account_report import spread_hint
 from soundtouch_watchdog.domain.baseline import shortened_account
 
 if TYPE_CHECKING:
-    from soundtouch_watchdog.domain.account_repair import OpenRepair, RepairLatch
+    from soundtouch_watchdog.domain.account_repair import OpenPress, OpenRepair, RepairLatch
     from soundtouch_watchdog.domain.readings import DeviceRef
 
-__all__ = ["device_json", "latch_json", "open_repair_json"]
+__all__ = ["device_json", "latch_json", "open_press_json", "open_repair_json"]
 
 
 def latch_json(latch: RepairLatch) -> dict[str, Any]:
@@ -45,6 +46,17 @@ def open_repair_json(repair: OpenRepair, *, width: int) -> dict[str, Any]:
         "at": repair.at,
         "speakers": list(repair.speakers),
     }
+
+
+def open_press_json(press: OpenPress) -> dict[str, Any]:
+    """A POWER press not ended, by its speaker: as ``repair-reset``'s released entries name one.
+
+    Examples:
+        >>> from soundtouch_watchdog.domain.account_repair import OpenPress
+        >>> open_press_json(OpenPress(device_id="F0F000000001", name="Kitchen", at=60))
+        {'device_id': 'F0F000000001', 'name': 'Kitchen', 'at': 60}
+    """
+    return {"device_id": press.device_id, "name": press.name, "at": press.at}
 
 
 def device_json(device: DeviceRef) -> dict[str, str]:

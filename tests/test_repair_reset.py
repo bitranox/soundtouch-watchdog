@@ -395,6 +395,29 @@ def test_repair_reset_releases_a_speaker_a_press_did_not_clear_and_names_it(
     assert envelope["data"]["saved"] is True
 
 
+@pytest.mark.parametrize("account", [ACCOUNT, ""], ids=["with-account", "no-account"])
+def test_repair_reset_names_an_interrupted_press_as_a_press_never_as_an_account_repair(
+    cli_runner: CliRunner, tmp_path: Path, account: str
+) -> None:
+    data = _data(tmp_path)
+    pressing = WedgeRecord(at=NOW - 300, name="Kitchen", account=account, result=WedgeResult.IN_PROGRESS)
+    _saved(data, AccountRepairs.empty().wedge_recorded(TARGET.device_id, pressing))
+    text = _run(cli_runner, data)
+    assert text.exit_code == 1, text.output
+    lines = text.stdout.splitlines()
+    assert lines[1] == (
+        f"interrupted: the POWER press on Kitchen ({TARGET.device_id}) started at 2026-09-27 16:20 CEST; it keeps "
+        "its record and its window"
+    )
+    assert not [line for line in lines if "the repair of account" in line]
+    assert _repairs(data).wedges[TARGET.device_id].result is WedgeResult.INTERRUPTED
+    _saved(data, AccountRepairs.empty().wedge_recorded(TARGET.device_id, pressing))
+    found = _envelope(_run(cli_runner, data, as_json=True))["data"]
+    assert found["interrupted"] == []
+    assert found["interrupted_presses"] == [{"device_id": TARGET.device_id, "name": "Kitchen", "at": NOW - 300}]
+    assert found["latched"]["detail"] == "the POWER press on Kitchen was interrupted"
+
+
 def test_the_envelope_names_who_reset_when_and_what(
     cli_runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -410,7 +433,6 @@ def test_the_envelope_names_who_reset_when_and_what(
         # A spread latch carries the sentence self-check and the report print beside it.
         "cleared": {"since": NOW - 600, "reason": "spread", "detail": LATCH.detail, "hint": SPREAD_BY_HAND},
         "interrupted": [],
-        "released": [],
         "latched": None,
         "reset_by": "ali[2Jce",
         "reset_at": NOW,
