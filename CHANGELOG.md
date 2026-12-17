@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
 ### Added
 - The `short` repair: with `short` listed beside `account-short` in `[watchdog.repair] kinds` and
   repair enabled, the account step may store a button a speaker lost back on the speaker itself

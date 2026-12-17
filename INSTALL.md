@@ -89,7 +89,7 @@ move it to `config.toml` (`hosts/<hostname>.toml` for a host layer), then delete
 ### Before the first release: build the wheel
 
 Until version 1 is released, `soundtouch-watchdog` is not on PyPI, so `uv tool install
-soundtouch-watchdog` and `uvx soundtouch-watchdog==0.2.0` find nothing. Both routes then run a
+soundtouch-watchdog` and `uvx soundtouch-watchdog==0.3.0` find nothing. Both routes then run a
 wheel built from this checkout instead; each step below that differs says so ("before the first
 release" / "after the v1 release"). Build it in the checkout:
 
@@ -100,11 +100,11 @@ uv build --wheel
 Real output, edited: only the last line kept.
 
 ```text
-Successfully built dist/soundtouch_watchdog-0.2.0-py3-none-any.whl
+Successfully built dist/soundtouch_watchdog-0.3.0-py3-none-any.whl
 ```
 
 **Rebuilding at the same version.** `soundtouch-watchdog --version` prints only the version, so
-two builds of `0.2.0` look the same through it, and uv keeps an unpacked copy of every wheel it
+two builds of `0.3.0` look the same through it, and uv keeps an unpacked copy of every wheel it
 installed. Measured here (uv 0.11.15): a rebuilt wheel at the same path and version was picked up
 by a plain re-install, but uv has also been seen serving the previously unpacked build of a
 same-version wheel. So when you rebuild without changing the version, re-install with
@@ -144,7 +144,7 @@ Before the first release, from the wheel built above (in the checkout):
 ```bash
 sudo env UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools \
   UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_MANAGED_PYTHON=1 \
-  "$(command -v uv)" tool install --python 3.15 ./dist/soundtouch_watchdog-0.2.0-py3-none-any.whl
+  "$(command -v uv)" tool install --python 3.15 ./dist/soundtouch_watchdog-0.3.0-py3-none-any.whl
 ```
 
 After the v1 release, from PyPI:
@@ -164,7 +164,7 @@ Then confirm the install:
 soundtouch-watchdog --version
 ```
 
-prints `soundtouch-watchdog version 0.2.0`.
+prints `soundtouch-watchdog version 0.3.0`.
 
 **After rebuilding at the same version** (see "Before the first release"), re-install with
 `--reinstall --no-cache` added to the `tool install` line above, then compare the files the
@@ -173,10 +173,10 @@ contains with its hash, and the installed `RECORD` keeps those lines, so the two
 the installed build is this wheel (`unzip` is the `unzip` package):
 
 ```bash
-diff <(unzip -p dist/soundtouch_watchdog-0.2.0-py3-none-any.whl \
-         soundtouch_watchdog-0.2.0.dist-info/RECORD | grep '^soundtouch_watchdog/' | sort) \
+diff <(unzip -p dist/soundtouch_watchdog-0.3.0-py3-none-any.whl \
+         soundtouch_watchdog-0.3.0.dist-info/RECORD | grep '^soundtouch_watchdog/' | sort) \
      <(grep '^soundtouch_watchdog/' \
-         /opt/uv-tools/soundtouch-watchdog/lib/python3.*/site-packages/soundtouch_watchdog-0.2.0.dist-info/RECORD | sort) \
+         /opt/uv-tools/soundtouch-watchdog/lib/python3.*/site-packages/soundtouch_watchdog-0.3.0.dist-info/RECORD | sort) \
   && echo "the installed build is this wheel"
 ```
 
@@ -486,7 +486,7 @@ sudo install -m 0600 docs/examples/soundtouch-watchdog.env.example /opt/soundtou
 # before the first release only: the override and the wheel built above
 sudo install -m 0644 docs/examples/compose.prerelease.yaml /opt/soundtouch-watchdog/
 sudo install -d -m 0755 /opt/soundtouch-watchdog/wheels
-sudo install -m 0644 dist/soundtouch_watchdog-0.2.0-py3-none-any.whl /opt/soundtouch-watchdog/wheels/
+sudo install -m 0644 dist/soundtouch_watchdog-0.3.0-py3-none-any.whl /opt/soundtouch-watchdog/wheels/
 ```
 
 Then, in `/opt/soundtouch-watchdog`: fill in the secrets you use in `soundtouch-watchdog.env`
@@ -537,7 +537,7 @@ run through `uvx` the same way the service does):
 sudo docker compose -f compose.yaml -f compose.prerelease.yaml config -q   # validates, starts nothing
 sudo docker compose -f compose.yaml -f compose.prerelease.yaml up -d --force-recreate
 sudo docker compose -f compose.yaml -f compose.prerelease.yaml exec soundtouch-watchdog \
-  uvx --from /wheels/soundtouch_watchdog-0.2.0-py3-none-any.whl soundtouch-watchdog self-check
+  uvx --from /wheels/soundtouch_watchdog-0.3.0-py3-none-any.whl soundtouch-watchdog self-check
 ```
 
 After rebuilding the wheel at the same version, copy it into `wheels/` again and start from a
@@ -556,7 +556,7 @@ After the v1 release, `compose.yaml` alone installs the pinned version from PyPI
 ```bash
 sudo docker compose config -q
 sudo docker compose up -d --force-recreate
-sudo docker compose exec soundtouch-watchdog uvx soundtouch-watchdog==0.2.0 self-check
+sudo docker compose exec soundtouch-watchdog uvx soundtouch-watchdog==0.3.0 self-check
 ```
 
 A container that restart-loops with `uv`'s own error in `docker compose logs`, either `` `<pkg>`
