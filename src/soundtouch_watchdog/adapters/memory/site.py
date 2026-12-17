@@ -6,7 +6,8 @@ Every request is recorded in ``requests`` as ``"GET http://host:port/path"``.
 
 A speaker takes a POWER key at ``POST /key`` (recorded in ``FakeSite.keys``) and can be scripted
 to answer ``/now_playing`` differently read after read, and once a press and its release were both
-taken.
+taken. It takes a preset at ``POST /storePreset`` (recorded in ``FakeSite.stored_presets``), and a
+script says what every speaker and the service's copies hold once it did.
 """
 
 from __future__ import annotations
@@ -177,6 +178,16 @@ class _KeyScript:
 
 
 _KEY_BODY = re.compile(r'<key state="(press|release)" sender="[^"]*">([A-Z_]+)</key>')
+_PRESET_ID = re.compile(r'<preset id="([0-9]+)">')
+
+
+@dataclass(frozen=True, slots=True)
+class _StoreScript:
+    """What a store on one speaker does: the status it answers, and what every speaker and copy then holds."""
+
+    status: int | None
+    presets: dict[str, bytes] = field(default_factory=dict[str, bytes])
+    stored: dict[str, bytes] = field(default_factory=dict[str, bytes])
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +227,9 @@ class FakeSite:
         self._adopts: dict[str, _AdoptScript] = {}
         self.keys: list[tuple[str, str, str]] = []
         self._keys: dict[str, _KeyScript] = {}
+        self.stored_presets: list[tuple[str, int]] = []
+        self.store_bodies: list[bytes] = []
+        self._stores: dict[str, _StoreScript] = {}
 
     def adopt(self, ip: str, *, then: Mapping[str, bytes] | None = None, status: int = 200) -> None:
         """Script what an adopt for the speaker at ``ip`` does; one never scripted answers 404.
@@ -243,6 +257,28 @@ class FakeSite:
             release: The status a release is answered with; ``None`` refuses the connection.
         """
         self._keys[ip] = _KeyScript(press=press, release=release)
+
+    def store_answers(
+        self,
+        ip: str,
+        *,
+        status: int | None = 200,
+        presets: Mapping[str, bytes] | None = None,
+        stored: Mapping[str, bytes] | None = None,
+    ) -> None:
+        """Script what the speaker at ``ip`` does with a ``storePreset``; unscripted, it answers 200 and keeps nothing.
+
+        Every store that reaches a speaker is recorded in ``stored_presets`` as ``(ip, slot)`` and
+        its body in ``store_bodies``; one refused (``None``) is not, since nothing reached it.
+
+        Args:
+            ip: The speaker the store is sent to.
+            status: What the speaker answers; ``None`` refuses the connection.
+            presets: The ``/presets`` bodies (by speaker IP) the speakers hold once it answered 200:
+                the account's share, which carries the preset to every speaker.
+            stored: The stored copies (by speaker IP) the service keeps once it answered 200.
+        """
+        self._stores[ip] = _StoreScript(status=status, presets=dict(presets or {}), stored=dict(stored or {}))
 
     def add_speaker(self, ip: str, speaker: FakeSpeaker) -> None:
         """Register a speaker; it appears in the player's device list under its IP.
@@ -368,6 +404,8 @@ class FakeSite:
             return httpx2.Response(speaker.now_playing_status, content=speaker.now_playing)
         if request.method == "POST" and request.url.path == "/key":
             return self._key(request, speaker)
+        if request.method == "POST" and request.url.path == "/storePreset":
+            return self._store(request)
         attribute = _SPEAKER_PATHS.get(request.url.path)
         if attribute is None:
             return httpx2.Response(404)
@@ -390,6 +428,22 @@ class FakeSite:
         if state == "release" and taken and speaker.after_press is not None:
             speaker.now_playing_status, speaker.now_playing = speaker.after_press
         return httpx2.Response(status)
+
+    def _store(self, request: httpx2.Request) -> httpx2.Response:
+        ip = request.url.host
+        matched = _PRESET_ID.match(request.content.decode())
+        if matched is None:
+            return httpx2.Response(400)
+        script = self._stores.get(ip, _StoreScript(status=200))
+        if script.status is None:
+            raise httpx2.ConnectError("connection refused", request=request)
+        self.stored_presets.append((ip, int(matched.group(1))))
+        self.store_bodies.append(request.content)
+        if script.status == 200:  # noqa: PLR2004 - HTTP OK, the one answer that keeps anything
+            for at, body in script.presets.items():
+                self.speakers[at].presets = body
+            self.stored.update(script.stored)
+        return httpx2.Response(script.status)
 
     def _device_list(self, ips: tuple[str, ...] | None = None) -> bytes:
         listed = self.speakers.items() if ips is None else ((ip, self.speakers[ip]) for ip in ips)

@@ -56,14 +56,17 @@ _INET_ATON_PART = re.compile(r"0[xX](?P<hex>[0-9a-fA-F]+)|0(?P<octal>[0-7]*)|(?P
 
 
 class RepairAction(StrEnum):
-    """What a preset repair write does. Only the service's per-slot adopt exists: no speaker's presets are written.
+    """What a preset repair write does, and so where it is sent.
 
-    An enum although it has one member, because the log line, the message and the record name it.
-    The wedge repair's POWER press is a key sent to a speaker, not a preset write: its own record
-    (:class:`~.wedge_repair.WedgeRecord`) names it, never this enum.
+    ``adopt`` asks the service to take a speaker's own preset into the account's copy (the
+    ``account-short`` repair); ``store`` writes a preset to a speaker's own button with its
+    ``storePreset`` (the ``short`` repair). The wedge repair's POWER press is a key sent to a
+    speaker, not a preset write: its own record (:class:`~.wedge_repair.WedgeRecord`) names it,
+    never this enum.
     """
 
     ADOPT = "adopt"
+    STORE = "store"
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -115,9 +118,11 @@ class RepairWrite:
 
     Attributes:
         action: What the request does.
-        device: The speaker whose own preset is adopted into the account's copy.
+        device: For an adopt, the speaker whose own preset is adopted into the account's copy; for
+            a store, the speaker whose button is written.
         slot: The button.
-        location: The speaker's own Orion location, relative or absolute, copied byte for byte.
+        location: The Orion location, relative or absolute, copied byte for byte from its source:
+            the speaker's own preset for an adopt, a row of a stored copy for a store.
         name: The station name the button shows.
     """
 
@@ -148,15 +153,16 @@ class AdoptFailure(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class AdoptAttempt:
-    """One adopt sent to the service, and whether it answered with the copy it keeps.
+    """One preset write sent, an adopt to the service or a store to a speaker, and whether it was taken.
 
-    A success says only that the service took the request; whether the copy held is judged later,
-    from what the speakers and the service read then.
+    A success says only that the service or the speaker took the request; whether it held is judged
+    later, from what the speakers and the service read then. A store's failures are told apart by
+    the same rule as an adopt's, so the one repair step sends both.
 
     Attributes:
-        write: The adopt sent.
-        detail: One line: what was adopted, or why the attempt failed.
-        failure: Why it did not succeed; ``None`` when the service answered with a stored copy.
+        write: The write sent.
+        detail: One line: what was written, or why the attempt failed.
+        failure: Why it did not succeed; ``None`` when the request was taken.
     """
 
     write: RepairWrite
@@ -170,7 +176,7 @@ class AdoptAttempt:
 
     @property
     def may_have_written(self) -> bool:
-        """The preset may be in the account's copy now: the adopt succeeded, or its answer left it open."""
+        """The preset may be written now: the request was taken, or its answer left it open."""
         return self.failure is None or self.failure is AdoptFailure.UNKNOWN
 
 

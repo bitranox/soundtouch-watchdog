@@ -191,6 +191,25 @@ class RepairWriter(Protocol):
         ...
 
 
+class PresetStorer(Protocol):
+    """Writes one preset to a speaker's own button with its ``storePreset``: the one short repair write.
+
+    The speaker then hands the preset to its account, which carries it to the stored copy and to
+    every speaker of the account. An attempt never raises for a failure: a refusal, an HTTP error, a
+    speaker that cannot be reached or a deadline that passes is an attempt that did not succeed,
+    with one line saying why, told apart as an adopt's failures are.
+    """
+
+    @property
+    def call_budget_s(self) -> float:
+        """The longest one :meth:`store` takes, everything included."""
+        ...
+
+    def store(self, write: RepairWrite) -> AdoptAttempt:
+        """Send ``write`` to its speaker once, within :attr:`call_budget_s`."""
+        ...
+
+
 class KeyPresser(Protocol):
     """Presses a speaker's POWER key, press then release: the one wedge repair action.
 
@@ -543,6 +562,7 @@ __all__ = [
     "Now",
     "OpenSite",
     "OpenStateStore",
+    "PresetStorer",
     "ProbeStateAccess",
     "RepairWriter",
     "RunAccept",
