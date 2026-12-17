@@ -821,7 +821,9 @@ left in progress is turned interrupted and named, and, as when a pass finds one,
 latches account repair off again: that repair may have written and was never judged. The output
 says so and exits 1; read the interrupted repair's report (the next pass sends it), then run
 `repair-reset` again. So after a crash in the middle of a repair it takes two runs, and a reset run
-to clear another latch never clears that one by accident. It logs and prints who ran it and when:
+to clear another latch never clears that one by accident. It also releases every speaker a POWER
+press that did not clear holds, and names each (`released` in `--json`); each still waits out its
+press's `window_s`. It logs and prints who ran it and when:
 the name is `SUDO_USER`, else the login name, else `uid N` when neither names the user (a
 container run as a bare user id), with control characters taken out; anyone can set the first
 two, so it is a name, not proof of identity, and a missing name never fails the reset. Exit 0 reset or nothing latched off, 1 latched off
@@ -857,7 +859,11 @@ enabled, a pass may press POWER once on one such speaker:
   repair "woke", latches automatic repair off until `soundtouch-watchdog repair-reset`, and is
   reported urgently, naming the speaker whose stream it plays. Any other press is judged by the
   first later regular pass old enough (the last `verify_after_s`): "held" when the speaker answers
-  as itself with its radio source READY and not wedged, "did not hold" when it is still wedged;
+  as itself with its radio source READY and not wedged, "did not hold" when it is still wedged,
+  "not verified" when no pass read it well enough to judge within an hour;
+- a press that did not hold, or was not verified, holds its speaker: POWER is a toggle, so that
+  speaker is not pressed again, however long ago the press was, until `repair-reset` releases it;
+  its `wedged` alert keeps going out;
 - a speaker is pressed at most once per `[watchdog.repair] window_s`; a press holds the speaker's
   `wedged` alert until it is judged, and every ended press is reported once.
 

@@ -9,7 +9,10 @@ was never taken leaves the key held down, and the firmware acts on neither.
 What the speaker does with the key is read right after it (:func:`after_press`) and judged again by
 the next regular pass old enough (:func:`judge_wedge`). A speaker that woke into playback, on its
 own station or in the house zone, was most likely not wedged in the way the reads said, and turns
-automatic repair off until a person resets it (:attr:`WedgeRecord.latches`).
+automatic repair off until a person resets it (:attr:`WedgeRecord.latches`). A press that did not
+clear the speaker, judged still wedged or never read well enough to judge, holds that one speaker
+against any further press until a person resets it (:attr:`WedgeRecord.holds_speaker`): a second
+toggle on a box one press did not fix may switch it off, so such a case only alerts.
 """
 
 from __future__ import annotations
@@ -166,9 +169,9 @@ class WedgeResult(StrEnum):
     HELD = "held"
     """A later pass read the speaker answering, radio ready and not wedged."""
     DID_NOT_HOLD = "did-not-hold"
-    """A later pass read the speaker still wedged."""
+    """A later pass read the speaker still wedged: it is not pressed again until a reset."""
     NOT_VERIFIED = "not-verified"
-    """No regular pass read the speaker well enough to judge before it was given up."""
+    """No regular pass read the speaker well enough to judge before it was given up: held as did-not-hold."""
     INTERRUPTED = "interrupted"
     """The watchdog stopped between the write-ahead record and the press's end: it may have pressed."""
 
@@ -187,6 +190,10 @@ _MAY_HAVE_PRESSED: Final = frozenset(
 
 #: The results that carry what the read right after the press showed.
 _AFTER_A_PRESS: Final = _MAY_HAVE_PRESSED - {WedgeResult.INTERRUPTED}
+
+#: The results of a press that did not clear its speaker: still wedged when judged, or never read
+#: well enough to judge. Not verified counts as not cleared: nothing showed the press cleared it.
+_HOLDS_SPEAKER: Final = frozenset({WedgeResult.DID_NOT_HOLD, WedgeResult.NOT_VERIFIED})
 
 #: The results that end a repair and owe the owner a report; a cleared wedge sent nothing and says
 #: so only in the pass's log line.
@@ -223,6 +230,8 @@ class WedgeRecord:
         playing_device: The device id the read after the press named as playing, when not its own.
         detail: One line: what happened.
         reported: A notifier took its report.
+        released: ``repair-reset`` released the speaker this press held; only a press that did not
+            clear it (``did-not-hold``, ``not-verified``) is ever released.
     """
 
     at: int
@@ -233,6 +242,7 @@ class WedgeRecord:
     playing_device: str = ""
     detail: str = ""
     reported: bool = False
+    released: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a record no repair writes: one that cannot be told apart from another result.
@@ -240,8 +250,11 @@ class WedgeRecord:
         Raises:
             ValueError: The read after the press is missing after a press, or kept without one;
                 a speaker read awake not recorded woke, or one recorded woke not read awake; a
-                playing device named without the house zone.
+                playing device named without the house zone; a release of a press that held no
+                speaker.
         """
+        if self.released and self.result not in _HOLDS_SPEAKER:
+            raise ValueError(f"a {self.result.value} wedge record held no speaker, so none was released")
         if (self.after is not None) != (self.result in _AFTER_A_PRESS):
             missing = "is missing" if self.after is None else "is kept without a press"
             raise ValueError(f"a {self.result.value} wedge record's read after the press {missing}")
@@ -267,15 +280,30 @@ class WedgeRecord:
         return self.result is WedgeResult.PRESSED
 
     @property
+    def holds_speaker(self) -> bool:
+        """The press did not clear the speaker: it is not pressed again until ``repair-reset`` releases it.
+
+        Examples:
+            >>> stuck = WedgeRecord(
+            ...     at=0, name="Speaker 1", account="", result=WedgeResult.DID_NOT_HOLD, after=AfterPress.STILL_WEDGED
+            ... )
+            >>> stuck.holds_speaker, replace(stuck, released=True).holds_speaker
+            (True, False)
+        """
+        return self.result in _HOLDS_SPEAKER and not self.released
+
+    @property
     def owes_report(self) -> bool:
         """The repair ended in a result the owner is told, and no notifier took it yet."""
         return not self.reported and self.result in _REPORTED
 
     def window_problem(self, subject: str, *, now: int, policy: WedgePolicy) -> Refusal | None:
-        """Why the speaker may not be pressed now because of this record: its window, or its report owed.
+        """Why the speaker may not be pressed now because of this record: its hold, its window, or its report owed.
 
-        A press still to be judged keeps the window open however old it is; a dry run's window
-        counts only for another dry run, as the account repair's does.
+        A press still to be judged keeps the window open however old it is; a press that did not
+        clear the speaker holds it however old it is, until ``repair-reset`` releases it, and its
+        window still counts after that; a dry run's window counts only for another dry run, as the
+        account repair's does.
 
         Args:
             subject: The speaker's device id, as the finding names it.
@@ -283,7 +311,8 @@ class WedgeRecord:
             policy: The window and whether this is a dry run.
 
         Returns:
-            ``IN_WINDOW`` or ``REPORT_OWED``; ``None`` when this record does not stop a press.
+            ``IN_WINDOW``, ``HELD_UNTIL_RESET`` or ``REPORT_OWED``; ``None`` when this record does
+            not stop a press.
 
         Examples:
             >>> policy = WedgePolicy(enabled=True, dry_run=False, window_s=600, settle_s=5)
@@ -298,6 +327,9 @@ class WedgeRecord:
         windowed = self.result in _MAY_HAVE_PRESSED or (self.result is WedgeResult.DRY_RUN and policy.dry_run)
         if self.result is WedgeResult.PRESSED:
             return Refusal(RefusalReason.IN_WINDOW, subject, f"the press {now - self.at} s ago is not judged yet")
+        if self.holds_speaker:
+            detail = f"the {self.result.value} press {now - self.at} s ago did not clear it; repair-reset releases it"
+            return Refusal(RefusalReason.HELD_UNTIL_RESET, subject, detail)
         if windowed and self.at + policy.window_s > now:
             detail = f"the {self.result.value} wedge repair was {now - self.at} s ago"
             return Refusal(RefusalReason.IN_WINDOW, subject, detail)

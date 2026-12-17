@@ -51,6 +51,15 @@ WOKE = WedgeRecord(
     playing_device="F0F000000009",
     detail="it plays the house zone's stream after the press",
 )
+STUCK = WedgeRecord(
+    at=NOW,
+    name="Speaker 1",
+    account=ACCOUNT,
+    result=WedgeResult.DID_NOT_HOLD,
+    after=AfterPress.STILL_WEDGED,
+    detail="the speaker still reads wedged",
+    reported=True,
+)
 
 
 def _account_record(result: RepairResult, *, at: int, pending: bool = False) -> AccountRepairRecord:
@@ -116,6 +125,27 @@ def test_the_speaker_s_own_press_holds_it_back() -> None:
     assert refusal is not None
     assert refusal.reason is RefusalReason.IN_WINDOW
     assert _repairs(**{TARGET: PRESSED}).press_problem("F0F000000002", ACCOUNT, now=NOW, policy=LIVE) is None
+
+
+def test_a_press_that_did_not_clear_holds_its_speaker_until_it_is_released() -> None:
+    held = _repairs(**{TARGET: STUCK})
+    refusal = held.press_problem(TARGET, ACCOUNT, now=NOW + 10**7, policy=LIVE)
+    assert refusal is not None
+    assert refusal.reason is RefusalReason.HELD_UNTIL_RESET
+    assert held.press_problem("F0F000000002", ACCOUNT, now=NOW, policy=LIVE) is None
+    assert held.holds_released().press_problem(TARGET, ACCOUNT, now=NOW + 10**7, policy=LIVE) is None
+
+
+def test_a_release_ends_only_the_holds_and_keeps_every_record() -> None:
+    other = "F0F000000002"
+    held = _repairs(**{TARGET: STUCK, other: PRESSED})
+    assert held.held_speakers() == ((TARGET, STUCK),)
+    released = held.holds_released()
+    assert released.held_speakers() == ()
+    assert released.wedges[TARGET].released
+    assert replace(released.wedges[TARGET], released=False) == STUCK
+    assert released.wedges[other] == PRESSED
+    assert released.holds_released() == released
 
 
 # --- recorded, interrupted, judged ------------------------------------------------------------------
@@ -209,6 +239,7 @@ def test_a_press_holds_its_speaker_s_wedged_alert_until_its_verdict() -> None:
         ),
         pytest.param(replace(PRESSED, result=WedgeResult.HELD), NONE_KNOWN, NOW + 10**7, True, id="report-owed"),
         pytest.param(PRESSED, NONE_KNOWN, NOW + 10**7, True, id="awaits-verdict"),
+        pytest.param(STUCK, NONE_KNOWN, NOW + 10**7, True, id="holds-its-speaker"),
         pytest.param(
             replace(PRESSED, result=WedgeResult.HELD, reported=True),
             NONE_KNOWN,
@@ -223,6 +254,12 @@ def test_a_wedge_record_is_dropped_only_when_nothing_needs_it(
 ) -> None:
     pruned = _repairs(**{TARGET: record}).pruned(accounts=accounts, now=now, window_s=LIVE.window_s)
     assert (TARGET in pruned.wedges) is kept
+
+
+def test_a_released_speaker_s_record_is_dropped_like_any_ended_press() -> None:
+    released = _repairs(**{TARGET: STUCK}).holds_released()
+    assert TARGET in released.pruned(accounts=NONE_KNOWN, now=NOW + LIVE.window_s - 1, window_s=LIVE.window_s).wedges
+    assert TARGET not in released.pruned(accounts=NONE_KNOWN, now=NOW + LIVE.window_s, window_s=LIVE.window_s).wedges
 
 
 def test_a_press_started_ahead_of_the_clock_starts_now() -> None:
@@ -240,9 +277,15 @@ def _store(tmp_path: Path) -> FileStateStore:
     return store
 
 
-@pytest.mark.parametrize("record", [IN_PROGRESS, PRESSED, WOKE], ids=["write-ahead", "pressed", "woke"])
-def test_a_wedge_record_survives_a_reload(tmp_path: Path, record: WedgeRecord) -> None:
+@pytest.mark.parametrize(
+    ("record", "release"),
+    [(IN_PROGRESS, False), (PRESSED, False), (WOKE, False), (STUCK, False), (STUCK, True)],
+    ids=["write-ahead", "pressed", "woke", "held", "released"],
+)
+def test_a_wedge_record_survives_a_reload(tmp_path: Path, record: WedgeRecord, release: bool) -> None:
     repairs = AccountRepairs.empty().wedge_recorded(TARGET, record)
+    if release:
+        repairs = repairs.holds_released()
     store = _store(tmp_path)
     with store.lock():
         store.save(replace(StoredState.fresh(), account_repairs=repairs))
@@ -282,6 +325,7 @@ def test_a_press_is_saved_under_wedges(tmp_path: Path) -> None:
         "playing_device": "",
         "detail": "",
         "reported": False,
+        "released": False,
     }
 
 
@@ -294,6 +338,7 @@ def test_a_press_is_saved_under_wedges(tmp_path: Path) -> None:
         pytest.param({"result": "woke", "after": "standby"}, id="woke-not-awake"),
         pytest.param({"result": "pressed", "after": "standby", "playing_device": "F0F000000009"}, id="device-no-zone"),
         pytest.param({"result": "pushed", "after": "standby"}, id="unknown-result"),
+        pytest.param({"result": "pressed", "after": "standby", "released": True}, id="released-without-a-hold"),
     ],
 )
 def test_a_wedge_record_the_watchdog_never_writes_is_corrupt(tmp_path: Path, stored: dict[str, Any]) -> None:

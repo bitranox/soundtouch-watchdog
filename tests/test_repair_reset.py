@@ -58,6 +58,7 @@ from soundtouch_watchdog.domain.errors import (
 )
 from soundtouch_watchdog.domain.findings import Finding, FindingKind
 from soundtouch_watchdog.domain.repair_types import RefusalReason, RepairResult
+from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgePolicy, WedgeRecord, WedgeResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -355,6 +356,45 @@ def test_nothing_latched_saves_nothing_and_exits_0(cli_runner: CliRunner, tmp_pa
     assert path.read_bytes() == before
 
 
+def _stuck(result: WedgeResult) -> WedgeRecord:
+    # A press a later pass judged still wedged, or gave up on: it holds its speaker.
+    after = AfterPress.STILL_WEDGED if result is WedgeResult.DID_NOT_HOLD else AfterPress.UNREAD
+    return WedgeRecord(at=NOW - 900, name="Kitchen", account=ACCOUNT, result=result, after=after, reported=True)
+
+
+@pytest.mark.parametrize(
+    "result", [WedgeResult.DID_NOT_HOLD, WedgeResult.NOT_VERIFIED], ids=["did-not-hold", "not-verified"]
+)
+def test_repair_reset_releases_a_speaker_a_press_did_not_clear_and_names_it(
+    cli_runner: CliRunner, tmp_path: Path, result: WedgeResult
+) -> None:
+    data = _data(tmp_path)
+    stuck = _stuck(result)
+    _saved(data, AccountRepairs.empty().wedge_recorded(TARGET.device_id, stuck))
+    text = _run(cli_runner, data)
+    assert text.exit_code == 0, text.output
+    assert text.stdout.splitlines()[1:3] == [
+        "latch: account repair was not latched off",
+        f"released: Kitchen ({TARGET.device_id}), held since its POWER press at 2026-09-27 16:10 CEST ended "
+        f"{result.value}; it may be pressed again once that press's window ends",
+    ]
+    after = _repairs(data)
+    kept = after.wedges[TARGET.device_id]
+    assert kept.released
+    assert replace(kept, released=False) == stuck
+    policy = WedgePolicy(enabled=True, dry_run=False, window_s=WINDOW_S, settle_s=5)
+    inside = after.press_problem(TARGET.device_id, ACCOUNT, now=NOW, policy=policy)
+    assert inside is not None
+    assert inside.reason is RefusalReason.IN_WINDOW
+    assert after.press_problem(TARGET.device_id, ACCOUNT, now=stuck.at + WINDOW_S, policy=policy) is None
+    _saved(data, AccountRepairs.empty().wedge_recorded(TARGET.device_id, stuck))
+    envelope = _envelope(_run(cli_runner, data, as_json=True))
+    assert envelope["data"]["released"] == [
+        {"device_id": TARGET.device_id, "name": "Kitchen", "at": NOW - 900, "result": result.value}
+    ]
+    assert envelope["data"]["saved"] is True
+
+
 def test_the_envelope_names_who_reset_when_and_what(
     cli_runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -370,6 +410,7 @@ def test_the_envelope_names_who_reset_when_and_what(
         # A spread latch carries the sentence self-check and the report print beside it.
         "cleared": {"since": NOW - 600, "reason": "spread", "detail": LATCH.detail, "hint": SPREAD_BY_HAND},
         "interrupted": [],
+        "released": [],
         "latched": None,
         "reset_by": "ali[2Jce",
         "reset_at": NOW,

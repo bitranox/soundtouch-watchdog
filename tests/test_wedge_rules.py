@@ -144,6 +144,60 @@ def test_an_owed_report_refuses_once_the_window_ended() -> None:
     assert refusal.reason is RefusalReason.REPORT_OWED
 
 
+#: result: does a press that ended so hold its speaker until repair-reset releases it
+HOLDS = {
+    WedgeResult.IN_PROGRESS: False,
+    WedgeResult.CLEARED: False,
+    WedgeResult.DRY_RUN: False,
+    WedgeResult.PRESS_FAILED: False,
+    WedgeResult.PRESSED: False,
+    WedgeResult.WOKE: False,
+    WedgeResult.HELD: False,
+    WedgeResult.DID_NOT_HOLD: True,
+    WedgeResult.NOT_VERIFIED: True,
+    WedgeResult.INTERRUPTED: False,
+}
+NOT_CLEARED = [result for result, holds in HOLDS.items() if holds]
+
+
+def test_the_holds_table_covers_every_result() -> None:
+    assert set(HOLDS) == set(WedgeResult)
+
+
+@pytest.mark.parametrize("result", list(WedgeResult))
+def test_only_a_press_that_did_not_clear_holds_its_speaker(result: WedgeResult) -> None:
+    # Long after any window and with its report taken: only a hold can still refuse it so.
+    record = _record(result, reported=True)
+    refusal = record.window_problem(OWN, now=10 * LIVE.window_s, policy=LIVE)
+    held = refusal is not None and refusal.reason is RefusalReason.HELD_UNTIL_RESET
+    assert (record.holds_speaker, held) == (HOLDS[result], HOLDS[result])
+
+
+@pytest.mark.parametrize("result", NOT_CLEARED, ids=[r.value for r in NOT_CLEARED])
+@pytest.mark.parametrize("policy", [LIVE, DRY], ids=["live", "dry-run"])
+def test_a_press_that_did_not_clear_holds_its_speaker_however_old(result: WedgeResult, policy: WedgePolicy) -> None:
+    refusal = _record(result, reported=True).window_problem(OWN, now=10 * LIVE.window_s, policy=policy)
+    assert refusal is not None
+    assert refusal.reason is RefusalReason.HELD_UNTIL_RESET
+    assert refusal.detail.endswith("did not clear it; repair-reset releases it")
+
+
+@pytest.mark.parametrize("result", NOT_CLEARED, ids=[r.value for r in NOT_CLEARED])
+def test_a_released_speaker_waits_only_for_its_press_s_window(result: WedgeResult) -> None:
+    released = replace(_record(result, reported=True), released=True)
+    assert not released.holds_speaker
+    inside = released.window_problem(OWN, now=LIVE.window_s - 1, policy=LIVE)
+    assert inside is not None
+    assert inside.reason is RefusalReason.IN_WINDOW
+    assert released.window_problem(OWN, now=LIVE.window_s, policy=LIVE) is None
+
+
+@pytest.mark.parametrize("result", [r for r in WedgeResult if not HOLDS[r]])
+def test_only_a_press_that_held_its_speaker_is_ever_released(result: WedgeResult) -> None:
+    with pytest.raises(ValueError, match="held no speaker"):
+        replace(_record(result), released=True)
+
+
 @pytest.mark.parametrize(
     ("reading", "age", "expected"),
     [

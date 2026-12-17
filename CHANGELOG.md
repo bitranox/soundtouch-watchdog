@@ -11,8 +11,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   press POWER once on one speaker whose confirmed `wedged` alert it read, after two reads 5 s
   apart both read wedged, and reads it again 5 s after the press. A speaker that woke into
   playback latches automatic repair off until `repair-reset` and is reported urgently, naming
-  the zone's speaker; a later regular pass judges any other press. At most one speaker per pass,
-  none on a pass that repairs an account, each at most once per `window_s`. It presses only
+  the zone's speaker; a later regular pass judges any other press. A press that did not hold, or
+  could not be verified, holds its speaker until `repair-reset`, which names each speaker it
+  releases. At most one speaker per pass, none on a pass that repairs an account, each at most
+  once per `window_s`. It presses only
   while `[watchdog.repair] dry_run` and the new `[watchdog.repair.wedged] dry_run` are both
   false; the wedged switch defaults to true. The load refuses it with `alerts.confirm_hold_s = 0`
   or a `repair_budget_s` below one press (130 s at the default timeouts); `serve` and

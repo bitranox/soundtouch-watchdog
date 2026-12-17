@@ -1,4 +1,4 @@
-"""The repair-reset command: turn automatic account repair back on after it latched off."""
+"""The repair-reset command: turn automatic repair back on after it latched off, and release held speakers."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from soundtouch_watchdog.application.ports import StateStore
     from soundtouch_watchdog.application.repair_reset import ResetOutcome
     from soundtouch_watchdog.domain.account_repair import RepairLatch
+    from soundtouch_watchdog.domain.wedge_repair import WedgeRecord
 
     from ..context import CLIContext
 
@@ -60,7 +61,8 @@ def cli_repair_reset(ctx: click.Context, as_json: bool) -> None:
     pass sends it), then run repair-reset again. It waits for another process to let go of the
     state lock, and uses the state file serve created: run it as the user serve runs as. Who ran
     it (SUDO_USER, else the login name, else the numeric user id; a name, not proof of identity)
-    and when go into its log line and its output.
+    and when go into its log line and its output. Every speaker a POWER press did not clear is
+    released and named: it may be pressed again once its press's window ends.
 
     Exit codes: 0 reset, or nothing was latched off, 1 a repair found in progress latched
     account repair off again (read its report, then reset again), 2 could not tell (the state
@@ -113,6 +115,7 @@ def _run(cli_ctx: CLIContext, settings: WatchdogSettings, *, store: StateStore) 
                 "reset_at": outcome.at,
                 "latch_cleared": None if outcome.cleared is None else outcome.cleared.detail,
                 "interrupted": [repair.account for repair in outcome.interrupted],
+                "released": [device_id for device_id, _ in outcome.released],
                 "latched": None if outcome.latched is None else outcome.latched.detail,
                 "saved": outcome.saved,
             },
@@ -130,9 +133,11 @@ def _text(outcome: ResetOutcome, *, tz: tzinfo | None) -> str:
         )
     cleared = outcome.cleared
     if cleared is None:
-        lines.append("latch: account repair was not latched off; nothing to reset")
+        nothing = "" if outcome.released else "; nothing to reset"
+        lines.append(f"latch: account repair was not latched off{nothing}")
     else:
         lines.append(f"latch: cleared; it was latched off since {shown_at(cleared.since, tz)}: {cleared.detail}")
+    lines.extend(_released(device_id, record, tz=tz) for device_id, record in outcome.released)
     if outcome.latched is not None:
         lines.append(_latched_again(outcome.latched, tz=tz))
     lines.append(f"reset by {outcome.by} at {shown_at(outcome.at, tz)} ({_WHO_NOTE})")
@@ -148,12 +153,25 @@ def _latched_again(latch: RepairLatch, *, tz: tzinfo | None) -> str:
     )
 
 
+def _released(device_id: str, record: WedgeRecord, *, tz: tzinfo | None) -> str:
+    pressed = shown_at(record.at, tz)
+    return (
+        f"released: {record.name} ({device_id}), held since its POWER press at {pressed} ended "
+        f"{record.result.value}; it may be pressed again once that press's window ends"
+    )
+
+
+def _released_json(device_id: str, record: WedgeRecord) -> dict[str, Any]:
+    return {"device_id": device_id, "name": record.name, "at": record.at, "result": record.result.value}
+
+
 def _envelope(outcome: ResetOutcome) -> dict[str, Any]:
     width = outcome.ending_width
     data: dict[str, Any] = {
         "state_file": str(outcome.state_path),
         "cleared": None if outcome.cleared is None else latch_json(outcome.cleared),
         "interrupted": [open_repair_json(repair, width=width) for repair in outcome.interrupted],
+        "released": [_released_json(device_id, record) for device_id, record in outcome.released],
         "latched": None if outcome.latched is None else latch_json(outcome.latched),
         "reset_by": outcome.by,
         "reset_at": outcome.at,

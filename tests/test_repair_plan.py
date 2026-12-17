@@ -972,5 +972,6 @@ def test_every_refusal_reason_has_its_wire_name() -> None:
         "budget-too-small",
         "report-owed",
         "nothing-written",
+        "held-until-reset",
     ]
     assert all(isinstance(r.value, str) for r in RefusalReason)

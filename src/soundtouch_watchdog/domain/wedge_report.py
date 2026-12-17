@@ -9,7 +9,8 @@ clock and account reports do.
 
 A report is one line per press: the speaker, when it was pressed, the result and what the speaker
 read 5 s after the press. A speaker that woke makes the section urgent: automatic repair is off
-until ``repair-reset``, and only a person can say whether the zone it joined is the house's.
+until ``repair-reset``, and only a person can say whether the zone it joined is the house's. A
+press that did not clear its speaker says the speaker is not pressed again until ``repair-reset``.
 """
 
 from __future__ import annotations
@@ -133,7 +134,8 @@ def mark_wedge_reported(repairs: AccountRepairs, keys: Collection[WedgeRepairKey
 #: What each ended press asks of the owner, after its result.
 _NEXT = {
     WedgeResult.WOKE: "automatic repair is off until repair-reset; check what the speaker plays",
-    WedgeResult.DID_NOT_HOLD: "the speaker is still wedged; it is not pressed again inside its window",
+    WedgeResult.DID_NOT_HOLD: "the speaker is still wedged; it is not pressed again until repair-reset",
+    WedgeResult.NOT_VERIFIED: "nothing showed the press cleared it; it is not pressed again until repair-reset",
     WedgeResult.INTERRUPTED: "the watchdog stopped during the press; automatic repair is off until repair-reset",
 }
 
