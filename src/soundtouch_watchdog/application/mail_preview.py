@@ -24,6 +24,7 @@ from ..domain.account_repair import (
     AccountRepairs,
     WrittenSlot,
     judged_latch,
+    latch_words,
     outcome_line,
 )
 from ..domain.account_report import owed_account_reports, with_account_reports
@@ -357,12 +358,12 @@ def _power_presses(now: int) -> tuple[WedgeReport, ...]:
     (kitchen, _, account), (_, _, _), (bathroom, bath_name, _), (hall, hall_name, other) = _SPEAKERS[:4]
     taken = "POWER pressed (press and release taken); 5 s later the speaker"
     standby = f"{taken} reads standby"
-    zone = f"{taken} plays another speaker's stream: the house zone ({kitchen})"
+    zone = f"{taken} plays another speaker's stream: the house zone"
     pressed = {
         bathroom: WedgeRecord(
             at=now - 900,
             name=bath_name,
-            account=account or "",
+            account=account or None,
             result=WedgeResult.HELD,
             after=AfterPress.STANDBY,
             detail=standby,
@@ -370,7 +371,7 @@ def _power_presses(now: int) -> tuple[WedgeReport, ...]:
         hall: WedgeRecord(
             at=now - 300,
             name=hall_name,
-            account=other or "",
+            account=other or None,
             result=WedgeResult.WOKE,
             after=AfterPress.ZONE,
             playing_device=kitchen,
@@ -378,7 +379,9 @@ def _power_presses(now: int) -> tuple[WedgeReport, ...]:
         ),
     }
     repairs = replace(AccountRepairs.empty(), wedges=pressed)
-    return owed_wedge_reports(repairs, names={device_id: name for device_id, name, _ in _SPEAKERS})
+    # The samples show every repair kind at once, so the latch words name them all.
+    every = latch_words({FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED, FindingKind.CLOCK_RESET})
+    return owed_wedge_reports(repairs, names={device_id: name for device_id, name, _ in _SPEAKERS}, words=every)
 
 
 def _preset_repairs(context: PreviewContext) -> tuple[AccountReport, ...]:

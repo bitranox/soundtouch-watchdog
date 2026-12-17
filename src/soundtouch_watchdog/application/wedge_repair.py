@@ -174,9 +174,9 @@ _SAID = {
 def _after(plan: PressPlan, at: int, attempt: PressAttempt, reading: SpeakerReading, *, settle_s: int) -> WedgeRecord:
     resolved = reading.resolved()
     after = after_press(resolved)
+    # The zone's speaker is kept by device id and named by the report, from the names it holds then.
     zone = resolved.playing.device_id if after is AfterPress.ZONE and resolved.playing is not None else ""
-    named = f" ({zone})" if zone else ""
-    detail = f"POWER pressed ({attempt.detail}); {settle_s} s later the speaker {_SAID[after]}{named}"
+    detail = f"POWER pressed ({attempt.detail}); {settle_s} s later the speaker {_SAID[after]}"
     result = WedgeResult.WOKE if after.latches else WedgeResult.PRESSED
     return WedgeRecord(
         at=at,

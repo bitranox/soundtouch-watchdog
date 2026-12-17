@@ -43,7 +43,13 @@ from soundtouch_watchdog.application.self_check import AccountRepairState, SelfC
 from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses, StoredState
 from soundtouch_watchdog.application.watch_pass import PassKind, run_pass
 from soundtouch_watchdog.composition import AppServices, build_testing
-from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, AccountRepairs, LatchReason, RepairLatch
+from soundtouch_watchdog.domain.account_repair import (
+    AccountRepairRecord,
+    AccountRepairs,
+    LatchReason,
+    RepairLatch,
+    latch_words,
+)
 from soundtouch_watchdog.domain.baseline import ACCOUNT_ENDING_CHARS, Baseline
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
@@ -294,10 +300,9 @@ def test_the_latch_and_a_repair_waiting_to_be_judged_are_listed_and_are_no_probl
     assert result.exit_code == 0, result.output
     lines = result.stdout.splitlines()
     assert lines[-4:] == [
-        "repair latch:     Automatic preset and POWER-press repair is latched off since 2026-09-27 16:24 CEST: "
-        "account ...0001: spread. The clock repair is not latched and keeps running. Reset it with "
-        "`soundtouch-watchdog repair-reset`. If you changed a preset yourself in the window, reset with "
-        "`soundtouch-watchdog repair-reset`.",
+        "repair latch:     Automatic preset repair is latched off since 2026-09-27 16:24 CEST: account ...0001: "
+        "spread. Reset it with `soundtouch-watchdog repair-reset`. If you changed a preset yourself in the window, "
+        "reset with `soundtouch-watchdog repair-reset`.",
         "repair running:   none",
         f"repair pending:   account ...0001, repaired 2026-09-27 16:23 CEST: {PEER.name} not judged yet",
         "all good",
@@ -308,6 +313,21 @@ def test_the_latch_and_a_repair_waiting_to_be_judged_are_listed_and_are_no_probl
         "in_progress": [],
         "pending": [{"account": "...0001", "at": NOW - 120, "speakers": [PEER.device_id]}],
     }
+
+
+def test_a_site_with_every_repair_kind_names_them_all_in_the_latch_line(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path, repair={"kinds": ["account-short", "clock-reset", "wedged"]})
+
+    def latched(state: StoredState) -> StoredState:
+        latch = RepairLatch(since=NOW - 60, reason=LatchReason.STATE_REPLACED, detail="account ...0001: why")
+        return replace(state, account_repairs=replace(AccountRepairs.empty(), latch=latch))
+
+    _saved(data, latched)
+    assert (
+        "repair latch:     Automatic preset and POWER-press repair is latched off since 2026-09-27 16:24 CEST: "
+        "account ...0001: why. The clock repair is not latched and keeps running. Reset it with "
+        "`soundtouch-watchdog repair-reset`."
+    ) in _run(cli_runner, data).stdout.splitlines()
 
 
 @pytest.mark.parametrize("reason", [reason for reason in LatchReason if reason is not LatchReason.SPREAD])
@@ -322,9 +342,8 @@ def test_only_a_spread_latch_says_a_person_s_own_edit_reads_as_one(
 
     _saved(data, latched)
     assert (
-        "repair latch:     Automatic preset and POWER-press repair is latched off since 2026-09-27 16:24 CEST: "
-        "account ...0001: why. The clock repair is not latched and keeps running. Reset it with "
-        "`soundtouch-watchdog repair-reset`."
+        "repair latch:     Automatic preset repair is latched off since 2026-09-27 16:24 CEST: account ...0001: why. "
+        "Reset it with `soundtouch-watchdog repair-reset`."
     ) in _run(cli_runner, data).stdout.splitlines()
     assert _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]["account_repair"]["latch"]["hint"] is None
 
@@ -1369,6 +1388,7 @@ def test_the_report_s_default_account_ending_is_the_settings_default() -> None:
         no_notifier="",
         sends_nothing=False,
         sends_nothing_message="",
+        latch_words=latch_words(()),
     )
     assert AlertSettings().account_ending_chars == ACCOUNT_ENDING_CHARS
     assert config.account_ending_chars == ACCOUNT_ENDING_CHARS

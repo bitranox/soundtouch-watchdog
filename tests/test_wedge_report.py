@@ -7,13 +7,15 @@ functions; nothing is patched.
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC
 
 import pytest
 
 from soundtouch_watchdog.application.serve import recorded_state
 from soundtouch_watchdog.application.state import FailingPasses, StoredState
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome
-from soundtouch_watchdog.domain.account_repair import AccountRepairs
+from soundtouch_watchdog.domain.account_repair import AccountRepairs, latch_words
+from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.policy import Folded
 from soundtouch_watchdog.domain.readings import ServiceReading, ServiceStatus, SiteReading
@@ -38,7 +40,9 @@ T0 = 1_790_000_000
 SPEAKER = "F0F000000001"
 OTHER = "F0F000000002"
 MASTER = "F0F000000009"
-NAMES = {SPEAKER: "Kitchen", OTHER: "Hall"}
+NAMES = {SPEAKER: "Kitchen", OTHER: "Hall", MASTER: "Living room"}
+#: Home's shape: every repair kind listed.
+EVERY = latch_words({FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED, FindingKind.CLOCK_RESET})
 
 
 def _record(result: WedgeResult, *, at: int = T0, reported: bool = False) -> WedgeRecord:
@@ -51,7 +55,7 @@ def _record(result: WedgeResult, *, at: int = T0, reported: bool = False) -> Wed
             result=result,
             after=AfterPress.ZONE,
             playing_device=MASTER,
-            detail=f"5 s later the speaker plays another speaker's stream: the house zone ({MASTER})",
+            detail="5 s later the speaker plays another speaker's stream: the house zone",
             reported=reported,
         )
     return WedgeRecord(at=at, name="Kitchen", account="1000001", result=result, after=after, reported=reported)
@@ -82,36 +86,80 @@ NOT_OWED = [WedgeResult.IN_PROGRESS, WedgeResult.CLEARED, WedgeResult.PRESSED]
 
 def test_every_ended_press_and_only_those_owe_a_report() -> None:
     assert set(OWED) | set(NOT_OWED) == set(WedgeResult)
-    owed = {r: owed_wedge_reports(_repairs(speaker=_record(r)), names=NAMES) for r in WedgeResult}
+    owed = {r: owed_wedge_reports(_repairs(speaker=_record(r)), names=NAMES, words=EVERY) for r in WedgeResult}
     assert [r for r in WedgeResult if owed[r]] == OWED
-    assert owed_wedge_reports(_repairs(speaker=_record(WedgeResult.HELD, reported=True)), names=NAMES) == ()
+    assert (
+        owed_wedge_reports(_repairs(speaker=_record(WedgeResult.HELD, reported=True)), names=NAMES, words=EVERY) == ()
+    )
 
 
 def test_a_report_names_the_speaker_its_press_and_what_it_read() -> None:
-    (report,) = owed_wedge_reports(_repairs(speaker=_record(WedgeResult.WOKE)), names=NAMES)
+    (report,) = owed_wedge_reports(_repairs(speaker=_record(WedgeResult.WOKE)), names=NAMES, words=EVERY)
     message = with_wedge_reports(None, [report], site="home", tz=None)
     assert message is not None
     assert message.subject == "[home] soundtouch-watchdog: 1 wedge repair"
     (line,) = message.body.strip().splitlines()[-1:]
     assert line.startswith(f"Kitchen ({SPEAKER}): POWER press at ")
     assert "result woke" in line
-    assert f"the house zone ({MASTER})" in line
+    assert f"the house zone plays the stream of Living room ({MASTER})" in line
     assert (
         "preset and POWER-press repair is off until repair-reset (the clock repair is not latched and keeps running)"
         in line
     )
 
 
+def test_a_zone_speaker_no_name_is_known_for_is_named_by_its_device_id() -> None:
+    (report,) = owed_wedge_reports(_repairs(speaker=_record(WedgeResult.WOKE)), names={}, words=EVERY)
+    message = with_wedge_reports(None, [report], site="home", tz=None)
+    assert message is not None
+    assert f"; the house zone plays the stream of {MASTER}; " in message.body
+
+
+#: kinds: what a latching press's line says of the latch
+LATCHED: dict[tuple[FindingKind, ...], str] = {
+    (FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED, FindingKind.CLOCK_RESET): (
+        "preset and POWER-press repair is off until repair-reset (the clock repair is not latched and keeps running)"
+    ),
+    (FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED): "preset and POWER-press repair is off until repair-reset;",
+    (FindingKind.WEDGED,): "POWER-press repair is off until repair-reset;",
+}
+
+
+@pytest.mark.parametrize("kinds", list(LATCHED), ids=["+".join(k.value for k in kinds) for kinds in LATCHED])
 @pytest.mark.parametrize("result", [WedgeResult.WOKE, WedgeResult.INTERRUPTED], ids=["woke", "interrupted"])
-def test_a_latching_press_says_the_clock_repair_keeps_running(result: WedgeResult) -> None:
-    (report,) = owed_wedge_reports(_repairs(speaker=_record(result)), names=NAMES)
+def test_a_latching_press_names_the_configured_repairs(result: WedgeResult, kinds: tuple[FindingKind, ...]) -> None:
+    words = latch_words(kinds)
+    (report,) = owed_wedge_reports(_repairs(speaker=_record(result)), names=NAMES, words=words)
     message = with_wedge_reports(None, [report], site="home", tz=None)
     assert message is not None
     line = message.body.strip().splitlines()[-1]
-    assert (
-        "preset and POWER-press repair is off until repair-reset (the clock repair is not latched and keeps running)"
-        in line
-    )
+    assert LATCHED[kinds] in line + ";"
+    assert ("clock repair" in line) is (FindingKind.CLOCK_RESET in kinds)
+
+
+#: result: how its line opens after the speaker
+OPENS = {
+    WedgeResult.DRY_RUN: "would have pressed POWER at 2026-09-21 14:13 UTC (a dry run sends no key); result dry-run",
+    WedgeResult.PRESS_FAILED: "POWER press not sent at 2026-09-21 14:13 UTC; result press-failed",
+    WedgeResult.WOKE: "POWER press at 2026-09-21 14:13 UTC; result woke",
+    WedgeResult.HELD: "POWER press at 2026-09-21 14:13 UTC; result held",
+    WedgeResult.DID_NOT_HOLD: "POWER press at 2026-09-21 14:13 UTC; result did-not-hold",
+    WedgeResult.NOT_VERIFIED: "POWER press at 2026-09-21 14:13 UTC; result not-verified",
+    WedgeResult.INTERRUPTED: "POWER press at 2026-09-21 14:13 UTC; result interrupted",
+}
+
+
+def test_the_opens_table_covers_every_owed_report() -> None:
+    assert list(OPENS) == OWED
+
+
+@pytest.mark.parametrize("result", OWED, ids=[r.value for r in OWED])
+def test_a_line_says_a_press_only_where_one_was_sent(result: WedgeResult) -> None:
+    (report,) = owed_wedge_reports(_repairs(speaker=_record(result)), names=NAMES, words=EVERY)
+    message = with_wedge_reports(None, [report], site="home", tz=UTC)
+    assert message is not None
+    line = message.body.strip().splitlines()[-1]
+    assert line.startswith(f"Kitchen ({SPEAKER}): {OPENS[result]}")
 
 
 @pytest.mark.parametrize(
@@ -120,7 +168,7 @@ def test_a_latching_press_says_the_clock_repair_keeps_running(result: WedgeResul
     ids=["did-not-hold", "not-verified", "held"],
 )
 def test_a_press_that_did_not_clear_names_the_manual_step(result: WedgeResult, held: bool) -> None:
-    (report,) = owed_wedge_reports(_repairs(speaker=_record(result)), names=NAMES)
+    (report,) = owed_wedge_reports(_repairs(speaker=_record(result)), names=NAMES, words=EVERY)
     message = with_wedge_reports(None, [report], site="home", tz=None)
     assert message is not None
     line = message.body.strip().splitlines()[-1]
@@ -132,7 +180,7 @@ def test_a_press_that_did_not_clear_names_the_manual_step(result: WedgeResult, h
 @pytest.mark.parametrize(("result", "urgent"), [(WedgeResult.WOKE, True), (WedgeResult.HELD, False)])
 def test_only_a_speaker_that_woke_makes_the_reports_urgent(result: WedgeResult, urgent: bool) -> None:
     reports = owed_wedge_reports(
-        _repairs(speaker=_record(result), other=_record(WedgeResult.DID_NOT_HOLD)), names=NAMES
+        _repairs(speaker=_record(result), other=_record(WedgeResult.DID_NOT_HOLD)), names=NAMES, words=EVERY
     )
     message = with_wedge_reports(None, reports, site="home", tz=None)
     assert message is not None
@@ -150,7 +198,9 @@ def test_a_delivery_marks_only_the_press_it_carried() -> None:
 
 
 def test_a_notifier_carries_the_reports_only_where_its_repairs_switch_is_on() -> None:
-    reports = RepairReports(wedge=owed_wedge_reports(_repairs(speaker=_record(WedgeResult.HELD)), names=NAMES))
+    reports = RepairReports(
+        wedge=owed_wedge_reports(_repairs(speaker=_record(WedgeResult.HELD)), names=NAMES, words=EVERY)
+    )
     on = with_routed_repairs(Routed(message=None), switches=NotifierSwitches(), reports=reports, site="home", tz=None)
     off = with_routed_repairs(
         Routed(message=None),
@@ -170,7 +220,9 @@ def test_a_report_settles_when_a_carrier_took_it_or_nobody_carries_it() -> None:
     carried = with_routed_repairs(
         routed["email"],
         switches=NotifierSwitches(),
-        reports=RepairReports(wedge=owed_wedge_reports(_repairs(speaker=_record(WedgeResult.HELD)), names=NAMES)),
+        reports=RepairReports(
+            wedge=owed_wedge_reports(_repairs(speaker=_record(WedgeResult.HELD)), names=NAMES, words=EVERY)
+        ),
         site="home",
         tz=None,
     )

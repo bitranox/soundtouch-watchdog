@@ -72,6 +72,7 @@ from soundtouch_watchdog.application.self_check import (
 from soundtouch_watchdog.application.state import FailingPasses
 from soundtouch_watchdog.application.systemd_unit import DROPIN_NAME, RunIdentity, render_dropin, service_sandbox
 from soundtouch_watchdog.application.unit_status import MINIMUM_SYSTEMD, systemd_version
+from soundtouch_watchdog.domain.account_repair import latch_words
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
@@ -260,6 +261,7 @@ def _rendered(*problems: tuple[ProblemKind, str], stop: StopSizing | None = None
             no_notifier="none",
             sends_nothing=False,
             sends_nothing_message="",
+            latch_words=latch_words(()),
         ),
         problems=tuple(Problem(kind, message) for kind, message in problems),
     )
@@ -301,6 +303,7 @@ def test_a_report_envelope_gives_when_the_last_completed_pass_started() -> None:
             no_notifier="none",
             sends_nothing=False,
             sends_nothing_message="",
+            latch_words=latch_words(()),
         ),
         state=state,
     )
@@ -330,6 +333,7 @@ def test_a_report_envelope_gives_when_the_failing_streak_began() -> None:
             no_notifier="none",
             sends_nothing=False,
             sends_nothing_message="",
+            latch_words=latch_words(()),
         ),
         state=state,
     )

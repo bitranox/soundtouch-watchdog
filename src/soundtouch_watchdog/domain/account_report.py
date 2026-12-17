@@ -25,7 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final, NamedTuple
 
-from .account_repair import CLOCK_NOT_LATCHED, LATCHED_REPAIRS, LatchReason, latches, outcome_line, repair_alert_key
+from .account_repair import LatchReason, latches, outcome_line, repair_alert_key
 from .baseline import shortened_account
 from .digest import TOOL, Message, clean_field, shown_at
 from .mail_document import PresetRepair, PresetRepairs, SpeakerPresets
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping, Sequence
     from datetime import tzinfo
 
-    from .account_repair import AccountRepairRecord, AccountRepairs, RepairLatch
+    from .account_repair import AccountRepairRecord, AccountRepairs, LatchWords, RepairLatch
     from .readings import Preset
     from .repair_types import Refusal
     from .watch import AlertKey
@@ -209,31 +209,36 @@ def repair_notes(
     return {key: "; ".join(dict.fromkeys(lines)) for key, lines in notes.items()}
 
 
-def latch_line(latch: RepairLatch, *, tz: tzinfo | None) -> str:
+def latch_line(latch: RepairLatch, *, tz: tzinfo | None, words: LatchWords) -> str:
     """The line a digest and the start message carry while the site latch stands.
 
     Args:
         latch: The site's latch.
         tz: The zone times are shown in; ``None`` for the host's own.
+        words: What the latch stops, from the configured kinds.
 
     Returns:
-        What the latch stops and that the clock repair keeps running, since when and why, and the
-        command that turns the latched repairs back on; the detail cleaned.
+        What the latch stops, since when and why, that the clock repair keeps running where it is
+        configured, and the command that turns the latched repairs back on; the detail cleaned.
 
     Examples:
         >>> from datetime import timezone
-        >>> from .account_repair import LatchReason, RepairLatch
+        >>> from .account_repair import LatchReason, RepairLatch, latch_words
+        >>> from .findings import FindingKind
         >>> latch = RepairLatch(since=0, reason=LatchReason.STATE_REPLACED, detail="the state file was replaced")
-        >>> for sentence in latch_line(latch, tz=timezone.utc).split(". "):
+        >>> words = latch_words({FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED, FindingKind.CLOCK_RESET})
+        >>> for sentence in latch_line(latch, tz=timezone.utc, words=words).split(". "):
         ...     print(sentence)
         Automatic preset and POWER-press repair is latched off since 1970-01-01 00:00 UTC: the state file was replaced
         The clock repair is not latched and keeps running
         Reset it with `soundtouch-watchdog repair-reset`.
+        >>> latch_line(latch, tz=timezone.utc, words=latch_words({FindingKind.ACCOUNT_SHORT})).split(":")[0]
+        'Automatic preset repair is latched off since 1970-01-01 00'
     """
     since = shown_at(latch.since, tz)
-    clock = CLOCK_NOT_LATCHED[0].upper() + CLOCK_NOT_LATCHED[1:]
+    clock = f" {words.clock[0].upper()}{words.clock[1:]}." if words.clock else ""
     return (
-        f"Automatic {LATCHED_REPAIRS} is latched off since {since}: {clean_field(latch.detail)}. {clock}. "
+        f"Automatic {words.stopped} is latched off since {since}: {clean_field(latch.detail)}.{clock} "
         f"Reset it with {_RESET}."
     )
 

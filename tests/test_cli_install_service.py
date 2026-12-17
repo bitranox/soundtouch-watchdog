@@ -84,6 +84,7 @@ from soundtouch_watchdog.application.state import FailingPasses
 from soundtouch_watchdog.application.systemd_unit import DROPIN_NAME, RunIdentity, UnitTimings, service_sandbox
 from soundtouch_watchdog.application.unit_status import SHOWN
 from soundtouch_watchdog.composition import AppServices, build_testing
+from soundtouch_watchdog.domain.account_repair import latch_words
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -198,6 +199,7 @@ def _report(
             no_notifier="none",
             sends_nothing=False,
             sends_nothing_message="",
+            latch_words=latch_words(()),
         ),
         state=summary,
         problems=tuple(Problem(kind, message) for kind, message in problems),
@@ -1520,6 +1522,7 @@ class _StateSelfCheck:
             no_notifier="none",
             sends_nothing=False,
             sends_nothing_message="",
+            latch_words=latch_words(()),
         )
         report = run_self_check(store, probe=probe_state_access, which=KnownPrograms(), config=config, now=now)
         stdout = _as_the_unit_names_it(render_self_check_json(report, stop=ONE_WAVE), STATE_DIRECTORY / "state.json")

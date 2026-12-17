@@ -749,7 +749,9 @@ class ServeLoop:
             last_pass_at=opening.last_pass_at,
             state_read=opening.read,
             corrupt=_report(opening.notice),
-            repair_latch="" if opening.latch is None else latch_line(opening.latch, tz=passes.tz),
+            repair_latch=""
+            if opening.latch is None
+            else latch_line(opening.latch, tz=passes.tz, words=passes.latch_words),
             repair_modes=self._config.repair_modes,
         )
         routed = {

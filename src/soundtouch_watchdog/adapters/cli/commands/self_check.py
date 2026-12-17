@@ -19,6 +19,7 @@ from soundtouch_watchdog.application.self_check import (
     run_self_check,
     state_refusal,
 )
+from soundtouch_watchdog.domain.account_repair import latch_words
 
 from .. import safe_console
 from ..constants import CLICK_CONTEXT_SETTINGS
@@ -133,6 +134,7 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
         clock_ssh=settings.repair.clock.ssh_binary if settings.repair.sets_clocks else None,
         repair_modes=settings.repair.repair_modes,
         account_ending_chars=settings.alerts.account_ending_chars,
+        latch_words=latch_words(settings.repair.kinds),
     )
     try:
         with lib_log_rich.runtime.bind(job_id="cli-self-check", extra={"command": _COMMAND}):

@@ -40,12 +40,12 @@ if TYPE_CHECKING:
 __all__ = [
     "CLOCK_NOT_LATCHED",
     "GIVE_UP_AFTER_S",
-    "LATCHED_REPAIRS",
     "AccountHold",
     "AccountRepairPolicy",
     "AccountRepairRecord",
     "AccountRepairs",
     "LatchReason",
+    "LatchWords",
     "OpenPress",
     "OpenRepair",
     "RepairLatch",
@@ -53,6 +53,7 @@ __all__ = [
     "WrittenSlot",
     "judge_repair",
     "judged_latch",
+    "latch_words",
     "latches",
     "outcome_line",
     "precondition",
@@ -62,13 +63,53 @@ __all__ = [
 ]
 
 
-#: What the site latch stops, as every line that announces the latch names it: the preset writers
-#: and the POWER press. The clock repair never reads the latch, so those lines also say
-#: :data:`CLOCK_NOT_LATCHED`; a reader told only "automatic repair" would take the clock fixes as
-#: stopped too.
-LATCHED_REPAIRS: Final = "preset and POWER-press repair"
-#: The clock repair beside the latch, as the lines that announce the latch say it.
+#: The clock repair beside the latch, as the lines that announce the latch say it where the clock
+#: repair is configured: it never reads the latch, and a reader told only "automatic repair is
+#: latched off" would take the clock fixes as stopped too.
 CLOCK_NOT_LATCHED: Final = "the clock repair is not latched and keeps running"
+
+
+@dataclass(frozen=True, slots=True)
+class LatchWords:
+    """How the lines that announce the site latch name what it stops, from the configured kinds.
+
+    Attributes:
+        stopped: What the latch stops, as the latch line and a press's report name it.
+        reset: The same, as ``repair-reset`` names it.
+        clock: :data:`CLOCK_NOT_LATCHED` where the clock repair is configured, else empty.
+    """
+
+    stopped: str
+    reset: str
+    clock: str
+
+
+def latch_words(kinds: Collection[FindingKind]) -> LatchWords:
+    """The latch's words for a site that repairs these kinds.
+
+    A site without ``wedged`` keeps the words 0.2.0 used ("preset repair", and "account repair" in
+    ``repair-reset``); one with it names the POWER press, and the presets only beside
+    ``account-short``. Only a site that lists ``clock-reset`` is told the clock repair keeps running.
+
+    Args:
+        kinds: The kinds ``[watchdog.repair] kinds`` lists.
+
+    Returns:
+        The words.
+
+    Examples:
+        >>> latch_words({FindingKind.ACCOUNT_SHORT})
+        LatchWords(stopped='preset repair', reset='account repair', clock='')
+        >>> latch_words({FindingKind.WEDGED, FindingKind.CLOCK_RESET}).stopped
+        'POWER-press repair'
+        >>> latch_words({FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED}).reset
+        'preset and POWER-press repair'
+    """
+    clock = CLOCK_NOT_LATCHED if FindingKind.CLOCK_RESET in kinds else ""
+    if FindingKind.WEDGED not in kinds:
+        return LatchWords(stopped="preset repair", reset="account repair", clock=clock)
+    stopped = "preset and POWER-press repair" if FindingKind.ACCOUNT_SHORT in kinds else "POWER-press repair"
+    return LatchWords(stopped=stopped, reset=stopped, clock=clock)
 
 
 class AccountHold(StrEnum):
@@ -635,7 +676,10 @@ class AccountRepairs:
         """
         latched = None
         if record.result is WedgeResult.WOKE:
-            latched = RepairLatch(since=record.at, reason=LatchReason.WOKE_AFTER_PRESS, detail=record.detail)
+            # The latch outlives the report, which names the zone's speaker from the names it holds
+            # then; the latch names it by the device id the record keeps.
+            zone = f" ({record.playing_device})" if record.playing_device else ""
+            latched = RepairLatch(since=record.at, reason=LatchReason.WOKE_AFTER_PRESS, detail=record.detail + zone)
         return replace(self, wedges={**self.wedges, device_id: record}, latch=_first_latch(self.latch, latched))
 
     def begun(self, plan: RepairPlan, *, at: int) -> AccountRepairs:

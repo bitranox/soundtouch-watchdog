@@ -8,11 +8,13 @@ stands (:mod:`.wedge_notes`). Each owed report rides in every pass's message unt
 ``repairs`` took it; a delivery marks a record by compare and mark, (device id, start time), as the
 clock and account reports do.
 
-A report is one line per press: the speaker, when it was pressed, the result and what the speaker
-read 5 s after the press. A speaker that woke makes the section urgent: the preset and POWER-press
-repairs are off until ``repair-reset`` (the clock repair is not latched), and only a person can say
-whether the zone it joined is the house's. A press that did not clear its speaker says the watchdog
-will not press it again and names the manual next step: restart it, then ``release-speaker``.
+A report is one line per press: the speaker, when it was pressed (a dry run says it would have
+pressed, a press that was never sent says so), the result and what the speaker read 5 s after the
+press, naming the speaker whose stream a speaker in the house zone plays. A speaker that woke makes
+the section urgent: the latched repairs, named from the configured kinds, are off until
+``repair-reset``, and only a person can say whether the zone it joined is the house's. A press that
+did not clear its speaker says the watchdog will not press it again and names the manual next step:
+restart it, then ``release-speaker``.
 """
 
 from __future__ import annotations
@@ -20,7 +22,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
-from .account_repair import CLOCK_NOT_LATCHED, LATCHED_REPAIRS
 from .digest import clean_field, shown_at
 from .mail_document import Note
 from .repair_message import ReportSection, with_report_section
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
     from datetime import tzinfo
 
-    from .account_repair import AccountRepairs
+    from .account_repair import AccountRepairs, LatchWords
     from .digest import Message
     from .wedge_repair import WedgeRecord
 
@@ -57,11 +58,16 @@ class WedgeReport:
         device_id: The speaker's device id.
         speaker: The speaker's name: the newest one known, else the one the record kept.
         record: The repair as the state keeps it.
+        words: What the site latch stops, as the configured kinds name it.
+        zone: The speaker whose stream a speaker read in the house zone plays, by name and device
+            id (the device id alone when no name is known); empty for any other press.
     """
 
     device_id: str
     speaker: str
     record: WedgeRecord
+    words: LatchWords
+    zone: str = ""
 
     @property
     def key(self) -> WedgeRepairKey:
@@ -69,21 +75,37 @@ class WedgeReport:
         return WedgeRepairKey(self.device_id, self.record.at)
 
 
-def owed_wedge_reports(repairs: AccountRepairs, *, names: Mapping[str, str]) -> tuple[WedgeReport, ...]:
+def owed_wedge_reports(
+    repairs: AccountRepairs, *, names: Mapping[str, str], words: LatchWords
+) -> tuple[WedgeReport, ...]:
     """Every wedge report still owed, in device id order.
 
     Args:
         repairs: The account repairs, holding each speaker's last wedge repair.
         names: Speaker names by device id; one missing here is named as its record names it.
+        words: What the site latch stops, as the configured kinds name it.
 
     Returns:
         The owed reports.
     """
     return tuple(
-        WedgeReport(device_id=device_id, speaker=names.get(device_id, record.name or device_id), record=record)
+        WedgeReport(
+            device_id=device_id,
+            speaker=names.get(device_id, record.name or device_id),
+            record=record,
+            words=words,
+            zone=_zone(record.playing_device, names),
+        )
         for device_id, record in sorted(repairs.wedges.items())
         if record.owes_report
     )
+
+
+def _zone(device_id: str, names: Mapping[str, str]) -> str:
+    if not device_id:
+        return ""
+    name = names.get(device_id)
+    return f"{clean_field(name)} ({device_id})" if name else device_id
 
 
 def with_wedge_reports(
@@ -134,12 +156,15 @@ def mark_wedge_reported(repairs: AccountRepairs, keys: Collection[WedgeRepairKey
     return replace(repairs, wedges=wedges)
 
 
-#: What a latching press's line says of the latch: what it stops, and that the clock repair is outside it.
-_LATCHED = f"{LATCHED_REPAIRS} is off until repair-reset ({CLOCK_NOT_LATCHED})"
-#: What each ended press asks of the owner, after its result.
+#: What each latching press asks of the owner after its result, around what the latch stops.
 _NEXT = {
-    WedgeResult.WOKE: f"{_LATCHED}; check what the speaker plays",
-    WedgeResult.INTERRUPTED: f"the watchdog stopped during the press; {_LATCHED}",
+    WedgeResult.WOKE: "{latched}; check what the speaker plays",
+    WedgeResult.INTERRUPTED: "the watchdog stopped during the press; {latched}",
+}
+#: How a line opens for a result that sent no key: a dry run would have pressed, a failed press was never sent.
+_OPENS = {
+    WedgeResult.DRY_RUN: "would have pressed POWER at {at} (a dry run sends no key)",
+    WedgeResult.PRESS_FAILED: "POWER press not sent at {at}",
 }
 #: What a press that did not clear its speaker says first; the manual next step follows it.
 _HELD = {
@@ -150,16 +175,23 @@ _HELD = {
 _NOT_AGAIN = "the watchdog will not press it again (POWER is a toggle)"
 
 
+def _latched(words: LatchWords) -> str:
+    # What a latching press's line says of the latch: what it stops, and where the clock repair is
+    # configured, that it is outside the latch.
+    clock = f" ({words.clock})" if words.clock else ""
+    return f"{words.stopped} is off until repair-reset{clock}"
+
+
 def _line(report: WedgeReport, tz: tzinfo | None) -> str:
     record = report.record
-    parts = [
-        f"{clean_field(report.speaker)} ({report.device_id}): POWER press at {shown_at(record.at, tz)}",
-        f"result {record.result.value}",
-    ]
+    opens = _OPENS.get(record.result, "POWER press at {at}").format(at=shown_at(record.at, tz))
+    parts = [f"{clean_field(report.speaker)} ({report.device_id}): {opens}", f"result {record.result.value}"]
     if record.detail:
         parts.append(clean_field(record.detail))
+    if report.zone:
+        parts.append(f"the house zone plays the stream of {report.zone}")
     if record.result in _NEXT:
-        parts.append(_NEXT[record.result])
+        parts.append(_NEXT[record.result].format(latched=_latched(report.words)))
     if record.result in _HELD:
         parts.extend((_HELD[record.result], _NOT_AGAIN, release_step(report.device_id)))
     return "; ".join(parts)

@@ -62,7 +62,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    from ..domain.account_repair import AccountRepairs, RepairLatch
+    from ..domain.account_repair import AccountRepairs, LatchWords, RepairLatch
     from ..domain.findings import FindingKind
     from ..domain.notify import NotifierStreak
     from ..domain.readings import DeviceRef
@@ -193,6 +193,7 @@ class SelfCheckConfig:
             while it is not, when ``serve`` builds no clock setter and runs no ssh.
         repair_modes: Each kind repair acts on, with its effective mode; empty while repair is off.
         account_ending_chars: How many last characters of an account id the report shows.
+        latch_words: What the site latch stops, as the configured kinds name it.
     """
 
     notifiers: tuple[str, ...]
@@ -206,6 +207,7 @@ class SelfCheckConfig:
     clock_ssh: str | None = None
     repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
     account_ending_chars: int = ACCOUNT_ENDING_CHARS
+    latch_words: LatchWords
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

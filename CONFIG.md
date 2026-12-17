@@ -870,13 +870,15 @@ enabled, a pass may press POWER once on one such speaker:
   that was never sent, sent no key: it leaves the pass's account repair free, and it keeps the
   speaker's window like a press, so a speaker flapping in and out of setup is read for a press once
   per `window_s`, not on every pass. Until that window ends, the speaker's `wedged` alert carries
-  a note saying why it was not pressed and when it may be tried again;
+  a note saying why it was not pressed and when it may be tried again. A dry run's report line
+  says it would have pressed POWER, and a press never sent says so;
 - a press is a press and a release; `settle_s` later the speaker is read once more. A speaker that
   woke into playback (its own station, or another speaker's stream: the house zone) ends the
   repair "woke", latches the preset and POWER-press repairs off until
-  `soundtouch-watchdog repair-reset` (the clock repair is not latched and keeps running; every line
-  that announces the latch says so), and is reported urgently, naming the speaker whose stream it
-  plays. Any other press is judged by the
+  `soundtouch-watchdog repair-reset`, and is reported urgently, naming the speaker whose stream it
+  plays by name and device id. Every line that announces the latch names only the repairs `kinds`
+  lists (without `wedged`, the words 0.2.0 used), and where `clock-reset` is listed says the clock
+  repair is not latched and keeps running. Any other press is judged by the
   first later regular pass old enough (the last `verify_after_s`): "held" when the speaker answers
   as itself with its radio source READY and not wedged, "did not hold" when it is still wedged,
   "not verified" when no pass read it well enough to judge within an hour;
@@ -892,7 +894,9 @@ enabled, a pass may press POWER once on one such speaker:
 two reads, no key) until it is set to `false` as well as `[watchdog.repair] dry_run`. With
 `wedged` listed, the load refuses `alerts.confirm_hold_s = 0`, and a `repair_budget_s` below one
 press: three reads and the press (4 x `timeouts.speaker_budget_s`) and two settles, 130 s at the
-default timeouts, after the clock step's share when `clock-reset` is listed too. `serve` and
+default timeouts, after the clock step's share when `clock-reset` is listed too: with the clock
+repair live, `repair_budget_s` at least 225 s and `intervals.pass_deadline_s` at least 421 s at the
+default timeouts. `serve` and
 `self-check` refuse it, exit 78, when no notifier carries both:
 
 > repair.enabled with wedged in repair.kinds needs one configured notifier that carries both the

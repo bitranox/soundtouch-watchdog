@@ -39,7 +39,7 @@ from soundtouch_watchdog.adapters.speaker.key_presser import HttpKeyPresser
 from soundtouch_watchdog.adapters.state import state_store_opener
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
 from soundtouch_watchdog.application.wedge_repair import WedgePorts
-from soundtouch_watchdog.domain.account_repair import AccountRepairs, LatchReason
+from soundtouch_watchdog.domain.account_repair import AccountRepairs, LatchReason, latch_words
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.watch import AlertKey
 from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgePolicy, WedgeRecord, WedgeResult
@@ -77,7 +77,9 @@ class Rig:
         opener = site_opener(transport=self.site.transport(), clock=FixedClock(at))
         presser = HttpKeyPresser(timeout_s=8.0, budget_s=30.0, transport=self.site.transport())
         ports = WedgePorts(presser=presser, wait=self.waited.append, monotonic=ManualMonotonic())
-        config = replace(pass_config(self.settings, notifiers=("email",)), wedge_repair=self.policy)
+        # The rig injects the wedge policy, so its kinds list wedged as a site with it live does.
+        words = latch_words({*self.settings.repair.kinds, FindingKind.WEDGED})
+        config = replace(pass_config(self.settings, notifiers=("email",)), wedge_repair=self.policy, latch_words=words)
         with opener(self.settings) as access:
             return run_pass(access, self.store(), kind=kind, config=config, wedge_repair=ports)
 
@@ -147,17 +149,18 @@ def test_a_press_still_awaiting_its_verdict_is_not_reported(tmp_path: Path) -> N
 
 def test_a_speaker_that_woke_is_reported_urgently_and_latches(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
-    master = "F0F000000009"
+    # It joined the zone its peer plays: the report names the peer by the name the pass read.
     rig.site.speakers[TARGET.ip].after_press = (
         200,
-        f'<nowPlaying deviceID="{master}" source="LOCAL_INTERNET_RADIO"/>'.encode(),
+        f'<nowPlaying deviceID="{PEER.device_id}" source="LOCAL_INTERNET_RADIO"/>'.encode(),
     )
     outcomes = [rig.run(at=NOW + n * STEP_S) for n in range(3)]
     assert _wedge(rig).result is WedgeResult.WOKE
     message = outcomes[-1].routed["email"].message
     assert message is not None
     assert message.urgent
-    assert f"the house zone ({master})" in message.body
+    assert f"the house zone plays the stream of {PEER.name} ({PEER.device_id}); " in message.body
+    assert "preset and POWER-press repair is off until repair-reset; check what the speaker plays" in message.body
     latch = rig.repairs().latch
     assert latch is not None
     assert latch.reason is LatchReason.WOKE_AFTER_PRESS

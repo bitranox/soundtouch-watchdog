@@ -47,7 +47,7 @@ from soundtouch_watchdog.application.site import (
 )
 from soundtouch_watchdog.application.watch_pass import AccountRepairConfig, PassConfig
 from soundtouch_watchdog.application.wedge_repair import press_reserve_s
-from soundtouch_watchdog.domain.account_repair import AccountRepairPolicy
+from soundtouch_watchdog.domain.account_repair import AccountRepairPolicy, latch_words
 from soundtouch_watchdog.domain.baseline import ACCOUNT_ENDING_CHARS
 from soundtouch_watchdog.domain.clock_repair import ClockRepairPolicy
 from soundtouch_watchdog.domain.findings import FindingKind
@@ -1536,6 +1536,7 @@ def pass_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> Pa
             budget_advice=budget_advice(settings),
         ),
         wedge_repair=wedge_repair_policy(settings),
+        latch_words=latch_words(repair.kinds),
     )
 
 

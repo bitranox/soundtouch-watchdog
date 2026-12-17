@@ -156,7 +156,9 @@ def test_a_release_ends_only_the_named_speaker_s_hold_and_keeps_every_record() -
 
 def test_a_speaker_that_woke_latches_and_a_first_latch_is_kept() -> None:
     latched = AccountRepairs.empty().wedge_recorded(TARGET, WOKE)
-    assert latched.latch == RepairLatch(since=NOW, reason=LatchReason.WOKE_AFTER_PRESS, detail=WOKE.detail)
+    # The latch names the zone's speaker by the device id the record keeps.
+    detail = f"{WOKE.detail} (F0F000000009)"
+    assert latched.latch == RepairLatch(since=NOW, reason=LatchReason.WOKE_AFTER_PRESS, detail=detail)
     earlier = RepairLatch(since=1, reason=LatchReason.SPREAD, detail="spread")
     kept = AccountRepairs(records={}, views={}, latch=earlier).wedge_recorded(TARGET, WOKE)
     assert kept.latch == earlier

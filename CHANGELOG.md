@@ -10,9 +10,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - The `wedged` repair: with `wedged` in `[watchdog.repair] kinds` and repair enabled, a pass may
   press POWER once on one speaker whose confirmed `wedged` alert it read, after two reads 5 s
   apart both read wedged, and reads it again 5 s after the press. A speaker that woke into
-  playback latches the preset and POWER-press repairs off until `repair-reset` (the clock repair
-  is not latched and keeps running, and the latch line says so) and is reported urgently, naming
-  the zone's speaker; a later regular pass judges any other press. A press that did not hold, or
+  playback latches the preset and POWER-press repairs off until `repair-reset` and is reported
+  urgently, naming the zone's speaker by name and device id; a later regular pass judges any
+  other press. The latch line, a press's report and `repair-reset` name only the repairs
+  `[watchdog.repair] kinds` lists (a site without `wedged` keeps 0.2.0's "preset repair" and
+  "account repair"), and only a site that lists `clock-reset` is told the clock repair is not
+  latched and keeps running. A dry run's report line says it would have pressed POWER, and a press
+  that was never sent says so. A press that did not hold, or
   could not be verified, holds its speaker: the watchdog does not press it again, and its `wedged`
   alert keeps going out with a note naming the manual next step, restart the speaker and run the
   new `soundtouch-watchdog release-speaker <device id> [--json]`, which releases that one speaker
@@ -26,7 +30,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   and when it may be tried again. It presses only
   while `[watchdog.repair] dry_run` and the new `[watchdog.repair.wedged] dry_run` are both
   false; the wedged switch defaults to true. The load refuses it with `alerts.confirm_hold_s = 0`
-  or a `repair_budget_s` below one press (130 s at the default timeouts); `serve` and
+  or a `repair_budget_s` below one press: 130 s at the default timeouts, counted after the clock
+  step's share where the clock repair is live, so a site with `clock-reset` live (home's shape)
+  needs `repair_budget_s` at least 225 s and `intervals.pass_deadline_s` at least 421 s at the
+  default timeouts, two changes beside listing `wedged`; `serve` and
   `self-check` refuse it when no notifier carries both the `wedged` alert and the repair reports.
   The mail preview gains a `power-presses` sample. A press found in progress is named as a press
   by its speaker: `self-check` adds it to its "repair running" line and, in `--json`,

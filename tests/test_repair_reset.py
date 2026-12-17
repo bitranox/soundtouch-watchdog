@@ -296,8 +296,8 @@ def test_repair_reset_turns_a_repair_in_progress_interrupted_names_it_and_leaves
         f"state file: {path}",
         "interrupted: the repair of account ...0001 started at 2026-09-27 16:20 CEST; it keeps its record and its "
         "window",
-        "latch: preset and POWER-press repair was not latched off; nothing to reset",
-        "latched again: preset and POWER-press repair is latched off since 2026-09-27 16:25 CEST: the repair of "
+        "latch: account repair was not latched off; nothing to reset",
+        "latched again: account repair is latched off since 2026-09-27 16:25 CEST: the repair of "
         "account(s) ...0001 was interrupted. It may have written and was never judged: read its report (the next "
         "pass sends it), then run `soundtouch-watchdog repair-reset` again.",
         f"reset by {getpass.getuser()} at 2026-09-27 16:25 CEST (named by SUDO_USER, else the login, else the user "
@@ -596,3 +596,24 @@ def test_a_corrupt_state_file_exits_2_and_is_left_for_serve(cli_runner: CliRunne
     assert result.exit_code == 2, result.output
     assert _envelope(result)["error"]["kind"] == "state"
     assert path.read_bytes() == b"not json"
+
+
+#: kinds listed: how repair-reset names what the latch stops
+RESET_WORDS: dict[tuple[str, ...], str] = {
+    ("account-short",): "account repair",
+    ("account-short", "wedged"): "preset and POWER-press repair",
+    ("wedged",): "POWER-press repair",
+}
+
+
+@pytest.mark.parametrize("kinds", list(RESET_WORDS), ids=["+".join(kinds) for kinds in RESET_WORDS])
+def test_repair_reset_names_only_the_configured_repairs(
+    cli_runner: CliRunner, tmp_path: Path, kinds: tuple[str, ...]
+) -> None:
+    # A site without wedged keeps 0.2.0's "account repair".
+    data = _data(tmp_path)
+    data["watchdog"]["repair"] = {"kinds": list(kinds)}
+    _saved(data, AccountRepairs.empty())
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert f"latch: {RESET_WORDS[kinds]} was not latched off; nothing to reset" in result.stdout.splitlines()

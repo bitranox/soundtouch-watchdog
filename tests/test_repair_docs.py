@@ -66,6 +66,27 @@ def test_the_figures_are_the_loads_own() -> None:
     assert _refused_figures("live") == ("340", "536", "607")
 
 
+def _press_figures() -> tuple[str, ...]:
+    # What listing wedged needs beside the live clock repair at the default timeouts (home's shape).
+    repair = {"enabled": True, "dry_run": False, "kinds": ["clock-reset", "wedged"], "speaker_service_url": _URL}
+    with pytest.raises(ValueError, match="to cover one press") as refused:
+        load_watchdog_settings({"watchdog": {"service_url": _URL, "repair": repair}})
+    found = _LEAST.search(str(refused.value).split("to cover one press", 1)[1])
+    assert found is not None
+    return found.groups()
+
+
+def test_the_press_figures_are_the_loads_own() -> None:
+    assert _press_figures() == ("225", "421")
+
+
+@pytest.mark.parametrize("document", [_ROOT / "CONFIG.md", _ROOT / "CHANGELOG.md"], ids=["CONFIG.md", "CHANGELOG.md"])
+def test_the_documents_state_what_a_press_needs_beside_the_live_clock_repair(document: Path) -> None:
+    budget, deadline = _press_figures()
+    said = f"repair_budget_s at least {budget} s and intervals.pass_deadline_s at least {deadline} s at the default"
+    assert said in _flat(document.read_text(encoding="utf-8"))
+
+
 def _figures() -> str:
     # The one sentence every document states the figures in, each figure beside what it is.
     budget, deadline = _refused_figures(None)

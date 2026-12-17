@@ -86,7 +86,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
     from datetime import tzinfo
 
-    from ..domain.account_repair import AccountRepairPolicy, AccountRepairs
+    from ..domain.account_repair import AccountRepairPolicy, AccountRepairs, LatchWords
     from ..domain.account_report import AccountReport
     from ..domain.clock_repair import ClockReading, ClockRepairPolicy, ClockRepairRecord
     from ..domain.clock_report import ClockReport
@@ -188,6 +188,8 @@ class PassConfig:
         account_repair: What the owner switched on for the account repair, and its schedule.
         wedge_repair: What the owner switched on for the wedge repair; its step runs before the
             account step, on what the clock step left of the repair budget.
+        latch_words: What the site latch stops, as the configured kinds name it, for every line
+            that announces the latch.
     """
 
     policy: AlertPolicy
@@ -200,6 +202,7 @@ class PassConfig:
     repair_budget_s: float
     clock_read_budget_s: float
     account_repair: AccountRepairConfig
+    latch_words: LatchWords
     tz: tzinfo | None = None
     wedge_repair: WedgePolicy = NO_WEDGE_REPAIR
 
@@ -790,7 +793,7 @@ def _judge(repaired: _Repaired, findings: tuple[Finding, ...], this: _Pass) -> _
     account = owed_account_reports(
         state.account_repairs, names=names, window_s=this.config.account_repair.policy.window_s, ending_chars=width
     )
-    wedge = owed_wedge_reports(state.account_repairs, names=names)
+    wedge = owed_wedge_reports(state.account_repairs, names=names, words=this.config.latch_words)
     reports = RepairReports(clock=clock, account=account, wedge=wedge)
     notes = repair_notes(
         state.account_repairs,
@@ -857,7 +860,7 @@ def _routed(
         tz=this.config.tz,
         version_change=state.version_change,
         repair_notes=notes,
-        repair_latch="" if latch is None else latch_line(latch, tz=this.config.tz),
+        repair_latch="" if latch is None else latch_line(latch, tz=this.config.tz, words=this.config.latch_words),
         ending_width=ending_width,
     )
     # While the first-pass summary is owed, every message says what is held as last-known-good

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
         StateSummary,
     )
     from soundtouch_watchdog.application.state import FailingPasses
-    from soundtouch_watchdog.domain.account_repair import OpenPress, OpenRepair, RepairLatch, WedgeEntry
+    from soundtouch_watchdog.domain.account_repair import LatchWords, OpenPress, OpenRepair, RepairLatch, WedgeEntry
 
 __all__ = ["render_self_check_json", "render_self_check_text"]
 
@@ -62,7 +62,7 @@ def render_self_check_text(report: SelfCheckReport, *, tz: tzinfo | None) -> str
         lines.extend(_access_lines(report.access))
     if report.state is not None:
         lines.extend(_state_lines(report.state, site_pass_s=config.site_pass_s, tz=tz))
-        lines.extend(_repair_lines(report.state, tz=tz))
+        lines.extend(_repair_lines(report.state, tz=tz, words=config.latch_words))
     lines.extend(_line("problem", problem.message) for problem in report.problems)
     lines.append(_verdict(report))
     return "\n".join(lines)
@@ -157,7 +157,7 @@ def _modes(config: SelfCheckConfig) -> str:
     return repair_modes_text(config.repair_modes) or "off"
 
 
-def _repair_lines(state: StateSummary, *, tz: tzinfo | None) -> list[str]:
+def _repair_lines(state: StateSummary, *, tz: tzinfo | None, words: LatchWords) -> list[str]:
     repair = state.account_repair
     width = repair.ending_width
     names = {device.device_id: device.name for device in state.known_speakers}
@@ -169,7 +169,7 @@ def _repair_lines(state: StateSummary, *, tz: tzinfo | None) -> list[str]:
     )
     pending = "; ".join(_pending(open_repair, names=names, width=width, tz=tz) for open_repair in repair.pending)
     lines = [
-        _line("repair latch", "none" if repair.latch is None else _latched(repair.latch, tz=tz)),
+        _line("repair latch", "none" if repair.latch is None else _latched(repair.latch, tz=tz, words=words)),
         _line("repair running", running or "none"),
         _line("repair pending", pending or "none"),
     ]
@@ -179,9 +179,9 @@ def _repair_lines(state: StateSummary, *, tz: tzinfo | None) -> list[str]:
     return lines
 
 
-def _latched(latch: RepairLatch, *, tz: tzinfo | None) -> str:
+def _latched(latch: RepairLatch, *, tz: tzinfo | None, words: LatchWords) -> str:
     # A spread is also what a person's own preset edit in the window reads as: say so, as the report does.
-    line = latch_line(latch, tz=tz)
+    line = latch_line(latch, tz=tz, words=words)
     hint = spread_hint(latch)
     return line if hint is None else f"{line} {hint}"
 

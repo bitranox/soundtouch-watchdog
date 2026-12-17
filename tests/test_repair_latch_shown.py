@@ -10,9 +10,11 @@ from __future__ import annotations
 
 from datetime import UTC
 
+import pytest
+
 from soundtouch_watchdog.adapters.memory.account_fixtures import NOW, PEER, TARGET
 from soundtouch_watchdog.adapters.notifiers.html_mail import MailFooter, render_html
-from soundtouch_watchdog.domain.account_repair import LatchReason, RepairLatch
+from soundtouch_watchdog.domain.account_repair import LatchReason, RepairLatch, latch_words
 from soundtouch_watchdog.domain.account_report import latch_line
 from soundtouch_watchdog.domain.digest import DigestContext, compose_digest
 from soundtouch_watchdog.domain.findings import Finding, FindingKind
@@ -26,6 +28,8 @@ LINE = (
     f"Automatic preset and POWER-press repair is latched off since 2026-09-27 14:24 UTC: {DETAIL}. "
     "The clock repair is not latched and keeps running. Reset it with `soundtouch-watchdog repair-reset`."
 )
+#: Home's shape: every repair kind listed.
+EVERY = latch_words({FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED, FindingKind.CLOCK_RESET})
 POLICY = AlertPolicy(
     thresholds=dict.fromkeys(FindingKind, 1),
     cooldown_s=3600,
@@ -60,14 +64,14 @@ def _recovering() -> Folded:
 
 
 def test_the_latch_line_says_since_when_why_and_how_to_reset_it_naming_no_device_id() -> None:
-    assert latch_line(LATCH, tz=UTC) == LINE
+    assert latch_line(LATCH, tz=UTC, words=EVERY) == LINE
     assert TARGET.device_id not in LINE
     assert PEER.device_id not in LINE
 
 
 def test_the_latch_line_says_what_it_stops_and_that_the_clock_repair_keeps_running() -> None:
     # The latch stops the preset writers and the POWER press; the clock repair never reads it.
-    line = latch_line(LATCH, tz=UTC)
+    line = latch_line(LATCH, tz=UTC, words=EVERY)
     assert line.startswith("Automatic preset and POWER-press repair is latched off since ")
     assert f"{DETAIL}. The clock repair is not latched and keeps running. Reset it with " in line
     message = compose_digest(_alerting(), _context(line))
@@ -75,6 +79,35 @@ def test_the_latch_line_says_what_it_stops_and_that_the_clock_repair_keeps_runni
     assert message.document is not None
     page = render_html(message.document, footer=MailFooter(host="pi", version="9.9.9", notifier="email"))
     assert "The clock repair is not latched and keeps running." in page
+
+
+#: kinds: how the latch line opens, and whether it says the clock repair keeps running
+WORDED: dict[tuple[FindingKind, ...], tuple[str, bool]] = {
+    (FindingKind.ACCOUNT_SHORT,): ("Automatic preset repair is latched off since ", False),
+    (FindingKind.ACCOUNT_SHORT, FindingKind.CLOCK_RESET): ("Automatic preset repair is latched off since ", True),
+    (FindingKind.WEDGED,): ("Automatic POWER-press repair is latched off since ", False),
+    (FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED): (
+        "Automatic preset and POWER-press repair is latched off since ",
+        False,
+    ),
+    (FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED, FindingKind.CLOCK_RESET): (
+        "Automatic preset and POWER-press repair is latched off since ",
+        True,
+    ),
+}
+
+
+@pytest.mark.parametrize("kinds", list(WORDED), ids=["+".join(k.value for k in kinds) for kinds in WORDED])
+def test_the_latch_line_names_only_the_configured_repairs(kinds: tuple[FindingKind, ...]) -> None:
+    # A site without wedged keeps 0.2.0's words; only a site with clock-reset is told it keeps running.
+    opens, clock = WORDED[kinds]
+    line = latch_line(LATCH, tz=UTC, words=latch_words(kinds))
+    assert line.startswith(opens)
+    assert ("The clock repair is not latched and keeps running." in line) is clock
+    assert line.endswith(
+        f"{DETAIL}. {'The clock repair is not latched and keeps running. ' if clock else ''}"
+        "Reset it with `soundtouch-watchdog repair-reset`."
+    )
 
 
 def test_an_alert_digest_carries_the_latch_in_text_and_html() -> None:

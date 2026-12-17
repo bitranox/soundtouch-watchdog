@@ -11,7 +11,7 @@ from click.exceptions import Exit
 
 from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.application.repair_reset import ResetRequest
-from soundtouch_watchdog.domain.account_repair import LATCHED_REPAIRS
+from soundtouch_watchdog.domain.account_repair import latch_words
 from soundtouch_watchdog.domain.baseline import shortened_account
 from soundtouch_watchdog.domain.digest import shown_at
 
@@ -92,7 +92,7 @@ def cli_repair_reset(ctx: click.Context, as_json: bool) -> None:
     if as_json:
         safe_console.echo(terminal_json(_envelope(outcome)))
     else:
-        safe_console.echo(_text(outcome, tz=settings.alerts.zone()))
+        safe_console.echo(_text(outcome, tz=settings.alerts.zone(), latched=latch_words(settings.repair.kinds).reset))
     ctx.exit(ExitCode.SUCCESS if outcome.latched is None else CheckVerdict.FINDINGS)
 
 
@@ -123,7 +123,7 @@ def _run(cli_ctx: CLIContext, settings: WatchdogSettings, *, store: StateStore) 
     return outcome
 
 
-def _text(outcome: ResetOutcome, *, tz: tzinfo | None) -> str:
+def _text(outcome: ResetOutcome, *, tz: tzinfo | None, latched: str) -> str:
     lines = [f"state file: {outcome.state_path}"]
     for repair in outcome.interrupted:
         shown = shortened_account(repair.account, width=outcome.ending_width)
@@ -134,20 +134,20 @@ def _text(outcome: ResetOutcome, *, tz: tzinfo | None) -> str:
     lines.extend(_interrupted_press(press, tz=tz) for press in outcome.interrupted_presses)
     cleared = outcome.cleared
     if cleared is None:
-        lines.append(f"latch: {LATCHED_REPAIRS} was not latched off; nothing to reset")
+        lines.append(f"latch: {latched} was not latched off; nothing to reset")
     else:
         lines.append(f"latch: cleared; it was latched off since {shown_at(cleared.since, tz)}: {cleared.detail}")
     if outcome.latched is not None:
-        lines.append(_latched_again(outcome.latched, tz=tz))
+        lines.append(_latched_again(outcome.latched, tz=tz, latched=latched))
     lines.append(f"reset by {outcome.by} at {shown_at(outcome.at, tz)} ({_WHO_NOTE})")
     # Per line: the stripper takes the line breaks too.
     return "\n".join(safe_console.strip_control_characters(line) for line in lines)
 
 
-def _latched_again(latch: RepairLatch, *, tz: tzinfo | None) -> str:
+def _latched_again(latch: RepairLatch, *, tz: tzinfo | None, latched: str) -> str:
     since = shown_at(latch.since, tz)
     return (
-        f"latched again: {LATCHED_REPAIRS} is latched off since {since}: {latch.detail}. It may have written and was "
+        f"latched again: {latched} is latched off since {since}: {latch.detail}. It may have written and was "
         f"never judged: read its report (the next pass sends it), then {_AGAIN}."
     )
 
