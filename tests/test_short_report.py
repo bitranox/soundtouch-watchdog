@@ -1,8 +1,8 @@
 """What a store tells the owner: its report, and the notes on the ``short`` alert it answers for.
 
 A store's report says that the store on the speaker's own buttons is judged on every speaker of the
-account, names what was stored to which speaker, and words a did-not-hold for a store: the
-speaker's button or the copy. Every note of a store, or of a refusal of a short, goes on the
+account, and names what was stored to which speaker; a did-not-hold names each speaker that lacks
+the station and where (``test_short_not_held``). Every note of a store, or of a refusal of a short, goes on the
 speaker's ``short`` alert, never on its ``account-short`` one, so the alert the owner reads carries
 why its button was not stored. A short refused for a reason no later pass lifts (the set differed,
 a peer missed a pass, no source) keeps that reason on its alert, beside the alert's own fix line:
@@ -70,9 +70,11 @@ def test_a_held_store_says_what_was_stored_to_which_speaker_and_where_it_was_jud
     assert "    Outcome: every speaker of the account holds the written buttons" in body
 
 
-def test_a_store_that_did_not_hold_names_the_speaker_s_button_and_the_copy() -> None:
+def test_a_store_that_did_not_hold_and_names_nobody_blames_no_speaker() -> None:
+    # A record judged before it kept who lacked the station: no speaker is named in its place.
     body = _body(_stored(RepairResult.DID_NOT_HOLD))
-    assert f"    Outcome: {TARGET.name} or the service's copy does not hold every stored button" in body
+    assert "    Outcome: a speaker's own buttons or the service's copy read by it lack a stored station" in body
+    assert TARGET.name not in body.split("    Outcome:")[1].splitlines()[0]
 
 
 def test_an_adopt_that_did_not_hold_keeps_its_own_wording() -> None:

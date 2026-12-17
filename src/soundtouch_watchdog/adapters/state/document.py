@@ -23,6 +23,7 @@ from soundtouch_watchdog.domain.account_repair import (
     AccountRepairRecord,
     AccountRepairs,
     LatchReason,
+    NotHeldIn,
     RepairLatch,
     WrittenSlot,
 )
@@ -258,6 +259,8 @@ class AccountRepairRecordDoc(_Stored, frozen=True, extra="forbid"):
     # Left out of the file for account-short (saved_form), so a file holding only adopts still
     # loads in the build before the short repair.
     kind: FindingKind = FindingKind.ACCOUNT_SHORT
+    # Left out of the file while empty (saved_form): only a store that did not hold names any.
+    not_held: dict[str, NotHeldIn] = Field(default_factory=lambda: {})
 
     @model_validator(mode="after")
     def _as_recorded(self) -> AccountRepairRecordDoc:
@@ -361,11 +364,11 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
         """The JSON object the state file holds for this document.
 
         ``account_repairs`` is left out while it holds nothing, its ``wedges`` while no speaker
-        was pressed, its ``presence`` while the short repair keeps none, and a record's ``kind``
-        while it is ``account-short``. The builds before account repair, the wedge repair and the
-        short repair read the file with ``extra="forbid"``, so a file carrying such a key, even
-        empty, would be set aside as corrupt after a rollback to them; loading supplies the default
-        again. The keys are excluded
+        was pressed, its ``presence`` while the short repair keeps none, a record's ``kind``
+        while it is ``account-short`` and its ``not_held`` while it names no speaker. The builds
+        before account repair, the wedge repair and the short repair read the file with
+        ``extra="forbid"``, so a file carrying such a key, even empty, would be set aside as
+        corrupt after a rollback to them; loading supplies the default again. The keys are excluded
         by name: ``exclude_defaults`` would also drop the defaulted fields those builds always
         write.
 
@@ -385,11 +388,9 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
         left_out: dict[str, Any] = {
             key: True for key, held in (("wedges", repairs.wedges), ("presence", repairs.presence)) if not held
         }
-        adopts = {
-            account: {"kind"} for account, record in repairs.records.items() if record.kind is FindingKind.ACCOUNT_SHORT
-        }
-        if adopts:
-            left_out["records"] = adopts
+        records = {account: _left_out_of(record) for account, record in repairs.records.items()}
+        if any(records.values()):
+            left_out["records"] = {account: keys for account, keys in records.items() if keys}
         return self.model_dump(mode="json", exclude={"account_repairs": left_out})
 
     @model_validator(mode="after")
@@ -675,7 +676,15 @@ def _record_doc(record: AccountRepairRecord) -> AccountRepairRecordDoc:
         holds_alert=record.holds_alert,
         account_speakers=record.account_speakers,
         kind=record.kind,
+        not_held=dict(record.not_held),
     )
+
+
+def _left_out_of(record: AccountRepairRecordDoc) -> set[str]:
+    # The keys a record leaves out of the file: those an adopt's record never wrote before the
+    # short repair, so a file holding only adopts loads in the build before it.
+    keys = {"kind"} if record.kind is FindingKind.ACCOUNT_SHORT else set[str]()
+    return keys | ({"not_held"} if not record.not_held else set[str]())
 
 
 def _record(doc: AccountRepairRecordDoc) -> AccountRepairRecord:
@@ -695,6 +704,7 @@ def _record(doc: AccountRepairRecordDoc) -> AccountRepairRecord:
         holds_alert=doc.holds_alert,
         account_speakers=doc.account_speakers,
         kind=doc.kind,
+        not_held=doc.not_held,
     )
 
 

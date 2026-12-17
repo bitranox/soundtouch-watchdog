@@ -47,6 +47,7 @@ __all__ = [
     "AccountRepairs",
     "LatchReason",
     "LatchWords",
+    "NotHeldIn",
     "OpenPress",
     "OpenRepair",
     "RepairLatch",
@@ -159,6 +160,32 @@ _SAID: Final[Mapping[RepairResult, str | None]] = MappingProxyType(
     }
 )
 
+
+class NotHeldIn(StrEnum):
+    """Where a speaker judged after a store lacks a station the store wrote."""
+
+    BUTTONS = "buttons"
+    """Its own buttons; the service's copy read through it holds every written station."""
+    COPY = "copy"
+    """The service's copy read through it; its own buttons hold every written station."""
+    BOTH = "buttons-and-copy"
+    """Its own buttons and the service's copy read through it."""
+
+
+#: How each place a written station is missing from is said, per speaker: the verdict's detail,
+#: the outcome line and with it the report, the alert note and the latch all say it from here.
+_NOT_HELD_SAID: Final[Mapping[NotHeldIn, str]] = MappingProxyType(
+    {
+        NotHeldIn.BUTTONS: "{name}'s own buttons lack a written station",
+        NotHeldIn.COPY: "the service's copy read by {name} lacks a written station",
+        NotHeldIn.BOTH: "{name}'s own buttons and the service's copy read by it lack a written station",
+    }
+)
+
+#: What a store that did not hold says when its record names no speaker: one judged before the
+#: record kept where each speaker lacked the station.
+_STORE_NOT_HELD_UNNAMED: Final = "a speaker's own buttons or the service's copy read by it lack a stored station"
+
 #: Every result, and the reason its latch names when it turns automatic account repair off until a
 #: person resets it (``None``: it does not latch). Total over :class:`RepairResult` and read by
 #: index, so a result added later without a row here fails loudly instead of silently latching
@@ -252,6 +279,9 @@ class AccountRepairRecord:
         kind: The fault the repair put right: ``account-short`` for an adopt into the account's
             copy, ``short`` for a store to the target's own button. Its alert is the one the
             record holds and notes (:meth:`alert_key`).
+        not_held: For a store that did not hold, each speaker judged without a written station,
+            by device id, and where it lacked one; its outcome line names them from here. Empty on
+            every other record, an adopt's included, and on a store judged before this was kept.
     """
 
     at: int
@@ -267,6 +297,7 @@ class AccountRepairRecord:
     holds_alert: bool = False
     account_speakers: tuple[str, ...] = ()
     kind: FindingKind = FindingKind.ACCOUNT_SHORT
+    not_held: Mapping[str, NotHeldIn] = field(default_factory=dict[str, NotHeldIn])
 
     def alert_key(self, device_id: str) -> AlertKey:
         """The alert this repair answers for one speaker of its account: the speaker's key of the repaired kind.
@@ -324,7 +355,7 @@ class AccountRepairRecord:
                 pending after any result but ``not-verified``; writes on a dry run, which sends
                 nothing; presets before or after on a repair still in progress, which has read
                 neither yet; an alert held for a repair that wrote nothing; a kind no preset repair
-                puts right.
+                puts right; speakers named as not holding on anything but a store that did not hold.
         """
         if len(set(self.pending_verify)) != len(self.pending_verify):
             raise ValueError(f"a speaker is pending twice: {', '.join(self.pending_verify)}")
@@ -340,6 +371,9 @@ class AccountRepairRecord:
             raise ValueError("only a repair that may have written holds an alert")
         if self.kind not in {FindingKind.ACCOUNT_SHORT, FindingKind.SHORT}:
             raise ValueError(f"no preset repair puts {self.kind.value} right")
+        if self.not_held and (self.result is not RepairResult.DID_NOT_HOLD or self.kind is not FindingKind.SHORT):
+            raise ValueError("only a store that did not hold names where it was not held")
+        object.__setattr__(self, "not_held", MappingProxyType(dict(sorted(self.not_held.items()))))
         object.__setattr__(self, "before", MappingProxyType(dict(sorted(self.before.items()))))
         object.__setattr__(self, "after", MappingProxyType(dict(sorted(self.after.items()))))
         object.__setattr__(self, "pending_verify", tuple(sorted(self.pending_verify)))
@@ -1265,7 +1299,9 @@ def judge_repair(
     }
     copied = {d: reading for d, reading in trusted.items() if reading.stored_rows is not None}
     spread = [d for d, reading in trusted.items() if _lost(record.before[d], reading.presets)]
-    not_held = [d for d, reading in copied.items() if not _holds_written(record.writes, reading)]
+    not_held = {
+        d: where for d, reading in copied.items() if (where := _not_held_in(record.writes, reading)) is not None
+    }
     pending = tuple(d for d in record.pending_verify if d not in copied)
     result, detail = _verdict(spread=spread, not_held=not_held, pending=pending)
     done = copied
@@ -1275,7 +1311,18 @@ def judge_repair(
         done = trusted
     after = {**record.after, **{d: reading.presets for d, reading in done.items()}}
     looked_at = now if record.looked_at is None else record.looked_at
-    return replace(record, result=result, after=after, pending_verify=pending, detail=detail, looked_at=looked_at)
+    # Kept for a store only: an adopt's outcome line names no speaker, and a file holding only
+    # adopts stays readable by the build before the short repair.
+    named = not_held if result is RepairResult.DID_NOT_HOLD and record.kind is FindingKind.SHORT else {}
+    return replace(
+        record,
+        result=result,
+        after=after,
+        pending_verify=pending,
+        detail=detail,
+        looked_at=looked_at,
+        not_held=named,
+    )
 
 
 def spread_speakers(record: AccountRepairRecord) -> tuple[str, ...]:
@@ -1367,12 +1414,12 @@ def outcome_line(record: AccountRepairRecord, names: Mapping[str, str]) -> str:
         The line, with the names as given: a caller that puts it into a message cleans it.
 
     Examples:
-        >>> set(_SAID) == set(RepairResult)
-        True
+        >>> set(_SAID) == set(RepairResult), set(_NOT_HELD_SAID) == set(NotHeldIn)
+        (True, True)
     """
     if record.result is RepairResult.DID_NOT_HOLD and record.kind is FindingKind.SHORT:
-        # A store is judged on the speaker's own button as well as on the copy.
-        return f"{_named((record.target,), names)} or the service's copy does not hold every stored button"
+        # A store is judged on every speaker's own buttons as well as on the copy read through it.
+        return _not_held_said(record.not_held, names) if record.not_held else _STORE_NOT_HELD_UNNAMED
     said = _SAID[record.result]
     if said is not None:
         return said
@@ -1421,17 +1468,31 @@ def _holds(writes: tuple[WrittenSlot, ...], reading: SpeakerReading) -> bool:
     return all((write.slot, write.station) in kept for write in writes)
 
 
-def _holds_written(writes: tuple[WrittenSlot, ...], reading: SpeakerReading) -> bool:
+def _not_held_in(writes: tuple[WrittenSlot, ...], reading: SpeakerReading) -> NotHeldIn | None:
     # Held after a write: the copy keeps each written station and so does the speaker's own button.
-    return _holds(writes, reading) and all(_held(reading.presets, w.slot) == w.station for w in writes)
+    buttons = all(_held(reading.presets, w.slot) == w.station for w in writes)
+    copy = _holds(writes, reading)
+    if buttons and copy:
+        return None
+    if copy:
+        return NotHeldIn.BUTTONS
+    return NotHeldIn.COPY if buttons else NotHeldIn.BOTH
 
 
-def _verdict(*, spread: list[str], not_held: list[str], pending: tuple[str, ...]) -> tuple[RepairResult, str]:
+def _not_held_said(not_held: Mapping[str, NotHeldIn], names: Mapping[str, str]) -> str:
+    # One clause per speaker, in name order; a speaker missing from ``names`` is named by its id.
+    said = sorted((names.get(device_id, device_id), where) for device_id, where in not_held.items())
+    return "; ".join(_NOT_HELD_SAID[where].format(name=name) for name, where in said)
+
+
+def _verdict(
+    *, spread: list[str], not_held: Mapping[str, NotHeldIn], pending: tuple[str, ...]
+) -> tuple[RepairResult, str]:
     if spread:
         lost = "holds what it held" if len(spread) == 1 else "hold what they held"
         return RepairResult.SPREAD, f"{', '.join(spread)} no longer {lost} before the write"
     if not_held:
-        return RepairResult.DID_NOT_HOLD, f"the service's copy read by {', '.join(not_held)} lacks a written button"
+        return RepairResult.DID_NOT_HOLD, _not_held_said(not_held, {})
     if pending:
         verb = "is" if len(pending) == 1 else "are"
         return RepairResult.NOT_VERIFIED, f"{', '.join(pending)} {verb} still to judge"
