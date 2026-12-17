@@ -34,7 +34,6 @@ from soundtouch_watchdog.domain.account_repair import (
     RepairLatch,
     WrittenSlot,
     outcome_line,
-    repair_alert_key,
 )
 from soundtouch_watchdog.domain.findings import Finding, FindingKind
 from soundtouch_watchdog.domain.repair_types import RefusalReason, RepairResult, StationKey
@@ -132,7 +131,6 @@ def test_a_held_repair_holds_the_account_short_alert_of_every_speaker_of_its_acc
     holding = _repairs(_pending(holds_alert=True))
     expected = {AlertKey(FindingKind.ACCOUNT_SHORT, d.device_id) for d in (TARGET, PEER)}
     assert holding.held_keys() == expected
-    assert {repair_alert_key(d.device_id) for d in (TARGET, PEER)} == expected
     assert _repairs(_pending()).held_keys() == frozenset()
 
 

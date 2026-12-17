@@ -60,7 +60,6 @@ __all__ = [
     "outcome_line",
     "precondition",
     "read_whole",
-    "repair_alert_key",
     "spread_speakers",
 ]
 
@@ -221,12 +220,15 @@ def latches(result: RepairResult) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class WrittenSlot:
-    """One slot a repair adopted into the account's copy, as a later verify read looks for it.
+    """One slot a preset repair wrote, as a later verify read looks for it.
+
+    An adopt writes it into the account's copy, a store to the target's own button.
 
     Attributes:
         slot: The button.
-        station: The station the adopt wrote, compared as the re-read before the write compared
-            it: by what the location compares as, never by a decoded stream field beside it.
+        station: The station the adopt or the store wrote, compared as the re-read before the
+            write compared it: by what the location compares as, never by a decoded stream field
+            beside it.
     """
 
     slot: int
@@ -234,7 +236,7 @@ class WrittenSlot:
 
     @classmethod
     def of(cls, write: RepairWrite) -> WrittenSlot:
-        """The slot ``write`` adopts and the station it puts there."""
+        """The slot ``write`` adopts or stores and the station it puts there."""
         return cls(slot=write.slot, station=StationKey.of_write(write))
 
 
@@ -1433,16 +1435,6 @@ def outcome_line(record: AccountRepairRecord, names: Mapping[str, str]) -> str:
         return f"{_named(pending, names)} {verb} not judged yet: not read with the service's copy since the repair"
     given_up = record.before.keys() - record.after.keys()
     return f"{_named(given_up, names)} not judged within {GIVE_UP_AFTER_S} s of the repair: given up"
-
-
-def repair_alert_key(device_id: str) -> AlertKey:
-    """The alert an account repair answers for one speaker: the speaker's ``account-short`` key.
-
-    Examples:
-        >>> repair_alert_key("F0F000000001").kind.value
-        'account-short'
-    """
-    return AlertKey(FindingKind.ACCOUNT_SHORT, device_id)
 
 
 def _named(device_ids: Collection[str], names: Mapping[str, str]) -> str:

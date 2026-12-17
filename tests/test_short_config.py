@@ -167,7 +167,7 @@ def test_a_live_short_repair_s_budget_must_carry_a_store_of_six_buttons(budget: 
     if refused:
         assert refusal is not None
         assert "the live short repair (repair.dry_run and repair.short.dry_run false)" in refusal
-        assert "a store of all 6 preset buttons (252.5 s:" in refusal
+        assert "a store of all 6 preset buttons by the short repair, live or dry (252.5 s:" in refusal
         assert "6 storePreset calls, 6 x timeouts.speaker_budget_s, 180 s; 5 gaps of 1.5 s, 7.5 s" in refusal
         assert "at least 253" in refusal
     else:
@@ -181,6 +181,9 @@ def test_a_live_account_repair_with_short_listed_dry_is_sized_by_the_store(budge
     if refused:
         assert refusal is not None
         assert "the live account repair (repair.dry_run and repair.account.dry_run false)" in refusal
+        # The figure is the dry short repair's: the refusal says so, or an owner would switch the
+        # account repair dry for a budget it never needed.
+        assert "a store of all 6 preset buttons by the short repair, live or dry (252.5 s:" in refusal
         assert "at least 253" in refusal
     else:
         assert refusal is None
@@ -193,7 +196,8 @@ def test_a_live_account_repair_without_short_keeps_the_adopt_s_budget() -> None:
 def test_a_dry_run_names_the_store_it_could_not_carry() -> None:
     warnings = repair_warnings(_load(_repair(repair_budget_s=245)))
     assert len(warnings) == 1
-    assert "a store of all 6 preset buttons (252.5 s:" in warnings[0]
+    assert "a store of all 6 preset buttons by the short repair, live or dry (252.5 s:" in warnings[0]
+    assert "which the dry-run short repair reserves as the live one would" in warnings[0]
     assert "at least 253" in warnings[0]
     assert repair_warnings(_load(_repair(repair_budget_s=253))) == ()
 

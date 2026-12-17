@@ -6,16 +6,19 @@
 #   SOUNDTOUCH_WATCHDOG___WATCHDOG__REPAIR__ENABLED=true
 #
 [watchdog.repair]
-# Three kinds can be repaired, each only when kinds lists it. account-short (the default: a slot the
+# Four kinds can be repaired, each only when kinds lists it. account-short (the default: a slot the
 # account's stored preset copy lost while every speaker of the account still holds it) is repaired
 # by adopting the speaker's own preset into the account's copy, at most one account per pass, once
 # the fault is confirmed and the account has stood unchanged quiet_s; a later regular pass judges
-# whether it held. A clock-reset is set right over ssh on the first pass that finds it (a fresh
-# re-read confirms it first), as [watchdog.repair.clock] says. A wedged speaker is pressed POWER
-# once, as [watchdog.repair.wedged] says. Each kind has its own dry_run beside
-# the one below and runs live only when neither says dry run: no clock is set unless enabled = true
-# AND dry_run = false (and [watchdog.repair.clock] dry_run is false, its default); no preset is
-# written unless enabled = true AND dry_run = false AND [watchdog.repair.account] dry_run = false.
+# whether it held. A short (a button a speaker lost) is stored back on the speaker itself, in the
+# same step after any account-short repair, as [watchdog.repair.short] says. A clock-reset is set
+# right over ssh on the first pass that finds it (a fresh re-read confirms it first), as
+# [watchdog.repair.clock] says. A wedged speaker is pressed POWER once, as [watchdog.repair.wedged]
+# says. Each kind has its own dry_run beside the one below and runs live only when neither says dry
+# run: no clock is set unless enabled = true AND dry_run = false (and [watchdog.repair.clock]
+# dry_run is false, its default); no preset is adopted into the account's copy unless enabled =
+# true AND dry_run = false AND [watchdog.repair.account] dry_run = false, and none is stored on a
+# speaker unless enabled = true AND dry_run = false AND [watchdog.repair.short] dry_run = false.
 # serve names each listed kind as live or dry run in its start line and its start message, and
 # self-check lists them too. A preset repair that did not hold, spread to another speaker or was
 # interrupted latches automatic account repair off until `soundtouch-watchdog repair-reset`;
@@ -71,21 +74,22 @@ resolve_budget_s = 12.0
 # Type: string, http(s)://host[:port]
 speaker_service_url = ""
 
-# settle_s, verify_after_s and quiet_s are the account-short repair's schedule.
+# settle_s, verify_after_s and quiet_s are the preset repairs' schedule: an adopt's (account-short)
+# and a store's (short) alike.
 
-# Purpose: For account-short: after the last write, the repair waits this many seconds before
+# Purpose: For a preset repair: after the last write, the repair waits this many seconds before
 #          its phase ends
 # Type: integer, 0..300
 settle_s = 5
 
-# Purpose: For account-short: the last value is the minimum age of a repair before a later
+# Purpose: For a preset repair: the last value is the minimum age of a repair before a later
 #          regular pass judges what it wrote from its own readings; it outlasts preset sharing
 #          (about 10 s) and the player's cache (about 60 s), which may serve the copy from
 #          before the write until then. Nothing is verified inside the repair's own pass.
 # Type: list of 1..5 integers, rising, each 1..600
 verify_after_s = [10, 70]
 
-# Purpose: For account-short: a confirmed fault is to be repaired only after the account's
+# Purpose: For a preset repair: a confirmed fault is to be repaired only after the account's
 #          readings stood unchanged for this many seconds, so a deliberate delete still on its way
 #          to every speaker is never reverted. alerts.confirm_hold_s must be above 0 while repair
 #          is enabled with account-short in kinds.
@@ -101,7 +105,9 @@ quiet_s = 180
 #          repair of all 6 preset buttons (the re-read, 6 adopt calls and settle_s): 245 s at the
 #          default timeouts, with intervals.pass_deadline_s at least 441; beside a dry-run clock
 #          repair 275 s (deadline 471); beside a live clock repair 340 s (deadline 536,
-#          intervals.site_pass_s at least 607).
+#          intervals.site_pass_s at least 607). With short listed, a dry run included, a store of
+#          all 6 buttons sets the figure instead (252.5 s: the re-read, 6 storePreset calls, the
+#          gaps and settle_s): at least 253 s, with intervals.pass_deadline_s at least 449.
 #          The 150 s default refuses all three (exit 78). A dry-run account repair reserves the
 #          same: serve warns at start when the budget cannot carry it, and each pass refuses such
 #          a plan no-time. The bound on settle_s plus the last

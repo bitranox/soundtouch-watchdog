@@ -723,8 +723,10 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
         """Repair is enabled with ``account-short`` in ``kinds``, a dry run included.
 
         Then every pass keeps its account views and repairs at most one account, live only when
-        :attr:`writes_accounts`. It is the kind that writes to the service, so it alone requires
-        ``speaker_service_url``, a confirm hold above 0 and its alert routed to a notifier.
+        :attr:`writes_accounts`. It is the kind that writes to the service, so it requires
+        ``speaker_service_url``, a confirm hold above 0 and its alert routed to a notifier; a
+        listed ``short`` needs it listed, is planned against ``speaker_service_url`` too and needs
+        its own alert routed.
         """
         return self.enabled and FindingKind.ACCOUNT_SHORT in self.kinds
 
@@ -1331,18 +1333,25 @@ def _before_account(settings: WatchdogSettings) -> _StepShare:
     return _StepShare(clock.seconds + press_s, f"{clock.said}{said}")
 
 
+def _sized_by_store(settings: WatchdogSettings) -> bool:
+    # Whether the short repair's store, not the adopt, sets the figure the budget is held to.
+    return _preset_repair_s(settings) > one_live_account_repair_s(settings.timeouts, settings.repair)
+
+
 def _every_button_said(settings: WatchdogSettings) -> str:
     # The figures of the larger of one_live_account_repair_s and one_live_short_repair_s, each
-    # with the key it comes from.
+    # with the key it comes from. The store's names the short repair: it sets the figure while
+    # short is listed, a dry run included, whichever preset writer is the live one.
     timeouts = settings.timeouts
     account_s = one_live_account_repair_s(timeouts, settings.repair)
     reread_s = timeouts.speaker_budget_s + timeouts.service_call_budget_s
-    if _preset_repair_s(settings) > account_s:
+    if _sized_by_store(settings):
         short_s = one_live_short_repair_s(timeouts, settings.repair)
         stores_s = PRESET_BUTTONS * timeouts.speaker_budget_s
         gaps = PRESET_BUTTONS - 1
         return (
-            f"a store of all {PRESET_BUTTONS} preset buttons ({short_s:g} s: the re-read, timeouts.speaker_budget_s "
+            f"a store of all {PRESET_BUTTONS} preset buttons by the short repair, live or dry ({short_s:g} s: "
+            f"the re-read, timeouts.speaker_budget_s "
             f"plus timeouts.service_call_budget_s, {reread_s:g} s; {PRESET_BUTTONS} storePreset calls, "
             f"{PRESET_BUTTONS} x timeouts.speaker_budget_s, {stores_s:g} s; {gaps} gaps of {STORE_GAP_S:g} s, "
             f"{gaps * STORE_GAP_S:g} s; repair.settle_s, {settings.repair.settle_s} s)"
@@ -1435,9 +1444,10 @@ def repair_warnings(settings: WatchdogSettings) -> tuple[str, ...]:
         return ()
     least = math.ceil(needed_s)
     hint = _deadline_hint(settings, slow_s=one_slow_pass_s(settings.timeouts), least=least)
+    kind = "short" if _sized_by_store(settings) else "account"
     return (
         f"repair.repair_budget_s ({repair.repair_budget_s} s) does not cover {_every_button_said(settings)}"
-        f"{_before_account(settings).said}, which the dry-run account repair reserves as the live one would: a plan "
+        f"{_before_account(settings).said}, which the dry-run {kind} repair reserves as the live one would: a plan "
         f"of that size is refused for want of time; at least {least} covers it{hint}",
     )
 

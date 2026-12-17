@@ -105,6 +105,9 @@ def without_times_ahead(presences: Mapping[str, Presence], *, now: int) -> Mappi
 
 _NONE = Presence({}, None)
 
+#: A speaker's stations, by button.
+type _Stations = dict[int, StationKey]
+
 
 def observed_presence(
     prior: Mapping[str, Presence], site: SiteReading, watch: WatchState, *, now: int, site_pass_s: int
@@ -129,6 +132,7 @@ def observed_presence(
         The presences, by device id.
     """
     readings = account_readings(site)
+    peers = _account_stations(site, watch, readings)
     gap = watch.last_pass_at is not None and now - watch.last_pass_at > 2 * site_pass_s
     known = without_times_ahead(prior, now=now)
     seen: dict[str, Presence] = {}
@@ -139,29 +143,42 @@ def observed_presence(
             seen[device_id] = Presence(before.last_held, None)
             continue
         since = now if gap or before.answering_since is None else before.answering_since
-        stamp = SlotHeld(now, _matched(reading, site, watch, readings))
+        stamp = SlotHeld(now, _matched(reading, peers))
         held = {**before.last_held, **{preset.slot: stamp for preset in reading.presets}}
         seen[device_id] = Presence(held, since)
     return seen
 
 
-def _matched(
-    reading: SpeakerReading, site: SiteReading, watch: WatchState, readings: Mapping[str, SpeakerReading]
-) -> bool:
+def _account_stations(
+    site: SiteReading, watch: WatchState, readings: Mapping[str, SpeakerReading]
+) -> dict[str, dict[str, _Stations | None]]:
+    # Once per pass: every account a reading names, each of its speakers' stations by device id,
+    # ``None`` for one not read with trusted presets. Built per speaker instead, every speaker
+    # re-walked the site and re-read every peer: quadratic in the speakers of an account.
+    accounts = {r.info.account for r in readings.values() if r.info is not None and r.info.account}
+    return {account: _stations_of(account, site, watch, readings) for account in sorted(accounts)}
+
+
+def _stations_of(
+    account: str, site: SiteReading, watch: WatchState, readings: Mapping[str, SpeakerReading]
+) -> dict[str, _Stations | None]:
+    stations: dict[str, _Stations | None] = {}
+    for device in account_devices(account, site, watch):
+        peer = readings.get(device.device_id)
+        stations[device.device_id] = _stations(peer) if peer is not None and presets_trusted(device, peer) else None
+    return stations
+
+
+def _matched(reading: SpeakerReading, peers: Mapping[str, Mapping[str, _Stations | None]]) -> bool:
     # Sharing is conditional on equal sets, so a button restored from the peers is one the speaker
     # held as part of the peers' set; a speaker without an account shares with nobody.
     info = reading.info
     if info is None or not info.account:
         return False
     own = _stations(reading)
-    for device in account_devices(info.account, site, watch):
-        if device.device_id == reading.device.device_id:
-            continue
-        peer = readings.get(device.device_id)
-        if peer is None or not presets_trusted(device, peer) or _stations(peer) != own:
-            return False
-    return True
+    others = (s for d, s in peers[info.account].items() if d != reading.device.device_id)
+    return all(s is not None and s == own for s in others)
 
 
-def _stations(reading: SpeakerReading) -> dict[int, StationKey]:
+def _stations(reading: SpeakerReading) -> _Stations:
     return {preset.slot: StationKey.of_preset(preset) for preset in reading.resolved().presets}
