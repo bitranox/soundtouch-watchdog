@@ -5,20 +5,18 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-import lib_log_rich.runtime
 import rich_click as click
 from click.exceptions import Exit
 
 from soundtouch_watchdog.application.accept import AcceptRequest
 from soundtouch_watchdog.application.check import CheckVerdict
 
-from ...signals import SignalStop, stopped_by_signals
 from .. import safe_console
 from ..constants import CLICK_CONTEXT_SETTINGS
 from ..context import get_cli_context
 from ..exit_codes import ExitCode
 from ..render_accept import render_accept_json, render_accept_text, succeeded
-from ..state_file import StateFileCheck, refuse_state, say_waiting
+from ..state_file import StateFileCheck, logged_and_stoppable, refuse_state, say_waiting
 from ..typed_click import option
 from ..watchdog_settings import service_url_problems, settings_or_exit
 
@@ -92,11 +90,7 @@ def cli_accept(ctx: click.Context, dry_run: bool, as_json: bool) -> None:
 
 
 def _run(cli_ctx: CLIContext, settings: WatchdogSettings, *, store: StateStore, dry_run: bool) -> AcceptOutcome:
-    with (
-        lib_log_rich.runtime.bind(job_id="cli-accept", extra={"command": "accept"}),
-        SignalStop() as stop,
-        stopped_by_signals(stop),
-    ):
+    with logged_and_stoppable("accept") as stop:
         request = AcceptRequest(dry_run=dry_run, on_wait=say_waiting, stopping=stop.is_set)
         outcome = cli_ctx.services.run_accept(settings, store=store, request=request)
         acceptance = outcome.acceptance
