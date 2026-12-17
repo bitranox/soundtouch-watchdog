@@ -209,7 +209,7 @@ class WrittenSlot:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AccountRepairRecord:
-    """The last account repair of one account: what a later pass judges and the report tells.
+    """The last preset repair of one account, an adopt or a short store: what a later pass judges and the report tells.
 
     Attributes:
         at: Epoch seconds read once the precondition re-read had answered, before any write; the
@@ -245,6 +245,9 @@ class AccountRepairRecord:
             ``before``, and its alert notes and report name its speakers from here
             (:attr:`speakers`). Empty on a record a repair ended, whose ``before`` names them, and
             on a write-ahead record saved before this was kept, which then names none.
+        kind: The fault the repair put right: ``account-short`` for an adopt into the account's
+            copy, ``short`` for a store to the target's own button. Its alert is the one the
+            record holds and notes (:meth:`alert_key`).
     """
 
     at: int
@@ -259,6 +262,20 @@ class AccountRepairRecord:
     reported: bool = False
     holds_alert: bool = False
     account_speakers: tuple[str, ...] = ()
+    kind: FindingKind = FindingKind.ACCOUNT_SHORT
+
+    def alert_key(self, device_id: str) -> AlertKey:
+        """The alert this repair answers for one speaker of its account: the speaker's key of the repaired kind.
+
+        Examples:
+            >>> record = AccountRepairRecord(
+            ...     at=0, result=RepairResult.DRY_RUN, target="T", writes=(), before={}, after={},
+            ...     pending_verify=(), detail="", kind=FindingKind.SHORT,
+            ... )
+            >>> record.alert_key("F0F000000001").kind.value
+            'short'
+        """
+        return AlertKey(self.kind, device_id)
 
     def __post_init__(self) -> None:
         """Keep read-only copies, so a caller's dict edited later cannot change the record.
@@ -271,7 +288,8 @@ class AccountRepairRecord:
                 presets from before the write, which a later pass needs to judge it; a speaker
                 pending after any result but ``not-verified``; writes on a dry run, which sends
                 nothing; presets before or after on a repair still in progress, which has read
-                neither yet; an alert held for a repair that wrote nothing.
+                neither yet; an alert held for a repair that wrote nothing; a kind no preset repair
+                puts right.
         """
         if len(set(self.pending_verify)) != len(self.pending_verify):
             raise ValueError(f"a speaker is pending twice: {', '.join(self.pending_verify)}")
@@ -285,6 +303,8 @@ class AccountRepairRecord:
             raise ValueError("a repair in progress has read nothing before or after its write yet")
         if self.holds_alert and not self.writes:
             raise ValueError("only a repair that may have written holds an alert")
+        if self.kind not in {FindingKind.ACCOUNT_SHORT, FindingKind.SHORT}:
+            raise ValueError(f"no preset repair puts {self.kind.value} right")
         object.__setattr__(self, "before", MappingProxyType(dict(sorted(self.before.items()))))
         object.__setattr__(self, "after", MappingProxyType(dict(sorted(self.after.items()))))
         object.__setattr__(self, "pending_verify", tuple(sorted(self.pending_verify)))
@@ -719,6 +739,7 @@ class AccountRepairs:
             pending_verify=(),
             detail="",
             account_speakers=tuple(device.device_id for device in plan.account_devices),
+            kind=plan.kind,
         )
         return replace(self, records={**self.records, plan.account: record})
 
@@ -756,6 +777,7 @@ class AccountRepairs:
             pending_verify=tuple(d for d in outcome.unverified if not_verified and d in outcome.before),
             detail=outcome.detail,
             holds_alert=not_verified and bool(outcome.sent),
+            kind=plan.kind,
         )
         reason = _LATCHING[outcome.result]
         latched = None if reason is None else RepairLatch(since=outcome.at, reason=reason, detail=outcome.detail)
@@ -942,12 +964,15 @@ class AccountRepairs:
     def held_keys(self) -> frozenset[AlertKey]:
         """The alerts held for a repair's judgement: each speaker's of an account holding one, and a pressed speaker's.
 
+        An account's record holds each speaker's alert of the kind it repaired
+        (:meth:`AccountRepairRecord.alert_key`).
+
         Examples:
             >>> AccountRepairs.empty().held_keys()
             frozenset()
         """
         accounts = (
-            repair_alert_key(d) for record in self.records.values() if record.holds_alert for d in record.speakers
+            record.alert_key(d) for record in self.records.values() if record.holds_alert for d in record.speakers
         )
         presses = (wedge_alert_key(device_id) for device_id, w in self.wedges.items() if w.holds_alert)
         return frozenset((*accounts, *presses))
@@ -987,7 +1012,9 @@ def precondition(plan: RepairPlan, fresh: Mapping[str, SpeakerReading], *, now: 
     radio source is READY and none is wedged, as planning trusts presets (:func:`.presets_trusted`),
     the target named first (``radio-not-ready``, ``wedged``); the target and the copy hold
     each planned button as they did when the plan was made (``plan-stale``); every speaker holds
-    the station each write adopts (``account-diverges``); the account last changed at least
+    the station each write adopts (``account-diverges``), and for a ``short`` store every speaker
+    but the target, which lacks it by definition, holds it on the speaker and as an OK row of its
+    copy; the account last changed at least
     ``quiet_s`` ago and nothing changed since it was last seen whole (``not-quiet``).
 
     Args:
@@ -1081,10 +1108,18 @@ def _as_planned(plan: RepairPlan, fresh: Mapping[str, SpeakerReading]) -> Refusa
 
 
 def _account_holds(plan: RepairPlan, fresh: Mapping[str, SpeakerReading]) -> Refusal | None:
-    # Device-major, as the refusal names the first speaker that diverges.
-    for device, write in itertools.product(plan.account_devices, plan.writes):
-        if _held(fresh[device.device_id].resolved().presets, write.slot) != StationKey.of_write(write):
+    # Device-major, as the refusal names the first speaker that diverges. A store's own target is
+    # the speaker lacking the button; a delete reaching the peers between plan and re-read (the
+    # delete's own transient) shows here as a peer no longer holding it.
+    store = plan.kind is FindingKind.SHORT
+    holders = tuple(d for d in plan.account_devices if not (store and d.device_id == plan.target.device_id))
+    for device, write in itertools.product(holders, plan.writes):
+        reading = fresh[device.device_id].resolved()
+        if _held(reading.presets, write.slot) != StationKey.of_write(write):
             detail = f"{device.name} does not hold {write.name} on button {write.slot}"
+            return _refusal(plan, RefusalReason.ACCOUNT_DIVERGES, detail)
+        if store and not _holds((WrittenSlot.of(write),), reading):
+            detail = f"{device.name}'s copy does not hold {write.name} on button {write.slot}"
             return _refusal(plan, RefusalReason.ACCOUNT_DIVERGES, detail)
     return None
 
@@ -1111,15 +1146,17 @@ def judge_repair(
 ) -> AccountRepairRecord:
     """``record`` with each pending speaker that ``readings`` let judge, judged.
 
-    Only a ``not-verified`` record with speakers pending, at least ``min_age_s`` old, has
-    speakers to judge; any other comes back unchanged. Younger, the player may still serve its
-    copy from before the write, so a reading then says nothing about the write. A speaker whose
-    presets are trusted (answered as itself, READY, not wedged) that no longer holds a button it
-    held before the write makes the repair SPREAD, whether or not its copy was read; one whose
-    copy was read and lacks a row judged OK with each written station did not hold. A copy that
-    was not read never judges a write as not held. The worst of those wins and is final: the
-    speakers still pending are judged no more, and the site latches on this pass. With neither, a
-    speaker whose copy was read is done, the others stay pending, and the repair HELD once none
+    Only a ``not-verified`` record with speakers pending, at least ``min_age_s`` old, has speakers
+    to judge; any other comes back unchanged. Younger, the player may still serve its copy from
+    before the write, so a reading then says nothing about the write. A speaker whose presets are
+    trusted (answered as itself, READY, not wedged) that no longer holds a button it held before the
+    write makes the repair SPREAD, whether or not its copy was read; one whose copy was read and
+    lacks a row judged OK with each written station, or whose own buttons lack one, did not hold.
+    The buttons matter for a store, whose target lacked the button before the write; after an adopt
+    a speaker lacking a written station lost a button it held, which is SPREAD and outranks it. A
+    copy that was not read never judges a write as not held. The worst of those wins and is final:
+    the speakers still pending are judged no more, and the site latches on this pass. With neither,
+    a speaker whose copy was read is done, the others stay pending, and the repair HELD once none
     is. Every speaker no longer pending that this pass read with trusted presets goes into
     ``after``.
 
@@ -1160,7 +1197,7 @@ def judge_repair(
     }
     copied = {d: reading for d, reading in trusted.items() if reading.stored_rows is not None}
     spread = [d for d, reading in trusted.items() if _lost(record.before[d], reading.presets)]
-    not_held = [d for d, reading in copied.items() if not _holds(record.writes, reading)]
+    not_held = [d for d, reading in copied.items() if not _holds_written(record.writes, reading)]
     pending = tuple(d for d in record.pending_verify if d not in copied)
     result, detail = _verdict(spread=spread, not_held=not_held, pending=pending)
     done = copied
@@ -1311,6 +1348,11 @@ def _lost(before: tuple[Preset, ...], presets: tuple[Preset, ...]) -> bool:
 def _holds(writes: tuple[WrittenSlot, ...], reading: SpeakerReading) -> bool:
     kept = {(row.slot, StationKey.of_row(row)) for row in reading.stored_rows or () if row.verdict is RowVerdict.OK}
     return all((write.slot, write.station) in kept for write in writes)
+
+
+def _holds_written(writes: tuple[WrittenSlot, ...], reading: SpeakerReading) -> bool:
+    # Held after a write: the copy keeps each written station and so does the speaker's own button.
+    return _holds(writes, reading) and all(_held(reading.presets, w.slot) == w.station for w in writes)
 
 
 def _verdict(*, spread: list[str], not_held: list[str], pending: tuple[str, ...]) -> tuple[RepairResult, str]:

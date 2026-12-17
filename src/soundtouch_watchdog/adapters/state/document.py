@@ -255,6 +255,9 @@ class AccountRepairRecordDoc(_Stored, frozen=True, extra="forbid"):
     reported: StrictBool = False
     holds_alert: StrictBool = False
     account_speakers: tuple[StrictStr, ...] = ()
+    # Left out of the file for account-short (saved_form), so a file holding only adopts still
+    # loads in the build before the short repair.
+    kind: FindingKind = FindingKind.ACCOUNT_SHORT
 
     @model_validator(mode="after")
     def _as_recorded(self) -> AccountRepairRecordDoc:
@@ -358,10 +361,11 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
         """The JSON object the state file holds for this document.
 
         ``account_repairs`` is left out while it holds nothing, its ``wedges`` while no speaker
-        was pressed and its ``presence`` while the short repair keeps none. The builds before
-        account repair, the wedge repair and the short repair read the file with
-        ``extra="forbid"``, so a file carrying such a key, even empty, would be set aside as corrupt
-        after a rollback to them; loading supplies the empty default again. The keys are excluded
+        was pressed, its ``presence`` while the short repair keeps none, and a record's ``kind``
+        while it is ``account-short``. The builds before account repair, the wedge repair and the
+        short repair read the file with ``extra="forbid"``, so a file carrying such a key, even
+        empty, would be set aside as corrupt after a rollback to them; loading supplies the default
+        again. The keys are excluded
         by name: ``exclude_defaults`` would also drop the defaulted fields those builds always
         write.
 
@@ -378,8 +382,15 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
         repairs = self.account_repairs
         if repairs == _NO_ACCOUNT_REPAIRS:
             return self.model_dump(mode="json", exclude={"account_repairs"})
-        empty = {key for key, held in (("wedges", repairs.wedges), ("presence", repairs.presence)) if not held}
-        return self.model_dump(mode="json", exclude={"account_repairs": empty})
+        left_out: dict[str, Any] = {
+            key: True for key, held in (("wedges", repairs.wedges), ("presence", repairs.presence)) if not held
+        }
+        adopts = {
+            account: {"kind"} for account, record in repairs.records.items() if record.kind is FindingKind.ACCOUNT_SHORT
+        }
+        if adopts:
+            left_out["records"] = adopts
+        return self.model_dump(mode="json", exclude={"account_repairs": left_out})
 
     @model_validator(mode="after")
     def _one_record_per_key(self) -> StateDocument:
@@ -663,6 +674,7 @@ def _record_doc(record: AccountRepairRecord) -> AccountRepairRecordDoc:
         reported=record.reported,
         holds_alert=record.holds_alert,
         account_speakers=record.account_speakers,
+        kind=record.kind,
     )
 
 
@@ -682,6 +694,7 @@ def _record(doc: AccountRepairRecordDoc) -> AccountRepairRecord:
         reported=doc.reported,
         holds_alert=doc.holds_alert,
         account_speakers=doc.account_speakers,
+        kind=doc.kind,
     )
 
 

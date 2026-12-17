@@ -1,11 +1,14 @@
-"""The account repair step: re-read, write ahead, adopt, settle; the next regular pass judges.
+"""The account repair step: re-read, write ahead, adopt or store, settle; the next regular pass judges.
 
-One repair per call, for the plan :func:`~..domain.repair_choice.choose_repair` picked:
+One repair per call, for the plan :func:`~..domain.repair_choice.choose_repair` picked: an
+``account-short`` plan adopts into the account's copy, a ``short`` plan stores to the target's
+own buttons (``STORE_GAP_S`` apart, as the store's own sharing needs). Every step below holds for
+both; a write is the adopt or the store its plan names:
 
 1. reserves the plan's own worst case as the live repair runs it, before anything is read or
    recorded: the re-read (one speaker read and one service call per wave of ``max_parallel``
    addresses of the account, a box answering for several speakers read once, as a pass reads it),
-   one adopt call per write and the settle. A dry run reserves the same, so it never reports a
+   one write call per write, the gaps between stores and the settle. A dry run reserves the same, so it never reports a
    plan the live repair would refuse for want of time. A plan more than the whole repair budget
    is refused ``budget-too-small``, a standing refusal whose alert note says what to raise, since
    no pass carries it; one that only needs more than this pass left after the clock and wedge
@@ -18,8 +21,10 @@ One repair per call, for the plan :func:`~..domain.repair_choice.choose_repair` 
    Every attempt that re-read hands the re-read back so the caller can take the account's view
    from it, but only when it judges every speaker of the account
    (:func:`~..domain.account_repair.read_whole`);
-3. on a dry run (the policy's, or no :class:`AccountRepairPorts`, which allows dry runs only)
-   records ``dry-run`` and sends nothing;
+3. on a dry run (the policy's for the plan's kind, :meth:`~..domain.account_repair.AccountRepairPolicy.dry_for`;
+   no :class:`AccountRepairPorts`, which allows dry runs only; or a store plan without a storer)
+   records ``dry-run``, naming what the live repair would write and from where, and sends
+   nothing;
 4. on a live run saves the ``in-progress`` record BEFORE the first adopt, so a kill mid-way
    leaves a record the next pass turns into ``interrupted``; sends the writes one at a time and
    stops at the first that fails (a write is never retried in a pass);
@@ -50,8 +55,9 @@ from typing import TYPE_CHECKING
 
 from ..domain.account_repair import precondition, read_whole
 from ..domain.baseline import shortened_account
+from ..domain.findings import FindingKind
 from ..domain.repair import RepairOutcome
-from ..domain.repair_types import AdoptFailure, Refusal, RefusalReason, RepairResult
+from ..domain.repair_types import AdoptFailure, Refusal, RefusalReason, RepairAction, RepairResult
 from .repair_budget import RepairBudget
 from .site import SERVICE_CALLS_PER_ADDRESS, by_address, read_address, speaker_waves
 
@@ -62,11 +68,12 @@ if TYPE_CHECKING:
     from ..domain.readings import DeviceRef, SpeakerReading
     from ..domain.repair import RepairPlan
     from ..domain.repair_types import AdoptAttempt, RepairWrite
-    from .ports import Clock, RepairWriter
+    from .ports import Clock, PresetStorer, RepairWriter
     from .site import SiteAccess
 
 __all__ = [
     "PRESET_BUTTONS",
+    "STORE_GAP_S",
     "AccountRepairPorts",
     "AccountRepairResult",
     "AccountRepairRun",
@@ -90,6 +97,10 @@ PRESET_BUTTONS = 6
 #: was made) passes with the service's outage and stays at the level of routine refusals.
 _ANSWERED_NO = frozenset({AdoptFailure.REFUSED, AdoptFailure.UNAUTHORIZED})
 
+#: Seconds between two stores of one plan: each store fires an account-wide share, and the home
+#: guard that restores presets the same way spaces its stores so. Fixed, not a setting.
+STORE_GAP_S = 1.5
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AccountRepairPorts:
@@ -97,13 +108,40 @@ class AccountRepairPorts:
 
     Attributes:
         writer: Adopts a speaker's preset into the account's copy.
-        wait: Sleeps the settle, in seconds.
+        wait: Sleeps the settle and the gaps between stores, in seconds.
         monotonic: The clock the repair budget is measured on.
+        storer: Stores a preset to a speaker's own button, for a ``short`` plan; ``None`` holds
+            every store plan dry.
     """
 
     writer: RepairWriter
     wait: Callable[[float], None] = field(default=time.sleep)
     monotonic: Callable[[], float] = field(default=time.monotonic)
+    storer: PresetStorer | None = None
+
+    def call_budget_s(self, action: RepairAction) -> float:
+        """The longest one write of ``action`` takes: the storer's for a store, the writer's for an adopt.
+
+        Raises:
+            ValueError: A store asked of ports without a storer: the caller holds such a plan dry.
+        """
+        if action is RepairAction.ADOPT:
+            return self.writer.call_budget_s
+        if self.storer is None:
+            raise ValueError("these ports carry no storer")
+        return self.storer.call_budget_s
+
+    def send(self, write: RepairWrite) -> AdoptAttempt:
+        """Send ``write`` through the port its action names.
+
+        Raises:
+            ValueError: A store asked of ports without a storer.
+        """
+        if write.action is RepairAction.ADOPT:
+            return self.writer.adopt(write)
+        if self.storer is None:
+            raise ValueError("these ports carry no storer")
+        return self.storer.store(write)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -111,7 +149,7 @@ class AccountRepairRun:
     """What one pass's account repair step runs on.
 
     Attributes:
-        policy: What the owner switched on; its ``dry_run`` holds the repair dry.
+        policy: What the owner switched on; its dry run for the plan's kind holds the repair dry.
         ending_width: How many last characters of an account id every detail shows: the pass's
             one width for every account it names.
         budget_s: Seconds of wall time the step may take from its start, every read and call included.
@@ -182,8 +220,7 @@ def run_repair(
         The repairs after the attempt and how it ended.
     """
     budget = budget if budget is not None else RepairBudget.for_ports(run.budget_s, run.ports)
-    # The one decision between live and dry: ports to write through, or none.
-    live = run.ports if run.ports is not None and not run.policy.dry_run else None
+    live = _live_ports(plan, run)
     # A dry run reserves what the live repair would, so it never reports a plan the live repair
     # would be refused for want of time.
     needed = _needed_s(plan, run)
@@ -202,11 +239,21 @@ def run_repair(
     if refusal is not None:
         return _refused(plan, repairs, refusal, reread=reread, at=at)
     if live is None:
-        fitted = f"the live repair's {needed:g} s fit the budget"
-        detail = f"would adopt {_buttons(plan.writes)} into account {_ending(plan, run)}'s copy ({fitted})"
+        detail = f"would {_written(plan, run, plan.writes)} (the live repair's {needed:g} s fit the budget)"
         outcome = _outcome(plan, RepairResult.DRY_RUN, sent=(), before=fresh, at=at, detail=detail)
         return _ended(plan, repairs, outcome, reread=reread)
     return _live(plan, run, repairs, ports=live, fresh=fresh, reread=reread, at=at)
+
+
+def _live_ports(plan: RepairPlan, run: AccountRepairRun) -> AccountRepairPorts | None:
+    # The one decision between live and dry: ports to write through, or none. The kind's own dry
+    # run decides, and a store plan with nothing to store through stays dry.
+    ports = run.ports
+    if ports is None or run.policy.dry_for(plan.kind):
+        return None
+    if ports.storer is None and any(write.action is RepairAction.STORE for write in plan.writes):
+        return None
+    return ports
 
 
 def repair_first_account(
@@ -259,12 +306,13 @@ def repair_reserve_s(
     service_budget_s: float,
     call_budget_s: float,
     settle_s: float,
+    gap_s: float = 0.0,
 ) -> float:
     """What a live repair reserves before its write-ahead record, at worst; a dry run reserves the same.
 
     The re-read takes one speaker read and the service calls one address costs
-    (``SERVICE_CALLS_PER_ADDRESS``, as a pass reads it) per wave of addresses, then one adopt call
-    per slot and the settle. The load check sizes ``repair.repair_budget_s`` by the same sum,
+    (``SERVICE_CALLS_PER_ADDRESS``, as a pass reads it) per wave of addresses, then one write call
+    per slot, a gap between two writes and the settle. The load check sizes ``repair.repair_budget_s`` by the same sum,
     so the two cannot disagree on what one repair needs.
 
     Args:
@@ -272,8 +320,9 @@ def repair_reserve_s(
         slots: Slots the plan writes.
         read_budget_s: The longest one speaker read takes.
         service_budget_s: The longest one service call takes.
-        call_budget_s: The longest one adopt takes.
+        call_budget_s: The longest one write takes.
         settle_s: Seconds waited after the last write.
+        gap_s: Seconds waited between two writes (``STORE_GAP_S`` for stores, none for adopts).
 
     Returns:
         Seconds.
@@ -283,9 +332,13 @@ def repair_reserve_s(
         95.0
         >>> repair_reserve_s(waves=1, slots=6, read_budget_s=30, service_budget_s=30, call_budget_s=30, settle_s=5)
         245.0
+        >>> repair_reserve_s(
+        ...     waves=1, slots=6, read_budget_s=30, service_budget_s=30, call_budget_s=30, settle_s=5, gap_s=1.5
+        ... )
+        252.5
     """
     reread = float(waves * (read_budget_s + SERVICE_CALLS_PER_ADDRESS * service_budget_s))
-    return reread + slots * call_budget_s + settle_s
+    return reread + slots * call_budget_s + max(0, slots - 1) * gap_s + settle_s
 
 
 def _short_of_time(plan: RepairPlan, run: AccountRepairRun, *, needed: float, left: float, dry: bool) -> Refusal:
@@ -305,9 +358,14 @@ def _short_of_time(plan: RepairPlan, run: AccountRepairRun, *, needed: float, le
 
 def _needed_s(plan: RepairPlan, run: AccountRepairRun) -> float:
     # What the live repair of this plan reserves, dry run or not. The re-read reads each address
-    # once, in the waves a pass reads the site in. A run without ports has no writer to ask: the
-    # adopt is one service call (the writer is built with that budget), so that is its bound.
-    call_budget_s = run.service_budget_s if run.ports is None else run.ports.writer.call_budget_s
+    # once, in the waves a pass reads the site in. A run without the port to ask has no bound of
+    # its own: an adopt is one service call (the writer is built with that budget), a store one
+    # speaker call (the storer is built with the speaker read's), so that is its bound.
+    store = any(write.action is RepairAction.STORE for write in plan.writes)
+    if run.ports is not None and (not store or run.ports.storer is not None):
+        call_budget_s = run.ports.call_budget_s(RepairAction.STORE if store else RepairAction.ADOPT)
+    else:
+        call_budget_s = run.read_budget_s if store else run.service_budget_s
     return repair_reserve_s(
         waves=speaker_waves(plan.account_devices, max_parallel=run.max_parallel),
         slots=len(plan.writes),
@@ -315,6 +373,7 @@ def _needed_s(plan: RepairPlan, run: AccountRepairRun) -> float:
         service_budget_s=run.service_budget_s,
         call_budget_s=call_budget_s,
         settle_s=run.settle_s,
+        gap_s=STORE_GAP_S if store else 0.0,
     )
 
 
@@ -344,15 +403,17 @@ def _live(
     run.save(begun)
     attempts: list[AdoptAttempt] = []
     for write in plan.writes:
-        attempts.append(ports.writer.adopt(write))
+        if attempts and write.action is RepairAction.STORE:
+            ports.wait(STORE_GAP_S)
+        attempts.append(ports.send(write))
         if not attempts[-1].ok:
             break
     failure = _wrote_nothing(attempts)
     if failure is not None:
         return _put_back(plan, run, repairs, attempts[-1], failure=failure, reread=reread, at=at)
     ports.wait(run.settle_s)
-    adopted = tuple(attempt.write for attempt in attempts if attempt.ok)
-    detail = f"adopted {_buttons(adopted)} into account {_ending(plan, run)}'s copy"
+    done = tuple(attempt.write for attempt in attempts if attempt.ok)
+    detail = _written(plan, run, done, done=True)
     if not attempts[-1].ok:
         detail = f"{detail}; stopped at button {attempts[-1].write.slot}: {attempts[-1].detail}"
     # An adopt that failed after one that may have written wrote nothing; an answer that says
@@ -383,10 +444,10 @@ def _put_back(
     # back as it was before the write-ahead (none, when there was none), so no window starts and
     # nothing is reported; the refusal's line names the failure's class. Nothing settles either.
     run.save(prior)
-    detail = (
-        f"nothing written to account {_ending(plan, run)}'s copy: "
-        f"{failure.value} at button {last.write.slot}: {last.detail}"
+    where = (
+        f"{plan.target.name}'s buttons" if plan.kind is FindingKind.SHORT else f"account {_ending(plan, run)}'s copy"
     )
+    detail = f"nothing written to {where}: {failure.value} at button {last.write.slot}: {last.detail}"
     refusal = Refusal(RefusalReason.NOTHING_WRITTEN, plan.target.device_id, detail)
     level = logging.WARNING if failure in _ANSWERED_NO else logging.INFO
     return _refused(plan, prior, refusal, reread=reread, at=at, level=level)
@@ -463,6 +524,24 @@ def _ended(
 
 def _ending(plan: RepairPlan, run: AccountRepairRun) -> str:
     return shortened_account(plan.account, width=run.ending_width)
+
+
+def _written(plan: RepairPlan, run: AccountRepairRun, writes: tuple[RepairWrite, ...], *, done: bool = False) -> str:
+    # What the writes do, as the dry run says it would and the live run says it did. A store names
+    # the speaker and where each button's bytes came from; an adopt the account's copy.
+    if plan.kind is not FindingKind.SHORT:
+        verb = "adopted" if done else "adopt"
+        return f"{verb} {_buttons(writes)} into account {_ending(plan, run)}'s copy"
+    verb = "stored" if done else "store"
+    return f"{verb} {_buttons(writes)} on {plan.target.name} of account {_ending(plan, run)}{_sources(plan, writes)}"
+
+
+def _sources(plan: RepairPlan, writes: tuple[RepairWrite, ...]) -> str:
+    own = tuple(write for write in writes if write.slot not in plan.from_peers)
+    peers = tuple(write for write in writes if write.slot in plan.from_peers)
+    said = [f"{_buttons(own)} from its own copy"] if own else []
+    said += [f"{_buttons(peers)} from the other speakers"] if peers else []
+    return f" ({'; '.join(said)})" if said else ""
 
 
 def _buttons(writes: tuple[RepairWrite, ...]) -> str:
