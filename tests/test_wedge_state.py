@@ -23,6 +23,7 @@ from soundtouch_watchdog.domain.account_repair import (
     AccountRepairs,
     LatchReason,
     RepairLatch,
+    WedgeEntry,
 )
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.readings import DeviceRef, NowPlaying, SpeakerInfo, SpeakerReading
@@ -138,7 +139,7 @@ def test_a_press_that_did_not_clear_holds_its_speaker_until_it_is_released() -> 
 def test_a_release_ends_only_the_holds_and_keeps_every_record() -> None:
     other = "F0F000000002"
     held = _repairs(**{TARGET: STUCK, other: PRESSED})
-    assert held.held_speakers() == ((TARGET, STUCK),)
+    assert held.held_speakers() == (WedgeEntry(TARGET, STUCK),)
     released = held.holds_released()
     assert released.held_speakers() == ()
     assert released.wedges[TARGET].released

@@ -279,7 +279,7 @@ class WedgeRecordDoc(_Stored, frozen=True, extra="forbid"):
 
     at: StrictInt
     name: StrictStr
-    account: StrictStr
+    account: StrictStr | None
     result: WedgeResult
     after: AfterPress | None
     playing_device: StrictStr

@@ -21,7 +21,7 @@ from .parse import (
     parse_now_playing,
     parse_presets,
     parse_radio_ready,
-    parse_wedged,
+    wedged_by,
 )
 
 if TYPE_CHECKING:
@@ -73,7 +73,8 @@ class HttpSpeakerReader:
             presets = parse_presets(self._get(device, "/presets", deadline))
             radio_ready = parse_radio_ready(self._get(device, "/sources", deadline))
             now_playing = self._get(device, "/now_playing", deadline, keep_error_body=True)
-            wedged, playing = parse_wedged(now_playing), parse_now_playing(now_playing)
+            playing = parse_now_playing(now_playing)
+            wedged = wedged_by(playing)
             clock_epoch, clock_read_at = self._clock(device, deadline)
         except (httpx2.HTTPError, httpx2.InvalidURL, SpeakerBodyError) as exc:
             # httpx2.InvalidURL is NOT a subclass of HTTPError; the URL is built from the device's

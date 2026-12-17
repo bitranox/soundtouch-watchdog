@@ -34,11 +34,11 @@ class PressPlan:
 
     Attributes:
         device: The speaker, at the address it answered on this pass.
-        account: Its account; empty when it reports none and has no last-known-good.
+        account: Its account; ``None`` when it reports none and has no last-known-good.
     """
 
     device: DeviceRef
-    account: str
+    account: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,4 +105,4 @@ def _choose(finding: Finding, inputs: RepairInputs, *, policy: WedgePolicy, aler
     reading = account_readings(inputs.site).get(finding.subject)
     if reading is None or not reading.reachable:
         return Refusal(RefusalReason.NOT_ANSWERING, finding.subject, "the speaker was not read this pass")
-    return PressPlan(device=reading.device, account=account or "")
+    return PressPlan(device=reading.device, account=account)

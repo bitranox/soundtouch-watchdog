@@ -32,8 +32,7 @@ if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
     from soundtouch_watchdog.application.ports import StateStore
     from soundtouch_watchdog.application.repair_reset import ResetOutcome
-    from soundtouch_watchdog.domain.account_repair import OpenPress, RepairLatch
-    from soundtouch_watchdog.domain.wedge_repair import WedgeRecord
+    from soundtouch_watchdog.domain.account_repair import OpenPress, RepairLatch, WedgeEntry
 
     from ..context import CLIContext
 
@@ -117,7 +116,7 @@ def _run(cli_ctx: CLIContext, settings: WatchdogSettings, *, store: StateStore) 
                 "latch_cleared": None if outcome.cleared is None else outcome.cleared.detail,
                 "interrupted": [repair.account for repair in outcome.interrupted],
                 "interrupted_presses": [press.device_id for press in outcome.interrupted_presses],
-                "released": [device_id for device_id, _ in outcome.released],
+                "released": [entry.device_id for entry in outcome.released],
                 "latched": None if outcome.latched is None else outcome.latched.detail,
                 "saved": outcome.saved,
             },
@@ -140,7 +139,7 @@ def _text(outcome: ResetOutcome, *, tz: tzinfo | None) -> str:
         lines.append(f"latch: {LATCHED_REPAIRS} was not latched off{nothing}")
     else:
         lines.append(f"latch: cleared; it was latched off since {shown_at(cleared.since, tz)}: {cleared.detail}")
-    lines.extend(_released(device_id, record, tz=tz) for device_id, record in outcome.released)
+    lines.extend(_released(entry, tz=tz) for entry in outcome.released)
     if outcome.latched is not None:
         lines.append(_latched_again(outcome.latched, tz=tz))
     lines.append(f"reset by {outcome.by} at {shown_at(outcome.at, tz)} ({_WHO_NOTE})")
@@ -164,16 +163,18 @@ def _interrupted_press(press: OpenPress, *, tz: tzinfo | None) -> str:
     )
 
 
-def _released(device_id: str, record: WedgeRecord, *, tz: tzinfo | None) -> str:
+def _released(entry: WedgeEntry, *, tz: tzinfo | None) -> str:
+    record = entry.record
     pressed = shown_at(record.at, tz)
     return (
-        f"released: {record.name} ({device_id}), held since its POWER press at {pressed} ended "
+        f"released: {record.name} ({entry.device_id}), held since its POWER press at {pressed} ended "
         f"{record.result.value}; it may be pressed again once that press's window ends"
     )
 
 
-def _released_json(device_id: str, record: WedgeRecord) -> dict[str, Any]:
-    return {"device_id": device_id, "name": record.name, "at": record.at, "result": record.result.value}
+def _released_json(entry: WedgeEntry) -> dict[str, Any]:
+    record = entry.record
+    return {"device_id": entry.device_id, "name": record.name, "at": record.at, "result": record.result.value}
 
 
 def _envelope(outcome: ResetOutcome) -> dict[str, Any]:
@@ -191,5 +192,5 @@ def _envelope(outcome: ResetOutcome) -> dict[str, Any]:
     if outcome.interrupted_presses:
         data["interrupted_presses"] = [open_press_json(press) for press in outcome.interrupted_presses]
     if outcome.released:
-        data["released"] = [_released_json(device_id, record) for device_id, record in outcome.released]
+        data["released"] = [_released_json(entry) for entry in outcome.released]
     return {"ok": outcome.latched is None, "command": _COMMAND, "data": data, "skipped": []}

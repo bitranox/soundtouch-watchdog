@@ -188,6 +188,9 @@ _MAY_HAVE_PRESSED: Final = frozenset(
     }
 )
 
+#: The results of a press that has no verdict yet, whatever its age, and how a refusal says so.
+_NOT_ENDED: Final = {WedgeResult.IN_PROGRESS: "has not ended", WedgeResult.PRESSED: "is not judged yet"}
+
 #: The results that carry what the read right after the press showed.
 _AFTER_A_PRESS: Final = _MAY_HAVE_PRESSED - {WedgeResult.INTERRUPTED}
 
@@ -224,7 +227,7 @@ class WedgeRecord:
     Attributes:
         at: Epoch seconds the repair started.
         name: The speaker's name, for its report.
-        account: The speaker's account; empty when it reported none.
+        account: The speaker's account; ``None`` when it reported none.
         result: How it ended, so far.
         after: What the read right after the press showed; ``None`` before a press.
         playing_device: The device id the read after the press named as playing, when not its own.
@@ -236,7 +239,7 @@ class WedgeRecord:
 
     at: int
     name: str
-    account: str
+    account: str | None
     result: WedgeResult
     after: AfterPress | None = None
     playing_device: str = ""
@@ -269,7 +272,7 @@ class WedgeRecord:
         """The repair sets the site latch until a reset: the speaker woke, or the press was cut off.
 
         Examples:
-            >>> WedgeRecord(at=0, name="Speaker 1", account="", result=WedgeResult.INTERRUPTED).latches
+            >>> WedgeRecord(at=0, name="Speaker 1", account=None, result=WedgeResult.INTERRUPTED).latches
             True
         """
         return self.result in (WedgeResult.WOKE, WedgeResult.INTERRUPTED)
@@ -285,7 +288,7 @@ class WedgeRecord:
 
         Examples:
             >>> stuck = WedgeRecord(
-            ...     at=0, name="Speaker 1", account="", result=WedgeResult.DID_NOT_HOLD, after=AfterPress.STILL_WEDGED
+            ...     at=0, name="Speaker 1", account=None, result=WedgeResult.DID_NOT_HOLD, after=AfterPress.STILL_WEDGED
             ... )
             >>> stuck.holds_speaker, replace(stuck, released=True).holds_speaker
             (True, False)
@@ -300,7 +303,8 @@ class WedgeRecord:
     def window_problem(self, subject: str, *, now: int, policy: WedgePolicy) -> Refusal | None:
         """Why the speaker may not be pressed now because of this record: its hold, its window, or its report owed.
 
-        A press still to be judged keeps the window open however old it is; a press that did not
+        A press still to be judged, or not ended, keeps the window open however old it is: an
+        ``in-progress`` record is the write-ahead of a press that may be running; a press that did not
         clear the speaker holds it however old it is, until ``repair-reset`` releases it, and its
         window still counts after that; a dry run's window counts only for another dry run, as the
         account repair's does.
@@ -317,7 +321,8 @@ class WedgeRecord:
         Examples:
             >>> policy = WedgePolicy(enabled=True, dry_run=False, window_s=600, settle_s=5)
             >>> record = WedgeRecord(
-            ...     at=0, name="Speaker 1", account="", result=WedgeResult.HELD, after=AfterPress.STANDBY, reported=True
+            ...     at=0, name="Speaker 1", account=None, result=WedgeResult.HELD, after=AfterPress.STANDBY,
+            ...     reported=True,
             ... )
             >>> record.window_problem("F0F000000001", now=599, policy=policy).reason.value
             'in-window'
@@ -325,8 +330,10 @@ class WedgeRecord:
             True
         """
         windowed = self.result in _MAY_HAVE_PRESSED or (self.result is WedgeResult.DRY_RUN and policy.dry_run)
-        if self.result is WedgeResult.PRESSED:
-            return Refusal(RefusalReason.IN_WINDOW, subject, f"the press {now - self.at} s ago is not judged yet")
+        if self.result in _NOT_ENDED:
+            return Refusal(
+                RefusalReason.IN_WINDOW, subject, f"the press {now - self.at} s ago {_NOT_ENDED[self.result]}"
+            )
         if self.holds_speaker:
             detail = f"the {self.result.value} press {now - self.at} s ago did not clear it; repair-reset releases it"
             return Refusal(RefusalReason.HELD_UNTIL_RESET, subject, detail)
@@ -361,7 +368,7 @@ def judge_wedge(
 
     Examples:
         >>> pressed = WedgeRecord(
-        ...     at=0, name="Speaker 1", account="", result=WedgeResult.PRESSED, after=AfterPress.STANDBY
+        ...     at=0, name="Speaker 1", account=None, result=WedgeResult.PRESSED, after=AfterPress.STANDBY
         ... )
         >>> judge_wedge(pressed, None, now=3600, min_age_s=70, give_up_after_s=3600).result.value
         'not-verified'

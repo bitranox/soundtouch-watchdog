@@ -56,9 +56,11 @@ _INET_ATON_PART = re.compile(r"0[xX](?P<hex>[0-9a-fA-F]+)|0(?P<octal>[0-7]*)|(?P
 
 
 class RepairAction(StrEnum):
-    """What a repair write does. Only the service's per-slot adopt exists: no speaker is ever written.
+    """What a preset repair write does. Only the service's per-slot adopt exists: no speaker's presets are written.
 
     An enum although it has one member, because the log line, the message and the record name it.
+    The wedge repair's POWER press is a key sent to a speaker, not a preset write: its own record
+    (:class:`~.wedge_repair.WedgeRecord`) names it, never this enum.
     """
 
     ADOPT = "adopt"

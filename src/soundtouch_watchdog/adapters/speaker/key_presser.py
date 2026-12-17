@@ -34,7 +34,9 @@ if TYPE_CHECKING:
 
 __all__ = ["POWER_KEY", "HttpKeyPresser"]
 
-#: What the front-panel POWER button sends, per state; ``sender`` is echoed back and checked by nothing.
+#: What the front-panel POWER button sends, per state. ``sender="Gabbo"`` is what published
+#: SoundTouch key examples send; one community toolkit says a speaker takes a key only with that
+#: sender, which no test here has checked, so it is sent exactly as they send it.
 POWER_KEY = '<key state="{state}" sender="Gabbo">POWER</key>'
 
 

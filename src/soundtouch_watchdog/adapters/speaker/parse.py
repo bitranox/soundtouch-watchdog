@@ -25,6 +25,7 @@ __all__ = [
     "parse_presets",
     "parse_radio_ready",
     "parse_wedged",
+    "wedged_by",
 ]
 
 #: Far above any real answer (a /presets body with six buttons is about 3 KB).
@@ -39,6 +40,8 @@ MAX_BODY_BYTES = 262_144
 _PRESET_SLOT = re.compile(r"[0-9]{1,3}")
 #: A Unix epoch in seconds: 10 digits covers every date through the year 2286.
 _EPOCH_SECONDS = re.compile(r"[0-9]{1,10}")
+#: The source a speaker stuck in setup names before anyone touched it.
+_SETUP_SOURCE = "SETUP"
 
 
 class SpeakerBodyError(ValueError):
@@ -102,10 +105,22 @@ def parse_wedged(body: bytes) -> bool:
     runs before either shape is matched, so an oversized body is refused even though the
     ``EVENT_IN_WRONG_STATE`` shortcut never calls ``_parse``.
     """
-    _refuse_oversized(body)
-    if b"EVENT_IN_WRONG_STATE" in body:
-        return True
-    return _parse(body, "nowPlaying").get("source") == "SETUP"
+    return wedged_by(parse_now_playing(body))
+
+
+def wedged_by(playing: NowPlaying | None) -> bool:
+    """Whether what :func:`parse_now_playing` read is the wedge: no source at all, or ``SETUP``.
+
+    The reader parses ``/now_playing`` once and asks this of the result, so the body is never read
+    twice.
+
+    Examples:
+        >>> wedged_by(None), wedged_by(NowPlaying(source="SETUP", device_id=""))
+        (True, True)
+        >>> wedged_by(NowPlaying(source="STANDBY", device_id="F0F000000001"))
+        False
+    """
+    return playing is None or playing.source == _SETUP_SOURCE
 
 
 def parse_now_playing(body: bytes) -> NowPlaying | None:

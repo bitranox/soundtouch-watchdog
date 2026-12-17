@@ -104,7 +104,7 @@ def test_what_each_result_latches_holds_and_owes(result: WedgeResult) -> None:
 
 #: result: does its window stand for a live press, and for a dry run
 WINDOWED = {
-    WedgeResult.IN_PROGRESS: (False, False),
+    WedgeResult.IN_PROGRESS: (True, True),
     WedgeResult.CLEARED: (False, False),
     WedgeResult.DRY_RUN: (False, True),
     WedgeResult.PRESS_FAILED: (False, False),
@@ -132,8 +132,11 @@ def test_a_window_ends_after_window_s() -> None:
     assert record.window_problem(OWN, now=LIVE.window_s, policy=LIVE) is None
 
 
-def test_a_press_not_judged_yet_keeps_its_window_however_old() -> None:
-    refusal = _record(WedgeResult.PRESSED).window_problem(OWN, now=10 * LIVE.window_s, policy=LIVE)
+@pytest.mark.parametrize("result", [WedgeResult.IN_PROGRESS, WedgeResult.PRESSED])
+def test_a_press_not_ended_or_not_judged_keeps_its_window_however_old(result: WedgeResult) -> None:
+    # An in-progress record is a press that may be running: no caller may press its speaker again,
+    # whatever order the pass runs its steps in.
+    refusal = _record(result).window_problem(OWN, now=10 * LIVE.window_s, policy=LIVE)
     assert refusal is not None
     assert refusal.reason is RefusalReason.IN_WINDOW
 

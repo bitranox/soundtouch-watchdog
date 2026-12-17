@@ -91,6 +91,16 @@ def test_a_confirmed_wedge_on_a_speaker_read_this_pass_is_planned() -> None:
     assert choice.refused == ()
 
 
+def test_a_speaker_naming_no_account_is_planned_with_none() -> None:
+    inputs = _inputs(TARGET)
+    (reading,) = inputs.site.speakers
+    assert reading.info is not None
+    unnamed = replace(reading, info=replace(reading.info, account=""))
+    inputs = replace(inputs, site=replace(inputs.site, speakers=(unnamed,)))
+    choice = choose_press(inputs, policy=LIVE, alerts=ALERTS)
+    assert choice.plan == PressPlan(device=TARGET, account=None)
+
+
 @pytest.mark.parametrize(
     ("inputs", "policy", "reason"),
     [

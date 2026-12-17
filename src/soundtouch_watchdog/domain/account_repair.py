@@ -41,6 +41,7 @@ __all__ = [
     "CLOCK_NOT_LATCHED",
     "GIVE_UP_AFTER_S",
     "LATCHED_REPAIRS",
+    "AccountHold",
     "AccountRepairPolicy",
     "AccountRepairRecord",
     "AccountRepairs",
@@ -48,6 +49,7 @@ __all__ = [
     "OpenPress",
     "OpenRepair",
     "RepairLatch",
+    "WedgeEntry",
     "WrittenSlot",
     "judge_repair",
     "judged_latch",
@@ -67,6 +69,15 @@ __all__ = [
 LATCHED_REPAIRS: Final = "preset and POWER-press repair"
 #: The clock repair beside the latch, as the lines that announce the latch say it.
 CLOCK_NOT_LATCHED: Final = "the clock repair is not latched and keeps running"
+
+
+class AccountHold(StrEnum):
+    """Why an account's last repair still holds the account back from another repair or a POWER press."""
+
+    UNVERIFIED = "unverified"
+    """A speaker the repair wrote for still waits for its verdict."""
+    IN_WINDOW = "in-window"
+    """The repair has not ended, or is younger than ``window_s``."""
 
 
 class LatchReason(StrEnum):
@@ -274,6 +285,38 @@ class AccountRepairRecord:
             return False
         return self.looked_at is None or now - self.at < GIVE_UP_AFTER_S
 
+    def holds_account(self, *, now: int, window_s: int, dry_run: bool) -> AccountHold | None:
+        """Why this repair holds its account back now; the one window rule the account repair and the press share.
+
+        A dry run's window counts only for another dry run. A repair not ended holds the account
+        however old it is, as a speaker still waiting for its verdict does.
+
+        Args:
+            now: Epoch seconds of this pass.
+            window_s: The account's window.
+            dry_run: The repair or press asking runs dry.
+
+        Returns:
+            ``UNVERIFIED`` or ``IN_WINDOW``; ``None`` when this repair holds nothing back.
+
+        Examples:
+            >>> record = AccountRepairRecord(
+            ...     at=0, result=RepairResult.IN_PROGRESS, target="T", writes=(), before={}, after={},
+            ...     pending_verify=(), detail="",
+            ... )
+            >>> record.holds_account(now=10**9, window_s=60, dry_run=False).value
+            'in-window'
+            >>> replace(record, result=RepairResult.DRY_RUN).holds_account(now=0, window_s=60, dry_run=False) is None
+            True
+        """
+        if self.result is RepairResult.DRY_RUN and not dry_run:
+            return None
+        if self.awaits_verify(now=now):
+            return AccountHold.UNVERIFIED
+        if self.result is RepairResult.IN_PROGRESS or self.at + window_s > now:
+            return AccountHold.IN_WINDOW
+        return None
+
     def judgeable_at(self, *, now: int, min_age_s: int) -> bool:
         """Whether a reading taken at ``now`` can judge this repair: it is at least ``min_age_s`` old.
 
@@ -323,6 +366,19 @@ class RepairLatch:
     since: int
     reason: LatchReason
     detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class WedgeEntry:
+    """One speaker's last wedge repair, by the speaker's device id.
+
+    Attributes:
+        device_id: The speaker's device id.
+        record: Its last wedge repair, as the state keeps it.
+    """
+
+    device_id: str
+    record: WedgeRecord
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -481,11 +537,11 @@ class AccountRepairs:
         record = self.records.get(account)
         if record is None:
             return None
-        windowed = record.result is not RepairResult.DRY_RUN or policy.dry_run
-        if windowed and record.awaits_verify(now=now):
+        hold = record.holds_account(now=now, window_s=policy.window_s, dry_run=policy.dry_run)
+        if hold is AccountHold.UNVERIFIED:
             names = ", ".join(record.pending_verify)
             return Refusal(RefusalReason.IN_WINDOW, subject, f"speaker(s) {names} not verified yet")
-        if windowed and record.at + policy.window_s > now:
+        if hold is AccountHold.IN_WINDOW:
             detail = f"the {record.result.value} repair was {now - record.at} s ago"
             return Refusal(RefusalReason.IN_WINDOW, subject, detail)
         if record.owes_report:
@@ -554,12 +610,12 @@ class AccountRepairs:
         if self.latch is not None:
             return Refusal(RefusalReason.LATCHED, subject, f"repair is latched off: {self.latch.detail}")
         record = None if account is None else self.records.get(account)
-        if record is not None:
-            windowed = record.result is not RepairResult.DRY_RUN or policy.dry_run
-            busy = record.result is RepairResult.IN_PROGRESS or record.awaits_verify(now=now)
-            if windowed and (busy or record.at + policy.window_s > now):
-                detail = f"its account's {record.result.value} preset repair was {now - record.at} s ago"
-                return Refusal(RefusalReason.IN_WINDOW, subject, detail)
+        hold = (
+            None if record is None else record.holds_account(now=now, window_s=policy.window_s, dry_run=policy.dry_run)
+        )
+        if record is not None and hold is not None:
+            detail = f"its account's {record.result.value} preset repair was {now - record.at} s ago"
+            return Refusal(RefusalReason.IN_WINDOW, subject, detail)
         wedge = self.wedges.get(subject)
         return None if wedge is None else wedge.window_problem(subject, now=now, policy=policy)
 
@@ -572,7 +628,7 @@ class AccountRepairs:
         Examples:
             >>> from soundtouch_watchdog.domain.wedge_repair import AfterPress
             >>> woke = WedgeRecord(
-            ...     at=60, name="Speaker 1", account="", result=WedgeResult.WOKE, after=AfterPress.PLAYING
+            ...     at=60, name="Speaker 1", account=None, result=WedgeResult.WOKE, after=AfterPress.PLAYING
             ... )
             >>> AccountRepairs.empty().wedge_recorded("F0F000000001", woke).latch.reason.value
             'woke-after-press'
@@ -701,7 +757,7 @@ class AccountRepairs:
 
         Examples:
             >>> from soundtouch_watchdog.domain.wedge_repair import WedgeRecord, WedgeResult
-            >>> pressing = WedgeRecord(at=60, name="Speaker 1", account="", result=WedgeResult.IN_PROGRESS)
+            >>> pressing = WedgeRecord(at=60, name="Speaker 1", account=None, result=WedgeResult.IN_PROGRESS)
             >>> AccountRepairs.empty().wedge_recorded("F0F000000001", pressing).presses_in_progress()
             (OpenPress(device_id='F0F000000001', name='Speaker 1', at=60),)
         """
@@ -715,7 +771,7 @@ class AccountRepairs:
         """These repairs with the latch cleared, and nothing else: every record and its window stays."""
         return replace(self, latch=None)
 
-    def held_speakers(self) -> tuple[tuple[str, WedgeRecord], ...]:
+    def held_speakers(self) -> tuple[WedgeEntry, ...]:
         """Every speaker a press that did not clear it holds, by device id, with that press's record.
 
         As loaded: ``repair-reset`` names those it releases, and :meth:`holds_released` releases
@@ -725,7 +781,7 @@ class AccountRepairs:
             >>> AccountRepairs.empty().held_speakers()
             ()
         """
-        return tuple((device_id, w) for device_id, w in self.wedges.items() if w.holds_speaker)
+        return tuple(WedgeEntry(device_id, w) for device_id, w in self.wedges.items() if w.holds_speaker)
 
     def holds_released(self) -> AccountRepairs:
         """These repairs with every speaker a press that did not clear it holds released.
@@ -736,7 +792,7 @@ class AccountRepairs:
         Examples:
             >>> from soundtouch_watchdog.domain.wedge_repair import AfterPress
             >>> stuck = WedgeRecord(
-            ...     at=0, name="Speaker 1", account="", result=WedgeResult.DID_NOT_HOLD, after=AfterPress.STILL_WEDGED
+            ...     at=0, name="Speaker 1", account=None, result=WedgeResult.DID_NOT_HOLD, after=AfterPress.STILL_WEDGED
             ... )
             >>> held = AccountRepairs.empty().wedge_recorded("F0F000000001", stuck)
             >>> held.holds_released().held_speakers()

@@ -34,8 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from ..domain.account_repair import OpenPress, OpenRepair, RepairLatch
-    from ..domain.wedge_repair import WedgeRecord
+    from ..domain.account_repair import OpenPress, OpenRepair, RepairLatch, WedgeEntry
     from .pass_guard import DeadlineBudget, ProcessDeadline
     from .ports import Now, StateStore
 
@@ -107,7 +106,7 @@ class ResetOutcome:
     cleared: RepairLatch | None
     interrupted: tuple[OpenRepair, ...]
     interrupted_presses: tuple[OpenPress, ...]
-    released: tuple[tuple[str, WedgeRecord], ...]
+    released: tuple[WedgeEntry, ...]
     latched: RepairLatch | None
     ending_width: int
     by: str
