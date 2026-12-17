@@ -35,7 +35,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   or a `repair_budget_s` below one press: 130 s at the default timeouts, counted after the clock
   step's share where the clock repair is live, so a site with `clock-reset` live
   needs `repair_budget_s` at least 225 s and `intervals.pass_deadline_s` at least 421 s at the
-  default timeouts, two changes beside listing `wedged`; `serve` and
+  default timeouts, two changes beside listing `wedged`. Beside an account repair the budget must
+  carry a press and the account repair in the same pass, since a step that sent no key leaves the
+  account step only what it did not use: beside a live account repair, `repair_budget_s` at least
+  375 s (`intervals.pass_deadline_s` at least 571 s, `intervals.site_pass_s` at least 642 s), and
+  with the clock repair live too 470 s (666 s, 737 s); a dry-run account repair below that is
+  warned of at start. A plan the whole budget cannot carry says to raise the budget by the same
+  rule. `serve` and
   `self-check` refuse it when no notifier carries both the `wedged` alert and the repair reports.
   The mail preview gains a `power-presses` sample. A press found in progress is named as a press
   by its speaker: `self-check` adds it to its "repair running" line and, in `--json`,

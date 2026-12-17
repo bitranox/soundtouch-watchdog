@@ -899,7 +899,13 @@ two reads, no key) until it is set to `false` as well as `[watchdog.repair] dry_
 press: three reads and the press (4 x `timeouts.speaker_budget_s`) and two settles, 130 s at the
 default timeouts, after the clock step's share when `clock-reset` is listed too: with the clock
 repair live, `repair_budget_s` at least 225 s and `intervals.pass_deadline_s` at least 421 s at the
-default timeouts. `serve` and
+default timeouts. A wedge step that sent no key leaves the account step the rest of its pass, and
+its back-off is shorter than a pass, so beside an account repair the budget covers both steps in
+one pass: the press is counted before the account repair's share (the load refuses a live account
+repair below it, and `serve` warns of a dry-run one), so at the default timeouts it needs,
+beside a live account repair, `repair_budget_s` at least 375 s (`intervals.pass_deadline_s` at
+least 571 s, `intervals.site_pass_s` at least 642 s), and with the clock repair live too 470 s
+(666 s, 737 s). `serve` and
 `self-check` refuse it, exit 78, when no notifier carries both:
 
 > repair.enabled with wedged in repair.kinds needs one configured notifier that carries both the

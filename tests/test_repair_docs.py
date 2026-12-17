@@ -187,3 +187,40 @@ def test_no_document_says_the_preset_repair_does_not_run(document: Path) -> None
     text = _flat(document.read_text(encoding="utf-8")).lower()
     for stale in ("does not run it yet", "does not run the account repair yet", "planned for a later release"):
         assert stale not in text, stale
+
+
+def _shared_figures(*, clock: bool) -> tuple[str, ...]:
+    # What listing wedged beside a live account repair needs: the press and six buttons in one pass,
+    # after one live clock speaker when the clock repair is live too.
+    kinds = ["account-short", "clock-reset", "wedged"] if clock else ["account-short", "wedged"]
+    repair = {
+        "enabled": True,
+        "dry_run": False,
+        "kinds": kinds,
+        "speaker_service_url": _URL,
+        "account": {"dry_run": False},
+    }
+    with pytest.raises(ValueError, match="after one wedge step") as refused:
+        load_watchdog_settings({"watchdog": {"service_url": _URL, "repair": repair}})
+    found = _LEAST.search(str(refused.value))
+    site = re.search(r"intervals\.site_pass_s at least (\d+)", str(refused.value))
+    assert found is not None
+    assert site is not None
+    return (*found.groups(), site.group(1))
+
+
+def test_the_shared_pass_figures_are_the_loads_own() -> None:
+    assert _shared_figures(clock=False) == ("375", "571", "642")
+    assert _shared_figures(clock=True) == ("470", "666", "737")
+
+
+@pytest.mark.parametrize("document", [_ROOT / "CONFIG.md", _ROOT / "CHANGELOG.md"], ids=["CONFIG.md", "CHANGELOG.md"])
+def test_the_documents_state_what_a_press_and_a_live_account_repair_need_together(document: Path) -> None:
+    budget, deadline, site_pass = _shared_figures(clock=False)
+    clock_budget, clock_deadline, clock_site_pass = _shared_figures(clock=True)
+    said = (
+        f"beside a live account repair, repair_budget_s at least {budget} s (intervals.pass_deadline_s at least "
+        f"{deadline} s, intervals.site_pass_s at least {site_pass} s), and with the clock repair live too "
+        f"{clock_budget} s ({clock_deadline} s, {clock_site_pass} s)"
+    )
+    assert said in _flat(document.read_text(encoding="utf-8"))

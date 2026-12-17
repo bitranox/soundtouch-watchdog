@@ -1080,9 +1080,11 @@ def _repair_problems(settings: WatchdogSettings) -> list[str]:
             f"repair.enabled needs intervals.pass_deadline_s ({deadline}) longer than one slow pass ({slow:g} s) "
             f"plus repair.repair_budget_s ({repair.repair_budget_s} s): at least {least}{_room_for(settings, least)}"
         )
-    if repair.repairs_wedges:
+    # Beside a live account repair the press is part of that check's sum (D-shared-budget), so a
+    # budget too small for both is refused once, with the one figure that covers both.
+    if repair.repairs_wedges and not repair.writes_accounts:
         problems.extend(_press_problem(settings, slow_s=slow))
-    # Both live, the account step gets what the clock step left: one check names the sum.
+    # Both live, the account step gets what the clock and wedge steps left: one check names the sum.
     if repair.writes_accounts:
         problems.extend(_live_repairs_problem(settings, slow_s=slow))
     elif repair.sets_clocks:
@@ -1199,29 +1201,47 @@ def one_live_account_repair_s(timeouts: Timeouts, repair: RepairSettings) -> flo
 
 
 @dataclass(frozen=True, slots=True)
-class _ClockShare:
-    """What the clock step can charge the shared budget before the account step, and its words.
+class _StepShare:
+    """What the steps before the account step can charge the shared budget, and their words.
 
     Attributes:
-        seconds: The charge for one reset speaker; 0 while the clock repair is off.
-        said: How a message names it, after a semicolon; empty while the clock repair is off.
+        seconds: The charge; 0 while no such step is on.
+        said: How a message names it, each step after a semicolon; empty while no such step is on.
     """
 
     seconds: float
     said: str
 
 
-def _clock_share(settings: WatchdogSettings) -> _ClockShare:
+def _clock_share(settings: WatchdogSettings) -> _StepShare:
     # The clock step runs first and charges every read it makes, a dry run's re-read included
     # (application.clock_repair), so the account step gets what one reset speaker leaves.
     repair = settings.repair
     if repair.sets_clocks:
         live_s = _one_live_speaker_s(settings)
-        return _ClockShare(live_s, f"; after one live clock speaker ({live_s:g} s, {_LIVE_CLOCK_REPAIR})")
+        return _StepShare(live_s, f"; after one live clock speaker ({live_s:g} s, {_LIVE_CLOCK_REPAIR})")
     if repair.reports_clocks:
         read_s = settings.timeouts.speaker_budget_s
-        return _ClockShare(read_s, f"; after one dry-run clock re-read ({read_s:g} s, timeouts.speaker_budget_s)")
-    return _ClockShare(0.0, "")
+        return _StepShare(read_s, f"; after one dry-run clock re-read ({read_s:g} s, timeouts.speaker_budget_s)")
+    return _StepShare(0.0, "")
+
+
+def _before_account(settings: WatchdogSettings) -> _StepShare:
+    # The clock step, then the wedge step, run before the account step on one budget. A wedge
+    # step that sent no key (a read not wedged or unanswered, a press never sent, a dry run)
+    # leaves the account step free on that pass with what it did not use, and its back-off is
+    # shorter than a pass, so a slow one can recur every pass: the account step's due pass is
+    # kept only if the budget covers both (D-shared-budget). Its share is the whole press, the
+    # most such a step spends (two reads and a settle, or those and a press never sent).
+    clock = _clock_share(settings)
+    if not settings.repair.repairs_wedges:
+        return clock
+    press_s = one_press_s(settings)
+    said = (
+        f"; after one wedge step ({press_s:g} s: 4 x timeouts.speaker_budget_s and 2 x repair.wedged.settle_s, "
+        "wedged in repair.kinds; one that sent no key leaves the account step the rest of its pass)"
+    )
+    return _StepShare(clock.seconds + press_s, f"{clock.said}{said}")
 
 
 def _every_button_said(settings: WatchdogSettings) -> str:
@@ -1246,12 +1266,12 @@ _MORE_WAVES = (
 
 def _all_buttons_s(settings: WatchdogSettings) -> float:
     # What the account step needs from the shared budget for a repair of every button, live or
-    # dry (a dry run reserves what the live one would), after the clock step's share.
-    return one_live_account_repair_s(settings.timeouts, settings.repair) + _clock_share(settings).seconds
+    # dry (a dry run reserves what the live one would), after the shares of the clock and wedge steps.
+    return one_live_account_repair_s(settings.timeouts, settings.repair) + _before_account(settings).seconds
 
 
 def _live_repairs_problem(settings: WatchdogSettings, *, slow_s: float) -> list[str]:
-    # A budget below a repair of every button (after the clock step's share) would refuse that
+    # A budget below a repair of every button (after the shares of the clock and wedge steps) would refuse that
     # repair for want of time on every pass it is due: a wiped service copy would never be repaired.
     repair = settings.repair
     needed_s = _all_buttons_s(settings)
@@ -1260,7 +1280,7 @@ def _live_repairs_problem(settings: WatchdogSettings, *, slow_s: float) -> list[
     least = math.ceil(needed_s)
     return [
         f"{_LIVE_ACCOUNT_REPAIR} needs repair.repair_budget_s ({repair.repair_budget_s} s) to cover "
-        f"{_every_button_said(settings)}{_clock_share(settings).said}: at least {least}"
+        f"{_every_button_said(settings)}{_before_account(settings).said}: at least {least}"
         f"{_deadline_hint(settings, slow_s=slow_s, least=least)}. {_MORE_WAVES}"
     ]
 
@@ -1271,7 +1291,7 @@ def budget_advice(settings: WatchdogSettings) -> Callable[[float], str]:
     The load sizes the budget for one wave of six buttons (:func:`one_live_account_repair_s`); an
     account read in more waves, or a larger plan, can need more, and is refused at run time for as
     long as the budget stays. Given the seconds the plan needs, the advice names the budget that
-    carries it after the clock step's share and the deadline that budget needs, by the rule the
+    carries it after the shares of the clock and wedge steps and the deadline that budget needs, by the rule the
     load refusal names them by.
 
     Args:
@@ -1285,7 +1305,7 @@ def budget_advice(settings: WatchdogSettings) -> Callable[[float], str]:
         'raise repair.repair_budget_s to cover it: at least 305, with intervals.pass_deadline_s at least 501'
     """
     slow_s = one_slow_pass_s(settings.timeouts)
-    share = _clock_share(settings)
+    share = _before_account(settings)
 
     def advice(needed_s: float) -> str:
         least = math.ceil(needed_s + share.seconds)
@@ -1299,7 +1319,7 @@ def repair_warnings(settings: WatchdogSettings) -> tuple[str, ...]:
     """What ``serve`` warns of at start about the repair settings it does not refuse.
 
     A dry-run account repair reserves what the live one would, so a budget below a repair of
-    every preset button (after the clock step's share, live or dry) refuses such a plan for want
+    every preset button (after the shares of the clock and wedge steps, live or dry) refuses such a plan for want
     of time on every pass it is due, with a warning. It is not refused at load: it writes
     nothing, and a plan of fewer buttons may still fit. The warning at start names the figures,
     so the refusals are expected.
@@ -1318,7 +1338,7 @@ def repair_warnings(settings: WatchdogSettings) -> tuple[str, ...]:
     hint = _deadline_hint(settings, slow_s=one_slow_pass_s(settings.timeouts), least=least)
     return (
         f"repair.repair_budget_s ({repair.repair_budget_s} s) does not cover {_every_button_said(settings)}"
-        f"{_clock_share(settings).said}, which the dry-run account repair reserves as the live one would: a plan "
+        f"{_before_account(settings).said}, which the dry-run account repair reserves as the live one would: a plan "
         f"of that size is refused for want of time; at least {least} covers it{hint}",
     )
 

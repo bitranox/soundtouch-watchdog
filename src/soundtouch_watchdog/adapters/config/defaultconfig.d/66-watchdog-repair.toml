@@ -128,7 +128,9 @@ dry_run = true
 # [watchdog.repair] window_s. Repair acts on it only when [watchdog.repair] kinds lists "wedged";
 # then alerts.confirm_hold_s must be above 0, one configured notifier must carry both the wedged
 # alert and the repair reports, and repair_budget_s must cover three reads, the press and both
-# settles (130 s at the default timeouts). POWER is a toggle, so this stays a dry run (the two
+# settles (130 s at the default timeouts). A step that sent no key leaves an account repair the
+# rest of its pass, so beside a live account repair the budget covers both: 375 s at the default
+# timeouts (470 s with the clock repair live too). POWER is a toggle, so this stays a dry run (the two
 # reads, no key) until this dry_run is false as well: a live press needs [watchdog.repair]
 # enabled = true, [watchdog.repair] dry_run = false and this false.
 

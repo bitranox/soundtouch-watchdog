@@ -384,3 +384,56 @@ def test_one_notifier_with_the_alert_and_the_reports_lets_the_account_repair_loa
 def test_the_refusal_names_the_alert_the_reports_and_the_keys_to_change() -> None:
     for needed in ("one configured notifier", "account-short alert", "repair reports", "muted_kinds", "repairs on"):
         assert needed in ACCOUNT_SHORT_UNROUTED
+
+
+# --- beside the wedge repair: a step that sent no key leaves the account step the rest -----------
+
+#: Account repair and wedge repair listed together.
+WEDGED_AND_ACCOUNT = ["account-short", "wedged"]
+EVERY_KIND = ["account-short", "clock-reset", "wedged"]
+#: A wedge step that sent no key shares the pass with the account step: one press (130 s) first.
+PRESS_AND_SIX_S = 375
+#: The deadline 375 s needs, and the interval that deadline needs with 70 s of delivery after it.
+PRESS_AND_SIX_INTERVALS = {"pass_deadline_s": 571, "site_pass_s": 642}
+#: One live clock speaker (95 s), one press (130 s) and six buttons (245 s).
+EVERY_STEP_S = 470
+
+
+@pytest.mark.parametrize("wedged", [{"dry_run": False}, {"dry_run": True}], ids=["wedged-live", "wedged-dry"])
+def test_a_live_account_repair_beside_the_wedge_repair_needs_a_press_and_six_buttons(wedged: dict[str, Any]) -> None:
+    # One refusal names the sum: a slow step that sent no key must not cost a due repair its pass.
+    repair = _live_accounts(kinds=WEDGED_AND_ACCOUNT, wedged=wedged, repair_budget_s=PRESS_AND_SIX_S - 1)
+    problems = _problems(repair, intervals=PRESS_AND_SIX_INTERVALS)
+    assert "(374 s) to cover a repair of all 6 preset buttons (245 s" in problems
+    assert "after one wedge step (130 s: 4 x timeouts.speaker_budget_s and 2 x repair.wedged.settle_s" in problems
+    assert "at least 375" in problems
+    assert "to cover one press" not in problems
+    loaded = _load({**repair, "repair_budget_s": PRESS_AND_SIX_S}, intervals=PRESS_AND_SIX_INTERVALS)
+    assert loaded.repair.repair_budget_s == PRESS_AND_SIX_S
+
+
+def test_every_step_live_needs_the_clock_speaker_the_press_and_six_buttons() -> None:
+    problems = _problems(_live_accounts(kinds=EVERY_KIND, wedged={"dry_run": False}), intervals={})
+    assert "after one live clock speaker (95 s" in problems
+    assert "after one wedge step (130 s" in problems
+    assert (
+        "at least 470, with intervals.pass_deadline_s at least 666 and intervals.site_pass_s at least 737" in problems
+    )
+
+
+def test_a_dry_run_account_repair_beside_the_wedge_repair_is_warned_of_with_the_press() -> None:
+    settings = _load(_repair(kinds=WEDGED_AND_ACCOUNT), intervals=SHIPPED_BUDGET)
+    (warning,) = repair_warnings(settings)
+    assert "after one wedge step (130 s" in warning
+    assert "at least 375" in warning
+
+
+def test_a_plan_no_budget_carries_counts_the_wedge_step_s_share() -> None:
+    advice = budget_advice(
+        _load(
+            _live_accounts(kinds=WEDGED_AND_ACCOUNT, repair_budget_s=PRESS_AND_SIX_S), intervals=PRESS_AND_SIX_INTERVALS
+        )
+    )
+    said = advice(305.0)
+    assert said.startswith("raise repair.repair_budget_s to cover it; after one wedge step (130 s")
+    assert ": at least 435, " in said
