@@ -7,9 +7,10 @@ window. The key is sent as the button sends it, a press and then its release: a 
 was never taken leaves the key held down, and the firmware acts on neither.
 
 What the speaker does with the key is read right after it (:func:`after_press`) and judged again by
-the next regular pass old enough (:func:`judge_wedge`). A speaker that woke into playback, on its
-own station or in the house zone, was most likely not wedged in the way the reads said, and turns
-the preset and POWER-press repairs off until a person resets it (:attr:`WedgeRecord.latches`). A press that did not
+the next regular pass old enough (:func:`judge_wedge`). A speaker either read finds woken into
+playback, on its own station or in the house zone, was most likely not wedged in the way the reads
+said, and turns the preset and POWER-press repairs off until a person resets it
+(:attr:`WedgeRecord.latches`). A press that did not
 clear the speaker, judged still wedged or never read well enough to judge, holds that one speaker
 against any further press until a person resets it (:attr:`WedgeRecord.holds_speaker`): a second
 toggle on a box one press did not fix may switch it off, so such a case only alerts.
@@ -41,6 +42,7 @@ __all__ = [
     "judge_wedge",
     "release_step",
     "wedge_alert_key",
+    "zone_device",
 ]
 
 #: The source a speaker that is switched off names: what a cleared wedge reads after its press.
@@ -117,6 +119,26 @@ class AfterPress(StrEnum):
         """
         return self in (AfterPress.PLAYING, AfterPress.ZONE)
 
+    @property
+    def said(self) -> str:
+        """What the speaker was read as, for a record's detail: "the speaker <said>".
+
+        Examples:
+            >>> AfterPress.STANDBY.said
+            'reads standby'
+        """
+        return _SAID[self]
+
+
+#: What the speaker was read as, by what it showed, for a record's detail.
+_SAID: Final = {
+    AfterPress.UNREAD: "did not answer the read",
+    AfterPress.STILL_WEDGED: "still reads wedged",
+    AfterPress.STANDBY: "reads standby",
+    AfterPress.PLAYING: "plays a source of its own",
+    AfterPress.ZONE: "plays another speaker's stream: the house zone",
+}
+
 
 def after_press(reading: SpeakerReading | None) -> AfterPress:
     """Classify the read made right after a press.
@@ -150,6 +172,23 @@ def after_press(reading: SpeakerReading | None) -> AfterPress:
     if playing.source == RADIO_SOURCE and playing.device_id and playing.device_id != own:
         return AfterPress.ZONE
     return AfterPress.PLAYING
+
+
+def zone_device(reading: SpeakerReading, after: AfterPress) -> str:
+    """The device id whose stream a speaker read in the house zone plays; empty for any other read.
+
+    The record keeps the zone's speaker by device id; its report names it from the names it holds then.
+
+    Args:
+        reading: The read ``after`` was classified from.
+        after: What :func:`after_press` made of it.
+
+    Returns:
+        The other speaker's device id when ``after`` is the house zone, else ``""``.
+    """
+    if after is not AfterPress.ZONE or reading.playing is None:
+        return ""
+    return reading.playing.device_id
 
 
 class WedgeResult(StrEnum):
@@ -239,8 +278,9 @@ class WedgeRecord:
         name: The speaker's name, for its report.
         account: The speaker's account; ``None`` when it reported none.
         result: How it ended, so far.
-        after: What the read right after the press showed; ``None`` before a press.
-        playing_device: The device id the read after the press named as playing, when not its own.
+        after: What the read right after the press showed; ``None`` before a press. For a press
+            the judging pass read awake, what that pass showed.
+        playing_device: The device id the read that found it in the house zone named as playing.
         detail: One line: what happened.
         reported: A notifier took its report.
         released: ``release-speaker`` released the speaker this press held; only a press that did not
@@ -449,8 +489,10 @@ def judge_wedge(
 ) -> WedgeRecord:
     """Judge a press awaiting its verdict by a regular pass's reading of the speaker.
 
-    Only a press at least ``min_age_s`` old is judged. ``held`` when the speaker answers with its
-    radio source ready and not wedged; ``did-not-hold`` when it answers wedged. A speaker that was
+    Only a press at least ``min_age_s`` old is judged. ``did-not-hold`` when the speaker answers
+    wedged; ``woke`` when it answers playing, read as :func:`after_press` reads it (its own source,
+    or the house zone), exactly as if the read right after the press had seen it; ``held`` when it
+    answers with its radio source ready, not wedged and not playing. A speaker that was
     not read, or answered with its radio not ready, is waited for, and given up ``not-verified``
     once the press is ``give_up_after_s`` old.
 
@@ -478,6 +520,14 @@ def judge_wedge(
     if reading is not None and reading.reachable and reading.info is not None:
         if reading.wedged:
             return replace(record, result=WedgeResult.DID_NOT_HOLD, detail="the speaker still reads wedged")
+        # The read right after the press can miss a wake (no answer at the settle, or a box that
+        # wakes later): a speaker this pass reads playing woke as surely as one read so then.
+        seen = after_press(reading)
+        if seen.latches:
+            said = f"a regular pass {now - record.at} s after the press read the speaker {seen.said}"
+            detail = f"{record.detail}; {said}" if record.detail else said
+            zone = zone_device(reading, seen)
+            return replace(record, result=WedgeResult.WOKE, after=seen, playing_device=zone, detail=detail)
         if reading.radio_ready:
             detail = "the speaker answers with its radio source ready and not wedged"
             return replace(record, result=WedgeResult.HELD, detail=detail)

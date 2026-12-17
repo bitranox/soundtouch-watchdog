@@ -166,6 +166,55 @@ def test_a_speaker_that_woke_is_reported_urgently_and_latches(tmp_path: Path) ->
     assert latch.reason is LatchReason.WOKE_AFTER_PRESS
 
 
+def _pressed_unread_then(rig: Rig, now_playing: bytes) -> PassOutcome:
+    """Press with the read right after it failing, then judge on a pass that reads ``now_playing``."""
+    speaker = rig.site.speakers[TARGET.ip]
+    speaker.after_press = (500, b"")
+    for n in range(3):
+        rig.run(at=NOW + n * STEP_S)
+    assert (_wedge(rig).result, _wedge(rig).after) == (WedgeResult.PRESSED, AfterPress.UNREAD)
+    speaker.now_playing_status, speaker.now_playing = 200, now_playing
+    return rig.run(at=NOW + 3 * STEP_S)
+
+
+def test_a_press_judged_playing_in_the_zone_woke_latches_and_names_the_zone_s_speaker(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    zone = f'<nowPlaying deviceID="{PEER.device_id}" source="LOCAL_INTERNET_RADIO"/>'.encode()
+    judged = _pressed_unread_then(rig, zone)
+    assert (_wedge(rig).result, _wedge(rig).after) == (WedgeResult.WOKE, AfterPress.ZONE)
+    message = judged.routed["email"].message
+    assert message is not None
+    assert message.urgent
+    assert f"the house zone plays the stream of {PEER.name} ({PEER.device_id}); " in message.body
+    latch = rig.repairs().latch
+    assert latch is not None
+    assert latch.reason is LatchReason.WOKE_AFTER_PRESS
+    assert latch.detail.endswith(f"({PEER.device_id})")
+
+
+def test_a_press_judged_playing_its_own_station_woke_and_latches(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    own = f'<nowPlaying deviceID="{TARGET.device_id}" source="LOCAL_INTERNET_RADIO"/>'.encode()
+    judged = _pressed_unread_then(rig, own)
+    assert (_wedge(rig).result, _wedge(rig).after) == (WedgeResult.WOKE, AfterPress.PLAYING)
+    message = judged.routed["email"].message
+    assert message is not None
+    assert message.urgent
+    latch = rig.repairs().latch
+    assert latch is not None
+    assert latch.reason is LatchReason.WOKE_AFTER_PRESS
+
+
+def test_a_press_judged_in_standby_held_and_latches_nothing(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    judged = _pressed_unread_then(rig, STANDBY)
+    assert _wedge(rig).result is WedgeResult.HELD
+    assert rig.repairs().latch is None
+    message = judged.routed["email"].message
+    assert message is not None
+    assert not message.urgent
+
+
 def test_a_recheck_does_not_judge_a_press(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     for n in range(3):

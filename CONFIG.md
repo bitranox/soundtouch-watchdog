@@ -884,8 +884,10 @@ enabled, a pass may press POWER once on one such speaker:
   plays by name and device id. Every line that announces the latch names only the repairs `kinds`
   lists (without `wedged`, the words 0.2.0 used), and where `clock-reset` is listed says the clock
   repair is not latched and keeps running. Any other press is judged by the
-  first later regular pass old enough (the last `verify_after_s`): "held" when the speaker answers
-  as itself with its radio source READY and not wedged, "did not hold" when it is still wedged,
+  first later regular pass old enough (the last `verify_after_s`): "woke", with the same latch and
+  urgent report, when that pass reads the speaker playing (the read right after the press can miss
+  a box that did not answer then or woke later); "held" when the speaker answers as itself with its
+  radio source READY, not wedged and not playing; "did not hold" when it is still wedged,
   "not verified" when no pass read it well enough to judge within an hour;
 - a press that did not hold, or was not verified, holds its speaker: POWER is a toggle, so the
   watchdog does not press that speaker again, however long ago the press was. Its `wedged` alert

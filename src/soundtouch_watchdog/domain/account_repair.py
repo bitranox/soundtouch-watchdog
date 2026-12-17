@@ -674,12 +674,7 @@ class AccountRepairs:
             >>> AccountRepairs.empty().wedge_recorded("F0F000000001", woke).latch.reason.value
             'woke-after-press'
         """
-        latched = None
-        if record.result is WedgeResult.WOKE:
-            # The latch outlives the report, which names the zone's speaker from the names it holds
-            # then; the latch names it by the device id the record keeps.
-            zone = f" ({record.playing_device})" if record.playing_device else ""
-            latched = RepairLatch(since=record.at, reason=LatchReason.WOKE_AFTER_PRESS, detail=record.detail + zone)
+        latched = _woke_latch(record, since=record.at)
         return replace(self, wedges={**self.wedges, device_id: record}, latch=_first_latch(self.latch, latched))
 
     def begun(self, plan: RepairPlan, *, at: int) -> AccountRepairs:
@@ -858,7 +853,8 @@ class AccountRepairs:
         Each record goes through :func:`judge_repair`; a record that comes out SPREAD or
         did-not-hold latches the site (``_LATCHING``) from ``now``, its latch naming the account by
         its ending, the verdict and its outcome (:func:`outcome_line`), the speakers by the names
-        ``readings`` give them. A latch already set is kept.
+        ``readings`` give them. Each press goes through :func:`judge_wedge`; one that comes out
+        ``woke`` latches the site from ``now``. A latch already set is kept.
 
         Args:
             readings: The regular pass's readings, by device id.
@@ -879,13 +875,17 @@ class AccountRepairs:
         for account, record in records.items():
             if record != self.records[account]:
                 latch = _first_latch(latch, judged_latch(account, record, names, now=now, ending_width=ending_chars))
-        # A press's verdict never latches: a press that did not clear stays an alert with its fix line.
+        # A press that did not clear stays an alert with its fix line and latches nothing; a press
+        # this pass reads awake latches from now, as one the read right after it saw awake.
         wedges = {
             device_id: judge_wedge(
                 record, readings.get(device_id), now=now, min_age_s=min_age_s, give_up_after_s=GIVE_UP_AFTER_S
             )
             for device_id, record in self.wedges.items()
         }
+        for device_id, record in wedges.items():
+            if record != self.wedges[device_id]:
+                latch = _first_latch(latch, _woke_latch(record, since=now))
         return replace(self, records=records, latch=latch, wedges=wedges)
 
     def released(self, *, now: int, min_age_s: int) -> AccountRepairs:
@@ -1167,6 +1167,15 @@ def spread_speakers(record: AccountRepairRecord) -> tuple[str, ...]:
 def _first_latch(current: RepairLatch | None, candidate: RepairLatch | None) -> RepairLatch | None:
     # A latch already set is kept: it names what first turned repair off, until a reset clears it.
     return candidate if current is None else current
+
+
+def _woke_latch(record: WedgeRecord, *, since: int) -> RepairLatch | None:
+    # The latch outlives the report, which names the zone's speaker from the names it holds then;
+    # the latch names it by the device id the record keeps.
+    if record.result is not WedgeResult.WOKE:
+        return None
+    zone = f" ({record.playing_device})" if record.playing_device else ""
+    return RepairLatch(since=since, reason=LatchReason.WOKE_AFTER_PRESS, detail=record.detail + zone)
 
 
 def judged_latch(

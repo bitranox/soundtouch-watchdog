@@ -297,6 +297,16 @@ def test_only_a_press_that_held_its_speaker_is_ever_released(result: WedgeResult
         pytest.param(SpeakerReading(DEVICE, reachable=False), GIVE_UP_S, WedgeResult.NOT_VERIFIED, id="given-up"),
         pytest.param(None, GIVE_UP_S, WedgeResult.NOT_VERIFIED, id="not-read-given-up"),
         pytest.param(replace(ANSWERS, info=None), MIN_AGE_S, WedgeResult.PRESSED, id="no-info"),
+        pytest.param(
+            replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, OWN)), MIN_AGE_S, WedgeResult.WOKE, id="own-station"
+        ),
+        pytest.param(
+            replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, MASTER)), MIN_AGE_S, WedgeResult.WOKE, id="house-zone"
+        ),
+        pytest.param(
+            replace(ANSWERS, radio_ready=False, playing=NowPlaying("AUX", OWN)), MIN_AGE_S, WedgeResult.WOKE, id="aux"
+        ),
+        pytest.param(replace(ANSWERS, playing=None), MIN_AGE_S, WedgeResult.HELD, id="named-nothing-ready"),
     ],
 )
 def test_a_press_is_judged_by_a_later_reading(reading: SpeakerReading | None, age: int, expected: WedgeResult) -> None:

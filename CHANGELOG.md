@@ -12,7 +12,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   apart both read wedged, and reads it again 5 s after the press. A speaker that woke into
   playback latches the preset and POWER-press repairs off until `repair-reset` and is reported
   urgently, naming the zone's speaker by name and device id; a later regular pass judges any
-  other press. The latch line, a press's report and `repair-reset` name only the repairs
+  other press, and one that reads the speaker playing ends it the same way. The latch line, a press's report and `repair-reset` name only the repairs
   `[watchdog.repair] kinds` lists (a site without `wedged` keeps 0.2.0's "preset repair" and
   "account repair"), and only a site that lists `clock-reset` is told the clock repair is not
   latched and keeps running. A dry run's report line says it would have pressed POWER, and a press

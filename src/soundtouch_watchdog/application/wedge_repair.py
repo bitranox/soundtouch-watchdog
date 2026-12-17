@@ -14,7 +14,7 @@ chose the speaker):
 4. A press that provably never landed ends ``press-failed``. Otherwise wait ``settle_s`` and read
    once more (:func:`~soundtouch_watchdog.domain.wedge_repair.after_press`): a speaker that woke into
    playback ends ``woke`` and latches; anything else ends ``pressed``, for the next regular pass old
-   enough to judge.
+   enough to judge, which ends it ``woke`` and latches in turn when that pass reads it playing.
 
 The step starts only while the repair budget covers it whole: three reads, the press and both
 settles, each at its own bound.
@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..domain.repair_types import Refusal, RefusalReason
-from ..domain.wedge_repair import AfterPress, WedgeRecord, WedgeResult, after_press
+from ..domain.wedge_repair import WedgeRecord, WedgeResult, after_press, zone_device
 from .repair_budget import RepairBudget
 
 if TYPE_CHECKING:
@@ -165,22 +165,11 @@ def _wedged(reading: SpeakerReading) -> bool:
     return resolved.reachable and resolved.info is not None and resolved.wedged
 
 
-#: What the speaker was read as after the press, for the record's detail.
-_SAID = {
-    AfterPress.UNREAD: "did not answer the read",
-    AfterPress.STILL_WEDGED: "still reads wedged",
-    AfterPress.STANDBY: "reads standby",
-    AfterPress.PLAYING: "plays a source of its own",
-    AfterPress.ZONE: "plays another speaker's stream: the house zone",
-}
-
-
 def _after(plan: PressPlan, at: int, attempt: PressAttempt, reading: SpeakerReading, *, settle_s: int) -> WedgeRecord:
     resolved = reading.resolved()
     after = after_press(resolved)
-    # The zone's speaker is kept by device id and named by the report, from the names it holds then.
-    zone = resolved.playing.device_id if after is AfterPress.ZONE and resolved.playing is not None else ""
-    detail = f"POWER pressed ({attempt.detail}); {settle_s} s later the speaker {_SAID[after]}"
+    zone = zone_device(resolved, after)
+    detail = f"POWER pressed ({attempt.detail}); {settle_s} s later the speaker {after.said}"
     result = WedgeResult.WOKE if after.latches else WedgeResult.PRESSED
     return WedgeRecord(
         at=at,

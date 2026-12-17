@@ -210,12 +210,22 @@ def _reading(*, wedged: bool) -> SpeakerReading:
 @pytest.mark.parametrize(
     ("wedged", "expected"), [(False, WedgeResult.HELD), (True, WedgeResult.DID_NOT_HOLD)], ids=["held", "not-held"]
 )
-def test_a_regular_pass_judges_a_press_and_no_verdict_latches(wedged: bool, expected: WedgeResult) -> None:
+def test_a_regular_pass_judges_a_press_held_or_not_and_neither_latches(wedged: bool, expected: WedgeResult) -> None:
     judged = _repairs(**{TARGET: PRESSED}).judged(
         {TARGET: _reading(wedged=wedged)}, now=NOW + 70, min_age_s=70, ending_chars=4
     )
     assert judged.wedges[TARGET].result is expected
     assert judged.latch is None
+
+
+def test_a_press_a_regular_pass_reads_in_the_zone_woke_and_latches_from_that_pass() -> None:
+    zone = replace(_reading(wedged=False), playing=NowPlaying("LOCAL_INTERNET_RADIO", "F0F000000009"))
+    judged = _repairs(**{TARGET: PRESSED}).judged({TARGET: zone}, now=NOW + 70, min_age_s=70, ending_chars=4)
+    woke = judged.wedges[TARGET]
+    assert (woke.result, woke.after, woke.playing_device) == (WedgeResult.WOKE, AfterPress.ZONE, "F0F000000009")
+    assert judged.latch is not None
+    assert (judged.latch.since, judged.latch.reason) == (NOW + 70, LatchReason.WOKE_AFTER_PRESS)
+    assert judged.latch.detail.endswith("(F0F000000009)")
 
 
 def test_a_press_unread_is_given_up_after_the_account_repair_s_span() -> None:
