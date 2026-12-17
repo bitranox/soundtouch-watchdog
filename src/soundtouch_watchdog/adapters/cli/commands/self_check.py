@@ -10,7 +10,7 @@ import lib_log_rich.runtime
 import rich_click as click
 from click.exceptions import Exit
 
-from soundtouch_watchdog.adapters.config.watchdog import message_routing, serve_stop_sizing
+from soundtouch_watchdog.adapters.config.watchdog import account_repair_policy, message_routing, serve_stop_sizing
 from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.application.self_check import (
     ProblemKind,
@@ -90,7 +90,9 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
     state not yet reported, alerting keys, failing notifiers, each repair kind's mode (live or dry
     run), whether account repair is latched off, an account repair in progress (shown as the file
     holds it: the next pass turns one a stopped process left into interrupted) and the speakers a
-    repair still waits to judge; none of these four is a problem. Run it as the user serve runs as.
+    repair still waits to judge; none of these four is a problem. While short is listed: how many
+    speakers the passes saw holding a button for its restore from the other speakers, a problem
+    (short-presence-empty) once passes kept that and saw none. Run it as the user serve runs as.
 
     Exit codes: 0 all good, 1 problems found (each listed), 2 the state file is corrupt or the
     command itself failed, 75 the resolver could not answer for repair.speaker_service_url's name
@@ -135,6 +137,8 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
         repair_modes=settings.repair.repair_modes,
         account_ending_chars=settings.alerts.account_ending_chars,
         latch_words=latch_words(settings.repair.kinds),
+        # The pass's own rule for keeping presence (watch_pass._with_presence), so the two cannot differ.
+        short_listed=account_repair_policy(settings).repairs_shorts,
     )
     try:
         with lib_log_rich.runtime.bind(job_id="cli-self-check", extra={"command": _COMMAND}):

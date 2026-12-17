@@ -53,6 +53,7 @@ from soundtouch_watchdog.domain.account_repair import (
 from soundtouch_watchdog.domain.baseline import ACCOUNT_ENDING_CHARS, Baseline
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
+from soundtouch_watchdog.domain.presence import Presence, SlotHeld
 from soundtouch_watchdog.domain.readings import DeviceRef
 from soundtouch_watchdog.domain.repair_types import RepairResult
 from soundtouch_watchdog.domain.watch import AlertKey, KeyState
@@ -1393,3 +1394,161 @@ def test_the_report_s_default_account_ending_is_the_settings_default() -> None:
     assert AlertSettings().account_ending_chars == ACCOUNT_ENDING_CHARS
     assert config.account_ending_chars == ACCOUNT_ENDING_CHARS
     assert AccountRepairState().ending_width == ACCOUNT_ENDING_CHARS
+
+
+# --- the short repair's presence history -----------------------------------------------------------
+
+#: The short repair listed, a dry run: every pass then keeps each speaker's presence.
+_DRY_SHORT = {
+    "intervals": {"pass_deadline_s": 450},
+    "repair": {
+        "enabled": True,
+        "kinds": ["account-short", "short"],
+        "speaker_service_url": "http://192.0.2.10:8000",
+    },
+}
+_DRY_ACCOUNT = {
+    "intervals": {"pass_deadline_s": 450},
+    "repair": {"enabled": True, "kinds": ["account-short"], "speaker_service_url": "http://192.0.2.10:8000"},
+}
+
+
+def _passes_at(path: Path, data: dict[str, Any], *at: int) -> None:
+    """Regular passes over the account's site at ``at``, as serve runs them: they keep the presence."""
+    settings = load_watchdog_settings(data)
+    for when in at:
+        store = FileStateStore(path, clock=FixedClock(when), create=False)
+        opener = site_opener(transport=account_site().transport(), clock=FixedClock(when))
+        with opener(settings) as access:
+            run_pass(access, store, kind=PassKind.SITE, config=pass_config(settings, notifiers=("ntfy",)))
+
+
+def _never_seen_holding(state: StoredState) -> StoredState:
+    # What a pass keeps for a speaker it read without trusted presets (wedged, radio source not
+    # READY) or did not read: no button held, no run of answering passes.
+    with_speakers = _with_speakers(3)(state)
+    presence = {device_id: Presence({}, None) for device_id in with_speakers.watch.baselines}
+    return replace(with_speakers, account_repairs=replace(with_speakers.account_repairs, presence=presence))
+
+
+def _seen_holding(state: StoredState) -> StoredState:
+    # What the short repair's passes left while it was listed: each speaker held button 3.
+    with_speakers = _with_speakers(3)(state)
+    seen = Presence({3: SlotHeld(NOW - 300, matched=True)}, NOW - 900)
+    presence = dict.fromkeys(with_speakers.watch.baselines, seen)
+    return replace(with_speakers, account_repairs=replace(with_speakers.account_repairs, presence=presence))
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_without_short_listed_a_presence_the_file_still_holds_changes_no_byte_of_the_report(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    # A state the short repair left before it was unlisted, read before the next pass clears it:
+    # self-check prints what it printed for the same config before presence existed.
+    data = _data(tmp_path, **_DRY_ACCOUNT)
+    _saved(data, _with_speakers(3))
+    without = _run(cli_runner, data, as_json=as_json)
+    _saved(data, _seen_holding)
+    held = _run(cli_runner, data, as_json=as_json)
+    assert held.exit_code == without.exit_code == 0, held.output
+    assert held.stdout == without.stdout
+    if as_json:
+        state = _envelope(held)["data"]["state"]
+        assert list(state) == [
+            "last_pass_at",
+            "last_pass_age_s",
+            "last_pass_stale",
+            "failing_passes",
+            "corrupt_notice",
+            "alerting_keys",
+            "notifier_streaks",
+            "account_repair",
+        ]
+    else:
+        assert held.stdout.splitlines()[3:] == [
+            "repair:           account-short dry run",
+            "state lock:       free",
+            "state directory:  this user may create files",
+            "state file write: this user may write it",
+            "last pass:        2026-09-27 16:20 CEST, 300 s ago (site interval 600 s)",
+            "failing passes:   0",
+            "corrupt notice:   none",
+            "alerting keys:    0",
+            "notifier health:  no notifier failing",
+            "repair latch:     none",
+            "repair running:   none",
+            "repair pending:   none",
+            "all good",
+        ]
+
+
+def test_short_listed_before_any_pass_kept_presence_says_none_yet_and_is_no_problem(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    # Right after short is listed: the last pass is an earlier serve's, which kept no presence.
+    data = _data(tmp_path, **_DRY_SHORT)
+    _saved(data, _with_speakers(3))
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert (
+        "short presence:   none kept yet: serve keeps it from its first pass after a start with short listed"
+    ) in result.stdout.splitlines()
+    assert _problems(result) == []
+    as_json = _run(cli_runner, data, as_json=True)
+    assert as_json.exit_code == 0, as_json.output
+    assert _envelope(as_json)["data"]["state"]["short_presence"] == {
+        "kept": False,
+        "speakers": 3,
+        "seen_holding": 0,
+        "answering": 0,
+        "answering_since": None,
+        "last_held_at": None,
+    }
+
+
+def test_short_listed_after_passes_counts_the_speakers_seen_holding_a_button(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    # The presence as two of serve's own passes keep it: it grows with every pass.
+    data = _data(tmp_path, **_DRY_SHORT)
+    path = _saved(data, lambda state: state)
+    _passes_at(path, data, NOW - 900, NOW - 300)
+    result = _run(cli_runner, data)
+    assert (
+        "short presence:   2 of 2 speakers seen holding a button, last 2026-09-27 16:20 CEST; 2 answering "
+        "since 2026-09-27 16:10 CEST"
+    ) in result.stdout.splitlines()
+    assert "short-presence-empty" not in _kinds(_run(cli_runner, data, as_json=True))
+    assert _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]["short_presence"] == {
+        "kept": True,
+        "speakers": 2,
+        "seen_holding": 2,
+        "answering": 2,
+        "answering_since": NOW - 900,
+        "last_held_at": NOW - 300,
+    }
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_short_listed_with_passes_that_saw_no_speaker_holding_a_button_is_a_problem(
+    cli_runner: CliRunner, tmp_path: Path, as_json: bool
+) -> None:
+    # Passes kept presence, and none saw a speaker holding a button: every button lost now would
+    # be refused as never held, which looks like a quiet site unless it is said.
+    data = _data(tmp_path, **_DRY_SHORT)
+    _saved(data, _never_seen_holding)
+    result = _run(cli_runner, data, as_json=as_json)
+    assert result.exit_code == 1, result.output
+    said = (
+        "the short repair is listed, but no pass that kept presence saw any of the 3 speakers holding a "
+        "button: a button lost now is refused as never held (no-source); a speaker is seen only while it "
+        "answers as itself, its radio source is READY and it is not wedged"
+    )
+    if as_json:
+        assert _kinds(result) == ["short-presence-empty"]
+        assert _envelope(result)["data"]["problems"][0]["message"] == said
+        assert _envelope(result)["data"]["state"]["short_presence"]["seen_holding"] == 0
+    else:
+        lines = result.stdout.splitlines()
+        assert "short presence:   0 of 3 speakers seen holding a button; none answering" in lines
+        assert _problems(result) == [f"problem:          {said}"]

@@ -6,6 +6,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+- `self-check` shows the short repair's presence history while `short` is listed, on a
+  `short presence` line and as `data.state.short_presence` under `--json` (`kept`, `speakers`,
+  `seen_holding`, `answering`, `answering_since`, `last_held_at`): how many speakers some pass saw
+  holding a button, the latest pass that did, and since when the speakers answer. None kept yet
+  (before the first pass after a start with `short` listed) is no problem; passes that kept it and
+  saw no speaker holding a button are, as `short-presence-empty` (exit 1), since every button lost
+  then is refused `no-source`. `install-service` counts that problem among the ones earlier passes
+  left. Without `short` listed the text and the JSON are unchanged.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

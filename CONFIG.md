@@ -968,6 +968,17 @@ speaker itself (`POST /storePreset` on the speaker's port 8090):
   keeps going out with its fix line and a note saying why it was not stored, until a person puts
   the button back.
 
+While `short` is listed (a dry run included), every pass keeps that record of each speaker: the last
+pass it held each button and its run of answering passes. `self-check` shows it on its
+`short presence` line (`data.state.short_presence` under `--json`): how many speakers some pass saw
+holding a button, the latest pass that did, and since when the speakers answer, so a record that
+stops growing shows. Before the first pass after a start with `short` listed it says none is kept
+yet, which is no problem. Once passes kept it and none of them saw any speaker holding a button,
+`self-check` reports `short-presence-empty` (exit 1): every button lost then is refused `no-source`.
+A speaker is seen only while it answers as itself, its radio source is READY and it is not wedged,
+so passes on which every speaker was unreachable count the same, until one sees a speaker holding a
+button. Without `short` listed, `self-check` shows none of this.
+
 `[watchdog.repair.short]` (shipped in `66-watchdog-repair.toml`) holds its own switch:
 
 | Key       | Type    | Default | What it sets                                                         |

@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         AccountRepairState,
         SelfCheckConfig,
         SelfCheckReport,
+        ShortPresence,
         StateAccess,
         StateSummary,
     )
@@ -63,6 +64,9 @@ def render_self_check_text(report: SelfCheckReport, *, tz: tzinfo | None) -> str
     if report.state is not None:
         lines.extend(_state_lines(report.state, site_pass_s=config.site_pass_s, tz=tz))
         lines.extend(_repair_lines(report.state, tz=tz, words=config.latch_words))
+        # Only while short is listed: any other configuration prints the lines 0.3.0 printed.
+        if report.state.short_presence is not None:
+            lines.append(_line("short presence", _presence(report.state.short_presence, tz=tz)))
     lines.extend(_line("problem", problem.message) for problem in report.problems)
     lines.append(_verdict(report))
     return "\n".join(lines)
@@ -221,6 +225,17 @@ def _named(device_ids: tuple[str, ...], names: Mapping[str, str]) -> str:
     return ", ".join(names.get(device_id, device_id) for device_id in device_ids)
 
 
+def _presence(presence: ShortPresence, *, tz: tzinfo | None) -> str:
+    if not presence.kept:
+        return "none kept yet: serve keeps it from its first pass after a start with short listed"
+    seen = f"{presence.seen_holding} of {presence.speakers} speakers seen holding a button"
+    if presence.last_held_at is not None:
+        seen += f", last {shown_at(presence.last_held_at, tz)}"
+    if presence.answering_since is None:
+        return f"{seen}; none answering"
+    return f"{seen}; {presence.answering} answering since {shown_at(presence.answering_since, tz)}"
+
+
 def _verdict(report: SelfCheckReport) -> str:
     count = len(report.problems)
     return "all good" if not count else f"{count} problem(s) found"
@@ -229,7 +244,7 @@ def _verdict(report: SelfCheckReport) -> str:
 def _state_json(state: StateSummary) -> dict[str, Any]:
     failing = state.failing_passes
     notice = state.corrupt_notice
-    return {
+    document: dict[str, Any] = {
         "last_pass_at": state.last_pass_at,
         "last_pass_age_s": state.last_pass_age_s,
         "last_pass_stale": state.stale,
@@ -245,6 +260,21 @@ def _state_json(state: StateSummary) -> dict[str, Any]:
             for name, streak in state.notifier_streaks.items()
         },
         "account_repair": _account_repair_json(state.account_repair),
+    }
+    # Only while short is listed: any other configuration prints the object 0.3.0 printed, byte for byte.
+    if state.short_presence is not None:
+        document["short_presence"] = _presence_json(state.short_presence)
+    return document
+
+
+def _presence_json(presence: ShortPresence) -> dict[str, Any]:
+    return {
+        "kept": presence.kept,
+        "speakers": presence.speakers,
+        "seen_holding": presence.seen_holding,
+        "answering": presence.answering,
+        "answering_since": presence.answering_since,
+        "last_held_at": presence.last_held_at,
     }
 
 

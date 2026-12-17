@@ -1311,6 +1311,8 @@ _HISTORY_REPORTS = {
     ProblemKind.PASSES_FAILING: "3 pass(es) failed in a row (reported to you)",
     ProblemKind.NOTIFIER_FAILING: "the ntfy notifier failed 3 delivery(ies) in a row; last: 403",
     ProblemKind.CORRUPT_NOT_REPORTED: "the state file was corrupt and was moved aside to x; no message has reported it",
+    ProblemKind.SHORT_PRESENCE_EMPTY: "the short repair is listed, but no pass that kept presence saw any of the 3 "
+    "speakers holding a button",
 }
 
 

@@ -35,6 +35,13 @@ see whether the watchdog is alive. So it judges the user it runs as, and changes
   never loads the state. Each repair kind's effective mode comes from the configuration. None of
   these is a problem: a latch and an interrupted repair were already told to the owner by the
   messages, and ``serve`` runs with either.
+* While the short repair is listed, the presence history its restore from the other speakers reads
+  (:mod:`~..domain.presence`): how many speakers some pass saw holding a button, and how far back
+  their runs of answering passes reach, so a history that is not growing shows. None kept yet is no
+  problem: a pass keeps it only while ``short`` is listed, so the last pass may be from before. One
+  is: passes kept it and none of them saw any speaker holding a button, since every button lost
+  then is refused as never held. The file is the only witness of a pass, so a pass on which every
+  speaker was unreachable counts the same, until a pass sees one holding a button.
 
 Every problem found is listed; the verdict is the most severe of them.
 """
@@ -79,6 +86,7 @@ __all__ = [
     "SelfCheckConfig",
     "SelfCheckReport",
     "SelfCheckVerdict",
+    "ShortPresence",
     "StateAccess",
     "StateSummary",
     "run_self_check",
@@ -126,6 +134,8 @@ class ProblemKind(StrEnum):
     SENDS_NOTHING = "sends-nothing"
     #: The clock repair is live, but this user finds no program by its ssh's name.
     SSH_MISSING = "ssh-missing"
+    #: The short repair is listed and passes kept presence, but none saw any speaker holding a button.
+    SHORT_PRESENCE_EMPTY = "short-presence-empty"
 
 
 class SelfCheckVerdict(StrEnum):
@@ -194,6 +204,9 @@ class SelfCheckConfig:
         repair_modes: Each kind repair acts on, with its effective mode; empty while repair is off.
         account_ending_chars: How many last characters of an account id the report shows.
         latch_words: What the site latch stops, as the configured kinds name it.
+        short_listed: The short repair is listed, a dry run included
+            (:attr:`~..domain.account_repair.AccountRepairPolicy.repairs_shorts`, what the pass keeps presence
+            by): the report then shows the presence history.
     """
 
     notifiers: tuple[str, ...]
@@ -208,6 +221,7 @@ class SelfCheckConfig:
     repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
     account_ending_chars: int = ACCOUNT_ENDING_CHARS
     latch_words: LatchWords
+    short_listed: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -238,6 +252,34 @@ class AccountRepairState:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class ShortPresence:
+    """The short repair's presence history as the state file holds it: whether it is growing.
+
+    Attributes:
+        kept: A pass kept presence: one with ``short`` listed, as a pass without it keeps none.
+        speakers: Every speaker a presence names (each one the pass read, or a last-known-good
+            names) or a last-known-good names.
+        seen_holding: How many of them some pass saw holding a button: the ones a lost button can be
+            restored to from the other speakers.
+        answering: How many of them the latest pass read answering, in a run of answering passes.
+        answering_since: When the oldest of those runs began; ``None`` while none answers.
+        last_held_at: The latest pass that saw any of them holding a button; ``None`` while none did.
+    """
+
+    kept: bool
+    speakers: int
+    seen_holding: int
+    answering: int
+    answering_since: int | None
+    last_held_at: int | None
+
+    @property
+    def never_seen_holding(self) -> bool:
+        """Passes kept presence and none saw a speaker holding a button: the reported problem."""
+        return self.kept and not self.seen_holding
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class StateSummary:
     """What the state says about the watchdog.
 
@@ -254,6 +296,7 @@ class StateSummary:
         known_speakers: Every speaker with a last-known-good: what ``serve`` reads at least, so
             what its stop is sized for after a restart.
         account_repair: The latch and the repairs not ended, as the file holds them.
+        short_presence: The short repair's presence history; ``None`` while ``short`` is not listed.
     """
 
     last_pass_at: int | None
@@ -265,6 +308,7 @@ class StateSummary:
     notifier_streaks: Mapping[str, NotifierStreak]
     known_speakers: tuple[DeviceRef, ...] = ()
     account_repair: AccountRepairState = field(default_factory=AccountRepairState)
+    short_presence: ShortPresence | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -449,6 +493,22 @@ def _summary(stored: StoredState, *, config: SelfCheckConfig, now: int) -> State
         account_repair=_account_repair(
             stored.account_repairs, width=pass_ending_width(stored, shortest=config.account_ending_chars)
         ),
+        short_presence=_short_presence(stored) if config.short_listed else None,
+    )
+
+
+def _short_presence(stored: StoredState) -> ShortPresence:
+    # As loaded: a time ahead of the clock is the pass's to forget (without_times_ahead), under the lock.
+    presence = stored.account_repairs.presence
+    holding = [seen for seen in presence.values() if seen.last_held]
+    runs = [seen.answering_since for seen in presence.values() if seen.answering_since is not None]
+    return ShortPresence(
+        kept=bool(presence),
+        speakers=len(set(presence) | set(stored.watch.baselines)),
+        seen_holding=len(holding),
+        answering=len(runs),
+        answering_since=min(runs, default=None),
+        last_held_at=max((pair.at for seen in holding for pair in seen.last_held.values()), default=None),
     )
 
 
@@ -493,4 +553,17 @@ def _state_problems(summary: StateSummary, *, config: SelfCheckConfig) -> list[P
     for name, streak in summary.notifier_streaks.items():
         message = f"the {name} notifier failed {streak.failures} delivery(ies) in a row; last: {streak.last_reason}"
         problems.append(Problem(ProblemKind.NOTIFIER_FAILING, message))
+    problems.extend(_presence_problems(summary.short_presence))
     return problems
+
+
+def _presence_problems(presence: ShortPresence | None) -> tuple[Problem, ...]:
+    """Passes kept presence and none saw a speaker holding a button; none kept yet is no problem."""
+    if presence is None or not presence.never_seen_holding:
+        return ()
+    message = (
+        f"the short repair is listed, but no pass that kept presence saw any of the {presence.speakers} "
+        "speakers holding a button: a button lost now is refused as never held (no-source); a speaker is "
+        "seen only while it answers as itself, its radio source is READY and it is not wedged"
+    )
+    return (Problem(ProblemKind.SHORT_PRESENCE_EMPTY, message),)
