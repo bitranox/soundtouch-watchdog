@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import rich_click as click
 
+from soundtouch_watchdog.adapters.config.watchdog import account_repair_policy
 from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.application.repair_command import RepairCommandRequest, RepairEnd, SpeakerQuery
 from soundtouch_watchdog.domain.baseline import shortened_account
@@ -200,8 +201,7 @@ def _mode_problems(settings: WatchdogSettings, *, dry_run: bool) -> tuple[str, .
         return (REPAIR_OFF,)
     if dry_run or repair.writes_accounts or repair.stores_presets:
         return ()
-    listed = (FindingKind.ACCOUNT_SHORT, FindingKind.SHORT) if repair.repairs_shorts else (FindingKind.ACCOUNT_SHORT,)
-    return (repair_not_live(listed),)
+    return (repair_not_live(account_repair_policy(settings).judged_kinds),)
 
 
 def _run(

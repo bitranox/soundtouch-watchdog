@@ -74,7 +74,7 @@ from ..domain.observe import last_seen_presets, observe
 from ..domain.policy import confirm, fold, withheld
 from ..domain.presence import observed_presence
 from ..domain.readings import DeviceListing, ServiceStatus
-from ..domain.repair_choice import choose_repair
+from ..domain.repair_choice import choose_repair, judged_in_order, refusal_of
 from ..domain.repair_types import Refusal, RefusalReason
 from ..domain.routing import RepairReports, route_digest, with_routed_repairs
 from ..domain.watch import AlertKey, WatchState
@@ -629,7 +629,7 @@ def _account_step(
     min_age_s = this.config.account_repair.min_age_s
     refused: tuple[Refusal, ...] = ()
     if run.policy.enabled and pressed is not None:
-        refused = _one_per_pass(findings, pressed, shorts=run.policy.repairs_shorts)
+        refused = _one_per_pass(findings, pressed, policy=run.policy)
     elif run.policy.enabled:
         inputs = RepairInputs(findings=findings, site=site, watch=prior.watch, repairs=repairs, now=this.now)
         step = repair_accounts(inputs, run=run, alerts=this.config.policy)
@@ -660,27 +660,15 @@ def _with_presence(
     return dataclasses.replace(repairs, presence=presence)
 
 
-def _one_per_pass(findings: tuple[Finding, ...], pressed: str, *, shorts: bool) -> tuple[Refusal, ...]:
-    # Every preset fault the account step would have judged: account-short, and short while listed.
+def _one_per_pass(findings: tuple[Finding, ...], pressed: str, *, policy: AccountRepairPolicy) -> tuple[Refusal, ...]:
+    # Every preset fault the account step would have judged, in the order it judges them.
     detail = f"one repair per pass: {pressed} was pressed POWER on this one"
-    kinds = (FindingKind.ACCOUNT_SHORT, FindingKind.SHORT) if shorts else (FindingKind.ACCOUNT_SHORT,)
     refused = tuple(
-        Refusal(
-            RefusalReason.ONE_PER_PASS,
-            f.subject,
-            detail,
-            kind=FindingKind.SHORT if f.kind is FindingKind.SHORT else None,
-        )
-        for kind in kinds
-        for f in sorted((f for f in findings if f.kind is kind), key=_subject_of)
+        refusal_of(f, Refusal(RefusalReason.ONE_PER_PASS, f.subject, detail)) for f in judged_in_order(findings, policy)
     )
     for refusal in refused:
         logger.info("account repair refused (%s) for %s: %s", refusal.reason.value, refusal.subject, refusal.detail)
     return refused
-
-
-def _subject_of(finding: Finding) -> str:
-    return finding.subject
 
 
 def _released(before: AccountRepairs, after: AccountRepairs) -> frozenset[str]:

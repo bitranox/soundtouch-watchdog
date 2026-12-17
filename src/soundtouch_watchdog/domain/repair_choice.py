@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from .repair_types import AccountView
     from .watch import Baseline
 
-__all__ = ["RepairChoice", "choose_repair", "confirmed_problem"]
+__all__ = ["RepairChoice", "choose_repair", "confirmed_problem", "judged_in_order", "refusal_of"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,33 +93,53 @@ def choose_repair(
     """
     plan: RepairPlan | None = None
     refused: list[Refusal] = []
-    for finding in _judged(inputs.findings, policy):
+    for finding in judged_in_order(inputs.findings, policy):
         account = account_of(finding.subject, inputs.site, inputs.watch)
         if only_account is not None and account != only_account:
             continue
         if plan is not None:
             shown = shortened_account(plan.account, width=ending_width)
             detail = f"one repair per pass: account {shown} is repaired on this one"
-            refused.append(_of(finding, Refusal(RefusalReason.ONE_PER_PASS, finding.subject, detail)))
+            refused.append(refusal_of(finding, Refusal(RefusalReason.ONE_PER_PASS, finding.subject, detail)))
             continue
         chosen = _choose(finding, account, inputs, policy=policy, alerts=alerts)
         if isinstance(chosen, Refusal):
-            refused.append(_of(finding, chosen))
+            refused.append(refusal_of(finding, chosen))
         else:
             plan = chosen
     return RepairChoice(plan=plan, refused=tuple(refused))
 
 
-def _judged(findings: tuple[Finding, ...], policy: AccountRepairPolicy) -> list[Finding]:
-    # A short finding is judged only while short is listed: on a site that repairs account-short
-    # alone, every short finding would otherwise add a kind-not-enabled refusal to each pass's log.
-    kinds = [FindingKind.ACCOUNT_SHORT]
-    if policy.plan is not None and FindingKind.SHORT in policy.plan.kinds:
-        kinds.append(FindingKind.SHORT)
-    return [f for kind in kinds for f in sorted((f for f in findings if f.kind is kind), key=_subject)]
+def judged_in_order(findings: tuple[Finding, ...], policy: AccountRepairPolicy) -> tuple[Finding, ...]:
+    """Every finding the account step judges, in the order it judges them.
+
+    Each kind of :attr:`~.account_repair.AccountRepairPolicy.judged_kinds` in turn, by subject: a
+    short finding only while short is listed, since on a site that repairs account-short alone every
+    short finding would otherwise add a kind-not-enabled refusal to each pass's log. The choice and
+    the pass's one-per-pass refusals both judge in this order.
+
+    Args:
+        findings: The pass's findings, of any kind.
+        policy: What the owner switched on for the account repair.
+
+    Returns:
+        The findings of the judged kinds, account-short ones first.
+    """
+    return tuple(
+        f for kind in policy.judged_kinds for f in sorted((f for f in findings if f.kind is kind), key=_subject)
+    )
 
 
-def _of(finding: Finding, refusal: Refusal) -> Refusal:
+def refusal_of(finding: Finding, refusal: Refusal) -> Refusal:
+    """``refusal`` as ``finding``'s own: a short finding's refusal names ``short`` as its kind.
+
+    Args:
+        finding: The finding refused.
+        refusal: Why, as the step refused it.
+
+    Returns:
+        The refusal, its kind set for a short finding.
+    """
     return replace(refusal, kind=FindingKind.SHORT) if finding.kind is FindingKind.SHORT else refusal
 
 
