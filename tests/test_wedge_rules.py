@@ -95,6 +95,42 @@ def test_the_rules_table_covers_every_result() -> None:
     assert set(RULES) == set(WedgeResult)
 
 
+#: The results after which a POWER key may have reached the speaker: only they are a pass's one repair.
+MAY_HAVE_PRESSED = {
+    WedgeResult.PRESSED,
+    WedgeResult.WOKE,
+    WedgeResult.HELD,
+    WedgeResult.DID_NOT_HOLD,
+    WedgeResult.NOT_VERIFIED,
+    WedgeResult.INTERRUPTED,
+}
+
+
+@pytest.mark.parametrize("result", list(WedgeResult))
+def test_only_a_step_that_may_have_sent_a_key_is_the_pass_s_repair(result: WedgeResult) -> None:
+    assert _record(result).may_have_pressed is (result in MAY_HAVE_PRESSED)
+
+
+@pytest.mark.parametrize(
+    ("result", "reported", "age_s", "kept"),
+    [
+        pytest.param(WedgeResult.IN_PROGRESS, True, 10**7, True, id="not-ended"),
+        pytest.param(WedgeResult.PRESSED, True, 10**7, True, id="not-judged"),
+        pytest.param(WedgeResult.DRY_RUN, False, 10**7, True, id="report-owed"),
+        pytest.param(WedgeResult.DID_NOT_HOLD, True, 10**7, True, id="holds-its-speaker"),
+        pytest.param(WedgeResult.DRY_RUN, True, LIVE.window_s - 1, True, id="in-window"),
+        pytest.param(WedgeResult.DRY_RUN, True, LIVE.window_s, False, id="dry-run-done"),
+        pytest.param(WedgeResult.CLEARED, True, LIVE.window_s, False, id="cleared-done"),
+        pytest.param(WedgeResult.HELD, True, LIVE.window_s, False, id="held-done"),
+    ],
+)
+def test_a_wedge_record_is_kept_while_something_needs_it(
+    result: WedgeResult, reported: bool, age_s: int, kept: bool
+) -> None:
+    record = _record(result, reported=reported)
+    assert record.kept(now=age_s, window_s=LIVE.window_s) is kept
+
+
 @pytest.mark.parametrize("result", list(WedgeResult))
 def test_what_each_result_latches_holds_and_owes(result: WedgeResult) -> None:
     record = _record(result)
@@ -102,12 +138,13 @@ def test_what_each_result_latches_holds_and_owes(result: WedgeResult) -> None:
     assert not replace(record, reported=True).owes_report
 
 
-#: result: does its window stand for a live press, and for a dry run
+#: result: does its window stand for a live press, and for a dry run. A step that sent no key keeps
+#: one too, so a speaker flapping in and out of setup costs the step's reads once per window.
 WINDOWED = {
     WedgeResult.IN_PROGRESS: (True, True),
-    WedgeResult.CLEARED: (False, False),
+    WedgeResult.CLEARED: (True, True),
     WedgeResult.DRY_RUN: (False, True),
-    WedgeResult.PRESS_FAILED: (False, False),
+    WedgeResult.PRESS_FAILED: (True, True),
     WedgeResult.PRESSED: (True, True),
     WedgeResult.WOKE: (True, True),
     WedgeResult.HELD: (True, True),
@@ -118,7 +155,7 @@ WINDOWED = {
 
 
 @pytest.mark.parametrize("result", list(WedgeResult))
-def test_a_window_stands_for_what_may_have_pressed(result: WedgeResult) -> None:
+def test_a_window_stands_for_what_may_have_pressed_or_sent_no_key(result: WedgeResult) -> None:
     record = _record(result, reported=True)
     inside = LIVE.window_s - 1
     live, dry = WINDOWED[result]
@@ -142,7 +179,7 @@ def test_a_press_not_ended_or_not_judged_keeps_its_window_however_old(result: We
 
 
 def test_an_owed_report_refuses_once_the_window_ended() -> None:
-    refusal = _record(WedgeResult.PRESS_FAILED).window_problem(OWN, now=0, policy=LIVE)
+    refusal = _record(WedgeResult.PRESS_FAILED).window_problem(OWN, now=LIVE.window_s, policy=LIVE)
     assert refusal is not None
     assert refusal.reason is RefusalReason.REPORT_OWED
 

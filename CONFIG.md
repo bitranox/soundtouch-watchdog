@@ -853,11 +853,16 @@ enabled, a pass may press POWER once on one such speaker:
 
 - only for a `wedged` alert the alert policy confirms on that pass (threshold 2 and the confirm
   hold), on a speaker the pass read, outside the repair latch, outside the window of the
-  speaker's own last press and of its account's preset repair; at most one speaker per pass, and
-  none on a pass that repairs an account (one repair per pass, site-wide);
+  speaker's own last repair step and of its account's preset repair; at most one speaker per pass.
+  A press that may have reached the speaker is the pass's one repair (one repair per pass,
+  site-wide): no account is repaired on that pass;
 - only after two reads `[watchdog.repair.wedged] settle_s` (5 s) apart both read wedged: a read
   that does not, or gets no answer, ends the repair "cleared" and sends no key, since POWER is a
-  toggle and a speaker that left setup by itself must not be switched;
+  toggle and a speaker that left setup by itself must not be switched. A cleared step, or a press
+  that was never sent, sent no key: it leaves the pass's account repair free, and it keeps the
+  speaker's window like a press, so a speaker flapping in and out of setup is read for a press once
+  per `window_s`, not on every pass. Until that window ends, the speaker's `wedged` alert carries
+  a note saying why it was not pressed and when it may be tried again;
 - a press is a press and a release; `settle_s` later the speaker is read once more. A speaker that
   woke into playback (its own station, or another speaker's stream: the house zone) ends the
   repair "woke", latches the preset and POWER-press repairs off until

@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
+
+import pydantic_core
+import pytest
+from pydantic import BaseModel, ValidationError
 
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
@@ -39,11 +43,10 @@ from soundtouch_watchdog.domain.account_repair import AccountRepairs, LatchReaso
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.watch import AlertKey
 from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgePolicy, WedgeRecord, WedgeResult
+from soundtouch_watchdog.domain.wedge_report import mark_wedge_reported
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
     from soundtouch_watchdog.application.ports import StateStore
 
@@ -54,6 +57,7 @@ KEY = AlertKey(FindingKind.WEDGED, TARGET.device_id)
 SETUP = f'<nowPlaying deviceID="{TARGET.device_id}" source="SETUP"/>'.encode()
 STANDBY = f'<nowPlaying deviceID="{TARGET.device_id}" source="STANDBY"/>'.encode()
 PRESS = [(TARGET.ip, "press", "POWER"), (TARGET.ip, "release", "POWER")]
+READ_NOW_PLAYING = f"GET http://{TARGET.ip}:8090/now_playing"
 STEP_LOGGER = "soundtouch_watchdog.application.watch_pass"
 
 
@@ -203,5 +207,103 @@ def test_a_pass_that_read_for_a_press_repairs_no_account(tmp_path: Path, caplog:
     refused = [r.getMessage() for r in caplog.records if "account repair refused (one-per-pass)" in r.getMessage()]
     assert refused == [
         f"account repair refused (one-per-pass) for {PEER.device_id}: "
-        f"one repair per pass: {TARGET.name} is read for a POWER press on this one"
+        f"one repair per pass: {TARGET.name} was pressed POWER on this one"
     ]
+
+
+def test_a_step_that_sent_no_key_leaves_the_account_repair_free_and_waits_out_its_window(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    repair = RepairSettings(enabled=True, speaker_service_url=SERVICE, repair_budget_s=245)
+    rig = _rig(tmp_path, repair=repair, whole=False)
+    caplog.set_level(logging.INFO, logger=STEP_LOGGER)
+    rig.run(at=NOW)
+    rig.run(at=NOW + STEP_S)
+    # The pass's own read and the step's first read find it wedged; the step's second read does not.
+    rig.site.speakers[TARGET.ip].now_playing_next = [(200, SETUP), (200, SETUP), (200, STANDBY)]
+    caplog.clear()
+    cleared = rig.run(at=NOW + 2 * STEP_S)
+    assert rig.site.keys == []
+    assert _wedge(rig).result is WedgeResult.CLEARED
+    # No key reached a speaker, so the account step plans by its own rules: here the wedged
+    # speaker keeps the account from reading whole, never the one-repair-per-pass rule.
+    account_step = [r.getMessage() for r in caplog.records if r.getMessage().startswith("account repair refused")]
+    assert [line.split(" for ")[0] for line in account_step] == ["account repair refused (not-quiet)"]
+    message = cleared.routed["email"].message
+    assert message is not None
+    assert "Repair: not pressed: at " in message.body
+    assert "did not read wedged, so no key was sent; it may be read for a press again after " in message.body
+    # Wedged again on the next pass: inside the step's window, only the pass's own read reads it.
+    before = len(rig.site.requests)
+    rig.run(at=NOW + 3 * STEP_S)
+    assert rig.site.requests[before:].count(READ_NOW_PLAYING) == 1
+    assert rig.site.keys == []
+
+
+class _AccountRepairsBefore(BaseModel, extra="forbid"):
+    """``account_repairs`` as 0.2.0's model reads it: no ``wedges`` key."""
+
+    records: dict[str, Any] = {}
+    views: dict[str, Any] = {}
+    latch: dict[str, Any] | None = None
+
+
+class _StateFileBefore(BaseModel, extra="forbid"):
+    """The state file's keys as 0.2.0's ``StateDocument`` reads them, ``extra="forbid"`` included.
+
+    The values are left to 0.2.0's own models; what a rollback trips on is a key it does not know.
+    """
+
+    schema_version: Literal[1]
+    last_pass_at: int | None
+    service_version: str | None
+    version_change: dict[str, Any] | None
+    keys: list[Any]
+    baselines: dict[str, Any]
+    last_seen: dict[str, Any]
+    failing_passes: dict[str, Any] = {}
+    corrupt_notice: dict[str, Any] | None = None
+    first_pass_summary: dict[str, Any] = {}
+    notifier_health: dict[str, Any] = {}
+    clock_repairs: dict[str, Any] = {}
+    message_floors: dict[str, Any] = {}
+    account_repairs: _AccountRepairsBefore = _AccountRepairsBefore()
+
+
+def _saved(rig: Rig) -> dict[str, Any]:
+    saved: dict[str, Any] = pydantic_core.from_json(rig.store().path.read_bytes())
+    return saved
+
+
+def test_a_rollback_after_a_dry_run_reads_the_state_with_the_previous_build_s_model(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.policy = replace(WEDGE, dry_run=True)
+    outcomes = [rig.run(at=NOW + n * STEP_S) for n in range(3)]
+    assert _wedge(rig).result is WedgeResult.DRY_RUN
+    # The pass's message carried the report: its delivery marks it, as serve marks it.
+    rig.save(mark_wedge_reported(rig.repairs(), [report.key for report in outcomes[-1].wedge_reports]))
+    # wedged taken out of kinds, and the press's window over: the next pass drops the record.
+    rig.policy = replace(WEDGE, enabled=False)
+    rig.run(at=NOW + 2 * STEP_S + WEDGE.window_s)
+    saved = _saved(rig)
+    assert "wedges" not in saved.get("account_repairs", {})
+    _StateFileBefore.model_validate(saved)
+
+
+def test_a_held_speaker_keeps_its_record_and_blocks_the_rollback(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    stuck = WedgeRecord(
+        at=NOW,
+        name=TARGET.name,
+        account=ACCOUNT,
+        result=WedgeResult.DID_NOT_HOLD,
+        after=AfterPress.STILL_WEDGED,
+        reported=True,
+    )
+    rig.save(AccountRepairs.empty().wedge_recorded(TARGET.device_id, stuck))
+    rig.policy = replace(WEDGE, enabled=False)
+    rig.run(at=NOW + 2 * WEDGE.window_s)
+    saved = _saved(rig)
+    assert TARGET.device_id in saved.get("account_repairs", {}).get("wedges", {})
+    with pytest.raises(ValidationError, match="wedges"):
+        _StateFileBefore.model_validate(saved)

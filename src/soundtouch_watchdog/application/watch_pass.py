@@ -30,7 +30,12 @@ Every clock repair record not yet reported rides in the pass's messages where a 
 Account repair reports ride the same way (:attr:`PassOutcome.account_reports`), and so do the
 wedge repair reports (:attr:`PassOutcome.wedge_reports`).
 
-After the clock step, the account step: every regular pass judges the speakers a repair left
+After the clock step, the wedge step, which may press POWER on one speaker; only a press that may
+have reached the speaker is the pass's one repair, so a step that sent no key leaves the account
+step free. A wedged alert says why its speaker was not pressed while such a step's window stands
+(:func:`~soundtouch_watchdog.domain.wedge_notes.wedge_notes`).
+
+Then the account step: every regular pass judges the speakers a repair left
 pending with its own readings and releases the held alert of every repair old enough to judge;
 while account repair is on, the pass keeps its account views, chooses at most one account and
 repairs it with the budget the clock step left. A repair that may have written holds its
@@ -69,6 +74,7 @@ from ..domain.repair_types import Refusal, RefusalReason
 from ..domain.routing import RepairReports, route_digest, with_routed_repairs
 from ..domain.watch import AlertKey, WatchState
 from ..domain.wedge_choice import choose_press
+from ..domain.wedge_notes import wedge_notes
 from ..domain.wedge_repair import WedgePolicy
 from ..domain.wedge_report import owed_wedge_reports
 from .account_repair import AccountRepairRun, repair_first_account
@@ -458,11 +464,13 @@ def _repaired(site: SiteReading, prior: StoredState, *, this: _Pass, run: ClockR
 
 @dataclass(frozen=True, slots=True)
 class _Pressed:
-    """The pass after its wedge step, the repair budget it left, and whom it read for a press."""
+    """The pass after its wedge step, the repair budget it left, and whom a key may have reached."""
 
     state: StoredState
     left_s: float
-    #: The speaker the step ran for; ``None`` when it planned none or the budget refused it.
+    #: The speaker a POWER key may have reached on this pass: the pass's one repair. ``None`` when
+    #: the step planned none, the budget refused it, or it sent no key (cleared, a press never
+    #: sent, a dry run): no key, nothing an account repair's verdict could be confused with.
     name: str | None = None
 
 
@@ -505,7 +513,7 @@ def _wedge_step(
         return _Pressed(state, result.left_s)
     record = result.record
     logger.info("wedge repair of %s: %s, %s", record.name, record.result.value, record.detail)
-    return _Pressed(state, result.left_s, record.name)
+    return _Pressed(state, result.left_s, record.name if record.may_have_pressed else None)
 
 
 def account_repair_run(
@@ -613,7 +621,7 @@ def _account_step(
 
 
 def _one_per_pass(findings: tuple[Finding, ...], pressed: str) -> tuple[Refusal, ...]:
-    detail = f"one repair per pass: {pressed} is read for a POWER press on this one"
+    detail = f"one repair per pass: {pressed} was pressed POWER on this one"
     short = sorted(f.subject for f in findings if f.kind is FindingKind.ACCOUNT_SHORT)
     for subject in short:
         logger.info("account repair refused (%s) for %s: %s", RefusalReason.ONE_PER_PASS.value, subject, detail)
@@ -791,6 +799,8 @@ def _judge(repaired: _Repaired, findings: tuple[Finding, ...], this: _Pass) -> _
         held_back=state.account_repairs.held_back(now=this.now, policy=this.config.account_repair.policy),
         released=repaired.released,
     )
+    # Keyed by the wedged alert, never by account-short: the two sets of notes cannot collide.
+    notes |= wedge_notes(state.account_repairs, now=this.now, policy=this.config.wedge_repair, tz=this.config.tz)
     routed = _routed(site, state, folded, this=this, reports=reports, notes=notes, ending_width=width)
     return _Judged(findings, folded, state, routed, reports)
 

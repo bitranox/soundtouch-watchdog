@@ -235,8 +235,8 @@ def test_a_press_holds_its_speaker_s_wedged_alert_until_its_verdict() -> None:
             replace(PRESSED, result=WedgeResult.HELD, reported=True),
             frozenset({ACCOUNT}),
             NOW + 10**7,
-            True,
-            id="known",
+            False,
+            id="account-still-known",
         ),
         pytest.param(
             replace(PRESSED, result=WedgeResult.HELD, reported=True), NONE_KNOWN, NOW + 10**7, False, id="gone"

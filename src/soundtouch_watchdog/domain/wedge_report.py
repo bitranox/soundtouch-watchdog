@@ -3,7 +3,8 @@
 A wedge record owes a report once its press ended (:attr:`~.wedge_repair.WedgeRecord.owes_report`):
 a dry run, a press that never landed, a speaker that woke, a press a later pass judged, one given
 up, one interrupted. A ``pressed`` record waits for its verdict, and a ``cleared`` one sent nothing
-and is only logged. Each owed report rides in every pass's message until a notifier that carries
+and owes no report: the pass logs it, and the speaker's ``wedged`` alert notes it while its window
+stands (:mod:`.wedge_notes`). Each owed report rides in every pass's message until a notifier that carries
 ``repairs`` took it; a delivery marks a record by compare and mark, (device id, start time), as the
 clock and account reports do.
 

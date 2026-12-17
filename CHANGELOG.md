@@ -14,8 +14,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   is not latched and keeps running, and the latch line says so) and is reported urgently, naming
   the zone's speaker; a later regular pass judges any other press. A press that did not hold, or
   could not be verified, holds its speaker until `repair-reset`, which names each speaker it
-  releases. At most one speaker per pass, none on a pass that repairs an account, each at most
-  once per `window_s`. It presses only
+  releases. At most one speaker per pass, each at most once per `window_s`. A press that may have
+  reached the speaker is the pass's one repair: no account is repaired on that pass. A step that
+  sent no key (the second read did not read wedged, or the press was never sent) leaves the account
+  repair free and keeps the speaker's window like a press, so a speaker flapping in and out of
+  setup is read for a press once per `window_s`; its `wedged` alert then says why it was not pressed
+  and when it may be tried again. It presses only
   while `[watchdog.repair] dry_run` and the new `[watchdog.repair.wedged] dry_run` are both
   false; the wedged switch defaults to true. The load refuses it with `alerts.confirm_hold_s = 0`
   or a `repair_budget_s` below one press (130 s at the default timeouts); `serve` and
@@ -25,8 +29,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `presses_in_progress`; `repair-reset` prints its own "interrupted: the POWER press on ..." line
   and, in `--json`, `interrupted_presses`. Those keys and `released` appear only when they list
   something, so a state without a press prints the same JSON as 0.2.0.
-- Rollback: take `wedged` out of `kinds` before installing an older build. A state file that holds
-  a wedge record is set aside by an older build, so one `repair-reset` follows.
+- Rollback to 0.2.0: take `wedged` out of `[watchdog.repair] kinds`, release every held speaker
+  (`repair-reset` names each), and keep this build running until `window_s` has passed since the
+  last press and its report was sent. A pass then drops every wedge record, and a state file that
+  holds none is saved as 0.2.0 saves it. A state file that still holds a wedge record is read by
+  0.2.0 as corrupt: copied to `<state file>.corrupt-<epoch>` and replaced with a fresh state, which
+  loses every last-known-good (the first pass takes them again and sends the first-pass summary),
+  every alert's count, hold and cooldown, the clock and account repair records with their windows
+  and owed reports, the notifier streaks and hourly floors, and the repair latch; while account
+  repair is on, 0.2.0 starts with automatic account repair latched off (`state-replaced`), so one
+  `repair-reset` follows.
 
 ## [0.2.0] - 2026-12-14
 

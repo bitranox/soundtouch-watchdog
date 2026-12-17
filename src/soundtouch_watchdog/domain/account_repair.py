@@ -882,9 +882,10 @@ class AccountRepairs:
 
         A record is dropped once its report was taken, its window has ended, and its account has
         no speaker left in ``accounts``: until then it is the only memory of a window and an owed
-        report. A wedge record goes by the same rule, its speaker's account standing for the
-        account, and stays while its press awaits a verdict or holds its speaker: dropped, the
-        hold would end without ``repair-reset``.
+        report. A wedge record goes by its own rule (:meth:`~.wedge_repair.WedgeRecord.kept`): it
+        stays while its press has not ended, its report is owed, it holds the alert or the speaker,
+        or its window is open, and goes once nothing needs it, whether or not the speaker's
+        account is still known.
 
         Args:
             accounts: Every account a speaker is known in, read or last-known-good.
@@ -899,11 +900,7 @@ class AccountRepairs:
             for account, record in self.records.items()
             if account in accounts or not record.reported or record.at + window_s > now
         }
-        wedges = {
-            device_id: w
-            for device_id, w in self.wedges.items()
-            if w.account in accounts or w.owes_report or w.holds_alert or w.holds_speaker or w.at + window_s > now
-        }
+        wedges = {device_id: w for device_id, w in self.wedges.items() if w.kept(now=now, window_s=window_s)}
         return replace(self, records=records, wedges=wedges)
 
 
