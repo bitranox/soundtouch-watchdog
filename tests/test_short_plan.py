@@ -303,6 +303,15 @@ def test_a_restore_the_presence_does_not_vouch_for_is_refused(
     assert _refused(_plan(presence=presence)) is reason
 
 
+def test_a_clock_stepped_back_never_lets_a_peer_that_missed_a_pass_vouch() -> None:
+    # Button 3 last held at H, the peer back one pass after H having missed one, then the host
+    # clock corrected back an hour: set back to the clock, both times would read equal.
+    missed = _with(PEER, Presence(PRESENT[PEER.device_id].last_held, HELD_AT + 600))
+    assert _refused(_plan(presence=missed)) is RefusalReason.PEER_MISSED_PASS
+    stepped = AccountRepairs(records={}, views={}, presence=missed).with_future_times_reset(now=HELD_AT - 3600)
+    assert _refused(_plan(presence=dict(stepped.presence))) is RefusalReason.NO_SOURCE
+
+
 def test_a_peer_answering_since_the_very_last_held_pass_vouches() -> None:
     assert isinstance(_plan(presence=_with(PEER, Presence({}, HELD_AT))), RepairPlan)
 

@@ -936,7 +936,8 @@ speaker itself (`POST /storePreset` on the speaker's port 8090):
   button, holds the same station there, answered on every pass since this speaker last held it
   (`peer-missed-pass`), and held the same set of buttons then (`set-differed`); a speaker that
   never held the button is refused (`no-source`), as is a station the other speakers disagree on
-  (`account-diverges`);
+  (`account-diverges`); a host clock set back behind any of those passes forgets them all, so a
+  button lost before that is refused `no-source` too;
 - each store re-reads the account first and refuses if a speaker lost the button meanwhile (the
   delete reaching the speakers one by one); stores go 1.5 s apart, and the repair waits
   `[watchdog.repair] settle_s` after the last; a store the speaker answers 2xx with an `<errors>`

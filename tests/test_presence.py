@@ -134,10 +134,26 @@ def test_a_speaker_neither_read_nor_known_is_dropped() -> None:
     assert "F0F0000000FF" not in observed_presence(gone, BOTH, _watch(last_pass_at=None), now=START, site_pass_s=PASS_S)
 
 
-def test_a_time_ahead_of_the_clock_is_taken_as_now() -> None:
-    ahead = {TARGET.device_id: Presence({3: SlotHeld(START + 900, True)}, START + 900)}
-    repairs = AccountRepairs(records={}, views={}, presence=ahead).with_future_times_reset(now=START)
-    assert repairs.presence[TARGET.device_id] == Presence({3: SlotHeld(START, True)}, START)
+def test_a_clock_stepped_back_behind_any_presence_time_forgets_every_presence() -> None:
+    # The peer's record holds nothing ahead; the target's does, so neither is kept.
+    behind = Presence({3: SlotHeld(START - 600, True)}, START - 1200)
+    ahead = {TARGET.device_id: Presence({3: SlotHeld(START + 900, True)}, START - 1200), PEER.device_id: behind}
+    repairs = AccountRepairs(records={}, views={}, presence=ahead)
+    assert repairs.with_future_times_reset(now=START).presence == {}
+    assert repairs.with_future_times_reset(now=START + 900).presence == ahead
+
+
+def test_a_run_started_ahead_of_the_clock_is_forgotten_too() -> None:
+    ahead = {PEER.device_id: Presence({}, START + 1)}
+    assert AccountRepairs(records={}, views={}, presence=ahead).with_future_times_reset(now=START).presence == {}
+
+
+def test_a_pass_after_the_clock_stepped_back_starts_every_speaker_again() -> None:
+    # The lost button 3 is forgotten with the rest; what each speaker holds now is stamped now.
+    prior = {d.device_id: Presence({3: SlotHeld(START + 900, True)}, START - 1200) for d in (TARGET, PEER)}
+    seen = observed_presence(prior, LOST, _watch(last_pass_at=START + 900), now=START, site_pass_s=PASS_S)
+    assert seen[TARGET.device_id] == Presence({p.slot: SlotHeld(START, False) for p in WITHOUT_3}, START)
+    assert seen[PEER.device_id] == Presence({p.slot: SlotHeld(START, False) for p in SIX}, START)
 
 
 # --- the state file --------------------------------------------------------------------------------

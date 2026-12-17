@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Final
 from .account_view import seen_unchanged
 from .baseline import shortened_account
 from .findings import FindingKind
-from .presence import Presence
+from .presence import Presence, without_times_ahead
 from .readings import RowVerdict
 from .repair import judgeable, presets_trusted
 from .repair_types import AccountView, Refusal, RefusalReason, RepairResult, StationKey
@@ -647,7 +647,8 @@ class AccountRepairs:
         since; kept, it would hold a slot, the quiet period or a window for the length of the skew.
         The fold re-arms a confirm hold armed ahead of the clock from now the same way. Covered: each
         record's start and first look, each wedge record's start, each view's ``at``, every slot
-        time and every presence's times.
+        time. A presence is no time to move: one holding a time ahead of the clock forgets every
+        presence (:func:`~.presence.without_times_ahead`), since moved times would lose their order.
 
         Args:
             now: Epoch seconds of this pass.
@@ -677,7 +678,7 @@ class AccountRepairs:
             for account, view in self.views.items()
         }
         wedges = {device_id: replace(w, at=min(w.at, now)) for device_id, w in self.wedges.items()}
-        presence = {device_id: seen.at_most(now) for device_id, seen in self.presence.items()}
+        presence = without_times_ahead(self.presence, now=now)
         return replace(self, records=records, views=views, wedges=wedges, presence=presence)
 
     def press_problem(self, subject: str, account: str | None, *, now: int, policy: WedgePolicy) -> Refusal | None:
