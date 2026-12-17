@@ -192,6 +192,9 @@ class InstallOutcome:
         before_start: What the check before the start reported about earlier passes
             (:data:`~.install_verdict.HISTORY_KINDS`), which did not block it, also beside a
             problem that did.
+        stood_before: What a check after a pass since the start still reported of those, about
+            the same notifier, streak, last pass or corrupt file: the site's own condition, which
+            does not fail the install, also beside a problem that did.
         summary: The outcome's last line: ``verified``, ``installed, not yet run (first pass
             pending)``, or the failure.
     """
@@ -203,6 +206,7 @@ class InstallOutcome:
     exit_code: int = 0
     problems: tuple[str, ...] = ()
     before_start: tuple[str, ...] = ()
+    stood_before: tuple[str, ...] = ()
     summary: str = ""
 
 
@@ -375,8 +379,8 @@ def install_checked(
     # completed and saved while systemd was still stopping it (between the enable above and the
     # kill) can no longer land inside the floored second that counts as "since the start".
     started_at = ports.clock()
-    after = _verified_after_start(plan, request=request, ports=ports, started_at=started_at)
-    return _with(dataclasses.replace(done, started=True), after)
+    after = _verified_after_start(plan, before=run, request=request, ports=ports, started_at=started_at)
+    return _with(dataclasses.replace(done, started=True, stood_before=after.noted), after)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -455,9 +459,11 @@ def _self_check(plan: InstallPlan, *, request: InstallRequest, ports: InstallPor
 
 
 def _verified_after_start(
-    plan: InstallPlan, *, request: InstallRequest, ports: InstallPorts, started_at: float
+    plan: InstallPlan, *, before: SelfCheckRun, request: InstallRequest, ports: InstallPorts, started_at: float
 ) -> Judged:
     """Check and ask systemd after the start; with ``--wait`` again until verified or the wait is spent.
+
+    ``before`` is the check before the start, against which each check after it is judged.
 
     systemd's status is read once right after the start too: a unit that restarted between that
     read and a later one failed in between. A failing first read only leaves that comparison out;
@@ -471,7 +477,7 @@ def _verified_after_start(
     begun = ports.monotonic()
     while True:
         run = _self_check(plan, request=request, ports=ports)
-        judged = judge_after_start(run, plan=plan, started_at=started_at, now=ports.clock())
+        judged = judge_after_start(run, before=before, plan=plan, started_at=started_at, now=ports.clock())
         status = ports.systemctl(*show, timeout_s=request.command_timeout_s)
         judged = with_unit_status(judged, status, unit_name=plan.unit_name, baseline=baseline)
         if judged.verification is not Verification.NOT_YET_RUN or request.wait_s <= 0:

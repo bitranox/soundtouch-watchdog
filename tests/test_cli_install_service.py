@@ -80,7 +80,7 @@ from soundtouch_watchdog.application.self_check import (
     run_self_check,
 )
 from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
-from soundtouch_watchdog.application.state import FailingPasses
+from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses
 from soundtouch_watchdog.application.systemd_unit import DROPIN_NAME, RunIdentity, UnitTimings, service_sandbox
 from soundtouch_watchdog.application.unit_status import SHOWN
 from soundtouch_watchdog.composition import AppServices, build_testing
@@ -162,27 +162,31 @@ def _as_the_unit_names_it(stdout: str, state_file: PurePosixPath) -> str:
 
 
 def _report(
-    *problems: tuple[ProblemKind, str],
+    *problems: tuple[ProblemKind, str] | Problem,
     state: PurePosixPath = STATE_DIRECTORY,
     stop: StopSizing | None = ONE_WAVE,
     last_pass_at: int | None = None,
     failing_since: int | None = None,
+    corrupt_moved_to: str | None = None,
 ) -> CommandResult:
     """``self-check --json``'s output for these problems, rendered by the real renderer.
 
     ``last_pass_at`` gives the report a state whose last completed pass started then;
-    ``failing_since`` one whose streak of failing passes began then.
+    ``failing_since`` one whose streak of failing passes began then; ``corrupt_moved_to`` one whose
+    unreported corrupt notice names that path. A problem given as a :class:`Problem` keeps what
+    else it names (the notifier of a ``notifier-failing``).
     """
     failing = FailingPasses() if failing_since is None else FailingPasses(consecutive=1, since=failing_since)
+    notice = None if corrupt_moved_to is None else CorruptNotice(moved_to=Path(corrupt_moved_to), found_at=EARLIER_PASS)
     summary = (
         None
-        if last_pass_at is None and failing_since is None
+        if last_pass_at is None and failing_since is None and notice is None
         else StateSummary(
             last_pass_at=last_pass_at,
             last_pass_age_s=None if last_pass_at is None else 0,
             stale=False,
             failing_passes=failing,
-            corrupt_notice=None,
+            corrupt_notice=notice,
             alerting=0,
             notifier_streaks={},
         )
@@ -202,7 +206,7 @@ def _report(
             latch_words=latch_words(()),
         ),
         state=summary,
-        problems=tuple(Problem(kind, message) for kind, message in problems),
+        problems=tuple(problem if isinstance(problem, Problem) else Problem(*problem) for problem in problems),
     )
     stdout = _as_the_unit_names_it(render_self_check_json(report, stop=stop), state / "state.json")
     return CommandResult(returncode=_SELF_CHECK_EXIT[report.verdict], stdout=stdout)
@@ -335,6 +339,7 @@ def test_print_json_is_one_envelope_with_the_paths_and_texts(cli_runner: CliRunn
         "exit_code": 0,
         "problems": [],
         "before_start": [],
+        "stood_before": [],
         "summary": "",
     }
     assert (data["written"], data["started"]) == ([], False)
@@ -733,6 +738,7 @@ def test_an_install_whose_self_check_reports_nothing_is_verified(cli_runner: Cli
         "exit_code": 0,
         "problems": [],
         "before_start": [],
+        "stood_before": [],
         "summary": VERIFIED_SUMMARY,
     }
     assert _envelope(result)["data"]["started"] is True
@@ -1386,32 +1392,177 @@ def test_wait_keeps_waiting_for_a_pass_since_the_start_while_history_is_pending(
     )
 
 
-#: What a pass since the start still finds of each kind when the cause was NOT fixed. Every kind is
-#: cleared by a serve that runs well (a fixed notifier by the start message delivered through it:
-#: the serve end-to-end test below), so what is left after a fresh pass is a live problem: here a
-#: notifier still refusing, whose streak the start message grew by one.
-_STILL_THERE_AFTER_A_FRESH_PASS = {
-    **_HISTORY_REPORTS,
-    ProblemKind.NOTIFIER_FAILING: "the ntfy notifier failed 4 delivery(ies) in a row; last: 403",
+# --- a pass since the start: what stood before the install, and what is new --------------------
+
+_FAILING_LINE = "1 pass(es) failed in a row (not reported yet)"
+_NTFY_AFTER = "the ntfy notifier failed 4 delivery(ies) in a row; last: 403"
+_EMAIL_AFTER = "the email notifier failed 1 delivery(ies) in a row; last: 535"
+_MOVED = "/var/lib/soundtouch-watchdog/state.json.corrupt-1"
+_MOVED_LATER = "/var/lib/soundtouch-watchdog/state.json.corrupt-2"
+_STOOD_SUMMARY = "verified; 1 problem(s) that stood before the install still stand"
+_FAILED_SUMMARY = "failed: self-check as soundtouch-watchdog exited 1"
+_STALE_LINE = _HISTORY_REPORTS[ProblemKind.LAST_COMPLETED_STALE]
+
+
+def _notifier(name: str, line: str) -> Problem:
+    return Problem(ProblemKind.NOTIFIER_FAILING, line, notifier=name)
+
+
+def _corrupt(moved_to: str) -> str:
+    return f"the state file was corrupt and was moved aside to {moved_to}; no message has reported it yet"
+
+
+#: A history problem self-check reported before the start and reports again after a pass since it:
+#: the site's own condition (a mail relay down, a message no notifier took), which no release fixes.
+_STOOD_BEFORE = {
+    "notifier-failing": (
+        _report(_notifier("ntfy", _NOTIFIER_LINE), last_pass_at=EARLIER_PASS),
+        _report(_notifier("ntfy", _NTFY_AFTER), last_pass_at=STARTED_AT),
+        _NTFY_AFTER,
+    ),
+    "corrupt-not-reported": (
+        _report(
+            (ProblemKind.CORRUPT_NOT_REPORTED, _corrupt(_MOVED)), last_pass_at=EARLIER_PASS, corrupt_moved_to=_MOVED
+        ),
+        _report((ProblemKind.CORRUPT_NOT_REPORTED, _corrupt(_MOVED)), last_pass_at=STARTED_AT, corrupt_moved_to=_MOVED),
+        _corrupt(_MOVED),
+    ),
 }
 
 
-@pytest.mark.parametrize("kind", list(_HISTORY_REPORTS), ids=_HISTORY_IDS)
-def test_history_a_pass_since_the_start_still_finds_fails(cli_runner: CliRunner, kind: ProblemKind) -> None:
-    earlier = _history(kind, last_pass_at=EARLIER_PASS)
-    # The first --wait round is pending; the pass after the 5 s wait started since the start.
-    line = _STILL_THERE_AFTER_A_FRESH_PASS[kind]
-    fresh = _report((kind, line), last_pass_at=STARTED_AT + 5)
+@pytest.mark.parametrize(("before", "after", "line"), list(_STOOD_BEFORE.values()), ids=list(_STOOD_BEFORE))
+def test_history_that_stood_before_the_start_does_not_fail_a_pass_since_it(
+    cli_runner: CliRunner, before: CommandResult, after: CommandResult, line: str
+) -> None:
+    result = _run(cli_runner, _host(before, after), "--json")
+    assert result.exit_code == 0, result.output
+    verification = _envelope(result)["data"]["verification"]
+    assert (verification["outcome"], verification["problems"]) == ("verified", [])
+    assert verification.get("stood_before") == [line]
+    assert verification["summary"] == _STOOD_SUMMARY
+    lines = _run(cli_runner, _host(before, after)).stdout.splitlines()
+    assert f"stood before:   {line}" in lines
+    assert lines[-1] == _STOOD_SUMMARY
+
+
+def test_wait_keeps_waiting_for_a_pass_since_the_start_then_lets_what_stood_before_stand(
+    cli_runner: CliRunner,
+) -> None:
+    earlier = _report(_notifier("ntfy", _NOTIFIER_LINE), last_pass_at=EARLIER_PASS)
+    fresh = _report(_notifier("ntfy", _NTFY_AFTER), last_pass_at=STARTED_AT + 5)
     host = _host(earlier, earlier, fresh)
     result = _run(cli_runner, host, "--wait", "60", "--json")
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 0, result.output
     assert host.sleep.slept == [5.0]
     verification = _envelope(result)["data"]["verification"]
-    assert verification["problems"] == [line]
-    assert verification["summary"] == "failed: self-check as soundtouch-watchdog exited 1"
+    assert (verification["outcome"], verification["problems"], verification.get("stood_before")) == (
+        "verified",
+        [],
+        [_NTFY_AFTER],
+    )
 
 
-_FAILING_LINE = "1 pass(es) failed in a row (not reported yet)"
+#: A history problem that is new after the start: reported after a pass since the start, but not
+#: before it (another notifier, another streak, another corrupt file). Each fails the install as
+#: any problem does; only a problem that stood before it (the last case's stale pass) is set apart.
+_NEW_SINCE_THE_START: dict[str, tuple[CommandResult, CommandResult, list[str], list[str]]] = {
+    "another-notifier": (
+        _report(_notifier("ntfy", _NOTIFIER_LINE), last_pass_at=EARLIER_PASS),
+        _report(_notifier("ntfy", _NTFY_AFTER), _notifier("email", _EMAIL_AFTER), last_pass_at=STARTED_AT),
+        [_EMAIL_AFTER],
+        [_NTFY_AFTER],
+    ),
+    "first-install": (
+        MISSING,
+        _report(_notifier("ntfy", _NTFY_AFTER), last_pass_at=STARTED_AT),
+        [_NTFY_AFTER],
+        [],
+    ),
+    "a-streak-since-the-start": (
+        _report((ProblemKind.PASSES_FAILING, _FAILING_LINE), failing_since=EARLIER_PASS),
+        _report((ProblemKind.PASSES_FAILING, _FAILING_LINE), last_pass_at=EARLIER_PASS, failing_since=STARTED_AT),
+        [_FAILING_LINE],
+        [],
+    ),
+    "another-corrupt-file": (
+        _report(
+            (ProblemKind.CORRUPT_NOT_REPORTED, _corrupt(_MOVED)), last_pass_at=EARLIER_PASS, corrupt_moved_to=_MOVED
+        ),
+        _report(
+            (ProblemKind.CORRUPT_NOT_REPORTED, _corrupt(_MOVED_LATER)),
+            last_pass_at=STARTED_AT,
+            corrupt_moved_to=_MOVED_LATER,
+        ),
+        [_corrupt(_MOVED_LATER)],
+        [],
+    ),
+    "stale-beside-a-streak-since-the-start": (
+        _report((ProblemKind.LAST_COMPLETED_STALE, _STALE_LINE), last_pass_at=EARLIER_PASS),
+        _report(
+            (ProblemKind.LAST_COMPLETED_STALE, _STALE_LINE),
+            (ProblemKind.PASSES_FAILING, _FAILING_LINE),
+            last_pass_at=EARLIER_PASS,
+            failing_since=STARTED_AT,
+        ),
+        [_FAILING_LINE],
+        [_STALE_LINE],
+    ),
+    # The old serve completed one more pass between the check and the restart: a stale last pass,
+    # but not the one the check before the start reported.
+    "stale-about-another-last-pass": (
+        _report((ProblemKind.LAST_COMPLETED_STALE, _STALE_LINE), last_pass_at=EARLIER_PASS),
+        _report(
+            (ProblemKind.LAST_COMPLETED_STALE, _STALE_LINE),
+            (ProblemKind.PASSES_FAILING, _FAILING_LINE),
+            last_pass_at=EARLIER_PASS + 600,
+            failing_since=STARTED_AT,
+        ),
+        [_STALE_LINE, _FAILING_LINE],
+        [],
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "problems", "stood"), list(_NEW_SINCE_THE_START.values()), ids=list(_NEW_SINCE_THE_START)
+)
+def test_history_new_since_the_start_fails_a_pass_since_it(
+    cli_runner: CliRunner, before: CommandResult, after: CommandResult, problems: list[str], stood: list[str]
+) -> None:
+    result = _run(cli_runner, _host(before, after), "--json")
+    assert result.exit_code == 1, result.output
+    verification = _envelope(result)["data"]["verification"]
+    assert (verification["outcome"], verification["summary"]) == ("failed", _FAILED_SUMMARY)
+    assert (verification["problems"], verification.get("stood_before")) == (problems, stood)
+    lines = _run(cli_runner, _host(before, after)).stdout.splitlines()
+    assert [line for line in lines if line.startswith("problem:")] == [f"problem:        {line}" for line in problems]
+    assert [line for line in lines if line.startswith("stood before:")] == [f"stood before:   {line}" for line in stood]
+
+
+def test_a_check_before_the_start_that_could_not_tell_starts_nothing_and_sets_nothing_apart(
+    cli_runner: CliRunner,
+) -> None:
+    # Nothing it said can stand before the install: the install is not started, so no check after
+    # the start is judged against it.
+    host = _host(CommandResult(returncode=124, stdout="", stderr="timed out\n"))
+    result = _run(cli_runner, host, "--json")
+    assert result.exit_code == 2, result.output
+    assert host.systemctl.calls == [VERSION, ("daemon-reload",)]
+    verification = _envelope(result)["data"]["verification"]
+    assert (verification["before_start"], verification.get("stood_before")) == ([], [])
+
+
+def test_a_check_after_the_start_that_says_more_than_problems_fails_with_its_code_whatever_stood_before(
+    cli_runner: CliRunner,
+) -> None:
+    # Only "problems found" (1) is verified once what stood before is set apart: a run whose code
+    # says the state is unreadable is no verdict on history, though every line it names stood before.
+    before = _report(_notifier("ntfy", _NOTIFIER_LINE), last_pass_at=EARLIER_PASS)
+    after = dataclasses.replace(_report(_notifier("ntfy", _NTFY_AFTER), last_pass_at=STARTED_AT), returncode=2)
+    result = _run(cli_runner, _host(before, after), "--json")
+    assert result.exit_code == 2, result.output
+    verification = _envelope(result)["data"]["verification"]
+    assert (verification["outcome"], verification.get("stood_before")) == ("failed", [_NTFY_AFTER])
 
 
 def test_a_first_install_whose_first_pass_since_the_start_fails_fails_at_once(cli_runner: CliRunner) -> None:

@@ -118,6 +118,7 @@ _TRAMPOLINE = re.compile(r"'''exec' '([^']+)'")
 class _Problem(BaseModel, frozen=True, extra="ignore"):
     kind: str
     message: str
+    notifier: str | None = None
 
 
 class _Stop(BaseModel, frozen=True, extra="ignore"):
@@ -131,9 +132,14 @@ class _Failing(BaseModel, frozen=True, extra="ignore"):
     since: int | None = None
 
 
+class _CorruptNotice(BaseModel, frozen=True, extra="ignore"):
+    moved_to: str
+
+
 class _State(BaseModel, frozen=True, extra="ignore"):
     last_pass_at: int | None = None
     failing_passes: _Failing | None = None
+    corrupt_notice: _CorruptNotice | None = None
 
 
 class _Report(BaseModel, frozen=True, extra="ignore"):
@@ -231,8 +237,9 @@ def parse_self_check(result: CommandResult) -> SelfCheckRun:
         result: The finished command.
 
     Returns:
-        Its exit code, the state file it looked at, every problem it reported, the stop latency
-        it computed, when the last completed pass started and when the failing streak began. An
+        Its exit code, the state file it looked at, every problem it reported (a failing
+        notifier's with its name), the stop latency it computed, when the last completed pass
+        started, when the failing streak began, and where an unreported corrupt state file lies. An
         ``ok:false`` refusal envelope (a configuration it could not load) gives each problem it
         lists with that problem's own kind (a missing state file beside an unanswered lookup), or,
         from a self-check that lists none, one problem of the refusal's kind; output that is no
@@ -244,9 +251,13 @@ def parse_self_check(result: CommandResult) -> SelfCheckRun:
         envelope = None
     if envelope is not None and envelope.data is not None:
         report = envelope.data
-        problems = tuple(CheckedProblem(kind=problem.kind, message=problem.message) for problem in report.problems)
+        problems = tuple(
+            CheckedProblem(kind=problem.kind, message=problem.message, notifier=problem.notifier)
+            for problem in report.problems
+        )
         state = report.state
         failing = None if state is None else state.failing_passes
+        notice = None if state is None else state.corrupt_notice
         return SelfCheckRun(
             exit_code=result.returncode,
             state_file=report.state_file,
@@ -254,6 +265,7 @@ def parse_self_check(result: CommandResult) -> SelfCheckRun:
             stop=_stop(report.stop_latency),
             last_pass_at=None if state is None else state.last_pass_at,
             failing_since=None if failing is None else failing.since,
+            corrupt_moved_to=None if notice is None else notice.moved_to,
         )
     if envelope is not None and envelope.error is not None:
         refusal = envelope.error

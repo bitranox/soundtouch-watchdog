@@ -17,6 +17,13 @@ when they were left:
   ``serve`` is what clears them; beside a blocking problem they are still reported apart from it.
 * After the start they count only once serve has run a pass since the start: until then they
   are pending, like "no pass yet", and ``--wait`` keeps waiting for that pass.
+* After a pass since the start, one the check before the start already noted still stands: it is
+  the site's own condition (a mail relay that is down, a message no notifier took), which a
+  release can neither cause nor clear, so it is reported apart (:attr:`Judged.noted`) and does not
+  fail the install. It is the same problem only about the same thing: the same notifier, the
+  same streak of failing passes, the same last completed pass, the same corrupt file moved aside.
+  So a streak or a failing notifier that began since the start, and any of them on a first
+  install or after a check before the start that noted nothing, fails as every problem does.
 
 After the start nothing is verified before a pass has run since it either: a report with nothing to
 say about a state whose last pass is an earlier process's says nothing about what was just
@@ -83,8 +90,9 @@ PENDING_AFTER_AN_EARLIER_SERVE = "no pass has completed since the start yet; the
 #: Problems that only describe what earlier passes did or left: before the start they are reported,
 #: not blocking, since starting ``serve`` is what clears them (a re-install after fixing a broken
 #: notifier, or after the service stood still long enough to go stale); after it they count from
-#: the first pass since the start. A corrupt state file (``state-corrupt``) is not among them: it
-#: is the file as it is now, not a pass's record.
+#: the first pass since the start, unless the check before the start already reported the same
+#: one. A corrupt state file (``state-corrupt``) is not among them: it is the file as it is now,
+#: not a pass's record.
 HISTORY_KINDS = frozenset(
     kind.value
     for kind in (
@@ -132,7 +140,9 @@ class Judged:
         exit_code: The verdict's exit code: one of :data:`EXIT_CODES`.
         problems: The failure's lines, or what is still pending.
         summary: The outcome's last line.
-        noted: What the check before the start reported about earlier passes, which did not block.
+        noted: What was reported and did not block: before the start, what the check reported
+            about earlier passes; after a pass since the start, the history problems that stood
+            before the install (the check before the start reported the same ones).
     """
 
     verification: Verification
@@ -166,11 +176,15 @@ def judge_before_start(run: SelfCheckRun, *, plan: InstallPlan) -> Judged:
     return dataclasses.replace(judged, noted=_lines(history))
 
 
-def judge_after_start(run: SelfCheckRun, *, plan: InstallPlan, started_at: float, now: float) -> Judged:
+def judge_after_start(
+    run: SelfCheckRun, *, before: SelfCheckRun, plan: InstallPlan, started_at: float, now: float
+) -> Judged:
     """A check after the start: what earlier passes left is pending until a pass ran since ``started_at``.
 
     Args:
         run: What ``self-check`` said.
+        before: What the check before the start said: a history problem it noted, and this run
+            reports again after a pass since the start, stood before the install.
         plan: The install it checked.
         started_at: The wall clock (epoch seconds) just after the unit was (re)started, so a pass
             the OLD process saved while systemd was still stopping it cannot be read as one since
@@ -178,7 +192,8 @@ def judge_after_start(run: SelfCheckRun, *, plan: InstallPlan, started_at: float
         now: The wall clock when ``self-check`` returned.
 
     Returns:
-        The verdict; strict once a pass has completed since the start, and never verified before.
+        The verdict; strict once a pass has completed since the start but for what stood before
+        the install (:attr:`Judged.noted`), and never verified before.
     """
     unusable = _unusable(run, plan=plan)
     if unusable is not None:
@@ -186,7 +201,9 @@ def judge_after_start(run: SelfCheckRun, *, plan: InstallPlan, started_at: float
     history, rest = _split_history(run)
     ran = any(since_the_start(at, started_at=started_at, now=now) for at in (run.last_pass_at, run.failing_since))
     if ran:
-        return _judge(run, plan=plan)
+        # A check before the start that blocked never gets here: the install was not started.
+        stood = frozenset(_subject(problem, run=before) for problem in _split_history(before)[0])
+        return _judge_since_the_start(run, stood=stood, plan=plan)
     if run.exit_code == _VERIFIED and not run.problems:
         return Judged(
             verification=Verification.NOT_YET_RUN,
@@ -336,6 +353,49 @@ def _judge(run: SelfCheckRun, *, plan: InstallPlan, history_left: bool = False) 
         return _failed(lines, code=_COULD_NOT_TELL, summary=summary)
     code = run.exit_code if run.exit_code in EXIT_CODES and run.exit_code != _VERIFIED else _COULD_NOT_TELL
     return _failed(lines, code=code, summary=f"failed: self-check as {plan.identity.user} exited {run.exit_code}")
+
+
+@dataclass(frozen=True, slots=True)
+class _Subject:
+    """What one history problem is about: its kind and the record it names."""
+
+    kind: str
+    about: str | int | None
+
+
+def _subject(problem: CheckedProblem, *, run: SelfCheckRun) -> _Subject:
+    """The notifier, streak, last pass or corrupt file a history problem of ``run`` is about."""
+    match problem.kind:
+        case ProblemKind.NOTIFIER_FAILING:
+            about: str | int | None = problem.notifier
+        case ProblemKind.PASSES_FAILING:
+            about = run.failing_since
+        case ProblemKind.LAST_COMPLETED_STALE:
+            about = run.last_pass_at
+        case ProblemKind.CORRUPT_NOT_REPORTED:
+            about = run.corrupt_moved_to
+        case _:
+            about = None
+    return _Subject(kind=problem.kind, about=about)
+
+
+def _judge_since_the_start(run: SelfCheckRun, *, stood: frozenset[_Subject], plan: InstallPlan) -> Judged:
+    """``run`` judged whole, but for the history problems in ``stood``: reported apart, never failing."""
+    if run.exit_code not in _FINDINGS:
+        return _judge(run, plan=plan)
+    carried = tuple(problem for problem in run.problems if _stands(problem, run=run, stood=stood))
+    live = tuple(problem for problem in run.problems if not _stands(problem, run=run, stood=stood))
+    if run.exit_code == _PROBLEMS and carried and not live:
+        summary = f"{VERIFIED_SUMMARY}; {len(carried)} problem(s) that stood before the install still stand"
+        return Judged(
+            verification=Verification.VERIFIED, exit_code=0, problems=(), summary=summary, noted=_lines(carried)
+        )
+    judged = _judge(dataclasses.replace(run, problems=live), plan=plan)
+    return dataclasses.replace(judged, noted=_lines(carried))
+
+
+def _stands(problem: CheckedProblem, *, run: SelfCheckRun, stood: frozenset[_Subject]) -> bool:
+    return problem.kind in HISTORY_KINDS and _subject(problem, run=run) in stood
 
 
 def _split_history(run: SelfCheckRun) -> tuple[tuple[CheckedProblem, ...], SelfCheckRun]:

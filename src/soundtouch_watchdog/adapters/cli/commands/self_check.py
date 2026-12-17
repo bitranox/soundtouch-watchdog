@@ -101,10 +101,11 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
     reported only once the name resolves), 78 configuration (including no state file, a state file
     another user owns or this user may not read, and a state directory this user may not reach).
     Under --json each problem has a kind: no state file is state-missing, any other
-    refused state file state-refused, and in a refusal's error.problems an unanswered lookup is
-    lookup-unanswered; and data.stop_latency is the longest stop of serve under this
-    configuration, sized for the speakers the state knows or --speakers, whichever is more
-    (install-service sizes the unit's stop timeout from it).
+    refused state file state-refused, a failing notifier notifier-failing (naming it in notifier),
+    and in a refusal's error.problems an unanswered lookup is lookup-unanswered; and
+    data.stop_latency is the longest stop of serve under this configuration, sized for the
+    speakers the state knows or --speakers, whichever is more (install-service sizes the unit's
+    stop timeout from it).
     """
     cli_ctx = get_cli_context(ctx)
     # No notifier is a problem it reports, not one it refuses, unless account repair is on: then

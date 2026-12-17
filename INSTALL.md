@@ -386,8 +386,8 @@ start) cannot yet report a pass since the start, since the `serve` just started 
 text says so plainly (`installed, not yet run (first pass pending)`); re-run `self-check` as the
 run user a few minutes later, or install with `--wait SECONDS`: in the help's words, "--wait
 SECONDS keeps checking, self-check and systemd, until self-check reports nothing", so it ends
-only once every finding is gone (a failing notifier included), and exits 1, naming what is still
-pending, if the wait runs out first.
+only once every finding is gone but those that stood before the install (below), and exits 1,
+naming what is still pending, if the wait runs out first.
 
 What clears earlier history on a **re-install**, verbatim from `install-service --help` (joined from
 its wrapped lines): "Before the start, what it reports about earlier passes (stale, failing passes,
@@ -399,10 +399,19 @@ delivered through it (a notifier carrying only rare parts ends it only when such
 delivered, and one with every switch off has its streak dropped) - the start message (sent to each
 notifier whose [watchdog.messages.<notifier>] start switch is on, a corrupt state to each whose
 corrupt_state switch is on; serve exits 75 when none it was sent to took it) or any message a pass
-sends; with start off and nothing for a pass to send, a notifier fixed since still fails the check
-after the first pass." So with `start = false`, a pass with nothing to report sends nothing, the
-notifier's failing streak outlives the first pass, and `--wait` runs out (exit 1) unless an alert
-goes through that notifier within the wait.
+sends; with start off and nothing for a pass to send, a notifier fixed since still reports failing
+after the first pass." So with `start = false`, a pass with nothing to report sends nothing and the
+notifier's failing streak outlives the first pass.
+
+Such a problem, reported by the check before the start and again after a pass since it, about the
+same notifier, the same streak of failing passes, the same last pass or the same corrupt file,
+**stood before the install**: the site's own condition (a mail relay that is down, a token not
+yet fixed), which a re-install can neither cause nor clear. The output lists it on a
+`stood before:` line (`data.verification.stood_before` under `--json`) and the install does not
+fail on it, so an updater that installs each release and rolls back a failing one does not roll
+back a sound release while the condition lasts. A problem that is new since the start still
+fails the install (exit 1): another notifier failing, a streak of failing passes that began
+since the start, another corrupt file, and any of them on a first install.
 
 #### 6. Run `test-alert` and `self-check` as the run user
 
@@ -427,8 +436,9 @@ read the configuration. `self-check --help`, verbatim:
 > file is reported only once the name resolves), 78 configuration (including no state file, a
 > state file another user owns or this user may not read, and a state directory this user may
 > not reach). Under `--json` each problem has a kind: no state file is
-> `state-missing`, any other refused state file `state-refused`, and in a refusal's
-> `error.problems` an unanswered lookup is `lookup-unanswered`; and `data.stop_latency` is the
+> `state-missing`, any other refused state file `state-refused`, a failing notifier
+> `notifier-failing` (naming it in `notifier`), and in a refusal's `error.problems` an unanswered
+> lookup is `lookup-unanswered`; and `data.stop_latency` is the
 > longest stop of serve under this configuration, sized for the speakers the state knows or
 > `--speakers`, whichever is more (install-service sizes the unit's stop timeout from it).
 

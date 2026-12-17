@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from soundtouch_watchdog.application.pass_guard import StopSizing
     from soundtouch_watchdog.application.self_check import (
         AccountRepairState,
+        Problem,
         SelfCheckConfig,
         SelfCheckReport,
         ShortPresence,
@@ -93,7 +94,7 @@ def render_self_check_json(report: SelfCheckReport, *, stop: StopSizing | None =
         "state_directory_writable": None if access is None else access.directory_writable,
         "state_file_writable": None if access is None else access.file_writable,
         "state": None if report.state is None else _state_json(report.state),
-        "problems": [{"kind": problem.kind.value, "message": problem.message} for problem in report.problems],
+        "problems": [_problem_json(problem) for problem in report.problems],
         "stop_latency": None if stop is None else _stop_json(stop),
     }
     envelope: dict[str, Any] = {
@@ -269,6 +270,14 @@ def _held_back(verdict: PeerRestore) -> str:
             return "another speaker of its account missed a pass since it last held a button"
         case PeerRestore.POSSIBLE:
             return "possible now"
+
+
+def _problem_json(problem: Problem) -> dict[str, Any]:
+    # The notifier key only where the problem names one: every other problem prints as before.
+    document: dict[str, Any] = {"kind": problem.kind.value, "message": problem.message}
+    if problem.notifier is not None:
+        document["notifier"] = problem.notifier
+    return document
 
 
 def _verdict(report: SelfCheckReport) -> str:

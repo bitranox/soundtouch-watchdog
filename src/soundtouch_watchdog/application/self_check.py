@@ -154,10 +154,12 @@ class Problem:
     Attributes:
         kind: What kind of problem.
         message: What was found.
+        notifier: The notifier a ``notifier-failing`` problem is about; ``None`` for every other kind.
     """
 
     kind: ProblemKind
     message: str
+    notifier: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -569,5 +571,5 @@ def _state_problems(summary: StateSummary, *, config: SelfCheckConfig) -> list[P
         problems.append(Problem(ProblemKind.CORRUPT_NOT_REPORTED, message))
     for name, streak in summary.notifier_streaks.items():
         message = f"the {name} notifier failed {streak.failures} delivery(ies) in a row; last: {streak.last_reason}"
-        problems.append(Problem(ProblemKind.NOTIFIER_FAILING, message))
+        problems.append(Problem(ProblemKind.NOTIFIER_FAILING, message, notifier=name))
     return problems

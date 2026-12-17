@@ -97,7 +97,10 @@ _USAGE = 2
     default=0.0,
     show_default=True,
     metavar="SECONDS",
-    help="After the start, run self-check (and ask systemd) until it reports nothing, at most this long.",
+    help=(
+        "After the start, run self-check (and ask systemd) until it reports nothing but what stood before "
+        "the install, at most this long."
+    ),
 )
 @option("--json", "as_json", is_flag=True, default=False, help="Print one JSON envelope instead of the lines.")
 @click.pass_context
@@ -138,14 +141,19 @@ def cli_install_service(
     each notifier whose [watchdog.messages.<notifier>] start switch is on, a corrupt state to each
     whose corrupt_state switch is on; serve exits 75 when none it was sent to took it) or any
     message a pass sends; with start off and nothing for a pass to send, a notifier fixed since
-    still fails the check after the first pass. After the start nothing counts before a pass has run
+    still reports failing after the first pass. After the start nothing counts before a pass has run
     since the start: one that completed, or the first of a streak of failing passes that began after
     the start (a streak that began before the start and still runs is judged as earlier passes'
     until a pass completes); the command also asks systemd whether the unit runs (or restarted).
     Until such a pass, the command ends with "installed, not yet run (first pass pending)", and a
     serve that fails after it ended (a start message no notifier took, minutes later) is not seen.
-    --wait SECONDS keeps checking, self-check and systemd, until self-check reports nothing after a
-    pass since the start.
+    After such a pass, a problem about earlier passes that the check before the start already
+    reported, about the same notifier, the same streak, the same last pass or the same corrupt
+    file, stood before the install: the site's own condition (a mail relay that is down, a token
+    not yet fixed), which a re-install can neither cause nor clear. It is shown as "stood before"
+    and does not fail the install; one that is new since the start fails it, on a first install
+    too. --wait SECONDS keeps checking, self-check and systemd, until self-check reports nothing
+    after a pass since the start but what stood before the install.
 
     The stop timeout is the longest stop of serve under the configuration serve sees (as
     self-check computes it as the run user) plus a margin, for the larger of the site

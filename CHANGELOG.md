@@ -6,6 +6,24 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+- `install-service` no longer fails an install on a problem that stood before it. A problem about
+  earlier passes (`notifier-failing`, `passes-failing`, `last-pass-stale`,
+  `corrupt-not-reported`) that the check before the start already reported, and that the check
+  after a pass since the start reports again about the same notifier, the same streak of failing
+  passes, the same last pass or the same corrupt file, is the site's own condition (a mail relay
+  that is down, say): it is shown on a `stood before:` line and as
+  `data.verification.stood_before` under `--json`, and the install is verified (exit 0) when
+  nothing else is wrong. Before, such a condition failed every install while it lasted, so an
+  updater that rolls back a failing install rolled back every release. A problem that is new since
+  the start still fails the install as before: another notifier failing, a streak of failing
+  passes that began since the start, another corrupt file, or any of them on a first install.
+  `--wait` still waits for a pass since the start; only the judging after it changed.
+
+### Added
+- `self-check --json` names the notifier of a `notifier-failing` problem in the problem's
+  `notifier` key; no other problem carries the key, and every other problem prints as before.
+
 ## [0.3.1] - 2026-12-17
 
 ### Added

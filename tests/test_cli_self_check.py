@@ -663,6 +663,26 @@ def test_the_same_streak_with_one_switch_on_still_raises_notifier_failing(
     assert _kinds(result) == ["notifier-failing"]
 
 
+def test_a_notifier_failing_problem_names_its_notifier_and_no_other_problem_carries_the_key(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    # install-service tells a notifier failing since its start from one failing before it by this name.
+    data = _both_notifiers(tmp_path, email_messages={**ALL_OFF, "start": True})
+
+    def failing_and_stale(state: StoredState) -> StoredState:
+        failed = _email_failed(3)(state)
+        return replace(failed, watch=replace(failed.watch, last_pass_at=NOW - 2 * SITE_PASS_S - 1))
+
+    _saved(data, failing_and_stale)
+    result = _run(cli_runner, data, as_json=True)
+    assert result.exit_code == 1, result.output
+    problems = _envelope(result)["data"]["problems"]
+    assert [(problem["kind"], problem.get("notifier", "absent")) for problem in problems] == [
+        ("last-pass-stale", "absent"),
+        ("notifier-failing", "email"),
+    ]
+
+
 @pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
 def test_a_stale_last_pass_is_reported(cli_runner: CliRunner, tmp_path: Path, as_json: bool) -> None:
     data = _data(tmp_path)

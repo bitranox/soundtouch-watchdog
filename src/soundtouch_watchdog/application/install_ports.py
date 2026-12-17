@@ -183,10 +183,12 @@ class CheckedProblem:
     Attributes:
         kind: The problem's kind (``state-missing``, ``no-pass-yet``, ... or an error envelope's kind).
         message: Its line.
+        notifier: The notifier a ``notifier-failing`` problem names; ``None`` for every other kind.
     """
 
     kind: str
     message: str
+    notifier: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -205,6 +207,9 @@ class SelfCheckRun:
         failing_since: When the current streak of failing passes began (epoch seconds,
             ``data.state.failing_passes.since``); ``None`` while no pass fails, and when it printed
             no report or no state.
+        corrupt_moved_to: Where the corrupt state file no message has reported yet was moved
+            (``data.state.corrupt_notice.moved_to``); ``None`` when there is none, and when it
+            printed no report or no state.
     """
 
     exit_code: int
@@ -213,6 +218,7 @@ class SelfCheckRun:
     stop: StopSizing | None = None
     last_pass_at: int | None = None
     failing_since: int | None = None
+    corrupt_moved_to: str | None = None
 
 
 class Accounts(Protocol):
