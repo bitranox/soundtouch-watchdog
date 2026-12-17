@@ -9,9 +9,11 @@ every pass's message until a notifier that carries ``repairs`` took it, so a rep
 twice but is never lost; a delivery marks a record by compare and mark, keyed (account, start
 time), so a newer repair of the same account stays owed.
 
-A report names the account by its ending only, says that preset sharing is account-wide (one adopt
-reaches every speaker of the account; a store on one speaker's own buttons is judged on every speaker
-of it), what was adopted or stored (or what a dry run would write), the
+A report names the account by its ending only, says what the repair reaches or is judged on (one
+adopt reaches every speaker of the account through its sharing; a store on one speaker's own buttons
+is judged on them, on the service's copy read by every speaker of the account, and on another
+speaker's own buttons only where it held something on a written button before the store), what was
+adopted or stored (or what a dry run would write), the
 outcome with speakers by name, every speaker's buttons before the write and as the judging pass
 read them (an interrupted repair kept none from before the write, and says so for each speaker of
 the account), when the account may be repaired again, and whether account repair is now latched off
@@ -340,9 +342,12 @@ def _report(report: AccountReport, tz: tzinfo | None, *, latch_said: bool) -> Pr
 
 def _sharing(report: AccountReport) -> str:
     if report.record.kind is FindingKind.SHORT:
+        # Whether the share passes a store on to a speaker that lacked the button is not known
+        # (``_on_buttons`` in account_repair), so the line says where the store is judged, not where it reaches.
         return (
-            f"Preset sharing is account-wide: a store on {_name(report, report.record.target)}'s own buttons is "
-            f"judged on every speaker of account {report.shown}."
+            f"A store on {_name(report, report.record.target)}'s own buttons is judged on them, on the service's "
+            f"copy read by every speaker of account {report.shown}, and on another speaker's own buttons only "
+            "where it held something on a written button before the store."
         )
     return (
         f"Preset sharing is account-wide: one adopt into account {report.shown}'s copy reaches every speaker of "

@@ -1,12 +1,13 @@
 """What a store tells the owner: its report, and the notes on the ``short`` alert it answers for.
 
-A store's report says that the store on the speaker's own buttons is judged on every speaker of the
-account, and names what was stored to which speaker; a did-not-hold names each speaker that lacks
-the station and where (``test_short_not_held``). Every note of a store, or of a refusal of a short, goes on the
-speaker's ``short`` alert, never on its ``account-short`` one, so the alert the owner reads carries
-why its button was not stored. A short refused for a reason no later pass lifts (the set differed,
-a peer missed a pass, no source) keeps that reason on its alert, beside the alert's own fix line:
-the owner's alert-only cases (OQ-D).
+A store's report says where the store on the speaker's own buttons is judged (those buttons, the
+service's copy read by every speaker of the account, and another speaker's own buttons only where it
+held something on a written button before the store), and names what was stored to which speaker;
+a did-not-hold names each speaker that lacks the station and where (``test_short_not_held``). Every
+note of a store, or of a refusal of a short, goes on the speaker's ``short`` alert, never on its
+``account-short`` one, so the alert the owner reads carries why its button was not stored. A short
+refused for a reason no later pass lifts (the set differed, a peer missed a pass, no source) keeps
+that reason on its alert, beside the alert's own fix line: the owner's alert-only cases (OQ-D).
 """
 
 from __future__ import annotations
@@ -62,8 +63,9 @@ def _body(record: AccountRepairRecord) -> str:
 def test_a_held_store_says_what_was_stored_to_which_speaker_and_where_it_was_judged() -> None:
     body = _body(_stored(RepairResult.HELD))
     assert (
-        f"    Preset sharing is account-wide: a store on {TARGET.name}'s own buttons is judged on every speaker "
-        f"of account {ENDING}." in body
+        f"    A store on {TARGET.name}'s own buttons is judged on them, on the service's copy read by every speaker "
+        f"of account {ENDING}, and on another speaker's own buttons only where it held something on a written "
+        "button before the store." in body
     )
     assert f"    Written: button 3 ({SIX[2].name}) to {TARGET.name}" in body
     assert "one adopt into" not in body

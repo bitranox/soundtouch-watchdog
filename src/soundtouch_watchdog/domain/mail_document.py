@@ -275,7 +275,7 @@ class PresetRepair:
         alerting: The report asks a person to act: its result latches account repair off, which
             also makes its message urgent.
         dry_run: The repair was a dry run: nothing was written.
-        sharing: That preset sharing is account-wide: what one adopt reaches.
+        sharing: What one adopt reaches through the account's preset sharing, or where a store is judged.
         written: What was adopted, or what a dry run would adopt.
         outcome: The judgement, naming speakers by name.
         speakers: Every speaker of the account, before and after.

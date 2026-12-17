@@ -940,8 +940,10 @@ speaker itself (`POST /storePreset` on the speaker's port 8090):
   repair's first (`copy-thin`);
 - from the speaker's own row in the account's copy while it still holds the button, unless another
   speaker holds a different station on that button (`account-diverges`); another speaker that
-  lost the same button does not stop it, since the account's sharing puts the button back there
-  too, so of two speakers short of one button one is stored per pass; when the copy lost it too, from the rows of the account's other speakers, only if every one of them holds the
+  lost the same button does not stop it (whether the account's sharing puts the button back there
+  too is not known, see below), so of two speakers short of one button one is stored, and the
+  other, if it still lacks the button, only once the account's repair window (`window_s`) has
+  passed; when the copy lost it too, from the rows of the account's other speakers, only if every one of them holds the
   button, holds the same station there, answered on every pass since this speaker last held it
   (`peer-missed-pass`), and held the same set of buttons then (`set-differed`); a speaker that
   never held the button is refused (`no-source`), as is a station the other speakers disagree on

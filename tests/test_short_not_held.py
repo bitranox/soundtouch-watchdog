@@ -43,9 +43,10 @@ from soundtouch_watchdog.domain.account_repair import (
     outcome_line,
     spread_speakers,
 )
-from soundtouch_watchdog.domain.account_report import owed_account_reports, with_account_reports
+from soundtouch_watchdog.domain.account_report import owed_account_reports, repair_notes, with_account_reports
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.repair_types import RepairResult, StationKey
+from soundtouch_watchdog.domain.watch import AlertKey
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -191,6 +192,37 @@ def test_a_peer_that_lacked_the_button_before_the_store_and_still_lacks_it_does_
     assert judged.result is RepairResult.HELD
     assert judged.not_held == {}
     assert judged_latch(ACCOUNT, judged, NAMES, now=NOW, ending_width=6) is None
+
+
+def test_a_store_that_held_while_a_peer_still_lacks_the_button_says_what_it_was_judged_on() -> None:
+    # Same input: the held outcome must not claim every speaker holds the button the peer lacks.
+    judged = _judged((SIX, FULL), (WITHOUT_3, FULL))
+    judged_on = "own buttons and the service's copy read by every speaker hold the written buttons"
+    unjudged = "lacked button 3 before the store and still lacks it: no verdict on the store"
+    outcome = f"{TARGET.name}'s {judged_on}; {PEER.name} {unjudged}"
+    assert judged.detail == f"{TARGET.device_id}'s {judged_on}; {PEER.device_id} {unjudged}"
+    assert outcome_line(judged, NAMES) == outcome
+    assert f"    Outcome: {outcome}" in _report(judged)
+    repairs = AccountRepairs(records={ACCOUNT: judged}, views={})
+    notes = repair_notes(repairs, (), names=NAMES, held_back=(), released={ACCOUNT})
+    assert notes[AlertKey(FindingKind.SHORT, PEER.device_id)] == f"the preset repair held: {outcome}"
+
+
+def test_a_held_store_names_every_button_a_peer_still_lacks_and_an_adopt_keeps_its_wording() -> None:
+    without_3_4 = tuple(p for p in SIX if p.slot not in {3, 4})
+    record = replace(
+        _store(peer_before=without_3_4),
+        result=RepairResult.HELD,
+        writes=(WRITTEN, WrittenSlot(4, StationKey.of_preset(SIX[3]))),
+        before={TARGET.device_id: without_3_4, PEER.device_id: without_3_4},
+        after={TARGET.device_id: SIX, PEER.device_id: without_3_4},
+        pending_verify=(),
+    )
+    assert outcome_line(record, NAMES).endswith(
+        f"; {PEER.name} lacked buttons 3, 4 before the store and still lacks them: no verdict on the store"
+    )
+    adopt = replace(record, kind=FindingKind.ACCOUNT_SHORT)
+    assert outcome_line(adopt, NAMES) == "every speaker of the account holds the written buttons"
 
 
 def test_a_peer_that_held_the_station_and_lost_it_after_the_store_latches_naming_it() -> None:

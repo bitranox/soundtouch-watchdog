@@ -140,8 +140,15 @@ class LatchReason(StrEnum):
 #: passes at the 600 s default. Fixed, not a setting.
 GIVE_UP_AFTER_S: Final = 3600
 
-#: What a repair that held says: its verdict's detail and its outcome line alike.
+#: What a repair that held says when every speaker's own buttons hold the written stations: an adopt
+#: always, a store unless another speaker still lacks a written button it lacked before
+#: (:func:`_held_said`). Its verdict's detail and its outcome line alike.
 _HELD_SAID: Final = "every speaker of the account holds the written buttons"
+
+#: What a held store says when another speaker still lacks a written button it lacked before: where
+#: it was judged, then each such speaker (:func:`_on_buttons` leaves that button of it unjudged).
+_STORE_HELD_SAID: Final = "{target}'s own buttons and the service's copy read by every speaker hold the written buttons"
+_STILL_SHORT_SAID: Final = "{name} lacked {buttons} before the store and still lacks {them}: no verdict on the store"
 
 #: What each result says on its own; ``None`` where the record's speakers are named (spread, not verified).
 _SAID: Final[Mapping[RepairResult, str | None]] = MappingProxyType(
@@ -1318,6 +1325,9 @@ def judge_repair(
         pending = ()
         done = trusted
     after = {**record.after, **{d: reading.presets for d, reading in done.items()}}
+    if result is RepairResult.HELD:
+        # Read off the presets just judged: a store's peer still short of a button is named, not counted.
+        detail = _held_said(record, after, {})
     looked_at = now if record.looked_at is None else record.looked_at
     # Kept for a store only: an adopt's outcome line names no speaker, and a file holding only
     # adopts stays readable by the build before the short repair.
@@ -1426,8 +1436,11 @@ def outcome_line(record: AccountRepairRecord, names: Mapping[str, str]) -> str:
         (True, True)
     """
     if record.result is RepairResult.DID_NOT_HOLD and record.kind is FindingKind.SHORT:
-        # A store is judged on every speaker's own buttons as well as on the copy read through it.
+        # A store is judged on the copy read through every speaker, on the target's own buttons and on
+        # another speaker's only where it held something before (``_on_buttons``).
         return _not_held_said(record.not_held, names) if record.not_held else _STORE_NOT_HELD_UNNAMED
+    if record.result is RepairResult.HELD:
+        return _held_said(record, record.after, names)
     said = _SAID[record.result]
     if said is not None:
         return said
@@ -1478,6 +1491,34 @@ def _on_buttons(record: AccountRepairRecord, device_id: str) -> tuple[WrittenSlo
         return record.writes
     held = {preset.slot for preset in record.before[device_id]}
     return tuple(w for w in record.writes if w.slot in held)
+
+
+def _still_short(record: AccountRepairRecord, after: Mapping[str, tuple[Preset, ...]]) -> dict[str, tuple[int, ...]]:
+    # Per speaker other than a store's target: the written buttons its own buttons were not judged on
+    # (it lacked them before, ``_on_buttons``) that ``after`` still finds it lacking. An adopt has none.
+    if record.kind is not FindingKind.SHORT:
+        return {}
+    short: dict[str, tuple[int, ...]] = {}
+    for device_id in record.before.keys() - {record.target}:
+        judged = _on_buttons(record, device_id)
+        presets = after.get(device_id, ())
+        slots = tuple(w.slot for w in record.writes if w not in judged and _held(presets, w.slot) != w.station)
+        if slots:
+            short[device_id] = slots
+    return short
+
+
+def _held_said(record: AccountRepairRecord, after: Mapping[str, tuple[Preset, ...]], names: Mapping[str, str]) -> str:
+    # What a held repair says, read off ``after``: "every speaker holds" only where it is true.
+    short = _still_short(record, after)
+    if not short:
+        return _HELD_SAID
+    peers = sorted((names.get(device_id, device_id), slots) for device_id, slots in short.items())
+    said = [_STORE_HELD_SAID.format(target=names.get(record.target, record.target))]
+    for name, slots in peers:
+        buttons = f"button {slots[0]}" if len(slots) == 1 else f"buttons {', '.join(map(str, slots))}"
+        said.append(_STILL_SHORT_SAID.format(name=name, buttons=buttons, them="it" if len(slots) == 1 else "them"))
+    return "; ".join(said)
 
 
 def _not_held_in(
