@@ -806,8 +806,12 @@ and prints the time from which that pass judges it (the repair's time plus the l
 `verify_after_s`); `--dry-run` writes and saves nothing. While account repair runs dry, `serve`'s
 own dry-run record of the account refuses `repair --dry-run` as it refuses a pass's dry run:
 `in-window` inside its `window_s`, `report-owed` until its report is sent. It refuses (exit 78)
-while account repair is off, `--dry-run` included, and without `--dry-run` while the account repair
-runs dry. Exit 0 a repair made (not verified yet) or, with `--dry-run`, planned, or nothing to
+while account repair is off, `--dry-run` included, and without `--dry-run` while no preset writer
+is live (the account repair's, and with `short` listed the short repair's; the message names the
+switch of each listed one). Each writer goes live on its own switch, so without `--dry-run` a
+repair it plans of a kind whose writer runs dry is refused too (exit 78, `result: refused: the
+account-short repair it planned runs dry: ...` naming that writer's switch, `not-live` in
+`--json`), and nothing is written or saved. Exit 0 a repair made (not verified yet) or, with `--dry-run`, planned, or nothing to
 repair (the read under the state lock saw the account whole and found no account-short fault on
 it, nor a `short` one while `short` is listed: `result: nothing to repair`, `nothing-to-repair` in
 `--json`); 1 not repaired (refused, or the

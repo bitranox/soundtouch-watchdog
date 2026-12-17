@@ -17,7 +17,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   a button lost meanwhile; the next regular pass judges the store, which holds the speaker's
   `short` alert until then and latches the preset repair off when it spread or did not hold. It
   stores only while `[watchdog.repair] dry_run` and the new `[watchdog.repair.short] dry_run` are
-  both false; the short switch defaults to true and `short` is not listed by default. The load
+  both false; the short switch defaults to true and `short` is not listed by default. `repair`
+  without `--dry-run` runs once either preset writer is live, and refuses (exit 78) a repair it
+  plans of a kind whose writer runs dry, naming that writer's switch and writing and saving
+  nothing; its refusal while no writer is live names the switch of each listed kind. The load
   refuses `short` without `account-short`, and sizes `repair_budget_s` by the larger of an adopt and
   a store of all six buttons (252.5 s at the default timeouts, so at least 253 s); `serve` and
   `self-check` refuse it when no notifier carries both the `short` alert and the repair reports.

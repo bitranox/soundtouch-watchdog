@@ -46,6 +46,10 @@ Its order follows the rules every writer of the state file keeps:
   still owes refuses it ``report-owed``, as it refuses a pass); under a dry one, ``serve``'s own
   dry-run record of the account refuses it ``in-window`` or ``report-owed``, as it refuses a pass's
   dry run.
+* Each preset writer goes live on its own switch, so a live run may choose a plan of a kind whose
+  writer runs dry; the step then only ran it dry. Such a run is never reported or saved as a
+  repair: it ends naming that kind (:attr:`RepairCommandOutcome.not_live`) and saves nothing of
+  the attempt, as a dry run saves nothing.
 """
 
 from __future__ import annotations
@@ -70,6 +74,7 @@ from ..domain.policy import is_confirmed
 from ..domain.repair import judgeable
 from ..domain.text import strip_control_characters
 from ..domain.watch import AlertKey
+from .account_repair import runs_live
 from .pass_guard import command_held
 from .site import read_site
 from .watch_pass import account_repair_run, account_saver, fallback_devices, pass_ending_width, repair_accounts
@@ -132,6 +137,9 @@ class RepairEnd(StrEnum):
     NO_ACCOUNT = "no-account"
     #: The read under the lock found the speaker in another account than the first read did.
     MOVED = "moved"
+    #: A live repair was asked for and the plan chosen is of a kind whose writer runs dry: nothing
+    #: was written, and nothing of the attempt saved.
+    NOT_LIVE = "not-live"
     #: The read under the lock read the account whole and found no fault the account step judges on it.
     NOTHING = "nothing-to-repair"
     #: The read under the lock found no fault but did not read the account whole: it could not tell.
@@ -264,6 +272,9 @@ class RepairCommandOutcome:
             then could not tell. Empty unless the run attempted and refused nothing.
         kinds: The preset faults the account step judged (``account-short``, and ``short`` while it
             is listed): what "nothing to repair" found none of.
+        not_live: The kind of the plan a live run chose whose writer runs dry, so the attempt ran
+            only dry: no attempt and no refusal is reported, and nothing of it saved. ``None``
+            otherwise.
     """
 
     state_path: Path
@@ -282,6 +293,7 @@ class RepairCommandOutcome:
     moved: bool = False
     unseen: tuple[DeviceRef, ...] = ()
     kinds: tuple[FindingKind, ...] = (FindingKind.ACCOUNT_SHORT,)
+    not_live: FindingKind | None = None
 
     def device(self, device_id: str) -> DeviceRef | None:
         """The speaker ``device_id`` names among :attr:`known`; ``None`` when the run knows none.
@@ -325,10 +337,13 @@ class RepairCommandOutcome:
         unfound = _UNFOUND_ENDS.get(self.found)
         if unfound is not None:
             return unfound
-        if self.stopped:
-            return RepairEnd.STOPPED
-        if self.moved:
-            return RepairEnd.MOVED
+        for ended, end in (
+            (self.stopped, RepairEnd.STOPPED),
+            (self.moved, RepairEnd.MOVED),
+            (self.not_live is not None, RepairEnd.NOT_LIVE),
+        ):
+            if ended:
+                return end
         if self.attempt is None:
             if self.refused:
                 return RepairEnd.REFUSED
@@ -597,6 +612,12 @@ class _Held:
         )
         step = repair_accounts(held.inputs, run=run, alerts=self.config.passes.policy, only_account=first.account)
         attempt = step.attempts[-1] if step.attempts else None
+        plan = None if attempt is None else attempt.outcome.plan
+        if live and plan is not None and not runs_live(plan, run):
+            # Its writer runs dry, so the step ran it dry: no repair to report or save, as for a
+            # dry run; only a repair turned interrupted under the lock is saved.
+            not_live = dataclasses.replace(found, not_live=plan.kind)
+            return self._saved(not_live, state=held.state, loaded=loaded, repairs=held.state.account_repairs, live=live)
         outcome = dataclasses.replace(found, refused=step.refused, attempt=attempt)
         if attempt is None and not step.refused and first.account is not None:
             outcome = dataclasses.replace(outcome, unseen=_unseen(first.account, held.inputs, watch=loaded.watch))

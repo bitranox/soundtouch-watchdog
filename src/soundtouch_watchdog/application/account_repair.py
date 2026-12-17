@@ -80,6 +80,7 @@ __all__ = [
     "repair_first_account",
     "repair_reserve_s",
     "run_repair",
+    "runs_live",
 ]
 
 logger = logging.getLogger(__name__)
@@ -242,6 +243,22 @@ def run_repair(
         outcome = _outcome(plan, RepairResult.DRY_RUN, sent=(), before=fresh, at=at, detail=detail)
         return _ended(plan, repairs, outcome, reread=reread)
     return _live(plan, run, repairs, ports=live, fresh=fresh, reread=reread, at=at)
+
+
+def runs_live(plan: RepairPlan, run: AccountRepairRun) -> bool:
+    """Whether :func:`run_repair` performs ``plan`` live on ``run``, never only dry.
+
+    The decision :func:`run_repair` takes itself: ``run`` has ports, ``plan``'s kind does not run
+    dry under the policy, and the ports carry a writer for each action the plan takes.
+
+    Args:
+        plan: The plan to perform.
+        run: What the step runs on.
+
+    Returns:
+        ``True`` when its writes would be sent.
+    """
+    return _live_ports(plan, run) is not None
 
 
 def _live_ports(plan: RepairPlan, run: AccountRepairRun) -> AccountRepairPorts | None:

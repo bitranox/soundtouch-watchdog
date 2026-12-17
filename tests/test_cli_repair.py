@@ -26,9 +26,9 @@ from test_serve_loop import SimulatedKill
 from soundtouch_watchdog.adapters import cli as cli_mod
 from soundtouch_watchdog.adapters.cli.commands.repair import (
     REPAIR_EXIT_CODES,
-    REPAIR_NOT_LIVE,
     REPAIR_OFF,
     repair_envelope,
+    repair_not_live,
 )
 from soundtouch_watchdog.adapters.config.watchdog import (
     WatchdogSettings,
@@ -944,27 +944,71 @@ def test_a_live_repair_asked_for_while_it_runs_dry_is_refused(cli_runner: CliRun
     rig = _armed(tmp_path, data)
     result = _cli(cli_runner, rig, data, "repair", "--speaker", TARGET.device_id)
     assert result.exit_code == 78, result.output
-    assert f"Error: {REPAIR_NOT_LIVE}" in result.stderr.splitlines()
+    assert f"Error: {repair_not_live((FindingKind.ACCOUNT_SHORT,))}" in result.stderr.splitlines()
     dry = _cli(cli_runner, rig, data, "repair", "--speaker", TARGET.device_id, "--dry-run", "--json")
     assert dry.exit_code == 0, dry.output
     assert _envelope(dry)["data"]["result"] == "dry-run"
     assert rig.site.adopted == []
 
 
-def test_a_live_repair_is_not_refused_while_only_the_short_repair_is_live(
+#: Each preset writer's own switch, as the refusal names it.
+_ACCOUNT_SWITCH = "[watchdog.repair.account] dry_run = false"
+_SHORT_SWITCH = "[watchdog.repair.short] dry_run = false"
+
+
+def _both_listed(tmp_path: Path, *, account_live: bool, short_live: bool) -> dict[str, Any]:
+    data = _data(tmp_path, live=account_live)
+    repair = data["watchdog"]["repair"]
+    repair.update(kinds=["account-short", "short"], short={"dry_run": not short_live}, repair_budget_s=253)
+    data["watchdog"]["intervals"]["pass_deadline_s"] = 450
+    return data
+
+
+def test_a_live_repair_with_neither_preset_writer_live_names_both_switches(
     cli_runner: CliRunner, tmp_path: Path
 ) -> None:
-    # Each preset writer goes live on its own switch: a live short repair makes the command live,
-    # and the account-short fault it finds is still adopted dry.
-    data = _data(tmp_path, live=False)
-    repair = data["watchdog"]["repair"]
-    repair.update(kinds=["account-short", "short"], short={"dry_run": False}, repair_budget_s=253)
-    data["watchdog"]["intervals"]["pass_deadline_s"] = 450
+    data = _both_listed(tmp_path, account_live=False, short_live=False)
     rig = _armed(tmp_path, data)
     result = _cli(cli_runner, rig, data, "repair", "--speaker", TARGET.device_id)
-    assert f"Error: {REPAIR_NOT_LIVE}" not in result.stderr.splitlines()
-    assert result.exit_code != 78, result.output
-    assert rig.site.adopted == []
+    assert result.exit_code == 78, result.output
+    (line,) = [line for line in result.stderr.splitlines() if line.startswith("Error: ")]
+    assert line == f"Error: {repair_not_live((FindingKind.ACCOUNT_SHORT, FindingKind.SHORT))}"
+    assert _ACCOUNT_SWITCH in line
+    assert _SHORT_SWITCH in line
+
+
+@pytest.mark.parametrize(
+    ("short_planned", "named"),
+    [
+        pytest.param(False, ("account-short", _ACCOUNT_SWITCH, _SHORT_SWITCH), id="account-short-planned-short-live"),
+        pytest.param(True, ("short", _SHORT_SWITCH, _ACCOUNT_SWITCH), id="short-planned-account-live"),
+    ],
+)
+def test_a_live_repair_whose_planned_kind_runs_dry_is_refused_and_saves_nothing(
+    cli_runner: CliRunner, tmp_path: Path, short_planned: bool, named: tuple[str, str, str]
+) -> None:
+    # Each preset writer goes live on its own switch, so the load passes while one of them is live.
+    # A repair the command plans of the other kind would only run dry: it is refused like a
+    # dry configuration (exit 78), names that kind's switch and not the other's, and writes and
+    # saves nothing.
+    kind, switch, other = named
+    data = _both_listed(tmp_path, account_live=short_planned, short_live=not short_planned)
+    rig = _short_seen(tmp_path, data) if short_planned else _armed(tmp_path, data)
+    path = rig.store().path
+    before = path.read_bytes()
+    result = _cli(cli_runner, rig, data, "repair", "--speaker", TARGET.device_id, "--json")
+    assert result.exit_code == 78, result.output
+    envelope = _envelope(result)
+    assert (envelope["ok"], envelope["data"]["result"], envelope["data"]["saved"]) == (False, "not-live", False)
+    detail = envelope["data"]["detail"]
+    assert detail.startswith(f"the {kind} repair it planned runs dry: repair without --dry-run needs a live ")
+    assert switch in detail
+    assert other not in detail
+    text = _cli(cli_runner, rig, data, "repair", "--speaker", TARGET.device_id)
+    assert text.exit_code == 78, text.output
+    assert text.stdout.splitlines()[-1] == f"result: refused: {detail}"
+    assert path.read_bytes() == before
+    assert (rig.site.adopted, rig.site.stored_presets) == ([], [])
 
 
 def test_the_command_says_it_waits_for_the_state_lock(cli_runner: CliRunner, tmp_path: Path) -> None:

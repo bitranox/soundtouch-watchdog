@@ -12,10 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from soundtouch_watchdog.adapters.cli.commands.repair import REPAIR_NOT_LIVE, REPAIR_OFF
+from soundtouch_watchdog.adapters.cli.commands.repair import REPAIR_OFF, repair_not_live
 from soundtouch_watchdog.adapters.cli.notifier_config import ACCOUNT_SHORT_UNROUTED
 from soundtouch_watchdog.adapters.cli.state_file import say_waiting
 from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings, budget_advice, load_watchdog_settings
+from soundtouch_watchdog.domain.findings import FindingKind
 
 _ROOT = Path(__file__).resolve().parent.parent
 _DEFAULTS = _ROOT / "src" / "soundtouch_watchdog" / "adapters" / "config" / "defaultconfig.d"
@@ -163,7 +164,10 @@ def test_the_intervals_file_states_the_deadline_per_live_kind() -> None:
 
 
 @pytest.mark.parametrize(
-    "wording", [ACCOUNT_SHORT_UNROUTED, REPAIR_OFF, REPAIR_NOT_LIVE], ids=["unrouted", "off", "dry"]
+    "wording",
+    # 0.2.0 lists account-short only: its refusal of a live repair names the account writer alone.
+    [ACCOUNT_SHORT_UNROUTED, REPAIR_OFF, repair_not_live((FindingKind.ACCOUNT_SHORT,))],
+    ids=["unrouted", "off", "dry"],
 )
 def test_the_changelog_quotes_each_refusal_as_the_code_says_it(wording: str) -> None:
     assert _flat(wording) in _flat(_account_repair_release_notes())

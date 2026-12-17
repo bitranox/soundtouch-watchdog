@@ -13,6 +13,7 @@ from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.application.repair_command import RepairCommandRequest, RepairEnd, SpeakerQuery
 from soundtouch_watchdog.domain.baseline import shortened_account
 from soundtouch_watchdog.domain.digest import shown_at
+from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.repair_types import RefusalReason, RepairResult
 
 from .. import safe_console
@@ -27,7 +28,7 @@ from ..typed_click import option
 from ..watchdog_settings import service_url_problems, settings_or_exit
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
     from datetime import tzinfo
 
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["REPAIR_EXIT_CODES", "REPAIR_NOT_LIVE", "REPAIR_OFF", "cli_repair", "repair_envelope"]
+__all__ = ["REPAIR_EXIT_CODES", "REPAIR_OFF", "cli_repair", "repair_envelope", "repair_not_live"]
 
 _COMMAND = "repair"
 
@@ -48,10 +49,13 @@ _COMMAND = "repair"
 REPAIR_OFF = (
     "repair needs account repair on: [watchdog.repair] enabled = true with account-short in kinds (a dry run included)"
 )
-#: The refusal (exit 78) of a repair without ``--dry-run`` while the account repair runs dry.
-REPAIR_NOT_LIVE = (
-    "repair without --dry-run needs a live account repair: [watchdog.repair] dry_run = false and "
-    "[watchdog.repair.account] dry_run = false; or run it with --dry-run"
+#: Each preset writer by the name the refusal gives it, with its own switch beside
+#: ``[watchdog.repair] dry_run``: each goes live on its own.
+_WRITERS: Mapping[FindingKind, tuple[str, str]] = MappingProxyType(
+    {
+        FindingKind.ACCOUNT_SHORT: ("account", "[watchdog.repair.account] dry_run = false"),
+        FindingKind.SHORT: ("short", "[watchdog.repair.short] dry_run = false"),
+    }
 )
 #: What the output says of a speaker that was not found, and of one found that names no account.
 _UNKNOWN = (
@@ -93,8 +97,33 @@ REPAIR_EXIT_CODES: Mapping[RepairEnd, int] = MappingProxyType(
         RepairEnd.UNTOLD: CheckVerdict.UNKNOWN,
         RepairEnd.REFUSED: CheckVerdict.FINDINGS,
         RepairEnd.REPAIRED: ExitCode.SUCCESS,
+        RepairEnd.NOT_LIVE: ExitCode.CONFIG_ERROR,
     }
 )
+
+
+def repair_not_live(kinds: Iterable[FindingKind]) -> str:
+    """The refusal (exit 78) of a repair without ``--dry-run`` for want of a live writer of ``kinds``.
+
+    Each preset writer goes live on its own switch, so the refusal names the switches of the kinds
+    it is about: every kind listed when no writer is live, the planned one when that one runs dry.
+
+    Args:
+        kinds: The preset faults (``account-short``, ``short``) whose writer would have to be live.
+
+    Returns:
+        The refusal's text.
+
+    Examples:
+        >>> said = repair_not_live((FindingKind.SHORT,))
+        >>> said.split(": ", 1)[1]
+        '[watchdog.repair] dry_run = false and [watchdog.repair.short] dry_run = false; or run it with --dry-run'
+    """
+    needs = ", or ".join(
+        f"a live {name} repair: [watchdog.repair] dry_run = false and {switch}"
+        for name, switch in (_WRITERS[kind] for kind in kinds)
+    )
+    return f"repair without --dry-run needs {needs}; or run it with --dry-run"
 
 
 @click.command(_COMMAND, context_settings=CLICK_CONTEXT_SETTINGS)
@@ -135,8 +164,9 @@ def cli_repair(ctx: click.Context, speaker: str, dry_run: bool, as_json: bool) -
     naming the speakers it could not judge; the state file is corrupt, the state lock stayed held,
     a stop, or the command itself failed), 70 the run under the state lock ran past the
     pass deadline (no --json envelope is printed then), 78 configuration (account repair off,
-    a live repair asked for while it runs dry, no state file, a state file another user owns, a
-    state directory this user may not reach).
+    a live repair asked for while neither preset writer is live, or while the writer of the kind
+    it planned runs dry: it names that writer's switch and writes and saves nothing; no state
+    file, a state file another user owns, a state directory this user may not reach).
     """
     cli_ctx = get_cli_context(ctx)
     state = StateFileCheck(cli_ctx, command=_COMMAND)
@@ -164,12 +194,14 @@ def cli_repair(ctx: click.Context, speaker: str, dry_run: bool, as_json: bool) -
 
 
 def _mode_problems(settings: WatchdogSettings, *, dry_run: bool) -> tuple[str, ...]:
+    # Live once either preset writer is: a plan of the other kind is refused when it is chosen.
     repair = settings.repair
     if not repair.repairs_accounts:
         return (REPAIR_OFF,)
     if dry_run or repair.writes_accounts or repair.stores_presets:
         return ()
-    return (REPAIR_NOT_LIVE,)
+    listed = (FindingKind.ACCOUNT_SHORT, FindingKind.SHORT) if repair.repairs_shorts else (FindingKind.ACCOUNT_SHORT,)
+    return (repair_not_live(listed),)
 
 
 def _run(
@@ -219,7 +251,13 @@ def _verdict(outcome: RepairCommandOutcome) -> str:
         return f"{_UNTOLD} ({', '.join(_named(device) for device in outcome.unseen)})"
     if end is RepairEnd.NOTHING:
         return _NOTHING.format(kinds=" or ".join(kind.value for kind in outcome.kinds))
+    if outcome.not_live is not None:
+        return f"refused: {_not_live(outcome.not_live)}"
     return _VERDICTS[end]
+
+
+def _not_live(kind: FindingKind) -> str:
+    return f"the {kind.value} repair it planned runs dry: {repair_not_live((kind,))}"
 
 
 def _named(device: DeviceRef) -> str:
@@ -278,7 +316,6 @@ def repair_envelope(outcome: RepairCommandOutcome, *, speaker: SpeakerQuery, dry
     Returns:
         The envelope ``{ok, command, data, skipped}``.
     """
-    attempt = outcome.attempt
     found = outcome.speaker
     data: dict[str, Any] = {
         "state_file": str(outcome.state_path),
@@ -291,7 +328,7 @@ def repair_envelope(outcome: RepairCommandOutcome, *, speaker: SpeakerQuery, dry
         "waited_s": outcome.waited_s,
         "planned": None if outcome.plan is None else [write.slot for write in outcome.plan.writes],
         "result": _result(outcome),
-        "detail": None if attempt is None else attempt.outcome.detail,
+        "detail": _envelope_detail(outcome),
         "refused": [
             {"reason": refusal.reason.value, "subject": refusal.subject, "detail": _detail(refusal)}
             for refusal in outcome.refused
@@ -305,14 +342,22 @@ def repair_envelope(outcome: RepairCommandOutcome, *, speaker: SpeakerQuery, dry
     return {"ok": ok, "command": _COMMAND, "data": data, "skipped": []}
 
 
+def _envelope_detail(outcome: RepairCommandOutcome) -> str | None:
+    if outcome.not_live is not None:
+        return _not_live(outcome.not_live)
+    return None if outcome.attempt is None else outcome.attempt.outcome.detail
+
+
 def _result(outcome: RepairCommandOutcome) -> str | None:
-    # A repair result names an attempt; nothing-to-repair and could-not-tell have their own word,
-    # every other end none.
+    # A repair result names an attempt; nothing-to-repair, could-not-tell and not-live have their
+    # own word, every other end none.
     end = outcome.end
     if end is RepairEnd.NOTHING:
         return _NOTHING_RESULT
     if end is RepairEnd.UNTOLD:
         return _UNTOLD_RESULT
+    if end is RepairEnd.NOT_LIVE:
+        return end.value
     if end in (RepairEnd.REFUSED, RepairEnd.REPAIRED) and outcome.attempt is not None:
         return outcome.attempt.outcome.result.value
     return None
