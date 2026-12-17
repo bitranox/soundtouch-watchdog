@@ -10,7 +10,9 @@ confirm hold; the pass one hold later confirms the fault and stores.
 Covered here (design 6.3): cause (a) end to end and judged by the next regular pass; a loss on both
 sides restored from the peers' copy row; the delete's own transient, a peer losing the button
 between the pass's read and the re-read, which stores nothing; the presence kept only while short
-is listed; and a POWER press on the same pass, which leaves the short to a later pass. A rollback
+is listed; a POWER press on the same pass, which leaves the short to a later pass; and the 09-20
+shape end to end: the target emptied while its peers took a new order, wedged, pressed, then
+restored from the peers' new order on a later pass. A rollback
 after a dry store: once the store's report was sent and its window is over, a pass with ``short``
 taken out saves a file the builds before the short repair read.
 """
@@ -41,8 +43,11 @@ from soundtouch_watchdog.adapters.memory.account_fixtures import (
     PEER,
     SERVICE,
     SIX,
+    STREAMS,
     TARGET,
     account_site,
+    orion_preset,
+    orion_row,
     orion_rows,
     presets_body,
     stored_body,
@@ -61,7 +66,7 @@ from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.presence import SlotHeld
 from soundtouch_watchdog.domain.repair_types import RepairAction, RepairResult, RepairWrite
 from soundtouch_watchdog.domain.watch import AlertKey
-from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
+from soundtouch_watchdog.domain.wedge_repair import WedgePolicy, WedgeResult
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -79,6 +84,11 @@ STEP_LOGGER = "soundtouch_watchdog.application.watch_pass"
 SETUP = f'<nowPlaying deviceID="{TARGET.device_id}" source="SETUP"/>'.encode()
 STANDBY = f'<nowPlaying deviceID="{TARGET.device_id}" source="STANDBY"/>'.encode()
 WEDGE = WedgePolicy(enabled=True, dry_run=False, window_s=21_600, back_off_s=70, settle_s=5)
+PRESS = [(TARGET.ip, "press", "POWER"), (TARGET.ip, "release", "POWER")]
+#: The account's six stations one button on: what the peers hold after the owner re-ordered them.
+NEW_ORDER = (*STREAMS[1:], STREAMS[0])
+REORDERED = tuple(orion_preset(slot, stream) for slot, stream in enumerate(NEW_ORDER, start=1))
+REORDERED_ROWS = tuple(orion_row(slot, stream) for slot, stream in enumerate(NEW_ORDER, start=1))
 
 
 def _without(*slots: int) -> tuple[Preset, ...]:
@@ -153,11 +163,12 @@ def _rig(tmp_path: Path, *, shorts: bool = True, peer_had: tuple[Preset, ...] = 
     site.speakers[PEER.ip].presets = presets_body(peer_had)
     settings = WatchdogSettings(
         service_url=SERVICE,
-        intervals=Intervals(site_pass_s=STEP_S, pass_deadline_s=441),
+        # A store of all six buttons fits: 252.5 s at the default timeouts, so 253 s and its deadline.
+        intervals=Intervals(site_pass_s=STEP_S, pass_deadline_s=450),
         alerts=AlertSettings(site="home", confirm_hold_s=HOLD_S),
         state=StateSettings(directory=str(tmp_path / "state")),
         # The account repair itself stays dry: only the short repair's own flag is turned off.
-        repair=RepairSettings(enabled=True, dry_run=False, speaker_service_url=SERVICE, repair_budget_s=245),
+        repair=RepairSettings(enabled=True, dry_run=False, speaker_service_url=SERVICE, repair_budget_s=253),
     )
     rig = Rig(site=site, settings=settings, shorts=shorts)
     # The whole account, read once: every last-known-good, and the presence with every button held.
@@ -270,6 +281,51 @@ def test_a_pass_that_pressed_power_leaves_the_short_to_a_later_pass(
         f"account repair refused (one-per-pass) for {PEER.device_id}: "
         f"one repair per pass: {TARGET.name} was pressed POWER on this one"
     ]
+
+
+def test_the_09_20_shape_a_wedged_target_emptied_while_its_peers_re_ordered_is_pressed_then_restored(
+    tmp_path: Path,
+) -> None:
+    # Pass H (the rig's first) read all six held alike on both speakers. In one step the peer took
+    # a new order on its speaker and in its copy, and the target lost every button on both sides
+    # and wedged in setup. A POWER press wakes it to standby; the peers answered on every pass.
+    rig = _rig(tmp_path)
+    rig.wedge = WEDGE
+    held_at = NOW - STEP_S
+    at_h = {slot: SlotHeld(held_at, True) for slot in range(1, 7)}
+    assert rig.repairs().presence[TARGET.device_id].last_held == at_h
+    rig.site.speakers[PEER.ip].presets = presets_body(REORDERED)
+    rig.site.stored[PEER.ip] = stored_body(REORDERED_ROWS)
+    target = rig.site.speakers[TARGET.ip]
+    target.presets = presets_body(())
+    rig.site.stored[TARGET.ip] = stored_body(())
+    target.now_playing = SETUP
+    target.after_press = (200, STANDBY)
+    rig.site.store_answers(
+        TARGET.ip, presets={TARGET.ip: presets_body(REORDERED)}, stored={TARGET.ip: stored_body(REORDERED_ROWS)}
+    )
+    # Wedged twice, then pressed; the wedged reads never moved the target's last pass.
+    for n in range(3):
+        rig.run(at=NOW + n * STEP_S)
+    assert rig.site.keys == PRESS
+    assert rig.site.stored_presets == []
+    assert rig.repairs().presence[TARGET.device_id].last_held == at_h
+    # Judged held in standby, latching nothing; the short is first seen there, so not stored yet.
+    rig.run(at=NOW + 3 * STEP_S)
+    repairs = rig.repairs()
+    assert (repairs.wedges[TARGET.device_id].result, repairs.latch) == (WedgeResult.HELD, None)
+    assert rig.site.stored_presets == []
+    # One confirm hold later: every button stored from the peers' new order, then judged held.
+    rig.run(at=NOW + 4 * STEP_S)
+    assert rig.site.stored_presets == [(TARGET.ip, slot) for slot in range(1, 7)]
+    assert rig.site.store_bodies == [
+        preset_body(RepairWrite(RepairAction.STORE, TARGET, row.slot, row.location, row.name)) for row in REORDERED_ROWS
+    ]
+    record = rig.repairs().records[ACCOUNT]
+    assert (record.kind, record.result) == (FindingKind.SHORT, RepairResult.NOT_VERIFIED)
+    rig.run(at=NOW + 5 * STEP_S)
+    assert rig.repairs().records[ACCOUNT].result is RepairResult.HELD
+    assert rig.site.keys == PRESS
 
 
 # --- a rollback after a dry store ------------------------------------------------------------------
