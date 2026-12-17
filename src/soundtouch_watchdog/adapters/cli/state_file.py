@@ -1,5 +1,5 @@
 """What a command that writes the state file shares: the check that it may use the file, the lock-wait line,
-the scope its run takes under the lock, and what a refused run exits with and says."""
+the log and signal scope its run takes (serve's loop included), and what a refused run exits with and says."""
 
 from __future__ import annotations
 

@@ -6,7 +6,6 @@ import logging
 from functools import partial
 from typing import TYPE_CHECKING, NoReturn
 
-import lib_log_rich.runtime
 import rich_click as click
 
 from soundtouch_watchdog.domain.errors import (
@@ -18,13 +17,13 @@ from soundtouch_watchdog.domain.errors import (
 )
 from soundtouch_watchdog.domain.text import exception_text
 
-from ...signals import SignalStop, stopped_by_signals
 from .. import safe_console
 from ..constants import CLICK_CONTEXT_SETTINGS
 from ..context import get_cli_context
 from ..exit_codes import ExitCode
 from ..notifier_config import configured_notifiers_or_exit, notifier_problems, unrouted_repair_problems
 from ..refusal import refuse
+from ..state_file import logged_and_stoppable
 from ..watchdog_settings import ERROR_KIND_CONFIG, service_url_problems, settings_or_exit
 
 if TYPE_CHECKING:
@@ -67,11 +66,7 @@ def cli_serve(ctx: click.Context) -> None:
     try:
         # The loop logs "serve started" once it holds the instance lock, so a serve refused at
         # its start never says it started.
-        with (
-            lib_log_rich.runtime.bind(job_id="cli-serve", extra={"command": "serve"}),
-            SignalStop() as stop,
-            stopped_by_signals(stop),
-        ):
+        with logged_and_stoppable("serve") as stop:
             loop.run(stop)
     except _STATE_REFUSALS as exc:
         _refuse_state(ctx, exc)
