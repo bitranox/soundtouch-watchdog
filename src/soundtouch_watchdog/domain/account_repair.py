@@ -90,7 +90,8 @@ def latch_words(kinds: Collection[FindingKind]) -> LatchWords:
 
     A site without ``wedged`` keeps the words 0.2.0 used ("preset repair", and "account repair" in
     ``repair-reset``); one with it names the POWER press, and the presets only beside
-    ``account-short``. Only a site that lists ``clock-reset`` is told the clock repair keeps running.
+    ``account-short`` or ``short``. Only a site that lists ``clock-reset`` is told the clock repair
+    keeps running.
 
     Args:
         kinds: The kinds ``[watchdog.repair] kinds`` lists.
@@ -105,11 +106,14 @@ def latch_words(kinds: Collection[FindingKind]) -> LatchWords:
         'POWER-press repair'
         >>> latch_words({FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED}).reset
         'preset and POWER-press repair'
+        >>> latch_words({FindingKind.SHORT, FindingKind.WEDGED}).stopped
+        'preset and POWER-press repair'
     """
     clock = CLOCK_NOT_LATCHED if FindingKind.CLOCK_RESET in kinds else ""
     if FindingKind.WEDGED not in kinds:
         return LatchWords(stopped="preset repair", reset="account repair", clock=clock)
-    stopped = "preset and POWER-press repair" if FindingKind.ACCOUNT_SHORT in kinds else "POWER-press repair"
+    presets = FindingKind.ACCOUNT_SHORT in kinds or FindingKind.SHORT in kinds
+    stopped = "preset and POWER-press repair" if presets else "POWER-press repair"
     return LatchWords(stopped=stopped, reset=stopped, clock=clock)
 
 

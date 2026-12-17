@@ -41,6 +41,7 @@ from ..adapters.logging.setup import init_logging
 from ..adapters.notifiers import EmailNotifier, NtfyNotifier, email_configured
 from ..adapters.site_access import SystemClock, site_opener
 from ..adapters.speaker.key_presser import HttpKeyPresser
+from ..adapters.speaker.preset_storer import HttpPresetStorer
 from ..adapters.speaker.ssh_clock import SshClockSetter
 from ..adapters.state import check_serve_instance, probe_state_access, serve_instance_lock, state_store_opener
 from ..adapters.systemd import production_install_ports
@@ -86,11 +87,13 @@ if TYPE_CHECKING:
         MakeHeartbeat,
         MakeInstallPorts,
         MakeKeyPresser,
+        MakePresetStorer,
         MakeRepairWriter,
         Notifier,
         Now,
         OpenSite,
         OpenStateStore,
+        PresetStorer,
         ProbeStateAccess,
         RepairWriter,
         RunAccept,
@@ -190,6 +193,7 @@ def repair_runner(
     open_site: OpenSite,
     deadline: ProcessDeadline,
     make_writer: MakeRepairWriter | None = None,
+    make_storer: MakePresetStorer | None = None,
     wait: Callable[[float], None] = time.sleep,
 ) -> RunRepair:
     """Build the ``run_repair`` port: one ``repair`` over the site the settings name.
@@ -197,8 +201,10 @@ def repair_runner(
     The site's connections are opened for the run and closed after it. The pass's settings, the
     deadline budget and the lock-wait bound come from the settings, as a ``serve`` pass has them;
     the writer is ``make_writer``'s (:func:`writer_for` when ``None``), which makes one only while the
-    account repair is live, and a dry run gets none. ``deadline`` is how a run past its deadline
-    ends the process; ``wait`` sleeps the quiet wait and the settle.
+    account repair is live, and a dry run gets none; the storer likewise is ``make_storer``'s
+    (:func:`preset_storer_for` when ``None``), made only while the short repair is live.
+    ``deadline`` is how a run past its deadline ends the process; ``wait`` sleeps the quiet wait
+    and the settle.
     """
 
     def run_repair_with(
@@ -212,8 +218,12 @@ def repair_runner(
             wait=wait,
         )
         make = writer_for if make_writer is None else make_writer
+        make_store = preset_storer_for if make_storer is None else make_storer
         writer = None if request.dry_run else make(settings)
-        ports = None if writer is None else AccountRepairPorts(writer=writer, wait=wait)
+        storer = None if request.dry_run else make_store(settings)
+        ports = (
+            None if writer is None and storer is None else AccountRepairPorts(writer=writer, storer=storer, wait=wait)
+        )
         with open_site(settings) as access:
             return run_repair_command(access, store, config=config, request=request, ports=ports)
 
@@ -317,6 +327,30 @@ def key_presser_for(
     return HttpKeyPresser(timeout_s=timeouts.speaker_s, budget_s=timeouts.speaker_budget_s, transport=transport)
 
 
+def preset_storer_for(
+    settings: WatchdogSettings, /, *, transport: httpx2.BaseTransport | None = None
+) -> PresetStorer | None:
+    """The storer a short repair stores a speaker's preset through, only while that repair is live.
+
+    Live means enabled, ``short`` in the kinds, and neither ``dry_run`` nor ``short.dry_run`` set
+    (:attr:`~..adapters.config.watchdog.RepairSettings.stores_presets`); otherwise there is no
+    storer, and a short repair runs dry. A store is bounded like one speaker read
+    (``timeouts.speaker_s`` per request, ``timeouts.speaker_budget_s`` over the call), the figure
+    the load sizes the repair budget by.
+
+    Args:
+        settings: The watchdog settings.
+        transport: The HTTP transport; the deadline-bounded one when ``None``.
+
+    Returns:
+        The storer, or ``None``.
+    """
+    if not settings.repair.stores_presets:
+        return None
+    timeouts = settings.timeouts
+    return HttpPresetStorer(timeout_s=timeouts.speaker_s, budget_s=timeouts.speaker_budget_s, transport=transport)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ServeMakers:
     """What makes ``serve``'s optional ports from their settings sections.
@@ -326,12 +360,14 @@ class ServeMakers:
         clock_setter: Makes the clock setter, or ``None`` while the clock repair is not live.
         repair_writer: Makes the preset writer, or ``None`` while the account repair is not live.
         key_presser: Makes the POWER presser, or ``None`` while the wedge repair is not live.
+        preset_storer: Makes the preset storer, or ``None`` while the short repair is not live.
     """
 
     heartbeat: MakeHeartbeat = HttpHeartbeat
     clock_setter: MakeClockSetter = clock_setter_for
     repair_writer: MakeRepairWriter = writer_for
     key_presser: MakeKeyPresser = key_presser_for
+    preset_storer: MakePresetStorer = preset_storer_for
 
 
 def serve_loop_builder(
@@ -367,6 +403,7 @@ def serve_loop_builder(
             clock_setter=made.clock_setter(settings.repair, state_dir=store.path.parent),
             repair_writer=made.repair_writer(settings),
             key_presser=made.key_presser(settings),
+            preset_storer=made.preset_storer(settings),
         )
         return ServeLoop(
             ports, serve_config(settings, notifiers=[n.name for n in notifiers]), seams=ServeSeams(deadline=deadline)
@@ -534,6 +571,11 @@ def build_testing(
         # FakeSite.adopted, and nothing reaches a network.
         return writer_for(settings, transport=fake.transport())
 
+    def make_preset_storer(settings: WatchdogSettings, /) -> PresetStorer | None:
+        # The production storer and its rule, sending to the fake site: a store lands in
+        # FakeSite.stored_presets, and nothing reaches a network.
+        return preset_storer_for(settings, transport=fake.transport())
+
     def make_clock_setter(repair: RepairSettings, /, *, state_dir: Path) -> ClockSetter | None:
         # The same rule as production, but no test runs ssh, so no known_hosts is kept: the
         # directory is recorded instead, where the real setter would keep it.
@@ -552,7 +594,12 @@ def build_testing(
         open_state_store=open_state_store,
         clock=FixedClock(now),
         deadline=deadline,
-        makers=ServeMakers(heartbeat=make_heartbeat, clock_setter=make_clock_setter, repair_writer=make_repair_writer),
+        makers=ServeMakers(
+            heartbeat=make_heartbeat,
+            clock_setter=make_clock_setter,
+            repair_writer=make_repair_writer,
+            preset_storer=make_preset_storer,
+        ),
     )
 
     return AppServices(
@@ -575,6 +622,7 @@ def build_testing(
             open_site=site_opener(transport=fake.transport(), clock=repair_clock),
             deadline=deadline,
             make_writer=make_repair_writer,
+            make_storer=make_preset_storer,
             wait=repair_clock.advance,
         ),
         run_repair_reset=repair_reset_runner(deadline=deadline),
@@ -607,6 +655,7 @@ __all__ = [
     "key_presser_for",
     "load_email_config_from_dict",
     "load_watchdog_settings",
+    "preset_storer_for",
     "release_speaker_runner",
     "repair_reset_runner",
     "repair_runner",

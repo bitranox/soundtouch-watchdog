@@ -107,37 +107,36 @@ class AccountRepairPorts:
     """What a live account repair writes through, waits on and times itself on.
 
     Attributes:
-        writer: Adopts a speaker's preset into the account's copy.
+        writer: Adopts a speaker's preset into the account's copy; ``None`` holds every adopt plan dry.
         wait: Sleeps the settle and the gaps between stores, in seconds.
         monotonic: The clock the repair budget is measured on.
         storer: Stores a preset to a speaker's own button, for a ``short`` plan; ``None`` holds
             every store plan dry.
     """
 
-    writer: RepairWriter
+    writer: RepairWriter | None = None
     wait: Callable[[float], None] = field(default=time.sleep)
     monotonic: Callable[[], float] = field(default=time.monotonic)
     storer: PresetStorer | None = None
 
-    def call_budget_s(self, action: RepairAction) -> float:
+    def call_budget_s(self, action: RepairAction) -> float | None:
         """The longest one write of ``action`` takes: the storer's for a store, the writer's for an adopt.
 
-        Raises:
-            ValueError: A store asked of ports without a storer: the caller holds such a plan dry.
+        Returns:
+            The bound, or ``None`` when these ports carry no port for ``action``.
         """
-        if action is RepairAction.ADOPT:
-            return self.writer.call_budget_s
-        if self.storer is None:
-            raise ValueError("these ports carry no storer")
-        return self.storer.call_budget_s
+        port = self.writer if action is RepairAction.ADOPT else self.storer
+        return None if port is None else port.call_budget_s
 
     def send(self, write: RepairWrite) -> AdoptAttempt:
         """Send ``write`` through the port its action names.
 
         Raises:
-            ValueError: A store asked of ports without a storer.
+            ValueError: A write asked of ports without its port.
         """
         if write.action is RepairAction.ADOPT:
+            if self.writer is None:
+                raise ValueError("these ports carry no writer")
             return self.writer.adopt(write)
         if self.storer is None:
             raise ValueError("these ports carry no storer")
@@ -247,11 +246,15 @@ def run_repair(
 
 def _live_ports(plan: RepairPlan, run: AccountRepairRun) -> AccountRepairPorts | None:
     # The one decision between live and dry: ports to write through, or none. The kind's own dry
-    # run decides, and a store plan with nothing to store through stays dry.
+    # run decides, and a plan with nothing to write its action through stays dry: each preset
+    # writer goes live on its own switch, so serve may carry a storer and no writer, or the reverse.
     ports = run.ports
     if ports is None or run.policy.dry_for(plan.kind):
         return None
-    if ports.storer is None and any(write.action is RepairAction.STORE for write in plan.writes):
+    actions = {write.action for write in plan.writes}
+    if ports.storer is None and RepairAction.STORE in actions:
+        return None
+    if ports.writer is None and RepairAction.ADOPT in actions:
         return None
     return ports
 
@@ -362,10 +365,10 @@ def _needed_s(plan: RepairPlan, run: AccountRepairRun) -> float:
     # its own: an adopt is one service call (the writer is built with that budget), a store one
     # speaker call (the storer is built with the speaker read's), so that is its bound.
     store = any(write.action is RepairAction.STORE for write in plan.writes)
-    if run.ports is not None and (not store or run.ports.storer is not None):
-        call_budget_s = run.ports.call_budget_s(RepairAction.STORE if store else RepairAction.ADOPT)
-    else:
-        call_budget_s = run.read_budget_s if store else run.service_budget_s
+    action = RepairAction.STORE if store else RepairAction.ADOPT
+    bound = None if run.ports is None else run.ports.call_budget_s(action)
+    fallback_s = run.read_budget_s if store else run.service_budget_s
+    call_budget_s = fallback_s if bound is None else bound
     return repair_reserve_s(
         waves=speaker_waves(plan.account_devices, max_parallel=run.max_parallel),
         slots=len(plan.writes),

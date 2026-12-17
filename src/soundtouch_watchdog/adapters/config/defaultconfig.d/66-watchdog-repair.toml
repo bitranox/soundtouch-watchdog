@@ -35,14 +35,15 @@ enabled = false
 # Type: boolean
 dry_run = true
 
-# Purpose: The kinds repair may act on. Only account-short, clock-reset and wedged are accepted:
-#          short repair is not built yet, and disagrees is a person's choice that a wrong write
-#          would spread account-wide. List "clock-reset" for the clock repair and "wedged" for the
-#          POWER press ([watchdog.repair.wedged]). A list without account-short
+# Purpose: The kinds repair may act on. Only account-short, clock-reset, short and wedged are
+#          accepted: disagrees is a person's choice that a wrong write would spread account-wide.
+#          List "clock-reset" for the clock repair, "wedged" for the POWER press
+#          ([watchdog.repair.wedged]) and "short" for the store to a speaker's own button
+#          ([watchdog.repair.short]), which needs "account-short" listed too. A list without account-short
 #          (a clock-only repair) needs no speaker_service_url and no alerts.confirm_hold_s above 0;
 #          with account-short listed, repair enabled requires both, and one configured notifier
 #          that carries both the account-short alert and the repair reports (a dry run included).
-# Type: list of strings, each "account-short", "clock-reset" or "wedged"
+# Type: list of strings, each "account-short", "clock-reset", "short" or "wedged"
 kinds = ["account-short"]
 
 # Purpose: The clock repair tries each speaker at most once in this many seconds, a dry run
@@ -115,6 +116,25 @@ repair_budget_s = 150
 # needs [watchdog.repair] enabled = true, [watchdog.repair] dry_run = false and this false.
 
 # Purpose: Hold the account repair dry even while [watchdog.repair] dry_run is false
+# Type: boolean
+dry_run = true
+
+[watchdog.repair.short]
+# A speaker that lost a button (short) has it stored back on the speaker itself (POST
+# /storePreset), at most six buttons 1.5 s apart, in the account repair's step after any
+# account-short repair, and only for a confirmed short alert: from the speaker's own row in the
+# account's copy while that row is whole, or, when the copy lost the row too, from the rows of the
+# account's other speakers, only if each of them answered on every pass since this speaker last
+# held the button and held the same set of buttons then. Anything else is refused and alerted
+# with its fix line. The next regular pass judges the store; a store that spread latches the
+# preset repair off as an adopt does. Repair acts on it only when [watchdog.repair] kinds lists
+# "short" beside "account-short"; then repair_budget_s must cover a store of all six buttons
+# (252.5 s at the default timeouts, more than the 245 s of an adopt), and one configured notifier
+# must carry both the short alert and the repair reports. It writes to a speaker's own buttons,
+# so it stays a dry run until this dry_run is false as well: a live store needs [watchdog.repair]
+# enabled = true, [watchdog.repair] dry_run = false and this false.
+
+# Purpose: Hold the short repair dry even while [watchdog.repair] dry_run is false
 # Type: boolean
 dry_run = true
 

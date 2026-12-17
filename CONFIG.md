@@ -549,16 +549,16 @@ The `defaultconfig.toml` and files in `defaultconfig.d/` (bundled with the packa
 
 ## Where each setting lives
 
-| Shipped file                       | Tables                                                                      |
-|------------------------------------|-----------------------------------------------------------------------------|
-| `60-watchdog-site.toml`            | `[watchdog]`, `[watchdog.admin]`, `[watchdog.state]`                        |
-| `61-watchdog-intervals.toml`       | `[watchdog.intervals]`                                                      |
-| `62-watchdog-timeouts.toml`        | `[watchdog.timeouts]`                                                       |
-| `63-watchdog-alerting.toml`        | `[watchdog.thresholds]`, `[watchdog.alerts]`                                |
-| `64-watchdog-messages.toml`        | `[watchdog.messages.email]`, `[watchdog.messages.ntfy]`                     |
-| `65-watchdog-notifiers.toml`       | `[watchdog.ntfy]`, `[watchdog.heartbeat]`                                   |
-| `66-watchdog-repair.toml`          | `[watchdog.repair]`, `[watchdog.repair.clock]`, `[watchdog.repair.account]` |
-| `67-watchdog-service-manager.toml` | `[watchdog.service_manager]`                                                |
+| Shipped file                       | Tables                                                                                                                             |
+|------------------------------------|------------------------------------------------------------------------------------------------------------------------------------|
+| `60-watchdog-site.toml`            | `[watchdog]`, `[watchdog.admin]`, `[watchdog.state]`                                                                               |
+| `61-watchdog-intervals.toml`       | `[watchdog.intervals]`                                                                                                             |
+| `62-watchdog-timeouts.toml`        | `[watchdog.timeouts]`                                                                                                              |
+| `63-watchdog-alerting.toml`        | `[watchdog.thresholds]`, `[watchdog.alerts]`                                                                                       |
+| `64-watchdog-messages.toml`        | `[watchdog.messages.email]`, `[watchdog.messages.ntfy]`                                                                            |
+| `65-watchdog-notifiers.toml`       | `[watchdog.ntfy]`, `[watchdog.heartbeat]`                                                                                          |
+| `66-watchdog-repair.toml`          | `[watchdog.repair]`, `[watchdog.repair.clock]`, `[watchdog.repair.account]`, `[watchdog.repair.short]`, `[watchdog.repair.wedged]` |
+| `67-watchdog-service-manager.toml` | `[watchdog.service_manager]`                                                                                                       |
 
 The file names group the settings; the table names are what a configuration, an environment
 variable or `--set` addresses, so a value set in `config.toml` works whichever file ships it.
@@ -920,11 +920,58 @@ least 571 s, `intervals.site_pass_s` at least 642 s), and with the clock repair 
 > replaces that alert by its report, so without both on one notifier a POWER press could go
 > unreported
 
+## Repair: a speaker short of a button (store)
+
+A speaker is `short` when its presets lack a button the account's stored copy holds for it, or a
+button both lost that it held before. With `short` listed beside `account-short` in
+`[watchdog.repair] kinds` and repair enabled, the account step may store the button back on the
+speaker itself (`POST /storePreset` on the speaker's port 8090):
+
+- only for a `short` alert the alert policy confirms, in the account step, after any
+  `account-short` repair (one preset repair per pass, site-wide; a pass that pressed POWER repairs
+  none), and only while the account's copy is whole: a copy that lost a row is the account
+  repair's first (`copy-thin`);
+- from the speaker's own row in the account's copy while it still holds the button; when the copy
+  lost it too, from the rows of the account's other speakers, only if every one of them holds the
+  button, holds the same station there, answered on every pass since this speaker last held it
+  (`peer-missed-pass`), and held the same set of buttons then (`set-differed`); a speaker that
+  never held the button is refused (`no-source`), as is a station the other speakers disagree on
+  (`account-diverges`);
+- each store re-reads the account first and refuses if a speaker lost the button meanwhile (the
+  delete reaching the speakers one by one); stores go 1.5 s apart, and the repair waits
+  `[watchdog.repair] settle_s` after the last;
+- the next regular pass old enough (the last `verify_after_s`) judges it: held once the speaker's
+  own button holds the station written and every other speaker of the account still holds it; a
+  store that spread or did not hold latches the preset repair off as an adopt does. A store
+  holds its speaker's `short` alert until it is judged, and each ended store is reported once.
+
+`[watchdog.repair.short]` (shipped in `66-watchdog-repair.toml`) holds its own switch:
+
+| Key       | Type    | Default | What it sets                                                         |
+|-----------|---------|---------|----------------------------------------------------------------------|
+| `dry_run` | boolean | `true`  | Hold the short repair dry while `[watchdog.repair] dry_run` is false |
+
+It writes to a speaker's own buttons, so it stays a dry run (the re-read, no store) until it is set
+to `false` as well as `[watchdog.repair] dry_run`; `[watchdog.repair.account] dry_run` does not
+hold it, nor it the account repair. The load refuses `short` without `account-short`, and sizes
+`repair_budget_s` by the larger of an adopt and a store of all six buttons, never their sum: a
+store is the re-read, six `storePreset` calls each bounded like one speaker read
+(`timeouts.speaker_budget_s`), five gaps of 1.5 s and the settle, 252.5 s at the default timeouts
+against the adopt's 245 s. So with `short` listed, a live preset repair needs `repair_budget_s` at
+least 253 s (`intervals.pass_deadline_s` at least 449 s), and a dry run below it is warned of.
+`serve` and `self-check` refuse it, exit 78, when no notifier carries both:
+
+> repair.enabled with short in repair.kinds needs one configured notifier that carries both the
+> short alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, short not in
+> muted_kinds, and repairs on): no button is stored without an alert, and a store that held
+> replaces that alert by its report, so without both on one notifier a speaker's preset could
+> change unreported
+
 ## Repair: the speaker clock
 
 Repair is off by default and acts only on the kinds `[watchdog.repair] kinds` lists:
-`account-short` (the default), `clock-reset` and `wedged` are the only kinds it accepts; the clock
-repair needs `kinds` to list `clock-reset`. Each kind has
+`account-short` (the default), `clock-reset`, `short` (only beside `account-short`) and `wedged`
+are the only kinds it accepts; the clock repair needs `kinds` to list `clock-reset`. Each kind has
 its own `dry_run` beside `[watchdog.repair] dry_run` and runs live only when neither says dry run:
 `[watchdog.repair.clock] dry_run` defaults to `false`, so the master switch alone makes the clock
 repair live, while `[watchdog.repair.account] dry_run` defaults to `true`, so the account repair,

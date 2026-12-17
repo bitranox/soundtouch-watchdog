@@ -36,7 +36,7 @@ from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError
 
 from soundtouch_watchdog import __init__conf__
 from soundtouch_watchdog.adapters.speaker.ssh_clock import GATEWAY_TIMEOUT_S, known_hosts_problem
-from soundtouch_watchdog.application.account_repair import PRESET_BUTTONS, repair_reserve_s
+from soundtouch_watchdog.application.account_repair import PRESET_BUTTONS, STORE_GAP_S, repair_reserve_s
 from soundtouch_watchdog.application.pass_guard import DeadlineBudget, SiteWaves, StopSizing, lock_wait_bound
 from soundtouch_watchdog.application.serve import ServeConfig, stop_latency_s
 from soundtouch_watchdog.application.site import (
@@ -86,6 +86,7 @@ __all__ = [
     "RepairSettings",
     "ServiceManagerSettings",
     "SettingsTryAgainError",
+    "ShortRepairSettings",
     "StateSettings",
     "Thresholds",
     "Timeouts",
@@ -98,6 +99,7 @@ __all__ = [
     "load_watchdog_settings",
     "message_routing",
     "one_live_account_repair_s",
+    "one_live_short_repair_s",
     "one_press_s",
     "one_slow_pass_s",
     "pass_budget",
@@ -621,12 +623,24 @@ class WedgedRepairSettings(BaseModel, frozen=True, extra="forbid"):
     settle_s: int = Field(default=5, ge=1, le=60)
 
 
+class ShortRepairSettings(BaseModel, frozen=True, extra="forbid"):
+    """How a ``short`` repair runs: its own dry run beside the master switch.
+
+    ``dry_run`` defaults to true, so a config whose ``[watchdog.repair] dry_run`` is false still
+    runs the short repair dry: it writes to a speaker's own preset buttons, and going live is said
+    for it on its own. A button is stored only when neither ``dry_run`` says dry run.
+    """
+
+    dry_run: bool = True
+
+
 class RepairSettings(BaseModel, frozen=True, extra="forbid"):
     """Opt-in repair: off unless ``enabled``, and a dry run unless ``dry_run`` is false too.
 
-    Only ``account-short``, ``clock-reset`` and ``wedged`` are accepted in ``kinds``: ``short``
-    repair is not built yet, and ``disagrees`` is a person's choice that a wrong write would
-    spread account-wide. ``wedged`` is pressed POWER as ``wedged`` says, at most one speaker per
+    Only ``account-short``, ``clock-reset``, ``short`` and ``wedged`` are accepted in ``kinds``:
+    ``disagrees`` is a person's choice that a wrong write would spread account-wide. ``short`` is
+    stored to the speaker as ``short`` says, in the account step after ``account-short``, so it is
+    accepted only beside ``account-short``. ``wedged`` is pressed POWER as ``wedged`` says, at most one speaker per
     pass and none on a pass that repairs an account. ``clock-reset`` is set over ssh as ``clock`` says, at most once per
     speaker per ``window_s``, inside ``repair_budget_s``; the account repair runs after it in the
     same pass, with what of ``repair_budget_s`` the clock repair left.
@@ -683,6 +697,7 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
     account: AccountRepairSettings = Field(default_factory=AccountRepairSettings)
     clock: ClockRepairSettings = Field(default_factory=ClockRepairSettings)
     wedged: WedgedRepairSettings = Field(default_factory=WedgedRepairSettings)
+    short: ShortRepairSettings = Field(default_factory=ShortRepairSettings)
 
     @field_validator("kinds")
     @classmethod
@@ -691,8 +706,15 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
         refused = [kind.value for kind in value if not kind.repairable]
         if refused:
             raise ValueError(
-                f"only account-short, clock-reset and wedged can be repaired, not {', '.join(refused)}: short "
-                "repair is not built yet, disagrees is a person's choice, and no write fixes the other kinds"
+                f"only account-short, clock-reset, short and wedged can be repaired, not {', '.join(refused)}: "
+                "disagrees is a person's choice, and no write fixes the other kinds"
+            )
+        # The short repair runs in the account step, after the account repair: a copy that lost a
+        # row is put right first, and without account-short that step never runs.
+        if FindingKind.SHORT in value and FindingKind.ACCOUNT_SHORT not in value:
+            raise ValueError(
+                "short needs account-short listed too: the short repair runs in the account repair's step, after "
+                "it, and stores only from an account copy that repair keeps whole"
             )
         return value
 
@@ -719,6 +741,37 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
         return self.repairs_accounts and not (self.dry_run or self.account.dry_run)
 
     @property
+    def repairs_shorts(self) -> bool:
+        """Repair is on for ``short``, a dry run included: the account step may plan a store after an adopt.
+
+        Examples:
+            >>> both = (FindingKind.ACCOUNT_SHORT, FindingKind.SHORT)
+            >>> RepairSettings(enabled=True, kinds=both, speaker_service_url="http://192.0.2.10").repairs_shorts
+            True
+            >>> RepairSettings(kinds=both).repairs_shorts
+            False
+        """
+        return self.enabled and FindingKind.SHORT in self.kinds
+
+    @property
+    def stores_presets(self) -> bool:
+        """A live repair is on for ``short``: neither ``dry_run`` nor ``short.dry_run`` holds it.
+
+        The one case that stores a preset on a speaker's own button. ``account.dry_run`` does not
+        hold it: each preset writer goes live on its own switch.
+
+        Examples:
+            >>> both = (FindingKind.ACCOUNT_SHORT, FindingKind.SHORT)
+            >>> url = "http://192.0.2.10"
+            >>> on = RepairSettings(enabled=True, dry_run=False, kinds=both, speaker_service_url=url)
+            >>> on.model_copy(update={"short": ShortRepairSettings(dry_run=False)}).stores_presets
+            True
+            >>> on.stores_presets
+            False
+        """
+        return self.repairs_shorts and not (self.dry_run or self.short.dry_run)
+
+    @property
     def repair_modes(self) -> tuple[tuple[FindingKind, RepairMode], ...]:
         """Each kind repair acts on, in kind order, with its effective mode; none while repair is off.
 
@@ -733,6 +786,7 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
             return ()
         live = {
             FindingKind.ACCOUNT_SHORT: self.writes_accounts,
+            FindingKind.SHORT: self.stores_presets,
             FindingKind.CLOCK_RESET: self.sets_clocks,
             FindingKind.WEDGED: self.presses_power,
         }
@@ -1082,10 +1136,10 @@ def _repair_problems(settings: WatchdogSettings) -> list[str]:
         )
     # Beside a live account repair the press is part of that check's sum (D-shared-budget), so a
     # budget too small for both is refused once, with the one figure that covers both.
-    if repair.repairs_wedges and not repair.writes_accounts:
+    if repair.repairs_wedges and not (repair.writes_accounts or repair.stores_presets):
         problems.extend(_press_problem(settings, slow_s=slow))
     # Both live, the account step gets what the clock and wedge steps left: one check names the sum.
-    if repair.writes_accounts:
+    if repair.writes_accounts or repair.stores_presets:
         problems.extend(_live_repairs_problem(settings, slow_s=slow))
     elif repair.sets_clocks:
         problems.extend(_one_live_speaker_problem(settings, slow_s=slow))
@@ -1173,6 +1227,7 @@ def _deadline_hint(settings: WatchdogSettings, *, slow_s: float, least: int) -> 
 
 #: What makes the account repair live, as a refusal names it: both switches.
 _LIVE_ACCOUNT_REPAIR = "the live account repair (repair.dry_run and repair.account.dry_run false)"
+_LIVE_SHORT_REPAIR = "the live short repair (repair.dry_run and repair.short.dry_run false)"
 
 
 def one_live_account_repair_s(timeouts: Timeouts, repair: RepairSettings) -> float:
@@ -1198,6 +1253,38 @@ def one_live_account_repair_s(timeouts: Timeouts, repair: RepairSettings) -> flo
         call_budget_s=timeouts.service_call_budget_s,
         settle_s=repair.settle_s,
     )
+
+
+def one_live_short_repair_s(timeouts: Timeouts, repair: RepairSettings) -> float:
+    """What a live store of every preset button, on an account read in one wave, reserves before it stores.
+
+    The re-read, one ``storePreset`` call per button (each bounded like one speaker read,
+    ``timeouts.speaker_budget_s``), a gap of
+    :data:`~soundtouch_watchdog.application.account_repair.STORE_GAP_S` between two stores and
+    the settle: the sum the repair itself reserves for a store plan. A dry run reserves the same.
+
+    Examples:
+        >>> one_live_short_repair_s(Timeouts(), RepairSettings())
+        252.5
+    """
+    return repair_reserve_s(
+        waves=1,
+        slots=PRESET_BUTTONS,
+        read_budget_s=timeouts.speaker_budget_s,
+        service_budget_s=timeouts.service_call_budget_s,
+        call_budget_s=timeouts.speaker_budget_s,
+        settle_s=repair.settle_s,
+        gap_s=STORE_GAP_S,
+    )
+
+
+def _preset_repair_s(settings: WatchdogSettings) -> float:
+    # The account step plans one preset writer per pass, an adopt or a store: the budget it needs is
+    # the larger of the two that are listed, never their sum.
+    adopt_s = one_live_account_repair_s(settings.timeouts, settings.repair)
+    if not settings.repair.repairs_shorts:
+        return adopt_s
+    return max(adopt_s, one_live_short_repair_s(settings.timeouts, settings.repair))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1245,10 +1332,21 @@ def _before_account(settings: WatchdogSettings) -> _StepShare:
 
 
 def _every_button_said(settings: WatchdogSettings) -> str:
-    # The figures of one_live_account_repair_s, each with the key it comes from.
+    # The figures of the larger of one_live_account_repair_s and one_live_short_repair_s, each
+    # with the key it comes from.
     timeouts = settings.timeouts
     account_s = one_live_account_repair_s(timeouts, settings.repair)
     reread_s = timeouts.speaker_budget_s + timeouts.service_call_budget_s
+    if _preset_repair_s(settings) > account_s:
+        short_s = one_live_short_repair_s(timeouts, settings.repair)
+        stores_s = PRESET_BUTTONS * timeouts.speaker_budget_s
+        gaps = PRESET_BUTTONS - 1
+        return (
+            f"a store of all {PRESET_BUTTONS} preset buttons ({short_s:g} s: the re-read, timeouts.speaker_budget_s "
+            f"plus timeouts.service_call_budget_s, {reread_s:g} s; {PRESET_BUTTONS} storePreset calls, "
+            f"{PRESET_BUTTONS} x timeouts.speaker_budget_s, {stores_s:g} s; {gaps} gaps of {STORE_GAP_S:g} s, "
+            f"{gaps * STORE_GAP_S:g} s; repair.settle_s, {settings.repair.settle_s} s)"
+        )
     adopts_s = PRESET_BUTTONS * timeouts.service_call_budget_s
     return (
         f"a repair of all {PRESET_BUTTONS} preset buttons ({account_s:g} s: the re-read, timeouts.speaker_budget_s "
@@ -1267,7 +1365,7 @@ _MORE_WAVES = (
 def _all_buttons_s(settings: WatchdogSettings) -> float:
     # What the account step needs from the shared budget for a repair of every button, live or
     # dry (a dry run reserves what the live one would), after the shares of the clock and wedge steps.
-    return one_live_account_repair_s(settings.timeouts, settings.repair) + _before_account(settings).seconds
+    return _preset_repair_s(settings) + _before_account(settings).seconds
 
 
 def _live_repairs_problem(settings: WatchdogSettings, *, slow_s: float) -> list[str]:
@@ -1278,8 +1376,9 @@ def _live_repairs_problem(settings: WatchdogSettings, *, slow_s: float) -> list[
     if repair.repair_budget_s >= needed_s:
         return []
     least = math.ceil(needed_s)
+    live = _LIVE_ACCOUNT_REPAIR if repair.writes_accounts else _LIVE_SHORT_REPAIR
     return [
-        f"{_LIVE_ACCOUNT_REPAIR} needs repair.repair_budget_s ({repair.repair_budget_s} s) to cover "
+        f"{live} needs repair.repair_budget_s ({repair.repair_budget_s} s) to cover "
         f"{_every_button_said(settings)}{_before_account(settings).said}: at least {least}"
         f"{_deadline_hint(settings, slow_s=slow_s, least=least)}. {_MORE_WAVES}"
     ]
@@ -1588,7 +1687,8 @@ def account_repair_policy(settings: WatchdogSettings) -> AccountRepairPolicy:
 
     Its dry run follows both switches (:attr:`RepairSettings.writes_accounts`), never the master
     ``dry_run`` alone: the shipped ``[watchdog.repair.account] dry_run = true`` keeps it dry
-    whatever the master says, as it keeps ``serve`` from building a writer.
+    whatever the master says, as it keeps ``serve`` from building a writer. The short repair's
+    follows its own two (:attr:`RepairSettings.stores_presets`) the same way.
 
     Examples:
         >>> policy = account_repair_policy(WatchdogSettings())
@@ -1599,6 +1699,7 @@ def account_repair_policy(settings: WatchdogSettings) -> AccountRepairPolicy:
     return AccountRepairPolicy(
         enabled=repair.repairs_accounts,
         dry_run=not repair.writes_accounts,
+        short_dry_run=not repair.stores_presets,
         window_s=repair.window_s,
         plan=repair_plan_settings(repair),
         ending_chars=settings.alerts.account_ending_chars,

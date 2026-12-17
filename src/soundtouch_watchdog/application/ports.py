@@ -521,6 +521,12 @@ class MakeRepairWriter(Protocol):
     def __call__(self, settings: WatchdogSettings, /) -> RepairWriter | None: ...
 
 
+class MakePresetStorer(Protocol):
+    """Build the storer ``serve`` stores a speaker's preset through, or ``None`` when the short repair is not live."""
+
+    def __call__(self, settings: WatchdogSettings, /) -> PresetStorer | None: ...
+
+
 class MakeKeyPresser(Protocol):
     """Build the presser ``serve`` presses POWER through, or ``None`` when the wedge repair is not live."""
 
@@ -557,6 +563,7 @@ __all__ = [
     "MakeHeartbeat",
     "MakeInstallPorts",
     "MakeKeyPresser",
+    "MakePresetStorer",
     "MakeRepairWriter",
     "Notifier",
     "Now",

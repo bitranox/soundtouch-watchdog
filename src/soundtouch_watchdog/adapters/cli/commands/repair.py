@@ -165,7 +165,7 @@ def _mode_problems(settings: WatchdogSettings, *, dry_run: bool) -> tuple[str, .
     repair = settings.repair
     if not repair.repairs_accounts:
         return (REPAIR_OFF,)
-    if dry_run or repair.writes_accounts:
+    if dry_run or repair.writes_accounts or repair.stores_presets:
         return ()
     return (REPAIR_NOT_LIVE,)
 

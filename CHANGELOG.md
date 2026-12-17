@@ -7,6 +7,22 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 ## [Unreleased]
 
 ### Added
+- The `short` repair: with `short` listed beside `account-short` in `[watchdog.repair] kinds` and
+  repair enabled, the account step may store a button a speaker lost back on the speaker itself
+  (`POST /storePreset`), after any `account-short` repair and only for a confirmed `short` alert:
+  from the speaker's own row in the account's copy, or, when the copy lost the row too, from the
+  other speakers' rows, only if each of them holds the button with the same station, answered on
+  every pass since this speaker last held it, and held the same set of buttons then. Every other
+  case is refused and alerted with its fix line. Stores go 1.5 s apart after a re-read that refuses
+  a button lost meanwhile; the next regular pass judges the store, which holds the speaker's
+  `short` alert until then and latches the preset repair off when it spread or did not hold. It
+  stores only while `[watchdog.repair] dry_run` and the new `[watchdog.repair.short] dry_run` are
+  both false; the short switch defaults to true and `short` is not listed by default. The load
+  refuses `short` without `account-short`, and sizes `repair_budget_s` by the larger of an adopt and
+  a store of all six buttons (252.5 s at the default timeouts, so at least 253 s); `serve` and
+  `self-check` refuse it when no notifier carries both the `short` alert and the repair reports.
+  The state file keeps each speaker's presence (the pass it last held each button, and since when
+  it answered every pass) only while `short` is listed.
 - The `wedged` repair: with `wedged` in `[watchdog.repair] kinds` and repair enabled, a pass may
   press POWER once on one speaker whose confirmed `wedged` alert it read, after two reads 5 s
   apart both read wedged, and reads it again 5 s after the press. A speaker that woke into

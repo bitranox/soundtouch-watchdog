@@ -81,7 +81,7 @@ class FindingKind(StrEnum):
 
     @property
     def repairable(self) -> bool:
-        """May an opt-in repair act on this kind? Only ``account-short``, ``clock-reset`` and ``wedged``.
+        """May an opt-in repair act on this kind? Only ``account-short``, ``clock-reset``, ``short`` and ``wedged``.
 
         ``clock-reset`` is set right over ssh by its own planner (``clock_repair``). ``wedged`` is
         cleared by one POWER press, sent only after two reads both read wedged (``wedge_repair``).
@@ -89,11 +89,12 @@ class FindingKind(StrEnum):
         ``account-short`` (a slot the account's stored preset copy lost while the speaker still
         holds it) is accepted for a repair that puts it back service-side from the speaker's own
         preset, with no speaker write; :mod:`.repair` plans that, and a pass's account step runs it.
-        ``disagrees`` is never repairable:
-        the account holding another station is a person's choice, and a wrong write there spreads
-        to every speaker of the account. ``short`` (a speaker lost a button the account still
-        holds) is alerted with its fix line instead, because repairing it would take a write to
-        the speaker itself. No write fixes the other kinds.
+        ``short`` (a speaker lost a button) is accepted for a repair that stores the button on the
+        speaker itself, from the speaker's own row in the account's copy or, lost on both sides,
+        from its peers' rows (:mod:`.short_repair`); the account step plans it after
+        ``account-short``. ``disagrees`` is never repairable: the account holding another station
+        is a person's choice, and a wrong write there spreads to every speaker of the account. No
+        write fixes the other kinds.
         """
         return self in _REPAIRABLE
 
@@ -165,7 +166,7 @@ _FIXES: dict[FindingKind, str] = {
     ),
 }
 
-_REPAIRABLE = frozenset({FindingKind.ACCOUNT_SHORT, FindingKind.CLOCK_RESET, FindingKind.WEDGED})
+_REPAIRABLE = frozenset({FindingKind.ACCOUNT_SHORT, FindingKind.CLOCK_RESET, FindingKind.SHORT, FindingKind.WEDGED})
 _SITE_KINDS = frozenset(
     {
         FindingKind.STATION_DEAD,

@@ -174,7 +174,7 @@ if TYPE_CHECKING:
     from .delivery import Delivery
     from .floor_gate import Gated
     from .pass_guard import DeadlineBudget, StateLock
-    from .ports import Clock, ClockSetter, Heartbeat, KeyPresser, Notifier, RepairWriter, StateStore
+    from .ports import Clock, ClockSetter, Heartbeat, KeyPresser, Notifier, PresetStorer, RepairWriter, StateStore
     from .site import SiteAccess
     from .state import CorruptNotice, StoredState
     from .watch_pass import PassConfig, PassOutcome
@@ -281,6 +281,9 @@ class ServePorts:
             pass runs dry runs only.
         key_presser: Presses POWER on a wedged speaker inside a pass (:mod:`.wedge_repair`);
             ``None`` unless the wedge repair is live, and then each pass runs dry runs only.
+        preset_storer: Stores a preset on a speaker's own button inside a pass (a ``short`` plan,
+            :mod:`.account_repair`); ``None`` unless the short repair is live, and then each pass
+            stores nothing.
     """
 
     open_site: Callable[[], AbstractContextManager[SiteAccess]]
@@ -293,6 +296,7 @@ class ServePorts:
     clock_setter: ClockSetter | None = None
     repair_writer: RepairWriter | None = None
     key_presser: KeyPresser | None = None
+    preset_storer: PresetStorer | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -866,12 +870,14 @@ class ServeLoop:
             self._site = guard.site
 
     def _pass(self, kind: PassKind, guard: PassGuard) -> PassOutcome:
-        setter, writer = self._ports.clock_setter, self._ports.repair_writer
+        setter, writer, storer = self._ports.clock_setter, self._ports.repair_writer, self._ports.preset_storer
         # The repair budget is measured on the clock the pass deadline runs on.
         monotonic = self._deadline.monotonic
         clocks = None if setter is None else ClockRepairPorts(setter=setter, monotonic=monotonic)
         accounts = (
-            None if writer is None else AccountRepairPorts(writer=writer, wait=self._repair_wait, monotonic=monotonic)
+            None
+            if writer is None and storer is None
+            else AccountRepairPorts(writer=writer, storer=storer, wait=self._repair_wait, monotonic=monotonic)
         )
         # A dry run waits its settle too, on the same seam: its two reads stand as far apart as a press's.
         presses = WedgePorts(presser=self._ports.key_presser, wait=self._repair_wait, monotonic=monotonic)

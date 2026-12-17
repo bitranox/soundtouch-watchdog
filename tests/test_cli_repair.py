@@ -949,6 +949,22 @@ def test_a_live_repair_asked_for_while_it_runs_dry_is_refused(cli_runner: CliRun
     assert rig.site.adopted == []
 
 
+def test_a_live_repair_is_not_refused_while_only_the_short_repair_is_live(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    # Each preset writer goes live on its own switch: a live short repair makes the command live,
+    # and the account-short fault it finds is still adopted dry.
+    data = _data(tmp_path, live=False)
+    repair = data["watchdog"]["repair"]
+    repair.update(kinds=["account-short", "short"], short={"dry_run": False}, repair_budget_s=253)
+    data["watchdog"]["intervals"]["pass_deadline_s"] = 450
+    rig = _armed(tmp_path, data)
+    result = _cli(cli_runner, rig, data, "repair", "--speaker", TARGET.device_id)
+    assert f"Error: {REPAIR_NOT_LIVE}" not in result.stderr.splitlines()
+    assert result.exit_code != 78, result.output
+    assert rig.site.adopted == []
+
+
 def test_the_command_says_it_waits_for_the_state_lock(cli_runner: CliRunner, tmp_path: Path) -> None:
     data = _data(tmp_path)
     rig = _armed(tmp_path, data)

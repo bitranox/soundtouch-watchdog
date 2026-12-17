@@ -65,6 +65,13 @@ ACCOUNT_SHORT_UNROUTED = (
 )
 
 #: Why ``serve`` and ``self-check`` refuse a wedge repair whose alert or report reaches nobody.
+SHORT_UNROUTED = (
+    "repair.enabled with short in repair.kinds needs one configured notifier that carries both the short "
+    "alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, short not in muted_kinds, and "
+    "repairs on): no button is stored without an alert, and a store that held replaces that alert by its "
+    "report, so without both on one notifier a speaker's preset could change unreported"
+)
+
 WEDGED_UNROUTED = (
     "repair.enabled with wedged in repair.kinds needs one configured notifier that carries both the wedged "
     "alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, wedged not in muted_kinds, and "
@@ -128,16 +135,18 @@ def unrouted_repair_problems(cli_ctx: CLIContext, settings: WatchdogSettings) ->
         cli_ctx: The CLI state.
         settings: The validated ``[watchdog]`` settings.
 
-    The wedge repair is held to the same rule for the ``wedged`` alert (:data:`WEDGED_UNROUTED`).
+    The wedge repair is held to the same rule for the ``wedged`` alert (:data:`WEDGED_UNROUTED`),
+    and the short repair for the ``short`` alert (:data:`SHORT_UNROUTED`).
 
     Returns:
         :data:`ACCOUNT_SHORT_UNROUTED` when repair is on for ``account-short`` and no configured
-        notifier carries both its alert and the repair reports, :data:`WEDGED_UNROUTED` likewise for
-        ``wedged``; else none.
+        notifier carries both its alert and the repair reports, :data:`SHORT_UNROUTED` and
+        :data:`WEDGED_UNROUTED` likewise for ``short`` and ``wedged``; else none.
     """
     repair = settings.repair
     listed = {
         FindingKind.ACCOUNT_SHORT: (repair.repairs_accounts, ACCOUNT_SHORT_UNROUTED),
+        FindingKind.SHORT: (repair.repairs_shorts, SHORT_UNROUTED),
         FindingKind.WEDGED: (repair.repairs_wedges, WEDGED_UNROUTED),
     }
     if not any(on for on, _ in listed.values()):

@@ -118,13 +118,19 @@ class _Rig:
         self.site.speakers[TARGET.ip].presets = presets_body(_without(*slots))
 
     def run(
-        self, *, dry_run: bool = True, short_dry_run: bool = False, storer: bool = True, budget_s: float = 150.0
+        self,
+        *,
+        dry_run: bool = True,
+        short_dry_run: bool = False,
+        storer: bool = True,
+        writer: bool = True,
+        budget_s: float = 150.0,
     ) -> AccountRepairRun:
         limits = ServiceCallLimits(budget_s=30.0, max_body_bytes=65_536)
-        writer = HttpRepairWriter(SERVICE, timeout_s=5.0, limits=limits, transport=self.site.transport())
+        adopts = HttpRepairWriter(SERVICE, timeout_s=5.0, limits=limits, transport=self.site.transport())
         stores = HttpPresetStorer(timeout_s=5.0, budget_s=20.0, transport=self.site.transport()) if storer else None
         ports = AccountRepairPorts(
-            writer=writer, wait=self.waited.append, monotonic=ManualMonotonic(1000.0), storer=stores
+            writer=adopts if writer else None, wait=self.waited.append, monotonic=ManualMonotonic(1000.0), storer=stores
         )
         policy = AccountRepairPolicy(
             enabled=True, dry_run=dry_run, window_s=21_600, plan=None, ending_chars=4, short_dry_run=short_dry_run
@@ -216,6 +222,40 @@ def test_a_store_plan_without_a_storer_runs_dry(rig: _Rig) -> None:
     result = run_repair(_store_plan(), rig.run(storer=False), AccountRepairs.empty())
     assert result.outcome.result is RepairResult.DRY_RUN
     assert rig.site.stored_presets == []
+
+
+def test_an_adopt_plan_with_ports_that_carry_only_a_storer_runs_dry(rig: _Rig) -> None:
+    # serve carries a storer and no writer while only the short repair is live: an adopt the
+    # account policy calls live still has nothing to adopt through, and must not reach it.
+    thin = orion_rows(3)
+    for device in (TARGET, PEER):
+        rig.site.stored[device.ip] = stored_body(thin)
+    rig.short_of()
+    row = FULL[2]
+    view = AccountView(
+        at=NOW - 600,
+        speakers={
+            TARGET.device_id: SpeakerView(presets=SIX, stored=thin, slot_since={}),
+            PEER.device_id: SpeakerView(presets=SIX, stored=thin, slot_since={}),
+        },
+    )
+    plan = replace(
+        _store_plan(),
+        kind=FindingKind.ACCOUNT_SHORT,
+        writes=(RepairWrite(RepairAction.ADOPT, TARGET, 3, row.location, row.name),),
+        planned_from=speaker_reading(TARGET, presets=SIX, rows=thin),
+        quiet_view=view,
+    )
+    result = None
+    raised: ValueError | None = None
+    try:
+        result = run_repair(plan, rig.run(dry_run=False, writer=False), AccountRepairs.empty())
+    except ValueError as error:
+        raised = error
+    assert raised is None, f"the adopt reached ports without a writer: {raised}"
+    assert result is not None
+    assert result.outcome.result is RepairResult.DRY_RUN
+    assert rig.site.adopted == []
 
 
 def test_two_stores_reserve_the_gap_between_them(rig: _Rig) -> None:
