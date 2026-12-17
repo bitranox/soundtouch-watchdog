@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, NoReturn
 
+from click.exceptions import Exit
+
 from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.domain.errors import (
     StateFileCorruptError,
@@ -19,12 +21,14 @@ from soundtouch_watchdog.domain.errors import (
 from soundtouch_watchdog.domain.text import describe_exception, exception_text
 
 from . import safe_console
+from .context import get_cli_context
 from .exit_codes import ExitCode
 from .refusal import ERROR_KIND_INTERNAL, refuse, refuse_crash
 from .watchdog_settings import ERROR_KIND_CONFIG
 
 if TYPE_CHECKING:
     import logging
+    from collections.abc import Callable
     from pathlib import Path
 
     import rich_click as click
@@ -40,6 +44,7 @@ __all__ = [
     "StateFileCheck",
     "StateRefusal",
     "refuse_state",
+    "run_or_refuse_state",
     "say_waiting",
     "state_error_refusal",
 ]
@@ -190,3 +195,44 @@ def refuse_state(
         refuse_crash(ctx, exc, command=command, as_json=as_json, show_traceback=show_traceback)
     log.error("%s refused", command, extra={"error": refusal.message})
     refuse(ctx, refusal.message, kind=refusal.kind.value, code=refusal.code, as_json=as_json, command=command)
+
+
+def run_or_refuse_state[T](
+    ctx: click.Context, run: Callable[[], T], *, command: str, as_json: bool, log: logging.Logger
+) -> T:
+    """Run a command's work under the state lock and return its outcome, or refuse it as :func:`refuse_state` does.
+
+    The shared body of the commands that change the state file and leave it as it was when they
+    are refused (``repair``, ``repair-reset``, ``release-speaker``): a refused run adds "nothing
+    was changed" to a lock refusal. A ``ctx.exit()`` from inside ``run`` (the pass deadline's 70)
+    passes through as it is.
+
+    Args:
+        ctx: The command's click context.
+        run: The command's work; what it returns is the outcome the command prints.
+        command: The command's name, for the log line and the envelope.
+        as_json: Also print the ok:false envelope on stdout when refused.
+        log: The command's own logger, which writes the refusal's log line.
+
+    Returns:
+        What ``run`` returned.
+
+    Raises:
+        click.exceptions.Exit: When ``run`` exits, or when it is refused (with the refusal's exit code).
+    """
+    try:
+        return run()
+    except Exit:
+        # click's Exit subclasses RuntimeError, so the handler below would swallow a ctx.exit()
+        # from anything run calls and re-report it as a crash.
+        raise
+    except Exception as exc:
+        refuse_state(
+            ctx,
+            exc,
+            command=command,
+            unchanged="nothing was changed",
+            as_json=as_json,
+            show_traceback=get_cli_context(ctx).traceback,
+            log=log,
+        )

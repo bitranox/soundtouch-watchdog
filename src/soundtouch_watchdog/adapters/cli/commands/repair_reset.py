@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import logging
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import lib_log_rich.runtime
 import rich_click as click
-from click.exceptions import Exit
 
 from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.application.repair_reset import ResetRequest
@@ -22,7 +22,7 @@ from ..context import get_cli_context
 from ..exit_codes import ExitCode
 from ..json_output import terminal_json
 from ..json_records import latch_json, open_press_json, open_repair_json
-from ..state_file import StateFileCheck, refuse_state, say_waiting
+from ..state_file import StateFileCheck, run_or_refuse_state, say_waiting
 from ..typed_click import option
 from ..watchdog_settings import settings_or_exit
 
@@ -75,20 +75,9 @@ def cli_repair_reset(ctx: click.Context, as_json: bool) -> None:
     state = StateFileCheck(cli_ctx, command=_COMMAND)
     settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=(state,))
     store = state.opened()
-    try:
-        outcome = _run(cli_ctx, settings, store=store)
-    except Exit:
-        raise
-    except Exception as exc:
-        refuse_state(
-            ctx,
-            exc,
-            command=_COMMAND,
-            unchanged="nothing was changed",
-            as_json=as_json,
-            show_traceback=cli_ctx.traceback,
-            log=logger,
-        )
+    outcome = run_or_refuse_state(
+        ctx, partial(_run, cli_ctx, settings, store=store), command=_COMMAND, as_json=as_json, log=logger
+    )
     if as_json:
         safe_console.echo(terminal_json(_envelope(outcome)))
     else:
