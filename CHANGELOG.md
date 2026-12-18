@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-18
+
 ### Fixed
 - `install-service` no longer fails an install on two problems that stood before it: a notifier
   that keeps failing (`notifier-failing` about the same notifier), and a corrupt state file no
