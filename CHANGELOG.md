@@ -6,6 +6,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Changed
+- **`[watchdog.repair.clock] ssh_user` and `ssh_binary` moved to `[watchdog.ssh] user` and
+  `binary`**, shipped in the new `68-watchdog-reachability.toml`: one ssh login for everything the
+  watchdog runs over ssh. A configuration that still sets either old key is refused (exit 78) with
+  a message naming where it went, for example `ssh_user has moved: set user in [watchdog.ssh]
+  instead`.
+
 ## [0.3.2] - 2026-12-18
 
 ### Fixed

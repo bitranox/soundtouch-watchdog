@@ -66,6 +66,7 @@ def test_the_shipped_companions_are_found() -> None:
         "65-watchdog-notifiers.toml",
         "66-watchdog-repair.toml",
         "67-watchdog-service-manager.toml",
+        "68-watchdog-reachability.toml",
         "90-logging.toml",
     ]
 

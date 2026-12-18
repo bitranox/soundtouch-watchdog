@@ -559,6 +559,7 @@ The `defaultconfig.toml` and files in `defaultconfig.d/` (bundled with the packa
 | `65-watchdog-notifiers.toml`       | `[watchdog.ntfy]`, `[watchdog.heartbeat]`                                                                                          |
 | `66-watchdog-repair.toml`          | `[watchdog.repair]`, `[watchdog.repair.clock]`, `[watchdog.repair.account]`, `[watchdog.repair.short]`, `[watchdog.repair.wedged]` |
 | `67-watchdog-service-manager.toml` | `[watchdog.service_manager]`                                                                                                       |
+| `68-watchdog-reachability.toml`    | `[watchdog.ssh]`                                                                                                                   |
 
 The file names group the settings; the table names are what a configuration, an environment
 variable or `--set` addresses, so a value set in `config.toml` works whichever file ships it.
@@ -1058,10 +1059,11 @@ for none), each tried once.
 | `ntp_servers`     | list    | `[]`             | Servers tried first, in order, before this host's default gateway and fallback_server |
 | `fallback_server` | string  | `"pool.ntp.org"` | The server tried last; empty for none, which needs at least one `ntp_servers` entry   |
 | `ssh_timeout_s`   | integer | `30`             | The longest one ssh call to a speaker may take, 5..120 seconds                        |
-| `ssh_user`        | string  | `"root"`         | The user ssh logs in to the speaker as                                                |
-| `ssh_binary`      | string  | `"ssh"`          | The ssh client program: a name found on `PATH`, or an absolute path                   |
 
-- Each `ntp_servers` entry, `fallback_server` and `ssh_user` reach a shell on the speaker, so they
+The user it logs in as and the ssh program are `[watchdog.ssh]`'s (see "Logging in to a speaker
+over ssh" below).
+
+- Each `ntp_servers` entry, `fallback_server` and `[watchdog.ssh] user` reach a shell on the speaker, so they
   are refused (exit 78) unless each is an IP address (no IPv6 zone) or a name of letters, digits,
   `.` and `-` that does not start with `-` (`fallback_server` may also be empty).
 - A clock-only repair (`kinds = ["clock-reset"]`) writes nothing to the service, so it needs no
@@ -1105,7 +1107,7 @@ Switching it on, step by step:
 3. Watch the dry-run reports for a week, then set `dry_run = false`. The dry-run week shows
    which clocks the watchdog would set, and nothing about ssh: a dry run never runs it.
 4. Run `self-check` as the user `serve` runs as: while the clock repair is live it reports an
-   `ssh-missing` problem (exit 1) when that user finds no program by the `ssh_binary` name. It
+   `ssh-missing` problem (exit 1) when that user finds no program by the `[watchdog.ssh] binary` name. It
    only looks the program up; it does not log in to a speaker.
 5. Only a live report from `serve` itself shows that ssh works where `serve` runs (its user, its
    `PATH`, its service sandbox). Before relying on the repair, for example before retiring a
@@ -1139,6 +1141,30 @@ kinds = ["clock-reset"]
 
 [watchdog.repair.clock]
 ntp_servers = ["192.0.2.123"]
+```
+
+---
+
+## Logging in to a speaker over ssh
+
+`[watchdog.ssh]` (shipped in `68-watchdog-reachability.toml`) says how every ssh the watchdog runs
+logs in to a speaker; today that is the clock repair's.
+
+| Key      | Type   | Default  | What it sets                                                        |
+|----------|--------|----------|---------------------------------------------------------------------|
+| `user`   | string | `"root"` | The user ssh logs in to the speaker as                              |
+| `binary` | string | `"ssh"`  | The ssh client program: a name found on `PATH`, or an absolute path |
+
+- `user` reaches ssh's command line, so it is refused (exit 78) unless it is a name of letters,
+  digits, `.` and `-` that does not start with `-`.
+- A configuration that sets `ssh_user` or `ssh_binary` in `[watchdog.repair.clock]` is refused
+  (exit 78), each with a message naming its key here: set `user` and `binary` in `[watchdog.ssh]`
+  instead.
+
+```toml
+[watchdog.ssh]
+user = "root"
+binary = "/usr/bin/ssh"
 ```
 
 ---

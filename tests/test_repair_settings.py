@@ -339,8 +339,9 @@ def test_the_pass_deadline_still_binds_a_clock_only_repair() -> None:
 
 
 def test_the_clock_repair_defaults_set_no_ntp_server_and_reach_the_speaker_as_root_over_ssh() -> None:
-    clock = WatchdogSettings().repair.clock
-    assert (clock.ntp_servers, clock.ssh_timeout_s, clock.ssh_user, clock.ssh_binary) == ((), 30, "root", "ssh")
+    settings = WatchdogSettings()
+    assert (settings.repair.clock.ntp_servers, settings.repair.clock.ssh_timeout_s) == ((), 30)
+    assert (settings.ssh.user, settings.ssh.binary) == ("root", "ssh")
 
 
 def test_ntp_servers_written_as_addresses_or_host_names_load() -> None:
@@ -363,9 +364,29 @@ def test_an_ntp_server_that_could_inject_into_the_remote_command_is_refused(entr
 
 @pytest.mark.parametrize("user", ["-oProxyCommand=reboot", "root;reboot", "root user", ""], ids=repr)
 def test_an_ssh_user_that_could_inject_into_the_ssh_command_is_refused(user: str) -> None:
-    problems = _problems({"clock": {"ssh_user": user}})
-    assert "repair.clock.ssh_user" in problems
+    problems = _problems({}, ssh={"user": user})
+    assert "ssh.user" in problems
     assert "must be a user name of letters, digits, '.' and '-'" in problems
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [("ssh_user", "user"), ("ssh_binary", "binary")], ids=["ssh_user", "ssh_binary"]
+)
+def test_an_ssh_key_left_in_the_clock_repair_table_is_refused_naming_where_it_went(old: str, new: str) -> None:
+    problems = _problems({"clock": {old: "root"}})
+    assert "repair.clock" in problems
+    assert f"{old} has moved: set {new} in [watchdog.ssh] instead" in problems
+
+
+def test_both_ssh_keys_left_in_the_clock_repair_table_are_named_in_one_refusal() -> None:
+    problems = _problems({"clock": {"ssh_user": "root", "ssh_binary": "ssh"}})
+    assert "ssh_user has moved: set user in [watchdog.ssh] instead" in problems
+    assert "ssh_binary has moved: set binary in [watchdog.ssh] instead" in problems
+
+
+def test_the_ssh_login_is_read_from_its_own_table() -> None:
+    ssh = _settings({}, ssh={"user": "admin", "binary": "/usr/bin/ssh"}).ssh
+    assert (ssh.user, ssh.binary) == ("admin", "/usr/bin/ssh")
 
 
 @pytest.mark.parametrize("timeout", [4, 121], ids=["below-5", "above-120"])

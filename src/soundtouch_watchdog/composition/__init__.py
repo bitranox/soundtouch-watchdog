@@ -64,7 +64,7 @@ if TYPE_CHECKING:
     import httpx2
     from btx_lib_mail.lib_mail import Transport
 
-    from ..adapters.config.watchdog import HeartbeatSettings, RepairSettings, WatchdogSettings
+    from ..adapters.config.watchdog import HeartbeatSettings, WatchdogSettings
     from ..adapters.email.config import EmailConfig
     from ..adapters.memory.email import EmailSpy
     from ..adapters.memory.serve import ServeDoubles, SpyHeartbeat
@@ -263,7 +263,7 @@ def release_speaker_runner(*, deadline: ProcessDeadline) -> RunReleaseSpeaker:
     return run_release_speaker_with
 
 
-def clock_setter_for(repair: RepairSettings, /, *, state_dir: Path) -> ClockSetter | None:
+def clock_setter_for(settings: WatchdogSettings, /, *, state_dir: Path) -> ClockSetter | None:
     """The ssh clock setter ``serve`` repairs reset clocks through, only while that repair is live.
 
     Live means enabled, not a dry run, and ``clock-reset`` in the repair kinds
@@ -271,15 +271,15 @@ def clock_setter_for(repair: RepairSettings, /, *, state_dir: Path) -> ClockSett
     and a pass runs dry runs only. ``check`` and ``accept`` never get one.
 
     Args:
-        repair: The ``[watchdog.repair]`` settings.
+        settings: The watchdog settings: ``[watchdog.repair]`` and the ssh login of ``[watchdog.ssh]``.
         state_dir: Where the speakers' ``known_hosts`` is kept: beside the state file.
 
     Returns:
         The setter, or ``None``.
     """
-    if not repair.sets_clocks:
+    if not settings.repair.sets_clocks:
         return None
-    return SshClockSetter(repair.clock, state_dir=state_dir)
+    return SshClockSetter(settings.repair.clock, ssh=settings.ssh, state_dir=state_dir)
 
 
 def writer_for(settings: WatchdogSettings, /, *, transport: httpx2.BaseTransport | None = None) -> RepairWriter | None:
@@ -400,7 +400,7 @@ def serve_loop_builder(
             heartbeat=made.heartbeat(settings.heartbeat) if settings.heartbeat.enabled else None,
             instance=lambda: serve_instance_lock(store.path),
             instance_check=lambda: check_serve_instance(store.path),
-            clock_setter=made.clock_setter(settings.repair, state_dir=store.path.parent),
+            clock_setter=made.clock_setter(settings, state_dir=store.path.parent),
             repair_writer=made.repair_writer(settings),
             key_presser=made.key_presser(settings),
             preset_storer=made.preset_storer(settings),
@@ -576,10 +576,10 @@ def build_testing(
         # FakeSite.stored_presets, and nothing reaches a network.
         return preset_storer_for(settings, transport=fake.transport())
 
-    def make_clock_setter(repair: RepairSettings, /, *, state_dir: Path) -> ClockSetter | None:
+    def make_clock_setter(settings: WatchdogSettings, /, *, state_dir: Path) -> ClockSetter | None:
         # The same rule as production, but no test runs ssh, so no known_hosts is kept: the
         # directory is recorded instead, where the real setter would keep it.
-        if not repair.sets_clocks:
+        if not settings.repair.sets_clocks:
             return None
         setter.made_for.append(state_dir)
         return setter

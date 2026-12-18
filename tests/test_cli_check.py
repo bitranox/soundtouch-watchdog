@@ -158,6 +158,16 @@ def test_the_old_start_message_key_is_a_config_error_naming_where_it_moved(
     assert "set start in [watchdog.messages.email]" in envelope["error"]["problems"][0]["message"]
 
 
+def test_an_ssh_key_left_in_the_clock_repair_table_is_a_config_error_naming_where_it_moved(
+    cli_runner: CliRunner, home_site: FakeSite
+) -> None:
+    data = {"watchdog": {"service_url": "http://192.0.2.10:8000", "repair": {"clock": {"ssh_user": "root"}}}}
+    result = cli_runner.invoke(cli_mod.cli, ["check", "--json"], obj=_factory(home_site, data))
+    assert result.exit_code == 78
+    envelope = pydantic_core.from_json(result.stdout)
+    assert "ssh_user has moved: set user in [watchdog.ssh] instead" in envelope["error"]["problems"][0]["message"]
+
+
 def test_an_unreadable_device_key_alerts_and_still_reads_the_other_speaker(
     cli_runner: CliRunner, home_site: FakeSite
 ) -> None:

@@ -49,6 +49,7 @@ COMPANIONS_DIR = (
 )
 REPAIR_FILE = COMPANIONS_DIR / "66-watchdog-repair.toml"
 MESSAGES_FILE = COMPANIONS_DIR / "64-watchdog-messages.toml"
+REACHABILITY_FILE = COMPANIONS_DIR / "68-watchdog-reachability.toml"
 
 #: Each shipped watchdog companion and the tables that hold a value in it: one file per group, and
 #: every table in exactly one file, so the owner finds a setting by its group.
@@ -67,6 +68,7 @@ SHIPPED_GROUPS: dict[str, set[str]] = {
         "watchdog.repair.wedged",
     },
     "67-watchdog-service-manager.toml": {"watchdog.service_manager"},
+    "68-watchdog-reachability.toml": {"watchdog.ssh"},
 }
 
 
@@ -196,10 +198,13 @@ def test_the_shipped_defaults_file_carries_the_clock_repair_table_with_the_model
             "ntp_servers": [],
             "fallback_server": "pool.ntp.org",
             "ssh_timeout_s": 30,
-            "ssh_user": "root",
-            "ssh_binary": "ssh",
         }
     )
+
+
+def test_the_shipped_defaults_file_carries_the_ssh_table_with_the_models_defaults() -> None:
+    shipped = tomllib.loads(REACHABILITY_FILE.read_text(encoding="utf-8"))["watchdog"]["ssh"]
+    assert shipped == _flat(WatchdogSettings().ssh.model_dump()) == {"user": "root", "binary": "ssh"}
 
 
 def test_a_fallback_server_a_shell_could_read_as_more_is_refused() -> None:

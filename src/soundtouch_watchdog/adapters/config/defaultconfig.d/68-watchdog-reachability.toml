@@ -1,0 +1,19 @@
+# ==============================================================================
+# Watchdog reachability - how the watchdog logs in to a speaker over ssh
+# ==============================================================================
+#
+# Environment variables and .env keys are named as in 60-watchdog-site.toml, e.g.
+#   SOUNDTOUCH_WATCHDOG___WATCHDOG__SSH__USER=root
+#
+[watchdog.ssh]
+# Every ssh the watchdog runs logs in as this table says: today the clock repair's
+# ([watchdog.repair.clock]). A configuration that still sets ssh_user or ssh_binary in
+# [watchdog.repair.clock] is refused (exit 78) with a message naming the key here.
+
+# Purpose: The user ssh logs in to a speaker as
+# Type: string of letters, digits, '.' and '-', not starting with '-'
+user = "root"
+
+# Purpose: The ssh client program, a name found on PATH or an absolute path
+# Type: string
+binary = "ssh"

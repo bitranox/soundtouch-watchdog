@@ -391,7 +391,7 @@ def _ssh_problems(clock_ssh: str | None, *, which: Which) -> tuple[Problem, ...]
         return ()
     message = (
         f"the clock repair is live, but this user finds no ssh program {clock_ssh!r}: serve cannot set a "
-        "reset clock (install an ssh client, or name the one to run in the clock repair's settings)"
+        "reset clock (install an ssh client, or name the one to run in [watchdog.ssh] binary)"
     )
     return (Problem(ProblemKind.SSH_MISSING, message),)
 

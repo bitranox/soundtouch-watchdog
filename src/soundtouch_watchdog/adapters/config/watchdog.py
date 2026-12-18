@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from itertools import pairwise
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -87,6 +88,7 @@ __all__ = [
     "ServiceManagerSettings",
     "SettingsTryAgainError",
     "ShortRepairSettings",
+    "SshSettings",
     "StateSettings",
     "Thresholds",
     "Timeouts",
@@ -505,11 +507,46 @@ class NtfySettings(BaseModel, frozen=True, extra="forbid", hide_input_in_errors=
         return bool(self.topic)
 
 
-class ClockRepairSettings(BaseModel, frozen=True, extra="forbid"):
-    """How a ``clock-reset`` repair reaches a speaker: ntpd over ssh, as the speaker's root.
+#: The keys ``[watchdog.ssh]`` took over from ``[watchdog.repair.clock]``, with their new names.
+_MOVED_TO_SSH = MappingProxyType({"ssh_user": "user", "ssh_binary": "binary"})
 
-    ``ntp_servers`` and ``ssh_user`` end up in a command line on the speaker, so each must be an IP
-    address (no IPv6 zone, whose text is free) or a plain host name; nothing else reaches a shell.
+
+def _moved_to_ssh(data: object) -> list[str]:
+    if not isinstance(data, dict):
+        return []
+    keys = cast("dict[str, object]", data)
+    return [
+        f"{old} has moved: set {new} in [watchdog.ssh] instead" for old, new in _MOVED_TO_SSH.items() if old in keys
+    ]
+
+
+class SshSettings(BaseModel, frozen=True, extra="forbid"):
+    """How the watchdog logs in to a speaker over ssh: as which user, with which client program.
+
+    Every ssh the watchdog runs reads these, so they have one home. ``user`` reaches ssh's command
+    line as ``user@address``, so it must be a plain user name: letters, digits, '.' and '-', never
+    a leading '-' (ssh would read it as an option). ``binary`` is a program name found on ``PATH``,
+    or an absolute path; ``self-check`` looks it up while something that runs ssh is live.
+    """
+
+    user: str = "root"
+    binary: str = "ssh"
+
+    @field_validator("user")
+    @classmethod
+    def _plain_user_name(cls, value: str) -> str:
+        if not _SHELL_SAFE_NAME.fullmatch(value):
+            raise ValueError(
+                "must be a user name of letters, digits, '.' and '-', not starting with '-': it is passed to ssh"
+            )
+        return value
+
+
+class ClockRepairSettings(BaseModel, frozen=True, extra="forbid"):
+    """How a ``clock-reset`` repair reaches a speaker: ntpd over ssh, as ``[watchdog.ssh]`` logs in.
+
+    ``ntp_servers`` and ``fallback_server`` end up in a command line on the speaker, so each must be
+    an IP address (no IPv6 zone, whose text is free) or a plain host name; nothing else reaches a shell.
     The servers are tried first, in order, before this host's default gateway and
     ``fallback_server``. ``fallback_server`` is checked like them; empty means no last source, which
     needs at least one entry in ``ntp_servers``: the gateway is looked up at repair time and may be
@@ -518,6 +555,9 @@ class ClockRepairSettings(BaseModel, frozen=True, extra="forbid"):
     ``dry_run`` holds the clock repair dry even while ``[watchdog.repair] dry_run`` is false: a
     clock is set only when neither says dry run. It defaults to false, so the master switch alone
     still makes the clock repair live, as it did before each kind had its own switch.
+
+    The ssh user and program are ``[watchdog.ssh]``'s (:class:`SshSettings`): a table that still
+    names ``ssh_user`` or ``ssh_binary`` is refused with a message naming where each went.
     """
 
     dry_run: bool = False
@@ -525,8 +565,15 @@ class ClockRepairSettings(BaseModel, frozen=True, extra="forbid"):
     # Declared after ntp_servers, which its validator reads.
     fallback_server: str = "pool.ntp.org"
     ssh_timeout_s: int = Field(default=30, ge=5, le=120)
-    ssh_user: str = "root"
-    ssh_binary: str = "ssh"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ssh_settings_moved(cls, data: object) -> object:
+        # A bare "extra input" would not say where the two keys went.
+        moved = _moved_to_ssh(data)
+        if moved:
+            raise ValueError("; ".join(moved))
+        return data
 
     @field_validator("ntp_servers")
     @classmethod
@@ -553,15 +600,6 @@ class ClockRepairSettings(BaseModel, frozen=True, extra="forbid"):
                 "is empty while repair.clock.ntp_servers is empty too: the default gateway is found only at repair "
                 "time and may be absent, leaving no time server to try; list the gateway (or another server) in "
                 "repair.clock.ntp_servers explicitly, or set a fallback_server"
-            )
-        return value
-
-    @field_validator("ssh_user")
-    @classmethod
-    def _plain_user_name(cls, value: str) -> str:
-        if not _SHELL_SAFE_NAME.fullmatch(value):
-            raise ValueError(
-                "must be a user name of letters, digits, '.' and '-', not starting with '-': it is passed to ssh"
             )
         return value
 
@@ -1031,6 +1069,7 @@ class WatchdogSettings(BaseModel, frozen=True, extra="forbid", hide_input_in_err
     messages: MessagesSettings = Field(default_factory=MessagesSettings)
     state: StateSettings = Field(default_factory=StateSettings)
     repair: RepairSettings = Field(default_factory=RepairSettings)
+    ssh: SshSettings = Field(default_factory=SshSettings)
     service_manager: ServiceManagerSettings = Field(default_factory=ServiceManagerSettings)
 
     @field_validator("service_url")

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import httpx2
 import pytest
 
-from soundtouch_watchdog.adapters.config.watchdog import ClockRepairSettings, Timeouts
+from soundtouch_watchdog.adapters.config.watchdog import ClockRepairSettings, SshSettings, Timeouts
 from soundtouch_watchdog.adapters.memory.clock import RecordingClockSetter, RecordingCommands
 from soundtouch_watchdog.adapters.process import NOT_FOUND, TIMED_OUT
 from soundtouch_watchdog.adapters.speaker.reader import HttpSpeakerReader
@@ -39,8 +39,14 @@ ROUTE = "default via 192.0.2.1 dev eth0 proto dhcp src 192.0.2.50 metric 100\n"
 CANNOT_EXECUTE = 126
 
 
-def _setter(tmp_path: Path, commands: RecordingCommands, settings: ClockRepairSettings | None = None) -> SshClockSetter:
-    return SshClockSetter(settings or ClockRepairSettings(), state_dir=tmp_path, run=commands)
+def _setter(
+    tmp_path: Path,
+    commands: RecordingCommands,
+    settings: ClockRepairSettings | None = None,
+    *,
+    ssh: SshSettings | None = None,
+) -> SshClockSetter:
+    return SshClockSetter(settings or ClockRepairSettings(), ssh=ssh or SshSettings(), state_dir=tmp_path, run=commands)
 
 
 def _ssh_calls(commands: RecordingCommands) -> list[tuple[str, ...]]:
@@ -84,8 +90,8 @@ def test_the_ssh_command_line_is_exactly_the_hardened_one(tmp_path: Path) -> Non
 
 def test_the_ssh_call_is_bounded_by_the_configured_timeout_and_uses_the_configured_user(tmp_path: Path) -> None:
     commands = RecordingCommands()
-    settings = ClockRepairSettings(ssh_timeout_s=17, ssh_user="admin", ssh_binary="/opt/ssh")
-    setter = _setter(tmp_path, commands, settings)
+    settings = ClockRepairSettings(ssh_timeout_s=17)
+    setter = _setter(tmp_path, commands, settings, ssh=SshSettings(user="admin", binary="/opt/ssh"))
     setter.set_from("192.0.2.11", "pool.ntp.org")
     (call,) = commands.calls
     assert call.timeout_s == 17
@@ -214,7 +220,7 @@ def test_a_state_directory_ssh_would_read_differently_is_refused(tmp_path: Path,
     state_dir = tmp_path / spelling
     assert what in known_hosts_problem(state_dir)
     with pytest.raises(ValueError, match="UserKnownHostsFile"):
-        SshClockSetter(ClockRepairSettings(), state_dir=state_dir, run=RecordingCommands())
+        SshClockSetter(ClockRepairSettings(), ssh=SshSettings(), state_dir=state_dir, run=RecordingCommands())
 
 
 @pytest.mark.parametrize("spelling", ["plain", "a b", "a$b", "a~b", "a'b", "a\\b"], ids=repr)
@@ -234,9 +240,10 @@ def test_a_stalled_ssh_is_cut_off_by_the_timeout(tmp_path: Path) -> None:
     stand_in = tmp_path / "ssh"
     stand_in.write_text("#!/bin/sh\nexec sleep 60\n", encoding="utf-8")
     stand_in.chmod(0o755)
-    settings = ClockRepairSettings.model_construct(ssh_binary=str(stand_in), ssh_timeout_s=1)
+    settings = ClockRepairSettings.model_construct(ssh_timeout_s=1)
     started = time.monotonic()
-    attempt = SshClockSetter(settings, state_dir=tmp_path).set_from("192.0.2.11", "192.0.2.1")
+    ssh = SshSettings(binary=str(stand_in))
+    attempt = SshClockSetter(settings, ssh=ssh, state_dir=tmp_path).set_from("192.0.2.11", "192.0.2.1")
     assert attempt.returncode == TIMED_OUT
     assert time.monotonic() - started < 10
 
@@ -273,8 +280,8 @@ def test_an_ssh_binary_that_cannot_be_started_is_a_failed_attempt(
     tmp_path: Path, make: Callable[[Path], Path], code: int
 ) -> None:
     stand_in = make(tmp_path / "ssh")
-    settings = ClockRepairSettings(ssh_binary=str(stand_in))
-    attempt = SshClockSetter(settings, state_dir=tmp_path).set_from("192.0.2.11", "192.0.2.1")
+    ssh = SshSettings(binary=str(stand_in))
+    attempt = SshClockSetter(ClockRepairSettings(), ssh=ssh, state_dir=tmp_path).set_from("192.0.2.11", "192.0.2.1")
     assert (attempt.source, attempt.returncode, attempt.ok) == ("192.0.2.1", CANNOT_EXECUTE, False)
     assert attempt.detail == f"{stand_in}: cannot be started: {os.strerror(code)}"
 
@@ -282,8 +289,8 @@ def test_an_ssh_binary_that_cannot_be_started_is_a_failed_attempt(
 def test_the_detail_of_an_unstartable_ssh_stays_one_bounded_line(tmp_path: Path) -> None:
     stand_in = _a_directory(tmp_path / ("d" * 120))
     stand_in = _a_directory(stand_in / ("e" * 120))
-    settings = ClockRepairSettings(ssh_binary=str(stand_in))
-    attempt = SshClockSetter(settings, state_dir=tmp_path).set_from("192.0.2.11", "192.0.2.1")
+    ssh = SshSettings(binary=str(stand_in))
+    attempt = SshClockSetter(ClockRepairSettings(), ssh=ssh, state_dir=tmp_path).set_from("192.0.2.11", "192.0.2.1")
     assert attempt.returncode == CANNOT_EXECUTE
     assert len(attempt.detail) <= 200
     assert "\n" not in attempt.detail
@@ -341,7 +348,7 @@ def test_an_ip_on_the_path_that_cannot_be_started_is_no_gateway(
     # The only ip on PATH is unusable, so execvp reports this errno rather than a missing file.
     monkeypatch.setenv("PATH", str(bin_dir))
     settings = ClockRepairSettings(ntp_servers=("192.0.2.5",))
-    assert SshClockSetter(settings, state_dir=tmp_path).sources() == ("192.0.2.5", "pool.ntp.org")
+    assert SshClockSetter(settings, ssh=SshSettings(), state_dir=tmp_path).sources() == ("192.0.2.5", "pool.ntp.org")
 
 
 def test_the_fallback_server_follows_the_settings_and_empty_means_none(tmp_path: Path) -> None:

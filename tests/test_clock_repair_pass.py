@@ -22,6 +22,7 @@ from soundtouch_watchdog.adapters.config.watchdog import (
     Intervals,
     MessagesSettings,
     RepairSettings,
+    SshSettings,
     StateSettings,
     Thresholds,
     WatchdogSettings,
@@ -672,9 +673,22 @@ def test_composition_builds_the_ssh_setter_only_for_a_live_clock_repair(
     tmp_path: Path, enabled: bool, dry_run: bool, kinds: tuple[FindingKind, ...], builds: bool
 ) -> None:
     settings = _settings(tmp_path, enabled=enabled, dry_run=dry_run, kinds=kinds)
-    setter = clock_setter_for(settings.repair, state_dir=tmp_path)
+    setter = clock_setter_for(settings, state_dir=tmp_path)
     assert isinstance(setter, SshClockSetter) is builds
     assert (setter is None) is not builds
+
+
+def test_composition_hands_the_configured_ssh_login_to_the_clock_setter(tmp_path: Path) -> None:
+    # A real stand-in ssh writes down the words it was started with: the login is read where ssh gets it.
+    words = tmp_path / "words"
+    stand_in = tmp_path / "ssh"
+    stand_in.write_text(f'#!/bin/sh\necho "$@" > {words}\n', encoding="utf-8")
+    stand_in.chmod(0o755)
+    settings = _settings(tmp_path).model_copy(update={"ssh": SshSettings(user="admin", binary=str(stand_in))})
+    setter = clock_setter_for(settings, state_dir=tmp_path)
+    assert setter is not None
+    assert setter.set_from("192.0.2.11", "192.0.2.1").ok
+    assert words.read_text(encoding="utf-8").endswith("admin@192.0.2.11 ntpd -q -n -p 192.0.2.1\n")
 
 
 # --- a report owed holds the speaker back (owner's decision, rank 29 task 7) -------------------------
@@ -873,7 +887,7 @@ def test_a_changed_host_key_keeps_its_fix_whole_in_the_report(home_site: FakeSit
     setter = HostKeyChangedSetter(
         source_list=sources,
         returncodes=dict.fromkeys(sources, 255),
-        real=SshClockSetter(ClockRepairSettings(), state_dir=state_dir, run=ssh),
+        real=SshClockSetter(ClockRepairSettings(), ssh=SshSettings(), state_dir=state_dir, run=ssh),
     )
     served = _serve(rig, setter, passes=1)
     [report] = [m.body for m in served.ntfy.sent if "Clock repairs:" in m.body]
@@ -956,7 +970,7 @@ def test_a_changed_host_key_s_fix_is_whole_in_the_report_at_eleven_long_sources(
         returncodes=dict.fromkeys(sources, 255),
         call_budget_s=7.0,
         tick=(lambda: rig.monotonic.advance(7.0)) if budget_stop else None,
-        real=SshClockSetter(ClockRepairSettings(), state_dir=state_dir, run=ssh),
+        real=SshClockSetter(ClockRepairSettings(), ssh=SshSettings(), state_dir=state_dir, run=ssh),
         timeouts=timeouts,
     )
     with caplog.at_level(logging.INFO, logger=REPAIR_LOGGER):

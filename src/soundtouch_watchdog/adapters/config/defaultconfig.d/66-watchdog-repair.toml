@@ -173,7 +173,8 @@ settle_s = 5
 # A clock-reset repair: the watchdog logs in to the speaker over ssh and has its ntpd set the clock
 # once. Repair acts on it only when [watchdog.repair] kinds lists "clock-reset". A site replacing
 # the old soundtouch-clock keeper sets clock_tolerance_s = 60 in [watchdog], which matches that
-# keeper; the default 3600 reports only a clock far off.
+# keeper; the default 3600 reports only a clock far off. The ssh user and client program are set
+# in [watchdog.ssh] (68-watchdog-reachability.toml).
 
 # Purpose: Hold the clock repair dry even while [watchdog.repair] dry_run is false; false (the
 #          default) lets the master switch alone make it live
@@ -196,11 +197,3 @@ fallback_server = "pool.ntp.org"
 # Purpose: The longest one ssh call to a speaker may take, in seconds, one call per server tried
 # Type: integer, 5..120
 ssh_timeout_s = 30
-
-# Purpose: The user ssh logs in to the speaker as
-# Type: string of letters, digits, '.' and '-', not starting with '-'
-ssh_user = "root"
-
-# Purpose: The ssh client program, a name found on PATH or an absolute path
-# Type: string
-ssh_binary = "ssh"

@@ -135,7 +135,7 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
         sends_nothing=routing.sends_nothing,
         sends_nothing_message=SENDS_NOTHING,
         # The rule that builds serve's clock setter (composition.clock_setter_for): ssh only then.
-        clock_ssh=settings.repair.clock.ssh_binary if settings.repair.sets_clocks else None,
+        clock_ssh=settings.ssh.binary if settings.repair.sets_clocks else None,
         repair_modes=settings.repair.repair_modes,
         account_ending_chars=settings.alerts.account_ending_chars,
         latch_words=latch_words(settings.repair.kinds),

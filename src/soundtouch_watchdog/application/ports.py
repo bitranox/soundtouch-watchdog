@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     from lib_layered_config import Config
 
-    from ..adapters.config.watchdog import HeartbeatSettings, RepairSettings, WatchdogSettings
+    from ..adapters.config.watchdog import HeartbeatSettings, WatchdogSettings
     from ..adapters.email.sender import EmailConfig
     from ..domain.clock_repair import ClockReading, ClockSetAttempt
     from ..domain.digest import Message
@@ -512,7 +512,7 @@ class BuildServeLoop(Protocol):
 class MakeClockSetter(Protocol):
     """Build the clock setter ``serve`` repairs through, or ``None`` when the clock repair is not live."""
 
-    def __call__(self, repair: RepairSettings, /, *, state_dir: Path) -> ClockSetter | None: ...
+    def __call__(self, settings: WatchdogSettings, /, *, state_dir: Path) -> ClockSetter | None: ...
 
 
 class MakeRepairWriter(Protocol):

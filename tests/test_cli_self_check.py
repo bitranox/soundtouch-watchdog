@@ -903,7 +903,8 @@ def test_a_live_clock_repair_whose_ssh_this_user_does_not_find_is_a_problem(
 
 def test_a_live_clock_repair_whose_configured_ssh_is_found_is_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
     # Only the configured program is found: looking up any other name would report it missing.
-    data = _clock_data(tmp_path, clock={"ssh_binary": _SSH})
+    data = _clock_data(tmp_path)
+    data["watchdog"]["ssh"] = {"binary": _SSH}
     _saved(data)
     result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH}))
     assert result.exit_code == 0, result.output

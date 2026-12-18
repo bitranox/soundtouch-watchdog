@@ -10,9 +10,10 @@ speaker that stalls later is cut off by the keep-alives and, at the latest, by t
 timeout.
 
 Every word on the command line is a validated setting
-(:class:`~soundtouch_watchdog.adapters.config.watchdog.ClockRepairSettings`), the speaker's
-address, this host's default gateway (digits and dots only) or the configured ``fallback_server``;
-the last word is run by the speaker's shell.
+(:class:`~soundtouch_watchdog.adapters.config.watchdog.ClockRepairSettings` and
+:class:`~soundtouch_watchdog.adapters.config.watchdog.SshSettings`), the speaker's address, this
+host's default gateway (digits and dots only) or the configured ``fallback_server``; the last word
+is run by the speaker's shell.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from soundtouch_watchdog.domain.text import strip_control_characters
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from soundtouch_watchdog.adapters.config.watchdog import ClockRepairSettings
+    from soundtouch_watchdog.adapters.config.watchdog import ClockRepairSettings, SshSettings
     from soundtouch_watchdog.application.install_ports import CommandResult
 
 __all__ = ["CANNOT_EXECUTE", "GATEWAY_TIMEOUT_S", "SshClockSetter", "known_hosts_problem"]
@@ -66,9 +67,14 @@ class SshClockSetter:
     """Sets a speaker's clock by running ntpd on it over ssh, one source per call."""
 
     def __init__(
-        self, settings: ClockRepairSettings, *, state_dir: Path, run: TimedCommandRunner = run_command
+        self,
+        settings: ClockRepairSettings,
+        *,
+        ssh: SshSettings,
+        state_dir: Path,
+        run: TimedCommandRunner = run_command,
     ) -> None:
-        """Keep the settings, the ``known_hosts`` in ``state_dir``, and ``run``, which a test replaces.
+        """Keep the settings, the ssh login, the ``known_hosts`` in ``state_dir``, and ``run``, which a test replaces.
 
         Raises:
             ValueError: ssh would read the ``known_hosts`` path as another one
@@ -78,6 +84,7 @@ class SshClockSetter:
         if problem:
             raise ValueError(problem)
         self._settings = settings
+        self._ssh = ssh
         self._known_hosts = state_dir / "known_hosts"
         self._run = run
 
@@ -115,7 +122,7 @@ class SshClockSetter:
         try:
             result = self._run(argv, timeout_s=self.call_budget_s)
         except OSError as error:
-            # ssh_binary is free-form: a directory, a file without the execute bit or one execve
+            # [watchdog.ssh] binary is free-form: a directory, a file without the execute bit or one execve
             # cannot run raises here, and a set_from never raises for a failure.
             detail = _tail(f"{argv[0]}: cannot be started: {_reason(error)}")
             return ClockSetAttempt(source=source, returncode=CANNOT_EXECUTE, detail=detail)
@@ -126,11 +133,11 @@ class SshClockSetter:
         # file named by the path's first word.
         options = (*_SSH_OPTIONS, f'UserKnownHostsFile="{self._known_hosts}"', "LogLevel=ERROR")
         return [
-            self._settings.ssh_binary,
+            self._ssh.binary,
             "-F",
             "/dev/null",
             *(word for option in options for word in ("-o", option)),
-            f"{self._settings.ssh_user}@{ip}",
+            f"{self._ssh.user}@{ip}",
             f"ntpd -q -n -p {source}",
         ]
 
