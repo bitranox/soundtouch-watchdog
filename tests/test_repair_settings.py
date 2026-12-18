@@ -359,7 +359,7 @@ INJECTING = ["a;reboot", "-x", "a b", "a$(reboot)", "a`reboot`", "", "fe80::1%a;
 def test_an_ntp_server_that_could_inject_into_the_remote_command_is_refused(entry: str) -> None:
     problems = _problems({"clock": {"ntp_servers": ["192.0.2.123", entry]}})
     assert "repair.clock.ntp_servers" in problems
-    assert "entry 2 must be an IP address or a host name" in problems
+    assert "entry 2 must be an IP address (no IPv6 zone) or a host name" in problems
 
 
 @pytest.mark.parametrize("user", ["-oProxyCommand=reboot", "root;reboot", "root user", ""], ids=repr)
@@ -367,6 +367,31 @@ def test_an_ssh_user_that_could_inject_into_the_ssh_command_is_refused(user: str
     problems = _problems({}, ssh={"user": user})
     assert "ssh.user" in problems
     assert "must be a user name of letters, digits, '.' and '-'" in problems
+
+
+# The rule every name refusal states, word for word as the validator applies it.
+NAME_RULE = "letters, digits, '.' and '-', starting with a letter or digit, at most 253 characters"
+
+
+def test_a_user_name_starting_with_a_dot_is_refused_with_the_rule_it_breaks() -> None:
+    problems = _problems({}, ssh={"user": ".admin"})
+    assert f"must be a user name of {NAME_RULE}: it is passed to ssh" in problems
+
+
+def test_an_ntp_server_starting_with_a_dot_is_refused_with_the_rule_it_breaks() -> None:
+    problems = _problems({"clock": {"ntp_servers": [".ntp.example.org"]}})
+    assert (
+        f"entry 1 must be an IP address (no IPv6 zone) or a host name of {NAME_RULE}: it is passed to a shell on "
+        "the speaker"
+    ) in problems
+
+
+def test_a_fallback_server_starting_with_a_dot_is_refused_with_the_rule_it_breaks() -> None:
+    problems = _problems({"clock": {"fallback_server": ".ntp.example.org"}})
+    assert (
+        f"must be empty, an IP address (no IPv6 zone) or a host name of {NAME_RULE}: it is passed to a shell on "
+        "the speaker"
+    ) in problems
 
 
 @pytest.mark.parametrize(

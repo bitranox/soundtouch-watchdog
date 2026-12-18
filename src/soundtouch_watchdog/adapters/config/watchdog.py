@@ -153,6 +153,8 @@ _VERIFY_AFTER_MAX_S = 600
 # '.' and '-' only, starting with a letter or digit (a leading '-' would be read as an option), at
 # most 253 characters.
 _SHELL_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", re.ASCII)
+# _SHELL_SAFE_NAME in words, for every refusal that names it, so no message can state another rule.
+_SHELL_SAFE_NAME_RULE = "letters, digits, '.' and '-', starting with a letter or digit, at most 253 characters"
 
 
 class Timeouts(BaseModel, frozen=True, extra="forbid"):
@@ -540,9 +542,7 @@ class SshSettings(BaseModel, frozen=True, extra="forbid"):
     @classmethod
     def _plain_user_name(cls, value: str) -> str:
         if not _SHELL_SAFE_NAME.fullmatch(value):
-            raise ValueError(
-                "must be a user name of letters, digits, '.' and '-', not starting with '-': it is passed to ssh"
-            )
+            raise ValueError(f"must be a user name of {_SHELL_SAFE_NAME_RULE}: it is passed to ssh")
         return value
 
 
@@ -585,8 +585,8 @@ class ClockRepairSettings(BaseModel, frozen=True, extra="forbid"):
         for number, server in enumerate(value, start=1):
             if not _shell_safe_host(server):
                 raise ValueError(
-                    f"entry {number} must be an IP address or a host name of letters, digits, '.' and '-', not "
-                    "starting with '-': it is passed to a shell on the speaker"
+                    f"entry {number} must be an IP address (no IPv6 zone) or a host name of {_SHELL_SAFE_NAME_RULE}: "
+                    "it is passed to a shell on the speaker"
                 )
         return value
 
@@ -595,8 +595,8 @@ class ClockRepairSettings(BaseModel, frozen=True, extra="forbid"):
     def _a_last_source_or_servers_before_it(cls, value: str, info: ValidationInfo) -> str:
         if value and not _shell_safe_host(value):
             raise ValueError(
-                "must be empty, an IP address or a host name of letters, digits, '.' and '-', not starting with "
-                "'-': it is passed to a shell on the speaker"
+                f"must be empty, an IP address (no IPv6 zone) or a host name of {_SHELL_SAFE_NAME_RULE}: it is "
+                "passed to a shell on the speaker"
             )
         # A refused ntp_servers is absent here and a refusal already.
         if not value and info.data.get("ntp_servers") == ():

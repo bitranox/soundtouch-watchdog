@@ -17,7 +17,13 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `output over the cap`. Such an attempt counts as one where ssh got in, like an ntpd that failed:
   it starts the speaker's `[watchdog.repair] window_s` (6 hours by default), so the speaker is not
   tried again until that has passed, where an ssh that could not connect is tried on the next
-  pass. The `ip route` lookup of the default gateway is bounded the same way.
+  pass. The `ip route` lookup of the default gateway is bounded the same way. The cap lives in a
+  new runner, `run_bounded`; `run_command`, which `install-service` uses, is unchanged, so its
+  `systemctl` output stays uncapped.
+- The refusals of `[watchdog.ssh] user`, `ntp_servers` and `fallback_server` name the rule as it
+  is checked: letters, digits, `.` and `-`, starting with a letter or digit, at most 253
+  characters. Before, they said only "not starting with '-'", though a leading `.` was refused
+  too.
 
 ## [0.3.2] - 2026-12-18
 
