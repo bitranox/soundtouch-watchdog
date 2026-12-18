@@ -84,7 +84,8 @@ Non-goals:
 
 - No history beyond the samples (the pass history stays out, Q3).
 - `state.json` is not moved into the database (Q3).
-- No sampling at site-b or site-c (Q4); their containers run no watchdog today. site-c still
+- No sampling at site-b or site-c (Q4); their containers run the watchdog (since 0.3.1, measured
+  2026-12-18) with sampling off, as `[watchdog.wifi] enabled` ships. site-c still
   carries an older copy of the sampler script with an empty speaker list (read 2026-12-05); retiring
   it belongs to that machine repo, not to this item.
 - No ad-hoc probe command (the old `--stdout`); a later item if wanted.

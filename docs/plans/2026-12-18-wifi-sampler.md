@@ -24,12 +24,14 @@ pytest with `--doctest-modules`, bmk (`make test`).
 
 ## Frozen inputs
 
-- Spec: `docs/plans/2026-12-05-wifi-sampler-design.md` as commit `29b95f6` holds it (its section 16
-  carries the owner's decisions of 2026-12-17; section 13 the tense points). The design is the spec;
-  where this plan departs from it, the departure is listed under "Decisions (autonomous)" with its
-  reason.
-- Code base: `origin/main` at `87fcac9` (release 0.3.1). The branch `docs/31-wifi-sampler-design`
-  was replayed onto it as `fde5e3d..29b95f6` (see "False premises found while planning").
+- Spec: `docs/plans/2026-12-05-wifi-sampler-design.md` as commit `406fe30` holds it, redacted in
+  place (Q4): host and room names are placeholders (`site-a`, `Speaker A`). Its section 16 carries
+  the owner's decisions of 2026-12-17; section 13 the tense points. The design is the spec; where
+  this plan departs from it, the departure is listed under "Decisions (autonomous)" with its reason.
+- Code base: the plan's base is `origin/main` at `b07cca3` (release 0.3.2); the branch
+  `feat/31-m1-speaker-shell` carries the design, this plan and Tasks 1 to 3 on top of it. M1 was
+  first built and replayed on `29b95f6` over `87fcac9` (release 0.3.1; see "False premises found
+  while planning" and "Build and replay record") and then rebased onto `b07cca3`.
 - The owner's earlier answers on [31] live in the git-ignored decision log of the main checkout.
   They are referred to by date here, not quoted: some name private hosts.
 
@@ -128,7 +130,7 @@ Ranked by what they could cost.
 6. **Gaps in the design, found against the code.**
    - The interface name the sampler puts into `iw dev <if> ...` comes from the speaker's own
      `/networkInfo` answer and reaches a shell on the speaker. Untrusted input: M2 takes it only if
-     it matches `wlan[0-9]` (decision D-4).
+     the whole value is `wlan[0-9]` (decision D-4, `re.fullmatch` with `re.ASCII`).
    - The sixth GET (`/networkInfo`) shares the speaker's read budget. A failed or unparsable answer
      must never make a speaker unreachable or change its streak; the design is silent (M2 rule).
    - Missing cross-setting checks (design 10): `thresholds.wifi_link` below the samples one hour
@@ -141,15 +143,17 @@ Ranked by what they could cost.
      the tests that set `ssh_user` or `ssh_binary` on `ClockRepairSettings` cannot. Their
      assertions stay; their constructors change (Task 2).
    - Design 11 proves the report's memory with `tracemalloc`, which does not see SQLite's own C
-     allocations. M3 measures the maximum RSS of a child process at 1 and 14 days instead.
+     allocations. M3 measures the maximum RSS of a child process at 1 and 14 days instead (D-7).
    - Design 12 makes `self-check` fail on stale samples; the presence-history precedent (0.3.1)
-     made such history information only, because a failing `self-check` rolls an upgrade back (Q2).
+     made such history information only, because a failing `self-check` rolls an upgrade back (Q2,
+     settled 2026-12-18 as D-8).
    - A new `state.json` field (the last reported day, decision 5) and rollback: `StateDocument`
      forbids unknown keys, so once the first report is delivered, a rollback to an older release
      sets `state.json` aside as corrupt. The empty-key rule covers only the empty case. Same class
      as backlog [56]; M3's CHANGELOG entry names it.
 7. **Public-repository hygiene.** The committed design names private hosts and rooms (its sections
-   0, 2, 13 and 14, partly inside verbatim quotes). Merging any milestone publishes it (Q4).
+   0, 2, 13 and 14, partly inside verbatim quotes). Merging any milestone publishes it (Q4,
+   settled 2026-12-18: redacted in place, `406fe30`).
 8. **Work in other repositories.** Retiring the old timers and scripts and switching sampling on
    belong to the site's machine repository and its own session; this repository only documents the
    step (design 14).
@@ -164,7 +168,7 @@ Ranked by what they could cost.
 |-----------|--------------------------------------------------------------------------------------------------------------------|-----------------------------------------|-----------------------------------------------|
 | M1        | One speaker-ssh adapter with capped output; `[watchdog.ssh]`; the old clock keys refused                           | on (the clock repair uses it)           | CP-1                                          |
 | M2        | Store, migrations, damage handling; probe and `iw` parsers; sampler thread in `serve`; `/networkInfo` and the set  | off (`[watchdog.wifi] enabled = false`) | CP-2                                          |
-| M3        | Daily report: fold, `Table`/`Timeline`/`Legend` blocks, text and HTML, `wifi_report` switch, `wifi report` command | off (no samples, no report owed)        | merge                                         |
+| M3        | Daily report: fold, `Table`/`Timeline`/`Legend` blocks, text and HTML, `wifi_report` switch, `wifi report` command | off (no report owed while sampling off) | merge                                         |
 | M4        | `wifi-link` finding, coverage, the mask (speaker and site scope), the routing guard                                | off (no samples, no finding)            | merge                                         |
 | M5        | One-time JSONL import, `self-check` lines, docs, cut-over description, CHANGELOG                                   | off                                     | CP-3: release and cut-over, on the owner's go |
 
@@ -173,14 +177,25 @@ Ranked by what they could cost.
 - **Cut, as the design cuts it:** no pass history, `state.json` not moved, no sampling at the other
   sites, no ad-hoc probe command, no finding kind for a changed host key.
 - **Checkpoints:**
-  - **CP-1 (after M1):** the owner answers Q1 to Q5; the team lead gathers the CP-1 facts
-    (read-only, no confirmation needed): the SQLite version the deployed interpreter links at each
-    site, whether any site's configuration sets `repair.clock.ssh_user` or `ssh_binary`, that the
-    service user can read the old sampler's log files, and that the unit's sandbox lets `serve`
-    write new files in its state directory. M2's tasks are then written.
+  - **CP-1 (after M1):** the owner answers Q1, Q3 and Q5 (Q2 and Q4 are settled, see "Questions
+    for the owner"); the team lead gathers the CP-1 facts (read-only, no confirmation needed): the
+    SQLite version the deployed interpreter links at each site; whether any site sets
+    `repair.clock.ssh_user` or `ssh_binary` in any layer the loader reads (the files under
+    `/etc/xdg/soundtouch-watchdog` with `config.d`, the user layer, the `.env` file and the
+    environment, i.e. the unit's `Environment=` and `EnvironmentFile=`); that the service user can
+    read the old sampler's log files; and that the unit's sandbox lets `serve` write new files in its
+    state directory. Measured 2026-12-18 at all three sites: no configuration file sets either key,
+    and the unit has no `Environment=` and no `EnvironmentFile=`, so no environment layer sets them
+    either. M2's tasks are then written.
   - **CP-2 (after M2):** if Q1 says so, the parallel run at the sampling site, then a
     minute-by-minute comparison of lost and slow against the old log; M3 starts on its result.
   - **CP-3 (after M5):** release and cut-over, each on the owner's word.
+- **Merge step, at the end of each milestone (M1 to M5):** `git -C "$WT" fetch origin`, then rebase
+  the milestone's branch onto `origin/main`; resolve `CHANGELOG.md` with `[Unreleased]` above the
+  newest release heading (no entry moved under a released one); run `make test` on the rebased
+  tree, and revert any floor raise it makes (`git -C "$WT" checkout -- pyproject.toml`); merge to `main` and push only on the
+  owner's word. M1: the branch `feat/31-m1-speaker-shell` is already rebased onto `b07cca3` (0.3.2)
+  with `CHANGELOG.md` resolved; its gate on the rebased tree and the owner's word remain.
 - **Risks carried:** ranked in "Elephants" 3; the release reach in Elephants 2.
 
 ## MID
@@ -210,39 +225,96 @@ Ranked by what they could cost.
   `max_parallel`, `retention_days`, `link_back_samples`, `report_at`, `report_days`
   (<= `retention_days`), `import_jsonl`. Refused at load: `tcp_timeout_s + ssh_timeout_s >=
   sample_interval_s`; `link_back_samples > 3600 / sample_interval_s`. The `known_hosts` path check
-  applies while sampling is on as well as while the clock repair is live.
+  and the ssh program lookup (`self-check`'s `ssh-missing`) apply while sampling is on as well as
+  while the clock repair is live; the lookup's message names what needs ssh (the sampler, the clock
+  repair, or both). Whether `ssh-missing` fails an install is decided with M2's tasks against
+  `install_verdict`'s rule of 0.3.2 (today it fails, as every kind outside `HISTORY_KINDS` does).
+  Test: sampling on, clock repair off, no ssh on `PATH` -> `ssh-missing` naming the sampler; both
+  off -> no such problem.
 - **Domain** `domain/wifi.py`: `SshOutcome` (`ok`, `lost`, `hostkey`, `unusable`) and
-  `classify(returncode, host_key_changed)`: 0 ok; 255 not hostkey, and 124, lost; a changed key
-  hostkey; 125, 126, 127 and any other non-zero exit unusable (decision D-5). `Sample` (the design's
-  table 4.3), `parse_iw_link`, `parse_station_dump`, `link_key(bssid, freq_mhz)`, all pure text.
+  `classify(returncode, *, host_key_changed, got_in)`. `got_in` is whether stdout holds the
+  `===STATION===` marker line: only a session that got in prints it, and ssh passes the remote
+  command's own exit status through, so a remote `iw` exiting 255 would otherwise read as lost.
+  Got in: 0 ok, any other status unusable (decision D-5). Not got in: a changed key hostkey; 255 and
+  124 lost; 125, 126, 127, 0 and any other status unusable. Tests: a stand-in ssh printing the
+  marker and exiting 255 -> unusable; exiting 255 without it -> lost. `Interface`, a newtype whose
+  only constructor parses a value accepted by `re.fullmatch(r"wlan[0-9]", value, re.ASCII)` (D-4);
+  `SpeakerAddress`, whose only constructor parses with `ipaddress.ip_address`. Tests: `wlan0` and
+  `wlan9` accepted; `wlan0;reboot`, `wlan0\n`, `wlan10`, `eth0`, `WLAN0` and an empty value
+  refused; a mutation arm replacing `fullmatch` by `match` turns a test red; `192.0.2.5` accepted,
+  `-oProxyCommand=x`, `192.0.2.5\n` and ` 192.0.2.5` refused. `Sample` (the design's table 4.3),
+  `parse_iw_link`, `parse_station_dump`, `link_key(bssid, freq_mhz)`, all pure text.
 - **Store** `adapters/store/sqlite.py`: `WatchdogDb.open(path, *, read_only)` with the design's
   pragmas, version floor and `MIGRATIONS`; schema v1 as design 7.2; `write_round(samples)` (one
   transaction, `INSERT OR IGNORE`, one warning per collision run), `prune(device_id, before)` then
   `PRAGMA incremental_vacuum`, `wifi_speakers()` and `record_wifi_set(...)`. A file of a newer
-  version is left alone and sampling stays off for the run. `quick_check` at `serve` start; a
-  damaged file and its `-wal`/`-shm` are moved aside as `watchdog.sqlite.corrupt-<UTC>` and the
-  owner told through the existing corrupt notice, worded for the database. Ports in
-  `application/ports.py`: `SampleSink`, `WifiSetStore`.
+  version is left alone and sampling stays off for the run. Ports in `application/ports.py`:
+  `SampleSink`, `WifiSetStore`.
+  - Connections: each thread opens its own. Readers are opened with `autocommit=True`, so no
+    transaction stays open between queries (a reader left inside one keeps its snapshot: it never
+    sees new samples and the WAL cannot checkpoint). A writer runs each round in `BEGIN IMMEDIATE`,
+    so `busy_timeout` applies to taking the write lock (a deferred read-then-write can return BUSY
+    at once). Test: a reader that read once sees a row another connection committed after that
+    read; a mutation arm opening the reader with `autocommit=False` turns it red.
+  - Files: `watchdog.sqlite`, its `-wal` and its `-shm` are mode 0600 (design 7.1). Test: after the
+    first round under a umask of 0022 all three stat as 0600.
+  - Damage at start: `quick_check` at `serve` start; a damaged file and its `-wal`/`-shm` are moved
+    aside as `watchdog.sqlite.corrupt-<UTC>` and a new one is created. The owner is told through a
+    notice slot of its own, `StoredState.db_corrupt_notice` (`state.json` key `db_corrupt_notice`,
+    left out while empty and removed once delivered, as `corrupt_notice` is), carried by the
+    existing `corrupt_state` switch, worded for the database (the text, the `moved_to` path and the
+    `self-check` message name the database, not the state file), with its own problem kind
+    `db-corrupt-not-reported`. `install_verdict` never fails an install over that kind: a rollback
+    cannot repair the database (the [56] class). The key widens Elephants 6's rollback hazard only
+    while such a notice waits. Tests: `state.json` and `watchdog.sqlite` both damaged at one start
+    -> two notices, each naming its own file; the database damaged at the first start after an
+    upgrade, its notice undelivered (a failing notifier) -> `install-service` verifies, no
+    rollback; a mutation arm leaving the kind to the default verdict turns that test red.
+  - Damage while `serve` runs (an insert or a read raising `sqlite3.DatabaseError` that is neither
+    busy nor a full disk): the round is dropped with a warning at most once an hour, sampling tries
+    again each minute, and the file is checked and moved aside at the next start only. Test: the
+    file overwritten under a running sampler -> rounds dropped, one warning per stepped hour, the
+    passes unaffected.
+  - Warning caps: a full disk (a refused insert) drops the round with a warning at most once an hour
+    (design 12); a changed host key logs one warning per speaker and local day (design 5.3). Tests:
+    the fault held while the stepped clock crosses two hours (two warnings) and two local days (two
+    warnings per speaker).
 - **Probe** `adapters/speaker/wifi_probe.py`: TCP connect to 8090 within `tcp_timeout_s`, then one
   `SpeakerShell.run` of `iw dev <if> link; echo ===STATION===; iw dev <if> station dump` within
-  `ssh_timeout_s`. `<if>` only if it matches `wlan[0-9]` (D-4). First contact serialised: an
-  address not yet in `known_hosts` (`ssh-keygen -F`, cached per process) is probed under one
-  process-wide lock kept in `adapters/speaker/ssh.py`, which the clock repair shares.
+  `ssh_timeout_s`. `<if>` is an `Interface` and the address a `SpeakerAddress`: the probe, the
+  first-contact lock and `ssh-keygen -F` take no other type. First contact serialised: an address
+  not yet in `known_hosts` (`ssh-keygen -F <address> -f <known_hosts>`, cached per process) is
+  probed under one process-wide lock kept in `adapters/speaker/ssh.py`, which the clock repair
+  shares. Any `hostkey` outcome for an address drops its cache entry, so the first contact after
+  the owner ran the printed `ssh-keygen -R` runs under the lock again. Test: an address known, a
+  `hostkey` outcome, its key removed from the file -> the next probe of it takes the lock. A
+  sample's `error` is filled only for an outcome other than ok, and only from ssh's stderr (one
+  line, at most 200 characters; `ShellResult` gains a `stderr_tail` for it), never from stdout,
+  which holds the SSID and BSSID. Test: a stand-in ssh printing an SSID on stdout, nothing on
+  stderr, exiting 1 -> the stored `error` holds no SSID.
 - **`/networkInfo`** `adapters/speaker/parse.py` `parse_network_info` (lxml, the capped body
   reader) and a sixth GET in `HttpSpeakerReader` only while sampling is on. Its failure leaves the
   reading's `reachable` and every other field as the five reads made them. Fixtures: one Wi-Fi and
   one wired capture, MACs in `F0F0`, addresses 192.0.2.x, SSID a placeholder; the redaction gate
   learns `ssid="..."` attributes and text fixtures first.
 - **Set** an application step after the pass's read writes `wifi_speaker` rows: Wi-Fi when the
-  active interface is `wlan[0-9]` and `NETWORK_WIFI_CONNECTED`; wired marks `wifi = 0`; a speaker
+  active interface parses as an `Interface` and is `NETWORK_WIFI_CONNECTED`; wired marks `wifi = 0`; a speaker
   that did not answer keeps its row, its address refreshed from the device list (decided Q4).
 - **Sampler** `application/sampler.py`: a daemon thread started by `ServeLoop` after the start
   message and stopped with the stop signal. Waits on the monotonic clock for the next wall-clock
   grid minute; a round reads the set, probes on a `ThreadPoolExecutor(max_parallel)`, writes one
-  transaction with `ts` = the grid minute; an overrun skips to the next minute with one warning;
-  any `Exception` in a round is logged and the next round runs; a dead thread is restarted at most
-  once per site pass. Retention once an hour. Stop latency: one speaker's worst case
-  (`tcp_timeout_s + ssh_timeout_s`) is checked below `serve_stop_latency_s` at load.
+  transaction with `ts` = the grid minute; an overrun skips to the next minute, and an overrun
+  episode logs one warning when it starts and one when a round fits again, naming the minutes
+  skipped (D-9); any `Exception` in a round is logged and the next round runs; a dead thread is
+  restarted at most once per site pass. Retention once an hour. Test: five overrunning rounds in a
+  row, then one that fits -> two warnings, the second naming 5. Stop: the stop signal sets the
+  sampler's flag and calls `executor.shutdown(wait=True, cancel_futures=True)`, so probes of later
+  waves never start (without `cancel_futures` the executor's workers run every queued probe, also
+  at interpreter exit). A stop therefore waits for one wave, bounded by one speaker's worst case
+  (`tcp_timeout_s + ssh_timeout_s`), which is checked below `serve_stop_latency_s` at load. Test:
+  three waves (`max_parallel` 1, three speakers, a sleeping stand-in ssh) stopped during the first
+  -> the stop returns within one speaker's worst case and no second-wave probe starts; a mutation
+  arm dropping `cancel_futures` turns it red.
 - **Memory:** per round one `Sample` per speaker plus at most `OutputCaps` per running probe,
   `max_parallel` at once; the write holds one round. Test: a round of 8 speakers whose stand-in ssh
   floods 16 MiB keeps peak RSS of the child flat against a round of 1.
@@ -264,12 +336,23 @@ Ranked by what they could cost.
   owed from `report_at` in `alerts.timezone` until a notifier took it; the delivery record is one new
   `state.json` field (decision 5), compared and marked as clock reports are, left out while empty.
   Subject alone and joined (design 9.2); `NO SAMPLES` when yesterday has none.
+  - The report is owed only while `[watchdog.wifi] enabled` is true (D-9). With sampling off no
+    report part is owed, `NO SAMPLES` is never sent, and the delivery field is never written, so a
+    site that does not sample neither gets a daily mail nor a `state.json` key an older release
+    refuses. Test: sampling off, the clock run past `report_at` on three days -> no report part in
+    any message and no new key in `state.json`; a mutation arm removing the gate turns it red.
+  - An empty delivery record (sampling switched on for the first time, the cut-over): the first pass
+    with sampling on sets the record to the latest day whose report is already due, sending nothing,
+    so the first report is owed at the next `report_at` (D-9). A non-empty record keeps design 9.1:
+    a watchdog down at `report_at` sends on its first pass after starting. Tests: switched on at
+    09:00 -> no report that day, one at the next day's `report_at`; switched on at 06:00 -> one at
+    07:00 the same day; a record from two days ago -> one report at once.
 - **Command** `wifi report [--since DATE] [--days N] [--json]`: a read-only connection, one day at a
   time; exit 0, 1 (no samples), 2 (no database, unreadable, newer schema, bad `--since`), 78; the
   envelope `{ok, command, data, skipped}`; warnings on stderr.
 - **Memory:** per speaker one previous sample, one `DayRow`, 25 cells, 9 event lines; the document
   at most S x D x 35 entries. Proof: maximum RSS of a child building the report over 1 and over 14
-  days of 8 speakers, within a fixed margin (tracemalloc cannot see SQLite's allocations).
+  days of 8 speakers, within a fixed margin (tracemalloc cannot see SQLite's allocations; D-7).
 - **Verification:** golden plain text, HTML parsed with `html.parser`, DST days in a real zone with 23
   and 25 cells, the floor holding the report, CLI exit codes and the envelope, `mail-preview` pages.
 
@@ -297,7 +380,10 @@ Ranked by what they could cost.
   line, 1000 rows per transaction, mapped by address to a last-known-good's device id; unmapped and
   torn lines counted; `import_done` makes it once; a failure keeps what was committed and retries
   next start. Memory: one line and one batch; proof at two file sizes.
-- `self-check`: schema version, newest sample age, import done; stale samples as Q2 decides.
+- `self-check`: schema version, newest sample age, import done. Stale samples (newest older than
+  five sample intervals while sampling is on) are information plus a log warning, never a problem
+  kind (D-8). Test: sampling on, newest sample six intervals old -> `self-check` passes and names
+  the age; a mutation arm raising a problem there turns it red.
 - CONFIG.md (a Wi-Fi section), INSTALL.md (running `wifi report` as the service user; cut-over
   steps written generically), README, CHANGELOG entries checked against what each command prints.
 
@@ -2446,14 +2532,39 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
   in: only a session that got in prints that much (ssh's own messages are a few lines). It keeps the
   speaker's clock-repair window like any failed ntpd, so a speaker that floods is not retried every
   pass. Pinned by two test rows in `tests/test_clock_repair_plan.py`.
-- **D-4 (M2):** the interface name from `/networkInfo` is used only when it matches `wlan[0-9]`; any
-  other value leaves the speaker out of the set with a warning naming the value's length, never the
-  value (it reaches a shell on the speaker).
+- **D-4 (M2):** the interface name from `/networkInfo` is used only when the whole value is
+  `wlan[0-9]`: `re.fullmatch(r"wlan[0-9]", value, re.ASCII)`, the only constructor of an `Interface`
+  newtype parsed at the `/networkInfo` boundary. `re.match` would accept `wlan0;reboot`, and a `$`
+  anchor would accept `wlan0\n`. Any other value leaves the speaker out of the set with a warning
+  naming the value's length, never the value (it reaches a root shell on the speaker as the last
+  word of ssh's argv). The speaker address that reaches `user@<address>` and `ssh-keygen -F` is
+  parsed with `ipaddress.ip_address` the same way, so a value starting with `-` never becomes an
+  option.
 - **D-5 (M2):** a remote `iw` that exits non-zero after ssh got in is `unusable` (link unknown), not
   `lost`: the design's 4.4 names exit 0 as `ok` and leaves this case open; lost must mean the link.
+  "Got in" is read from the `===STATION===` marker in stdout, not from the exit status, because ssh
+  passes the remote command's status through (a remote 255 is not ssh's 255).
 - **D-6 (M4):** the routing guard of design 8.4 (the mask off, with a warning, where a notifier
   carries `unreachable` but mutes `wifi-link`) is kept as designed. It changes the decided rule only
   for a configuration that would otherwise hide a fault from that notifier. The owner may overrule.
+- **D-7 (M3):** the report's memory is proven by the maximum RSS of a child process building it over
+  1 and over 14 days, not by the `tracemalloc` peak of design 11: `tracemalloc` sees only Python's
+  allocator, not SQLite's own C allocations, so a growth on SQLite's side would not show in it.
+- **D-8 (M5, Q2 settled 2026-12-18):** stale samples in `self-check` are information plus a log
+  warning, never a problem kind, departing from design 12 ("fails when it is older than five
+  sample intervals"). A problem kind a site condition can raise (sampling off by mistake, every
+  speaker down) makes `install-service` and the sites' automatic upgrade roll a sound release back;
+  the report's `NO SAMPLES` subject and the `wifi-link` gaps already tell the owner. Reopen if the
+  owner wants a dead sampler to block an upgrade.
+- **D-9 (M2, M3):** three rules the design does not state, or states otherwise, added from the lens
+  review of 2026-12-18. (a) The daily report is owed only while `[watchdog.wifi] enabled` is true;
+  design 9.1's "no samples at all yesterday: the report still goes out" applies to a site that
+  samples. Without it every site that does not sample would get a daily `NO SAMPLES` mail and the
+  new `state.json` key. (b) An empty delivery record makes the first report owed at the next
+  `report_at`, not at once: design 9.1's "sends the report on its first pass after starting" would
+  otherwise mail a seven-day report of mostly gaps the minute sampling is first switched on. (c) An
+  overrun episode logs one warning at its start and one with its count at its end, not one per
+  overrun minute (design 4.1): a site permanently over its minute would log up to 1440 a day.
 
 ## Self-review record
 
@@ -2505,15 +2616,18 @@ Run against the design (sections 0 to 16) after the plan was written.
 
 ## Questions for the owner
 
-Each is the owner's to decide; each changes what M2 or the cut-over builds. Asked one at a time at
-CP-1, with upsides, downsides and the recommendation below.
+Each changes what M2 or the cut-over builds. Q1, Q3 and Q5 are the owner's, asked one at a time at
+CP-1 with upsides, downsides and the recommendation below. Q2 and Q4 were settled on 2026-12-18
+without asking, each by a rule the owner had already stated; the decision log of the main checkout
+records the reasons, and either is reopened on the owner's word.
 
 - **Q1. A side-by-side run before the cut-over?** After M2, run the new sampler for two days beside
   the old one at the site that samples today, and compare lost and slow minute by minute. Upside:
   the cut-over deletes the old sampler only after the new one is shown to count alike. Downside:
   each Wi-Fi speaker gets two ssh logins a minute for two days, and both start on the full minute.
   Recommended: yes, two days.
-- **Q2. Stale samples in `self-check`: fail, or information?** Design 12 makes `self-check` fail
+- **Q2. Stale samples in `self-check`: fail, or information?** SETTLED 2026-12-18: information
+  plus a log warning, recorded as D-8 and built in M5. Design 12 makes `self-check` fail
   when the newest sample is older than five intervals. Upside: a dead sampler is caught by the
   check every deploy runs. Downside: a failing `self-check` makes `install-service` and the sites'
   automatic upgrade roll a release back, the reason the 0.3.1 presence history was made
@@ -2524,7 +2638,9 @@ CP-1, with upsides, downsides and the recommendation below.
   every site the next morning for no feature of its own, and a second release with M2. Recommended:
   merge M1 to `main` without a release, and release with M2, after the CP-1 check of each site's
   configuration for the two keys.
-- **Q4. The committed design names private hosts and rooms.** Merging any milestone publishes it.
+- **Q4. The committed design names private hosts and rooms.** SETTLED 2026-12-18: redacted in
+  place (`406fe30`, host and room names are placeholders), before the M1 merge. Merging any
+  milestone publishes it.
   Upside of redacting it in place (placeholders for hosts, rooms and quoted host names; the
   verbatim quotes stay in the git-ignored decision log): the spec stays public beside the code.
   Upside of renaming it to a git-ignored `.local.md`, as the [140] design was: nothing private
