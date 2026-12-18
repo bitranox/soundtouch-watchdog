@@ -20,15 +20,20 @@ when they were left:
 * After a pass since the start, a problem of :data:`STANDING_KINDS` that the check before the
   start already noted, about the same thing, stood before the install: it is reported apart
   (:attr:`Judged.noted`) and does not fail the install. That is a notifier that keeps failing
-  beside one that delivers (the same notifier, named by the problem's ``notifier``), and a
-  corrupt state file no message has reported yet (the same file moved aside). A site whose only
-  notifier fails never gets here: serve refuses to run when its start message reaches no
-  notifier, so systemd restarts it and the install fails, on every release. A release that breaks
-  a notifier already failing before the install is verified too: the failure looks the same
-  before and after. A notifier failing since the start, another corrupt file, a problem without
-  what names it (a ``self-check`` too old to name the notifier), anything on a first install, and
-  every other kind fails as every problem does: a failing streak or a stale last pass seen after
-  a pass since the start is never the one seen before it.
+  (the same notifier, named by the problem's ``notifier``), and a corrupt state file no message
+  has reported yet (the same file moved aside). Where a failing notifier carries the start
+  message (its ``start`` switch, on by default) and no notifier delivers, this is never reached:
+  serve refuses to run when its start message reaches no notifier, so systemd restarts it and the
+  install fails, on every release. Where every notifier has ``start`` off, serve sends no start
+  message and runs, so a lone notifier, or every notifier, failing before and after stands too
+  and the install is verified though no notifier delivers. A release that breaks a notifier
+  already failing before the install is verified too: the failure looks the same before and
+  after. A notifier failing since the start, another corrupt file, a problem without what names
+  it (a ``self-check`` too old to name the notifier), anything on a first install, and every
+  other kind fails as every problem does. A failing streak seen after a pass since the start is
+  never the one seen before it: a completed pass ends it, and a streak that sets the pass since
+  the start began since the start. A stale last pass reaches a pass since the start only through
+  such a new streak (a completed pass freshens it), and that streak fails the install on its own.
 
 After the start nothing is verified before a pass has run since it either: a report with nothing to
 say about a state whose last pass is an earlier process's says nothing about what was just
@@ -129,9 +134,10 @@ _ABOUT: Final[Mapping[str, Callable[[CheckedProblem, SelfCheckRun], str | None]]
         ProblemKind.CORRUPT_NOT_REPORTED.value: _file_moved_to,
     }
 )
-#: The history problems that can stand before the install after a pass since the start. A pass
-#: since the start ends a failing streak and freshens the last pass, so passes-failing and
-#: last-pass-stale never can.
+#: The history problems that can stand before the install after a pass since the start.
+#: passes-failing and last-pass-stale never can: a pass since the start is either a completed pass,
+#: which ends the streak and freshens the last pass, or the first of a streak that began since the
+#: start, a new streak that fails the install on its own beside any stale last pass.
 STANDING_KINDS = frozenset(_ABOUT)
 #: Every exit code a verdict carries: verified or not yet run, problems, could not tell, configuration.
 EXIT_CODES = (0, 1, 2, 78)

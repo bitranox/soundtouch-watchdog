@@ -1413,8 +1413,8 @@ def _corrupt(moved_to: str) -> str:
 
 
 #: A problem self-check reported before the start and reports again after a pass since it, about
-#: the same thing: a notifier that keeps failing (beside another that delivers, or serve would not
-#: run), and a corrupt state file no message has reported yet.
+#: the same thing: a notifier that keeps failing (beside another that delivers, or with its start
+#: message off, or serve would not run), and a corrupt state file no message has reported yet.
 _STOOD_BEFORE = {
     "notifier-failing": (
         _report(_notifier("ntfy", _NOTIFIER_LINE), last_pass_at=EARLIER_PASS),
@@ -1465,8 +1465,9 @@ def test_wait_keeps_waiting_for_a_pass_since_the_start_then_lets_what_stood_befo
 
 #: A history problem that does not stand before the install: reported after a pass since the
 #: start, but not before it about the same thing (another notifier, another corrupt file), or of a
-#: kind that never stands (a failing streak, a stale last pass: a pass since the start ends the
-#: one and freshens the other). Each fails the install as any problem does.
+#: kind that never stands (a failing streak, a stale last pass: a completed pass since the start
+#: ends the one and freshens the other, and a streak that began since the start fails on its
+#: own). Each fails the install as any problem does.
 _NEW_SINCE_THE_START: dict[str, tuple[CommandResult, CommandResult, list[str], list[str]]] = {
     "another-notifier": (
         _report(_notifier("ntfy", _NOTIFIER_LINE), last_pass_at=EARLIER_PASS),
@@ -1519,6 +1520,26 @@ _NEW_SINCE_THE_START: dict[str, tuple[CommandResult, CommandResult, list[str], l
         ),
         [_NTFY_AFTER, _EMAIL_AFTER],
         [],
+    ),
+    "a-corrupt-file-not-named": (
+        _report((ProblemKind.CORRUPT_NOT_REPORTED, _corrupt(_MOVED)), last_pass_at=EARLIER_PASS),
+        _report((ProblemKind.CORRUPT_NOT_REPORTED, _corrupt(_MOVED)), last_pass_at=STARTED_AT),
+        [_corrupt(_MOVED)],
+        [],
+    ),
+    "a-named-and-an-unnamed-notifier": (
+        _report(
+            _notifier("ntfy", _NOTIFIER_LINE),
+            (ProblemKind.NOTIFIER_FAILING, _NOTIFIER_LINE),
+            last_pass_at=EARLIER_PASS,
+        ),
+        _report(
+            _notifier("ntfy", _NTFY_AFTER),
+            (ProblemKind.NOTIFIER_FAILING, _EMAIL_AFTER),
+            last_pass_at=STARTED_AT,
+        ),
+        [_EMAIL_AFTER],
+        [_NTFY_AFTER],
     ),
 }
 

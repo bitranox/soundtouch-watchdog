@@ -8,16 +8,20 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Fixed
 - `install-service` no longer fails an install on two problems that stood before it: a notifier
-  that keeps failing beside one that delivers (`notifier-failing` about the same notifier), and a
-  corrupt state file no message has reported yet (`corrupt-not-reported` about the same file).
+  that keeps failing (`notifier-failing` about the same notifier), and a corrupt state file no
+  message has reported yet (`corrupt-not-reported` about the same file).
   When the check before the start reported one and the check after a pass since the start
   reports it again, it is shown on a `stood before:` line and as
   `data.verification.stood_before` under `--json`, and the install is verified (exit 0) when
   nothing else is wrong. Before, such a condition failed every install while it lasted, so an
   updater that rolls back a failing install rolled back every release. A release that breaks a
   notifier already failing before the install is now verified too: both versions fail to deliver
-  through it. A site whose only notifier fails cannot run `serve` at all (its start message
-  reaches no notifier), so `install-service` still fails there. Every other problem still fails
+  through it. Where a failing notifier carries the start message (its `start` switch, on by
+  default) and no notifier delivers, `serve` cannot run at all (its start message reaches no
+  notifier), so `install-service` still fails there, on every release. Where every notifier has
+  `start = false`, `serve` sends no start message and runs, so a lone notifier, or every
+  notifier, failing before the install and still failing stands before too: the install is
+  verified (exit 0) though no notifier delivers. Every other problem still fails
   the install: a notifier failing since the start, another corrupt file, a streak of failing
   passes, a stale last pass, a `notifier-failing` from a `self-check` too old to name its
   notifier, and anything on a first install. `--wait` still waits for a pass since the start;

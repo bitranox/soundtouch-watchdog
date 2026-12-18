@@ -148,12 +148,15 @@ def cli_install_service(
     Until such a pass, the command ends with "installed, not yet run (first pass pending)", and a
     serve that fails after it ended (a start message no notifier took, minutes later) is not seen.
     After such a pass, two problems the check before the start already reported stood before the
-    install: a notifier that keeps failing beside one that delivers (the same notifier), and a
-    corrupt state file no message has reported yet (the same file). They are shown as "stood
-    before" and do not fail the install. So a release that breaks a notifier already failing
-    before it is verified too: both versions fail to deliver through it. A site whose only
-    notifier fails cannot run serve at all (its start message reaches no notifier), so the install
-    still fails there. Every other problem fails the install, also a notifier failing since the
+    install: a notifier that keeps failing (the same notifier), and a corrupt state file no
+    message has reported yet (the same file). They are shown as "stood before" and do not fail
+    the install. So a release that breaks a notifier already failing before it is verified too:
+    both versions fail to deliver through it. Where a failing notifier carries the start message
+    (its start switch, on by default) and no notifier delivers, serve cannot run at all (its start
+    message reaches no notifier), so the install still fails there; where every notifier has start
+    off, serve sends no start message and runs, so a lone notifier, or every notifier, failing
+    before and after stands before too, and the install is verified though no notifier delivers.
+    Every other problem fails the install, also a notifier failing since the
     start, another corrupt file, a self-check too old to name the notifier, and a first install.
     --wait SECONDS keeps checking, self-check and systemd, until self-check reports nothing after a
     pass since the start but what stood before the install.

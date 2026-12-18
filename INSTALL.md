@@ -404,15 +404,18 @@ after the first pass." So with `start = false`, a pass with nothing to report se
 notifier's failing streak outlives the first pass.
 
 Two problems the check before the start reports, and the check after a pass since the start
-reports again, **stood before the install**: a notifier that keeps failing beside one that
-delivers (the same notifier), and a corrupt state file no message has reported yet (the same
-file). The output lists them on a `stood before:` line (`data.verification.stood_before` under
+reports again, **stood before the install**: a notifier that keeps failing (the same notifier),
+and a corrupt state file no message has reported yet (the same file). The output lists them on a `stood before:` line (`data.verification.stood_before` under
 `--json`) and the install does not fail on them, so an updater that installs each release and
 rolls back a failing one does not roll back a sound release while such a condition lasts. The
 cost: a release that breaks a notifier already failing before the install is verified too, since
-both versions fail to deliver through it. A site whose only notifier fails cannot run `serve` at
-all (its start message reaches no notifier, so it exits 75 and systemd restarts it), so
-`install-service` still fails there, on every release. Every other problem fails the install
+both versions fail to deliver through it. Where a failing notifier carries the start message (its
+`start` switch, on by default) and no notifier delivers, `serve` cannot run at all (its start
+message reaches no notifier, so it exits 75 and systemd restarts it), so `install-service` still
+fails there, on every release. Where every notifier has `start = false`, `serve` sends no start
+message and runs, so a lone notifier, or every notifier, failing before the install and still
+failing stands before too: the install is verified (exit 0) though no notifier delivers. Every
+other problem fails the install
 (exit 1): a notifier failing since the start, another corrupt file, a streak of failing passes, a
 stale last pass, a `self-check` too old to name the notifier, and anything on a first install.
 
