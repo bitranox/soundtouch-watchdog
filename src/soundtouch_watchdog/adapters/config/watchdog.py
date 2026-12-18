@@ -148,8 +148,10 @@ _LOOKUP_LOC = ("repair", "speaker_service_url")
 # The longest pass deadline: its field's bound, and the cap on the minimum a refusal suggests.
 _PASS_DEADLINE_MAX_S = 3600
 _VERIFY_AFTER_MAX_S = 600
-# A clock repair pastes an NTP server and the ssh user into a command line on the speaker, so this
-# is the injection guard: letters, digits, '.' and '-' only, never a leading '-' (read as an option).
+# A clock repair pastes an NTP server into a command line on the speaker, and the ssh user reaches
+# this host's ssh command line as user@address, so this is the injection guard: letters, digits,
+# '.' and '-' only, starting with a letter or digit (a leading '-' would be read as an option), at
+# most 253 characters.
 _SHELL_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", re.ASCII)
 
 
@@ -525,8 +527,9 @@ class SshSettings(BaseModel, frozen=True, extra="forbid"):
     """How the watchdog logs in to a speaker over ssh: as which user, with which client program.
 
     Every ssh the watchdog runs reads these, so they have one home. ``user`` reaches ssh's command
-    line as ``user@address``, so it must be a plain user name: letters, digits, '.' and '-', never
-    a leading '-' (ssh would read it as an option). ``binary`` is a program name found on ``PATH``,
+    line as ``user@address``, so it must be a plain user name: letters, digits, '.' and '-',
+    starting with a letter or digit (ssh would read a leading '-' as an option), at most 253
+    characters. ``binary`` is a program name found on ``PATH``,
     or an absolute path; ``self-check`` looks it up while something that runs ssh is live.
     """
 

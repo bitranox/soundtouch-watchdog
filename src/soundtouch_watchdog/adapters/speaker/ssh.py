@@ -9,9 +9,11 @@ option value, so a state directory ssh would read as something else is refused
 speaker that stalls later is cut off by the keep-alives and, at the latest, by the caller's
 timeout; what ssh prints is capped (:func:`~soundtouch_watchdog.adapters.process.run_bounded`).
 
-Every word on the command line is a validated setting
-(:class:`~soundtouch_watchdog.adapters.config.watchdog.SshSettings`), the speaker's address or the
-caller's command, which the speaker's shell runs; each caller validates the words it puts in it.
+The command line runs argv-only, never through a shell on this host. Its words are the program,
+``[watchdog.ssh] binary``, which is free-form; fixed options; the ``known_hosts`` path; the
+validated ``user`` of :class:`~soundtouch_watchdog.adapters.config.watchdog.SshSettings` joined to
+the speaker's address; and the caller's command, which the speaker's shell runs, so each caller
+validates the words it puts in it.
 """
 
 from __future__ import annotations

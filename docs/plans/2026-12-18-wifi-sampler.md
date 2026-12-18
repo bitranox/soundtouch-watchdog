@@ -24,8 +24,10 @@ pytest with `--doctest-modules`, bmk (`make test`).
 
 ## Frozen inputs
 
-- Spec: `docs/plans/2026-12-05-wifi-sampler-design.md` as commit `406fe30` holds it, redacted in
-  place (Q4): host and room names are placeholders (`site-a`, `Speaker A`). Its section 16 carries
+- Spec: `docs/plans/2026-12-05-wifi-sampler-design.md` as commit `1ec118f` holds it: redacted in
+  place in `406fe30` (Q4; host and room names are placeholders, `site-a`, `Speaker A`), then one
+  non-goal line corrected in `1ec118f`, because the other two sites were measured on 2026-12-18 to
+  run the watchdog (since 0.3.1) with sampling off, not to run none. Its section 16 carries
   the owner's decisions of 2026-12-17; section 13 the tense points. The design is the spec; where
   this plan departs from it, the departure is listed under "Decisions (autonomous)" with its reason.
 - Code base: the plan's base is `origin/main` at `b07cca3` (release 0.3.2); the branch

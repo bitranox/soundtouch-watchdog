@@ -1048,7 +1048,8 @@ switch:
 A `clock-reset` is set right over ssh on the first pass that finds it: the watchdog reads the
 speaker's clock again, and if it is still off, logs in to the speaker and runs `ntpd -q -n -p <source>` there, one
 source after the other until one succeeds, then reads the clock once more to see that it held. It
-does so as `[watchdog.repair.clock]` says (shipped in `66-watchdog-repair.toml`). The sources are the
+does so as `[watchdog.repair.clock]` (shipped in `66-watchdog-repair.toml`) and `[watchdog.ssh]`
+(shipped in `68-watchdog-reachability.toml`) say. The sources are the
 `ntp_servers` in order, then this host's default gateway (from `ip route show default`; skipped
 when there is no `ip` or no default route), then `fallback_server` (`pool.ntp.org` by default; empty
 for none), each tried once.
@@ -1063,9 +1064,10 @@ for none), each tried once.
 The user it logs in as and the ssh program are `[watchdog.ssh]`'s (see "Logging in to a speaker
 over ssh" below).
 
-- Each `ntp_servers` entry, `fallback_server` and `[watchdog.ssh] user` reach a shell on the speaker, so they
-  are refused (exit 78) unless each is an IP address (no IPv6 zone) or a name of letters, digits,
-  `.` and `-` that does not start with `-` (`fallback_server` may also be empty).
+- Each `ntp_servers` entry and `fallback_server` reach a shell on the speaker, so they are refused
+  (exit 78) unless each is an IP address (no IPv6 zone) or a name of letters, digits, `.` and `-`
+  that starts with a letter or digit, at most 253 characters (`fallback_server` may also be
+  empty). `[watchdog.ssh] user` is checked as "Logging in to a speaker over ssh" below says.
 - A clock-only repair (`kinds = ["clock-reset"]`) writes nothing to the service, so it needs no
   `speaker_service_url` and no `alerts.confirm_hold_s` above 0. With `account-short` in `kinds`
   both are required again.
@@ -1084,7 +1086,9 @@ over ssh" below).
   which matches that keeper; the default `3600` reports only a clock far off.
 - Each speaker is tried at most once per `[watchdog.repair] window_s` (6 hours by default), a dry
   run included. An attempt where ssh never got in (it could not connect, ran out of time, or could
-  not be started) starts no window and is tried again on the next pass. A speaker whose last
+  not be started) starts no window and is tried again on the next pass. An attempt stopped because
+  ssh printed more than 64 KiB on stdout or 16 KiB on stderr (exit status 125) is not one: only
+  an ssh that got in prints that much, so it starts the window like an ntpd that failed. A speaker whose last
   report no notifier has taken yet waits for that report.
 - Every attempt is logged, and every result reported under the `repairs` message switch: the
   clock before, each source tried with its exit status, the source used, the clock after, the
@@ -1155,8 +1159,9 @@ logs in to a speaker; today that is the clock repair's.
 | `user`   | string | `"root"` | The user ssh logs in to the speaker as                              |
 | `binary` | string | `"ssh"`  | The ssh client program: a name found on `PATH`, or an absolute path |
 
-- `user` reaches ssh's command line, so it is refused (exit 78) unless it is a name of letters,
-  digits, `.` and `-` that does not start with `-`.
+- `user` reaches the command line of the ssh this host runs, as `user@<speaker address>`, so it
+  is refused (exit 78) unless it is a name of letters, digits, `.` and `-` that starts with a
+  letter or digit, at most 253 characters.
 - A configuration that sets `ssh_user` or `ssh_binary` in `[watchdog.repair.clock]` is refused
   (exit 78), each with a message naming its key here: set `user` and `binary` in `[watchdog.ssh]`
   instead.

@@ -17,7 +17,7 @@ import os
 import selectors
 import shlex
 
-# One command runner (run_command) needs it: systemctl, systemd-run, ip and ssh are commands, run argv-only.
+# Both runners (run_command, run_bounded) need it: systemctl, systemd-run, ip and ssh are commands, run argv-only.
 import subprocess  # nosec B404
 import time
 from dataclasses import dataclass
@@ -59,8 +59,8 @@ class OutputCaps:
     """The most bytes :func:`run_bounded` keeps of a command's output; one byte more stops the command.
 
     Attributes:
-        stdout: The cap on stdout. The default leaves room for any honest answer: a speaker's
-            ``iw`` answer for one station is about 1 KB.
+        stdout: The cap on stdout, far above what today's callers print: ntpd's answer and
+            ``ip route show default`` are a few lines.
         stderr: The cap on stderr. ssh's warnings and the remote side's error are a few lines.
     """
 
@@ -69,7 +69,7 @@ class OutputCaps:
 
 
 class TimedCommandRunner(Protocol):
-    """Runs one command within ``timeout_s``: :func:`run_command`, or a test's recorder."""
+    """Runs one command within ``timeout_s``: :func:`run_bounded`, or a test's recorder."""
 
     def __call__(
         self,
@@ -148,9 +148,8 @@ def run_command(
         Its exit code and output; 127 when it could not be started, 124 when it ran too long.
     """
     try:
-        # Every word is a validated account name, a unit name, a fixed property, a path
-        # install-service checked, or a validated host name or address of the clock repair; the
-        # list goes to execve as it is, never through a shell.
+        # Every word is a validated account name, a unit name, a fixed property or a path
+        # install-service checked; the list goes to execve as it is, never through a shell.
         done = subprocess.run(  # noqa: S603  # nosec B603
             list(argv),
             stdin=subprocess.DEVNULL,

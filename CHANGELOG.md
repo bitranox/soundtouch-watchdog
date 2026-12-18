@@ -14,7 +14,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   instead`.
 - The clock repair's ssh keeps at most 64 KiB of what ssh prints on stdout and 16 KiB on stderr:
   an ssh that prints more is stopped, and its attempt fails with exit status 125 and the detail
-  `output over the cap`. The `ip route` lookup of the default gateway is bounded the same way.
+  `output over the cap`. Such an attempt counts as one where ssh got in, like an ntpd that failed:
+  it starts the speaker's `[watchdog.repair] window_s` (6 hours by default), so the speaker is not
+  tried again until that has passed, where an ssh that could not connect is tried on the next
+  pass. The `ip route` lookup of the default gateway is bounded the same way.
 
 ## [0.3.2] - 2026-12-18
 

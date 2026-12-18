@@ -288,7 +288,7 @@ UNSTARTABLE_IDS = ("not-executable", "directory", "no-shebang")
 
 
 @pytest.mark.parametrize(("make", "code"), UNSTARTABLE, ids=UNSTARTABLE_IDS)
-def test_an_ssh_binary_that_cannot_be_started_is_a_failed_attempt(
+def test_a_watchdog_ssh_binary_that_cannot_be_started_is_a_failed_attempt(
     tmp_path: Path, make: Callable[[Path], Path], code: int
 ) -> None:
     stand_in = make(tmp_path / "ssh")

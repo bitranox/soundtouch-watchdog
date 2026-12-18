@@ -76,7 +76,8 @@ class SshClockSetter:
 
         Returns:
             The attempt: ssh's exit status (255 when it could not get in, 124 when it ran out of
-            time, 125 when it printed past its cap, 126 when it could not be started) and one line
+            time, 125 when it printed past its cap, 126 when it could not be started, 127 when no
+            such program exists; otherwise the remote command's own) and one line
             of what it said; for a changed host key, that it changed, and as its ``fix`` the
             sentence naming the command that forgets the old one.
         """

@@ -184,14 +184,15 @@ dry_run = false
 # Purpose: NTP servers the speaker's ntpd is told to ask first, in order; after them it tries
 #          this host's default gateway, then fallback_server. Each is passed to a shell on the
 #          speaker, so it must be an IP address (no IPv6 zone) or a host name of letters, digits,
-#          '.' and '-', not starting with '-'.
+#          '.' and '-' starting with a letter or digit.
 # Type: list of strings
 ntp_servers = []
 
 # Purpose: The time server tried last, after ntp_servers and this host's default gateway; empty =
 #          none (a site whose speakers must not reach the internet). Empty needs at least one
 #          entry in ntp_servers: the gateway may be absent at repair time, so list it there
-# Type: string, empty, an IP address or a host name of letters, digits, '.' and '-'
+# Type: string, empty, an IP address or a host name of letters, digits, '.' and '-' starting
+#       with a letter or digit
 fallback_server = "pool.ntp.org"
 
 # Purpose: The longest one ssh call to a speaker may take, in seconds, one call per server tried
