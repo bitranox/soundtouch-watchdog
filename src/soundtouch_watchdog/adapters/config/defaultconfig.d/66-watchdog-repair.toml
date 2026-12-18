@@ -13,7 +13,7 @@
 # whether it held. A short (a button a speaker lost) is stored back on the speaker itself, in the
 # same step after any account-short repair, as [watchdog.repair.short] says. A clock-reset is set
 # right over ssh on the first pass that finds it (a fresh re-read confirms it first), as
-# [watchdog.repair.clock] says. A wedged speaker is pressed POWER once, as [watchdog.repair.wedged]
+# [watchdog.repair.clock] says, logged in as [watchdog.ssh] says. A wedged speaker is pressed POWER once, as [watchdog.repair.wedged]
 # says. Each kind has its own dry_run beside the one below and runs live only when neither says dry
 # run: no clock is set unless enabled = true AND dry_run = false (and [watchdog.repair.clock]
 # dry_run is false, its default); no preset is adopted into the account's copy unless enabled =
@@ -184,7 +184,7 @@ dry_run = false
 # Purpose: NTP servers the speaker's ntpd is told to ask first, in order; after them it tries
 #          this host's default gateway, then fallback_server. Each is passed to a shell on the
 #          speaker, so it must be an IP address (no IPv6 zone) or a host name of letters, digits,
-#          '.' and '-' starting with a letter or digit.
+#          '.' and '-' starting with a letter or digit, at most 253 characters.
 # Type: list of strings
 ntp_servers = []
 
@@ -192,7 +192,7 @@ ntp_servers = []
 #          none (a site whose speakers must not reach the internet). Empty needs at least one
 #          entry in ntp_servers: the gateway may be absent at repair time, so list it there
 # Type: string, empty, an IP address or a host name of letters, digits, '.' and '-' starting
-#       with a letter or digit
+#       with a letter or digit, at most 253 characters
 fallback_server = "pool.ntp.org"
 
 # Purpose: The longest one ssh call to a speaker may take, in seconds, one call per server tried

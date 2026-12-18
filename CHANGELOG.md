@@ -22,8 +22,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `systemctl` output stays uncapped.
 - The refusals of `[watchdog.ssh] user`, `ntp_servers` and `fallback_server` name the rule as it
   is checked: letters, digits, `.` and `-`, starting with a letter or digit, at most 253
-  characters. Before, they said only "not starting with '-'", though a leading `.` was refused
-  too.
+  characters. Before, these refusals (the user one under its old name `ssh_user`) said only "not
+  starting with '-'", though a leading `.` was refused too.
 
 ## [0.3.2] - 2026-12-18
 

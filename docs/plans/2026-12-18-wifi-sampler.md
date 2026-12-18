@@ -2567,6 +2567,12 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
   otherwise mail a seven-day report of mostly gaps the minute sampling is first switched on. (c) An
   overrun episode logs one warning at its start and one with its count at its end, not one per
   overrun minute (design 4.1): a site permanently over its minute would log up to 1440 a day.
+- **D-10 (Task 2, after the end reviews):** the refusal texts of `[watchdog.ssh] user`,
+  `ntp_servers` and `fallback_server` come from one constant and state the rule the validator
+  applies (letters, digits, `.` and `-`, starting with a letter or digit, at most 253 characters),
+  in commit `8402262`. Task 2's blocks above still show the "not starting with '-'" text as it was
+  first built; replaying Task 2 from this plan must take the text from `8402262`, not from the
+  blocks.
 
 ## Self-review record
 
