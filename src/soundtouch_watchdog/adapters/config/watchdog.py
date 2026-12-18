@@ -36,7 +36,8 @@ from pydantic import (
 from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError
 
 from soundtouch_watchdog import __init__conf__
-from soundtouch_watchdog.adapters.speaker.ssh_clock import GATEWAY_TIMEOUT_S, known_hosts_problem
+from soundtouch_watchdog.adapters.speaker.ssh import known_hosts_problem
+from soundtouch_watchdog.adapters.speaker.ssh_clock import GATEWAY_TIMEOUT_S
 from soundtouch_watchdog.application.account_repair import PRESET_BUTTONS, STORE_GAP_S, repair_reserve_s
 from soundtouch_watchdog.application.pass_guard import DeadlineBudget, SiteWaves, StopSizing, lock_wait_bound
 from soundtouch_watchdog.application.serve import ServeConfig, stop_latency_s

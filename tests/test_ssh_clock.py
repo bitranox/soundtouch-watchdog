@@ -18,9 +18,10 @@ import pytest
 
 from soundtouch_watchdog.adapters.config.watchdog import ClockRepairSettings, SshSettings, Timeouts
 from soundtouch_watchdog.adapters.memory.clock import RecordingClockSetter, RecordingCommands
-from soundtouch_watchdog.adapters.process import NOT_FOUND, TIMED_OUT
+from soundtouch_watchdog.adapters.process import NOT_FOUND, OVER_CAP, TIMED_OUT
 from soundtouch_watchdog.adapters.speaker.reader import HttpSpeakerReader
-from soundtouch_watchdog.adapters.speaker.ssh_clock import SshClockSetter, known_hosts_problem
+from soundtouch_watchdog.adapters.speaker.ssh import known_hosts_problem
+from soundtouch_watchdog.adapters.speaker.ssh_clock import SshClockSetter
 from soundtouch_watchdog.application.install_ports import CommandResult
 from soundtouch_watchdog.domain.clock_repair import ClockReading, ClockSetAttempt
 from soundtouch_watchdog.domain.readings import DeviceRef
@@ -246,6 +247,17 @@ def test_a_stalled_ssh_is_cut_off_by_the_timeout(tmp_path: Path) -> None:
     attempt = SshClockSetter(settings, ssh=ssh, state_dir=tmp_path).set_from("192.0.2.11", "192.0.2.1")
     assert attempt.returncode == TIMED_OUT
     assert time.monotonic() - started < 10
+
+
+def test_an_ssh_that_floods_its_output_is_a_failed_attempt_stopped_at_the_cap(tmp_path: Path) -> None:
+    # 16 MiB, far past the cap: finite, so a setter running ssh uncapped would see exit 0.
+    stand_in = tmp_path / "ssh"
+    stand_in.write_text("#!/bin/sh\nhead -c 16777216 /dev/zero\n", encoding="utf-8")
+    stand_in.chmod(0o755)
+    ssh = SshSettings(binary=str(stand_in))
+    attempt = SshClockSetter(ClockRepairSettings(), ssh=ssh, state_dir=tmp_path).set_from("192.0.2.11", "192.0.2.1")
+    assert (attempt.returncode, attempt.ok) == (OVER_CAP, False)
+    assert attempt.detail.endswith("output over the cap (stdout, 65536 bytes)")
 
 
 def _not_executable(path: Path) -> Path:

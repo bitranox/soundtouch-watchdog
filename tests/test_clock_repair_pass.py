@@ -35,7 +35,8 @@ from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTime
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, FakeSpeaker, FixedClock, ManualMonotonic
 from soundtouch_watchdog.adapters.process import NOT_FOUND
 from soundtouch_watchdog.adapters.site_access import site_opener
-from soundtouch_watchdog.adapters.speaker.ssh_clock import CANNOT_EXECUTE, SshClockSetter
+from soundtouch_watchdog.adapters.speaker.ssh import CANNOT_EXECUTE
+from soundtouch_watchdog.adapters.speaker.ssh_clock import SshClockSetter
 from soundtouch_watchdog.adapters.state import state_store_opener
 from soundtouch_watchdog.application.clock_repair import ClockRepairPorts
 from soundtouch_watchdog.application.install_ports import CommandResult

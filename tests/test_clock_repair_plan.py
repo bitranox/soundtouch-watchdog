@@ -6,8 +6,8 @@ from dataclasses import replace
 
 import pytest
 
-from soundtouch_watchdog.adapters.process import NOT_FOUND
-from soundtouch_watchdog.adapters.speaker.ssh_clock import CANNOT_EXECUTE
+from soundtouch_watchdog.adapters.process import NOT_FOUND, OVER_CAP
+from soundtouch_watchdog.adapters.speaker.ssh import CANNOT_EXECUTE
 from soundtouch_watchdog.domain.clock_repair import (
     ClockPlan,
     ClockReading,
@@ -220,6 +220,8 @@ UNREAD = ClockReading(epoch=None, read_at=NOW)
         ([_rc(NOT_FOUND), _rc(NOT_FOUND)], RIGHT, ClockRepairResult.NOT_CONNECTED),
         ([_rc(CANNOT_EXECUTE), _rc(255)], RIGHT, ClockRepairResult.NOT_CONNECTED),
         ([_rc(NOT_FOUND), _rc(1)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
+        # Output past the cap comes from a session that got in: ssh's own messages are a few lines.
+        ([_rc(OVER_CAP)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
     ],
 )
 def test_judge(attempts: list[ClockSetAttempt], verify: ClockReading, expected: ClockRepairResult) -> None:
@@ -242,6 +244,7 @@ def test_judging_no_attempt_is_a_programming_error() -> None:
         ([_rc(NOT_FOUND)], ClockRepairResult.NOT_CONNECTED),
         ([_rc(CANNOT_EXECUTE), _rc(255)], ClockRepairResult.NOT_CONNECTED),
         ([_rc(CANNOT_EXECUTE), _rc(1)], ClockRepairResult.NO_TIME),
+        ([_rc(OVER_CAP)], ClockRepairResult.NO_TIME),
     ],
 )
 def test_a_budget_stop_is_not_connected_unless_ntpd_ran(

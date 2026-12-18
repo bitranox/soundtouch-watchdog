@@ -48,13 +48,15 @@ _SSH_FAILED = 255
 #: ``timeout``'s exit status when the command ran out of time.
 _TIMED_OUT = 124
 #: The local ssh could not be started (a directory, no execute bit, an execve refusal): the
-#: setter's own code for an ``OSError`` when it runs ssh (``CANNOT_EXECUTE`` in
-#: ``adapters/speaker/ssh_clock.py``).
+#: speaker shell's own code for an ``OSError`` when it runs ssh (``CANNOT_EXECUTE`` in
+#: ``adapters/speaker/ssh.py``).
 _SSH_NOT_STARTABLE = 126
 #: The local ssh binary does not exist: the command runner's code when it cannot find the program
 #: (``NOT_FOUND`` in ``adapters/process.py``).
 _SSH_NOT_FOUND = 127
-#: The exit statuses of an attempt where ssh never got in, so ntpd never ran on the speaker.
+#: The exit statuses of an attempt where ssh never got in, so ntpd never ran on the speaker. An
+#: attempt stopped for printing past its cap (125) is not one: only a session that got in prints
+#: that much, so it keeps the speaker's window like any other failed ntpd.
 _NEVER_GOT_IN = frozenset({_SSH_FAILED, _TIMED_OUT, _SSH_NOT_STARTABLE, _SSH_NOT_FOUND})
 
 

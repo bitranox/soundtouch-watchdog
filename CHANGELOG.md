@@ -12,6 +12,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   watchdog runs over ssh. A configuration that still sets either old key is refused (exit 78) with
   a message naming where it went, for example `ssh_user has moved: set user in [watchdog.ssh]
   instead`.
+- The clock repair's ssh keeps at most 64 KiB of what ssh prints on stdout and 16 KiB on stderr:
+  an ssh that prints more is stopped, and its attempt fails with exit status 125 and the detail
+  `output over the cap`. The `ip route` lookup of the default gateway is bounded the same way.
 
 ## [0.3.2] - 2026-12-18
 
