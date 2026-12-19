@@ -5,16 +5,25 @@ from __future__ import annotations
 import base64
 import json
 import urllib.parse
+from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
 
 from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
 from soundtouch_watchdog.adapters.memory.site import FakeSite, FakeSpeaker, FakeStream, FixedClock
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.application.check import CheckResult, CheckVerdict, run_check
 from soundtouch_watchdog.application.site import read_site
+from soundtouch_watchdog.domain.errors import ServiceUnavailableError
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.locations import ORION_PATH, orion_location
 from soundtouch_watchdog.domain.readings import DeviceRef, SiteReading, StreamVerdict
+
+if TYPE_CHECKING:
+    from soundtouch_watchdog.application.ports import ServiceReader
+    from soundtouch_watchdog.domain.readings import BmxService, DeviceListing, StoredRow
 
 NOW = 1_790_519_120
 SETTINGS = WatchdogSettings(service_url="http://192.0.2.10:8000")
@@ -76,6 +85,66 @@ def test_an_unreadable_registry_does_not_stop_the_pass_and_is_a_finding_with_its
     unreadable = [f for f in result.findings if f.kind is FindingKind.REGISTRY_UNREADABLE]
     assert [f.subject for f in unreadable] == ["service"]
     assert "404" in unreadable[0].detail
+
+
+@pytest.mark.parametrize("body", [b"{}", b'{"error": "starting"}'])
+def test_a_json_body_without_the_services_list_is_unreadable_not_entries_missing(
+    home_site: FakeSite, body: bytes
+) -> None:
+    # Not the registry: the alert names the parse reason and waits for the unreadable threshold,
+    # instead of telling the owner the entries are gone.
+    home_site.registry = body
+    kinds = {f.kind: f.detail for f in _check(home_site).findings}
+    assert FindingKind.REGISTRY_ENTRY_MISSING not in kinds
+    assert "bmx_services" in kinds[FindingKind.REGISTRY_UNREADABLE]
+
+
+def test_an_empty_services_list_is_both_entries_missing_not_unreadable(home_site: FakeSite) -> None:
+    home_site.registry = b'{"bmx_services": []}'
+    kinds = {f.kind: f.detail for f in _check(home_site).findings}
+    assert FindingKind.REGISTRY_UNREADABLE not in kinds
+    assert "LOCAL_INTERNET_RADIO, TUNEIN" in kinds[FindingKind.REGISTRY_ENTRY_MISSING]
+
+
+class _SilentRegistry:
+    """A ServiceReader whose registry fails with an exception that carries no text."""
+
+    def __init__(self, inner: ServiceReader) -> None:
+        self._inner = inner
+
+    @property
+    def base_url(self) -> str:
+        return self._inner.base_url
+
+    def liveness(self) -> None:
+        self._inner.liveness()
+
+    def version(self) -> str:
+        return self._inner.version()
+
+    def registry(self) -> tuple[BmxService, ...]:
+        raise ServiceUnavailableError
+
+    def devices(self) -> DeviceListing:
+        return self._inner.devices()
+
+    def stored_rows(self, ip: str) -> tuple[StoredRow, ...] | None:
+        return self._inner.stored_rows(ip)
+
+
+def test_a_registry_failure_without_text_is_still_unreadable_naming_the_error_type(home_site: FakeSite) -> None:
+    # An empty reason would read as "not asked": no finding, and both registry streaks held for
+    # good. The error's type stands in for the text it does not have.
+    opener = site_opener(transport=home_site.transport(), clock=FixedClock(NOW))
+    with opener(SETTINGS) as access:
+        result = run_check(
+            replace(access, service=_SilentRegistry(access.service)),
+            max_parallel=4,
+            probe_stations=False,
+            clock_tolerance_s=3600,
+        )
+    unreadable = [f for f in result.findings if f.kind is FindingKind.REGISTRY_UNREADABLE]
+    assert [f.detail for f in unreadable] == ["the BMX registry could not be read: ServiceUnavailableError"]
 
 
 def test_a_down_service_reports_no_unreadable_registry(home_site: FakeSite) -> None:

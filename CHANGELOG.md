@@ -17,8 +17,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
     could not read the registry holds it. Threshold `[watchdog.thresholds] registry_entry_missing`,
     2 by default like `registry_foreign`, over the same registry body.
   - `registry-unreadable`: the service answers, but its registry cannot be fetched or parsed (a
-    404, an error status, a body that is not the registry); the alert names why. Before, this was
-    only logged as "registry unreadable, not judged" and nothing alerted. Threshold
+    404, an error status, a body that is not the registry, a JSON object without `bmx_services`
+    among them; a present empty list is `registry-entry-missing`); the alert names why. Before,
+    this was only logged as "registry unreadable, not judged" and nothing alerted. Threshold
     `[watchdog.thresholds] registry_unreadable`, 3 by default like `service_down`, so the one
     unreadable reading after a nightly restart does not alert. A pass with the service down does
     not ask for the registry: `service-down` speaks for it alone, and the registry streak neither
@@ -59,6 +60,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   starting with '-'", though a leading `.` was refused too.
 
 ### Fixed
+- A 401 on a request the watchdog sends without credentials (the device list, the BMX registry)
+  is reported as `HTTP 401, refused to a request sent without credentials`. It said the admin area
+  needs credentials (`watchdog.admin`), but those requests never carry them, so setting it changed
+  nothing.
 - CONFIG.md and the shipped `66-watchdog-repair.toml` now state what `wedged` beside an account
   repair needs with `short` listed too: at the default timeouts `repair_budget_s` at least 383 s
   (`intervals.pass_deadline_s` at least 579 s, `intervals.site_pass_s` at least 650 s), and with

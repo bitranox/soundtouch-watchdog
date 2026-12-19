@@ -167,7 +167,7 @@ class AfterTouchClient:
                 bounded_by(deadline),
                 self._client.stream("GET", self._base + path, auth=auth, headers=UNENCODED) as response,
             ):
-                _raise_for_status(path, response.status_code)
+                _raise_for_status(path, response.status_code, sent_credentials=auth is not None)
                 content = read_capped(response, limit=self._limits.max_body_bytes, deadline=deadline)
         except BodyRefusedError as exc:
             raise ServiceUnavailableError(f"GET {path}: {exception_text(exc)}") from exc
@@ -180,9 +180,13 @@ class AfterTouchClient:
             raise ServiceUnavailableError(f"GET {path}: unexpected body ({problems})") from exc
 
 
-def _raise_for_status(path: str, status: int) -> None:
-    if status == HTTPStatus.UNAUTHORIZED:
+def _raise_for_status(path: str, status: int, *, sent_credentials: bool) -> None:
+    # watchdog.admin is named only where it is sent: a request made without credentials is
+    # refused whatever that setting holds, so the refusal itself is the reason.
+    if status == HTTPStatus.UNAUTHORIZED and sent_credentials:
         raise ServiceAuthRequiredError(f"GET {path}: 401, the admin area needs credentials (watchdog.admin)")
+    if status == HTTPStatus.UNAUTHORIZED:
+        raise ServiceAuthRequiredError(f"GET {path}: HTTP 401, refused to a request sent without credentials")
     if status == HTTPStatus.NOT_FOUND:
         raise _NotFoundError(f"GET {path}: 404")
     if status >= HTTPStatus.BAD_REQUEST:

@@ -222,6 +222,15 @@ class ServiceReading:
     registry: tuple[BmxService, ...] | None = None
     registry_error: str = ""
 
+    def __post_init__(self) -> None:
+        """Refuse a registry that was read together with a reason it could not be read.
+
+        Raises:
+            ValueError: ``registry`` and ``registry_error`` are both set.
+        """
+        if self.registry is not None and self.registry_error:
+            raise ValueError("a read registry carries no registry_error")
+
     @property
     def registry_unreadable(self) -> bool:
         """The service answered, was asked for its registry, and the registry could not be read.

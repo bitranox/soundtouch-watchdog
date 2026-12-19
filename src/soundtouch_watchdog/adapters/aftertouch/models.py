@@ -50,9 +50,14 @@ class BmxServiceEntry(BaseModel, frozen=True, extra="ignore"):
 
 
 class BmxRegistryBody(BaseModel, frozen=True, extra="ignore"):
-    """``GET /bmx/registry/v1/services``: the services the speakers are told to use."""
+    """``GET /bmx/registry/v1/services``: the services the speakers are told to use.
 
-    bmx_services: list[BmxServiceEntry] = Field(default_factory=list[BmxServiceEntry])
+    ``bmx_services`` is required: a JSON object without it (a starting or misrouted web app's
+    answer) is not the registry and is refused as unreadable, while a present empty list is a
+    registry that advertises nothing.
+    """
+
+    bmx_services: list[BmxServiceEntry]
 
 
 class ControlInfo(BaseModel, frozen=True, extra="ignore"):

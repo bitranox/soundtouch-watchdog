@@ -352,6 +352,12 @@ def test_an_unread_registry_judges_nothing_of_what_it_advertises() -> None:
     assert registry_judged(site) is False
 
 
+def test_a_reading_cannot_hold_a_read_registry_and_a_read_error_at_once() -> None:
+    # Such a reading would classify as entries missing while its error said it was never read.
+    with pytest.raises(ValueError, match="registry"):
+        ServiceReading(status=ServiceStatus.UP, url=SERVICE, registry=(), registry_error="GET x: 404")
+
+
 def _site_findings(
     registry: tuple[BmxService, ...] | None, *speakers: SpeakerReading, error: str = ""
 ) -> list[Finding]:

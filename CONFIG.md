@@ -750,7 +750,8 @@ next to the device list, and judges its `LOCAL_INTERNET_RADIO` and `TUNEIN` entr
 key and threshold in `[watchdog.thresholds]` (`63-watchdog-alerting.toml`):
 
 - `registry-unreadable` (`registry_unreadable`, 3 passes): the service answers, but its registry
-  cannot be fetched or parsed (a 404, an error status, a body that is not the registry). The alert
+  cannot be fetched or parsed (a 404, an error status, a body that is not the registry, such as a
+  JSON object without `bmx_services`; a present empty list lacks both entries instead). The alert
   names why. A pass with the service down is `service-down`'s alone: it neither grows nor clears
   this streak, so one outage never sends both alerts.
 - `registry-entry-missing` (`registry_entry_missing`, 2 passes): the registry lacks one or both

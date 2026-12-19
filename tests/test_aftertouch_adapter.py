@@ -91,6 +91,30 @@ def test_an_unreadable_registry_raises_naming_why(status: int, body: bytes, reas
         _routes({"/bmx/registry/v1/services": (status, body)}).registry()
 
 
+@pytest.mark.parametrize("body", [b"{}", b'{"error": "starting"}'])
+def test_a_json_object_without_the_services_list_is_not_the_registry(body: bytes) -> None:
+    # A starting or misrouted web app answers 200 with some other object. Read as an empty
+    # registry it would be reported as both entries missing, with the wrong fix and threshold.
+    with pytest.raises(ServiceUnavailableError, match=r"unexpected body \(bmx_services: "):
+        _routes({"/bmx/registry/v1/services": (200, body)}).registry()
+
+
+def test_an_empty_services_list_is_a_registry_that_advertises_nothing() -> None:
+    assert _routes({"/bmx/registry/v1/services": (200, b'{"bmx_services": []}')}).registry() == ()
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("path", ["/bmx/registry/v1/services", "/api/control/devices"])
+def test_a_refusal_of_a_request_sent_without_credentials_names_no_credential_setting(path: str, status: int) -> None:
+    # Both are read without credentials, so setting watchdog.admin would change nothing; the
+    # reason is the refusal itself.
+    client = _routes({path: (status, b"")})
+    read = client.registry if path.startswith("/bmx") else client.devices
+    with pytest.raises(ServiceUnavailableError, match=f"^GET {path}: HTTP {status}") as caught:
+        read()
+    assert "watchdog.admin" not in str(caught.value)
+
+
 def test_the_registry_is_read_without_credentials() -> None:
     seen: list[str] = []
 
