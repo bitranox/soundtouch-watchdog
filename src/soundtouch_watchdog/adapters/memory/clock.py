@@ -19,9 +19,12 @@ from typing import TYPE_CHECKING
 from soundtouch_watchdog.adapters.process import NO_ENV_OVERRIDES, child_environment
 from soundtouch_watchdog.application.install_ports import CommandResult
 from soundtouch_watchdog.domain.clock_repair import ClockSetAttempt
+from soundtouch_watchdog.domain.shell import RunEnd
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
+
+    from soundtouch_watchdog.adapters.speaker.ssh import SpeakerShell
 
 __all__ = ["KnownPrograms", "RecordedCommand", "RecordingClockSetter", "RecordingCommands"]
 
@@ -33,36 +36,42 @@ class RecordingClockSetter:
     Attributes:
         source_list: What :meth:`sources` answers.
         returncodes: The exit status per source; a source not named here succeeds (0).
+        ends: How the call to each source ended; a source not named here ran to its end.
         call_budget_s: What the setter says one call may take.
         sources_budget_s: What the setter says finding its sources may take.
         on_set: Called with the speaker's address and the source after each successful call; a
             test uses it to change the fake speaker's clock, as a real ntpd would.
         calls: Each call, as ``(ip, source)``, in order.
         made_for: Each state directory a maker built this setter for, in order (``build_testing``
-            records the one ``serve`` hands it, where the real setter keeps ``known_hosts``).
+            records the one ``serve``'s speaker shell keeps ``known_hosts`` in).
+        shells: Each speaker shell a maker was handed, whether or not it built this setter.
     """
 
     source_list: tuple[str, ...] = ("pool.ntp.org",)
     returncodes: Mapping[str, int] = field(default_factory=dict[str, int])
+    ends: Mapping[str, RunEnd] = field(default_factory=dict[str, RunEnd])
     call_budget_s: float = 30.0
     sources_budget_s: float = 0.0
     on_set: Callable[[str, str], None] | None = None
     calls: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
     made_for: list[Path] = field(default_factory=list[Path])
+    shells: list[SpeakerShell] = field(default_factory=list["SpeakerShell"])
 
     def sources(self) -> tuple[str, ...]:
         """The scripted sources."""
         return self.source_list
 
     def set_from(self, ip: str, source: str) -> ClockSetAttempt:
-        """Record the call and answer with the scripted exit status."""
+        """Record the call and answer with the scripted exit status and end."""
         self.calls.append((ip, source))
         returncode = self.returncodes.get(source, 0)
-        if returncode == 0 and self.on_set is not None:
-            self.on_set(ip, source)
-        return ClockSetAttempt(
-            source=source, returncode=returncode, detail="" if returncode == 0 else "scripted failure"
+        end = self.ends.get(source, RunEnd.EXITED)
+        attempt = ClockSetAttempt(
+            source=source, returncode=returncode, detail="" if returncode == 0 else "scripted failure", end=end
         )
+        if attempt.ok and self.on_set is not None:
+            self.on_set(ip, source)
+        return attempt
 
 
 @dataclass(frozen=True, slots=True)

@@ -25,6 +25,7 @@ from types import MappingProxyType
 from typing import IO, TYPE_CHECKING, Protocol
 
 from soundtouch_watchdog.application.install_ports import CommandResult
+from soundtouch_watchdog.domain.shell import RunEnd
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -42,7 +43,7 @@ __all__ = [
     "run_command",
 ]
 
-#: The exit code reported for a command that could not be started (as a shell reports it).
+#: The exit code reported for a command that could not be found (as a shell reports it).
 NOT_FOUND = 127
 #: The exit code reported for a command that ran past its ``timeout_s`` (as timeout(1)).
 TIMED_OUT = 124
@@ -145,7 +146,8 @@ def run_command(
         timeout_s: How long it may run; every caller names its own bound.
 
     Returns:
-        Its exit code and output; 127 when it could not be started, 124 when it ran too long.
+        Its exit code, its output and how it ended: ``NOT_FOUND`` with 127 when it could not be
+        found, ``TIMED_OUT`` with 124 when it ran too long, else ``EXITED`` with its own code.
     """
     try:
         # Every word is a validated account name, a unit name, a fixed property or a path
@@ -162,9 +164,9 @@ def run_command(
             timeout=timeout_s,
         )
     except FileNotFoundError:
-        return CommandResult(returncode=NOT_FOUND, stderr=f"{argv[0]}: command not found")
+        return _not_found(argv)
     except subprocess.TimeoutExpired:
-        return CommandResult(returncode=TIMED_OUT, stderr=f"{argv[0]}: no answer within {timeout_s:g} s")
+        return _timed_out(argv, timeout_s)
     return CommandResult(returncode=done.returncode, stdout=done.stdout, stderr=done.stderr)
 
 
@@ -190,8 +192,10 @@ def run_bounded(
         caps: The most bytes of stdout and of stderr kept; one more stops the command.
 
     Returns:
-        Its exit code and output; 127 when it could not be found, 124 when it ran too long, 125
-        when it printed past a cap. The last two carry only a line naming the bound on stderr.
+        Its exit code, its output and how it ended: ``NOT_FOUND`` with 127 when it could not be
+        found, ``TIMED_OUT`` with 124 when it ran too long, ``OVER_CAP`` with 125 when it printed
+        past a cap, else ``EXITED`` with its own code. The runner's own ends carry only a line
+        naming the reason on stderr.
 
     Raises:
         OSError: The program exists but cannot be started (no execute bit, a directory, no ``#!``
@@ -207,7 +211,7 @@ def run_bounded(
             env=child_environment(env_overrides=env_overrides, drop_env_prefixes=drop_env_prefixes),
         )
     except FileNotFoundError:
-        return CommandResult(returncode=NOT_FOUND, stderr=f"{argv[0]}: command not found")
+        return _not_found(argv)
     deadline = time.monotonic() + timeout_s
     try:
         drained = _drain(_pipe(child.stdout), _pipe(child.stderr), caps=caps, deadline=deadline)
@@ -215,10 +219,21 @@ def run_bounded(
     finally:
         _end(child)
     if drained.over:
-        return CommandResult(returncode=OVER_CAP, stderr=f"{argv[0]}: output over the cap ({drained.over})")
+        over = f"{argv[0]}: output over the cap ({drained.over})"
+        return CommandResult(returncode=OVER_CAP, stderr=over, end=RunEnd.OVER_CAP)
     if exited is None:
-        return CommandResult(returncode=TIMED_OUT, stderr=f"{argv[0]}: no answer within {timeout_s:g} s")
+        return _timed_out(argv, timeout_s)
     return CommandResult(returncode=exited, stdout=_text(drained.stdout), stderr=_text(drained.stderr))
+
+
+def _not_found(argv: Sequence[str]) -> CommandResult:
+    # One text for both runners: install-service and the speaker shell name a missing program alike.
+    return CommandResult(returncode=NOT_FOUND, stderr=f"{argv[0]}: command not found", end=RunEnd.NOT_FOUND)
+
+
+def _timed_out(argv: Sequence[str], timeout_s: float) -> CommandResult:
+    stderr = f"{argv[0]}: no answer within {timeout_s:g} s"
+    return CommandResult(returncode=TIMED_OUT, stderr=stderr, end=RunEnd.TIMED_OUT)
 
 
 @dataclass(frozen=True, slots=True)

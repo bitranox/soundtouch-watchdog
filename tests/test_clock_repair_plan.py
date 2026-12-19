@@ -6,8 +6,6 @@ from dataclasses import replace
 
 import pytest
 
-from soundtouch_watchdog.adapters.process import NOT_FOUND, OVER_CAP
-from soundtouch_watchdog.adapters.speaker.ssh import CANNOT_EXECUTE
 from soundtouch_watchdog.domain.clock_repair import (
     ClockPlan,
     ClockReading,
@@ -26,6 +24,7 @@ from soundtouch_watchdog.domain.clock_repair import (
 from soundtouch_watchdog.domain.clock_report import RepairKey, mark_reported
 from soundtouch_watchdog.domain.findings import Finding, FindingKind
 from soundtouch_watchdog.domain.repair_types import Refusal, RefusalReason
+from soundtouch_watchdog.domain.shell import RunEnd
 
 NOW = 1_790_519_117
 WINDOW = 21_600
@@ -196,8 +195,15 @@ def _ok(source: str = "a") -> ClockSetAttempt:
     return ClockSetAttempt(source, 0, "set")
 
 
-def _rc(code: int, source: str = "b") -> ClockSetAttempt:
-    return ClockSetAttempt(source, code, "failed")
+def _rc(code: int, source: str = "b", *, end: RunEnd = RunEnd.EXITED) -> ClockSetAttempt:
+    return ClockSetAttempt(source, code, "failed", end=end)
+
+
+# How the local side ended a call, each with the exit code the runner reports beside it.
+TIMED_OUT = _rc(124, end=RunEnd.TIMED_OUT)
+OVER_CAP = _rc(125, end=RunEnd.OVER_CAP)
+NOT_STARTABLE = _rc(126, end=RunEnd.NOT_STARTABLE)
+NOT_FOUND = _rc(127, end=RunEnd.NOT_FOUND)
 
 
 RIGHT = ClockReading(epoch=NOW + TOLERANCE, read_at=NOW)
@@ -214,18 +220,30 @@ UNREAD = ClockReading(epoch=None, read_at=NOW)
         ([_ok()], UNREAD, ClockRepairResult.NOT_VERIFIED),
         ([_rc(1)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
         ([_rc(255), _rc(1)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
-        ([_rc(255), _rc(124)], RIGHT, ClockRepairResult.NOT_CONNECTED),
+        ([_rc(255), TIMED_OUT], RIGHT, ClockRepairResult.NOT_CONNECTED),
         ([_rc(255)], UNREAD, ClockRepairResult.NOT_CONNECTED),
-        ([_rc(CANNOT_EXECUTE), _rc(CANNOT_EXECUTE)], RIGHT, ClockRepairResult.NOT_CONNECTED),
-        ([_rc(NOT_FOUND), _rc(NOT_FOUND)], RIGHT, ClockRepairResult.NOT_CONNECTED),
-        ([_rc(CANNOT_EXECUTE), _rc(255)], RIGHT, ClockRepairResult.NOT_CONNECTED),
-        ([_rc(NOT_FOUND), _rc(1)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
+        ([NOT_STARTABLE, NOT_STARTABLE], RIGHT, ClockRepairResult.NOT_CONNECTED),
+        ([NOT_FOUND, NOT_FOUND], RIGHT, ClockRepairResult.NOT_CONNECTED),
+        ([NOT_STARTABLE, _rc(255)], RIGHT, ClockRepairResult.NOT_CONNECTED),
+        ([NOT_FOUND, _rc(1)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
         # Output past the cap comes from a session that got in: ssh's own messages are a few lines.
-        ([_rc(OVER_CAP)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
+        ([OVER_CAP], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
+        # A remote command's own 127 or 124 came from a session that got in (decision D-12).
+        ([_rc(127)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
+        ([_rc(124)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
+        ([TIMED_OUT], RIGHT, ClockRepairResult.NOT_CONNECTED),
+        ([NOT_FOUND], RIGHT, ClockRepairResult.NOT_CONNECTED),
     ],
 )
 def test_judge(attempts: list[ClockSetAttempt], verify: ClockReading, expected: ClockRepairResult) -> None:
     assert judge_clock(attempts, verify, tolerance_s=TOLERANCE) is expected
+
+
+@pytest.mark.parametrize("end", [end for end in RunEnd if end is not RunEnd.EXITED])
+def test_only_an_attempt_that_ran_to_its_end_with_status_0_is_ok(end: RunEnd) -> None:
+    assert _rc(0).ok
+    assert not _rc(0, end=end).ok
+    assert not _rc(1).ok
 
 
 def test_judging_no_attempt_is_a_programming_error() -> None:
@@ -237,14 +255,18 @@ def test_judging_no_attempt_is_a_programming_error() -> None:
     ("attempts", "expected"),
     [
         ([_rc(255)], ClockRepairResult.NOT_CONNECTED),
-        ([_rc(255), _rc(124)], ClockRepairResult.NOT_CONNECTED),
+        ([_rc(255), TIMED_OUT], ClockRepairResult.NOT_CONNECTED),
         ([_rc(1)], ClockRepairResult.NO_TIME),
         ([_rc(255), _rc(1)], ClockRepairResult.NO_TIME),
-        ([_rc(CANNOT_EXECUTE)], ClockRepairResult.NOT_CONNECTED),
-        ([_rc(NOT_FOUND)], ClockRepairResult.NOT_CONNECTED),
-        ([_rc(CANNOT_EXECUTE), _rc(255)], ClockRepairResult.NOT_CONNECTED),
-        ([_rc(CANNOT_EXECUTE), _rc(1)], ClockRepairResult.NO_TIME),
-        ([_rc(OVER_CAP)], ClockRepairResult.NO_TIME),
+        ([NOT_STARTABLE], ClockRepairResult.NOT_CONNECTED),
+        ([NOT_FOUND], ClockRepairResult.NOT_CONNECTED),
+        ([NOT_STARTABLE, _rc(255)], ClockRepairResult.NOT_CONNECTED),
+        ([NOT_STARTABLE, _rc(1)], ClockRepairResult.NO_TIME),
+        ([OVER_CAP], ClockRepairResult.NO_TIME),
+        # A remote command's own 127 or 124 came from a session that got in (decision D-12).
+        ([_rc(127)], ClockRepairResult.NO_TIME),
+        ([_rc(124)], ClockRepairResult.NO_TIME),
+        ([TIMED_OUT], ClockRepairResult.NOT_CONNECTED),
     ],
 )
 def test_a_budget_stop_is_not_connected_unless_ntpd_ran(

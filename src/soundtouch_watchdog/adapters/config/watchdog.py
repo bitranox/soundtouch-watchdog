@@ -58,7 +58,7 @@ from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.policy import AlertPolicy, UnreachableScope
 from soundtouch_watchdog.domain.repair_types import RepairMode, RepairPlanSettings, ServiceOrigin
 from soundtouch_watchdog.domain.routing import MessageRouting, NotifierSwitches
-from soundtouch_watchdog.domain.text import exception_text, strip_control_characters
+from soundtouch_watchdog.domain.text import exception_text, is_control_character, strip_control_characters
 from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
 
 from .text_fields import text_only
@@ -517,6 +517,8 @@ class NtfySettings(BaseModel, frozen=True, extra="forbid", hide_input_in_errors=
         return bool(self.topic)
 
 
+#: The rule ``[watchdog.ssh] binary`` is refused by, word for word as its validator applies it.
+_SSH_BINARY_RULE = "must name a program: not empty, and without control characters (NUL included)"
 #: The keys ``[watchdog.ssh]`` took over from ``[watchdog.repair.clock]``, with their new names.
 _MOVED_TO_SSH = MappingProxyType({"ssh_user": "user", "ssh_binary": "binary"})
 
@@ -537,7 +539,9 @@ class SshSettings(BaseModel, frozen=True, extra="forbid"):
     line as ``user@address``, so it must be a plain user name: letters, digits, '.' and '-',
     starting with a letter or digit (ssh would read a leading '-' as an option), at most 253
     characters. ``binary`` is a program name found on ``PATH``,
-    or an absolute path; ``self-check`` looks it up while something that runs ssh is live.
+    or an absolute path; ``self-check`` looks it up while something that runs ssh is live. It is
+    refused when empty or holding a control character: ``execve`` cannot take a NUL in a path, and
+    a call that could not start ssh must fail as one, not raise.
     """
 
     user: str = "root"
@@ -548,6 +552,13 @@ class SshSettings(BaseModel, frozen=True, extra="forbid"):
     def _plain_user_name(cls, value: str) -> str:
         if not _SHELL_SAFE_NAME.fullmatch(value):
             raise ValueError(f"must be a user name of {_SHELL_SAFE_NAME_RULE}: it is passed to ssh")
+        return value
+
+    @field_validator("binary")
+    @classmethod
+    def _program_name(cls, value: str) -> str:
+        if not value or any(is_control_character(character) for character in value):
+            raise ValueError(_SSH_BINARY_RULE)
         return value
 
 

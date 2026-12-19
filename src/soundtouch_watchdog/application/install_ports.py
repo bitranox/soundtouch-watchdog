@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
+from ..domain.shell import RunEnd
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import PurePosixPath
@@ -166,14 +168,18 @@ class CommandResult:
     """What a command run through a port did.
 
     Attributes:
-        returncode: Its exit code.
+        returncode: Its exit code: its own when ``end`` is ``EXITED``, else the runner's code for
+            how it ended (124 timed out, 125 over the cap, 127 not found).
         stdout: What it printed.
-        stderr: What it said on stderr.
+        stderr: What it said on stderr; for a run the runner ended, the runner's one line naming why.
+        end: How the run ended, which the exit code alone cannot say: a program may exit 124 or
+            127 itself.
     """
 
     returncode: int
     stdout: str = ""
     stderr: str = ""
+    end: RunEnd = RunEnd.EXITED
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

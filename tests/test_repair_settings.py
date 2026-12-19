@@ -414,6 +414,34 @@ def test_the_ssh_login_is_read_from_its_own_table() -> None:
     assert (ssh.user, ssh.binary) == ("admin", "/usr/bin/ssh")
 
 
+#: The rule the ssh program's refusal states, word for word.
+BINARY_RULE = "must name a program: not empty, and without control characters (NUL included)"
+
+
+@pytest.mark.parametrize(
+    "binary",
+    [
+        "",
+        "ssh" + chr(0) + "x",
+        "ssh" + chr(0x1B) + "x",
+        "/usr/bin/ssh" + chr(0x0A),
+        "ssh" + chr(0x7F),
+        "ssh" + chr(0x9B),
+    ],
+    ids=["empty", "nul", "escape", "newline", "delete", "c1-csi"],
+)
+def test_an_ssh_program_that_is_empty_or_holds_a_control_character_is_refused_with_the_rule(binary: str) -> None:
+    # execve takes no NUL in a path: such a binary made the speaker shell raise instead of failing.
+    problems = _problems({}, ssh={"binary": binary})
+    assert "ssh.binary" in problems
+    assert BINARY_RULE in problems
+
+
+@pytest.mark.parametrize("binary", ["ssh", "/usr/bin/ssh", "/opt/my ssh/ssh", "/opt/ssh-" + chr(0xE9)])
+def test_an_ssh_program_name_or_path_is_taken(binary: str) -> None:
+    assert _settings({}, ssh={"binary": binary}).ssh.binary == binary
+
+
 @pytest.mark.parametrize("timeout", [4, 121], ids=["below-5", "above-120"])
 def test_an_ssh_timeout_outside_5_to_120_is_refused_by_its_key(timeout: int) -> None:
     assert "repair.clock.ssh_timeout_s" in _problems({"clock": {"ssh_timeout_s": timeout}})

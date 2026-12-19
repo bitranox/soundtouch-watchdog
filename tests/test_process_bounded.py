@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from soundtouch_watchdog.adapters.process import NOT_FOUND, OVER_CAP, TIMED_OUT, OutputCaps, run_bounded
+from soundtouch_watchdog.domain.shell import RunEnd
 
 pytestmark = pytest.mark.os_linux
 
@@ -99,6 +100,30 @@ def test_a_missing_program_is_exit_code_127(tmp_path: Path) -> None:
     missing = str(tmp_path / "missing")
     result = run_bounded([missing], timeout_s=5)
     assert (result.returncode, result.stderr) == (NOT_FOUND, f"{missing}: command not found")
+
+
+@pytest.mark.parametrize(
+    ("body", "timeout_s", "end", "returncode"),
+    [
+        ("exit 3", 10, RunEnd.EXITED, 3),
+        # The program's own 124, 125 and 127 are its own exit statuses, not how the runner cut it off.
+        ("exit 124", 10, RunEnd.EXITED, 124),
+        ("exit 127", 10, RunEnd.EXITED, 127),
+        ("exec sleep 60", 1, RunEnd.TIMED_OUT, TIMED_OUT),
+        ("head -c 16777216 /dev/zero", 10, RunEnd.OVER_CAP, OVER_CAP),
+    ],
+    ids=["exited", "own-124", "own-127", "timed-out", "over-cap"],
+)
+def test_each_result_says_how_the_run_ended_beside_its_exit_code(
+    tmp_path: Path, body: str, timeout_s: float, end: RunEnd, returncode: int
+) -> None:
+    result = run_bounded([_program(tmp_path, body)], timeout_s=timeout_s)
+    assert (result.end, result.returncode) == (end, returncode)
+
+
+def test_a_missing_program_ends_as_not_found(tmp_path: Path) -> None:
+    result = run_bounded([str(tmp_path / "missing")], timeout_s=5)
+    assert (result.end, result.returncode) == (RunEnd.NOT_FOUND, NOT_FOUND)
 
 
 def test_a_program_that_cannot_be_started_raises_as_run_command_does(tmp_path: Path) -> None:

@@ -33,9 +33,8 @@ from soundtouch_watchdog.adapters.config.watchdog import (
 from soundtouch_watchdog.adapters.memory.clock import RecordingClockSetter, RecordingCommands
 from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTimers, ServeDoubles, SpyNotifier
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, FakeSpeaker, FixedClock, ManualMonotonic
-from soundtouch_watchdog.adapters.process import NOT_FOUND
 from soundtouch_watchdog.adapters.site_access import site_opener
-from soundtouch_watchdog.adapters.speaker.ssh import CANNOT_EXECUTE
+from soundtouch_watchdog.adapters.speaker.ssh import SpeakerShell
 from soundtouch_watchdog.adapters.speaker.ssh_clock import SshClockSetter
 from soundtouch_watchdog.adapters.state import state_store_opener
 from soundtouch_watchdog.application.clock_repair import ClockRepairPorts
@@ -48,6 +47,7 @@ from soundtouch_watchdog.composition import build_testing, clock_setter_for
 from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult, ClockSetAttempt
 from soundtouch_watchdog.domain.clock_report import mark_reported, with_clock_reports
 from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.shell import RunEnd, SpeakerAddress
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -132,6 +132,7 @@ class Rig:
         *,
         sources: tuple[str, ...] = ("pool.ntp.org",),
         returncodes: dict[str, int] | None = None,
+        ends: dict[str, RunEnd] | None = None,
         call_budget_s: float = 30.0,
     ) -> TimedClockSetter:
         """A setter whose successful calls set the speaker's clock to the pass's time.
@@ -141,6 +142,7 @@ class Rig:
         return TimedClockSetter(
             source_list=sources,
             returncodes=returncodes or {},
+            ends=ends or {},
             call_budget_s=call_budget_s,
             on_set=self._ntpd_ran,
             tick=self._call_took_its_time,
@@ -310,7 +312,7 @@ def test_when_ssh_never_gets_in_the_record_says_not_connected_and_the_next_pass_
 ) -> None:
     rig = _rig(home_site, _settings(tmp_path))
     failing = {"a.example": 255, "b.example": 124}
-    first = rig.setter(sources=("a.example", "b.example"), returncodes=failing)
+    first = rig.setter(sources=("a.example", "b.example"), returncodes=failing, ends={"b.example": RunEnd.TIMED_OUT})
     rig.reports_delivered(rig.run(first))
     assert rig.records()[ONE].result is R.NOT_CONNECTED
     second = rig.setter(sources=("a.example",))
@@ -319,19 +321,27 @@ def test_when_ssh_never_gets_in_the_record_says_not_connected_and_the_next_pass_
     assert rig.records()[ONE].result is R.HELD
 
 
+#: How a call ends when the local ssh never ran, with the exit code its runner reports beside it.
+_NOT_STARTABLE = (126, RunEnd.NOT_STARTABLE)
+_NOT_FOUND = (127, RunEnd.NOT_FOUND)
+_SSH_FAILED = (255, RunEnd.EXITED)
+
+
 @pytest.mark.parametrize(
     "failing",
     [
-        pytest.param({"a.example": CANNOT_EXECUTE, "b.example": CANNOT_EXECUTE}, id="ssh-cannot-be-started"),
-        pytest.param({"a.example": NOT_FOUND, "b.example": NOT_FOUND}, id="ssh-not-found"),
-        pytest.param({"a.example": CANNOT_EXECUTE, "b.example": 255}, id="cannot-be-started-then-ssh-failed"),
+        pytest.param({"a.example": _NOT_STARTABLE, "b.example": _NOT_STARTABLE}, id="ssh-cannot-be-started"),
+        pytest.param({"a.example": _NOT_FOUND, "b.example": _NOT_FOUND}, id="ssh-not-found"),
+        pytest.param({"a.example": _NOT_STARTABLE, "b.example": _SSH_FAILED}, id="cannot-be-started-then-ssh-failed"),
     ],
 )
 def test_when_ssh_never_started_the_record_says_not_connected_and_the_next_pass_tries_again(
-    home_site: FakeSite, tmp_path: Path, failing: dict[str, int]
+    home_site: FakeSite, tmp_path: Path, failing: dict[str, tuple[int, RunEnd]]
 ) -> None:
     rig = _rig(home_site, _settings(tmp_path))
-    first = rig.setter(sources=("a.example", "b.example"), returncodes=failing)
+    returncodes = {source: code for source, (code, _end) in failing.items()}
+    ends = {source: end for source, (_code, end) in failing.items()}
+    first = rig.setter(sources=("a.example", "b.example"), returncodes=returncodes, ends=ends)
     rig.reports_delivered(rig.run(first))
     assert rig.records()[ONE].result is R.NOT_CONNECTED
     second = rig.setter(sources=("a.example",))
@@ -674,22 +684,51 @@ def test_composition_builds_the_ssh_setter_only_for_a_live_clock_repair(
     tmp_path: Path, enabled: bool, dry_run: bool, kinds: tuple[FindingKind, ...], builds: bool
 ) -> None:
     settings = _settings(tmp_path, enabled=enabled, dry_run=dry_run, kinds=kinds)
-    setter = clock_setter_for(settings, state_dir=tmp_path)
+    setter = clock_setter_for(settings, speaker_shell=SpeakerShell(settings.ssh, state_dir=tmp_path))
     assert isinstance(setter, SshClockSetter) is builds
     assert (setter is None) is not builds
 
 
-def test_composition_hands_the_configured_ssh_login_to_the_clock_setter(tmp_path: Path) -> None:
+@pytest.mark.os_linux
+def test_serve_builds_one_shell_with_the_configured_ssh_login_and_the_clock_setter_runs_through_it(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
     # A real stand-in ssh writes down the words it was started with: the login is read where ssh gets it.
     words = tmp_path / "words"
     stand_in = tmp_path / "ssh"
     stand_in.write_text(f'#!/bin/sh\necho "$@" > {words}\n', encoding="utf-8")
     stand_in.chmod(0o755)
     settings = _settings(tmp_path).model_copy(update={"ssh": SshSettings(user="admin", binary=str(stand_in))})
-    setter = clock_setter_for(settings, state_dir=tmp_path)
+    recording = RecordingClockSetter()
+    build_testing(site=home_site, now=NOW, doubles=ServeDoubles(clock_setter=recording)).serve_loop(
+        settings, notifiers=(SpyNotifier("ntfy"),)
+    )
+    [shell] = recording.shells
+    assert shell.known_hosts == state_file(settings.state).parent / "known_hosts"
+    setter = clock_setter_for(settings, speaker_shell=shell)
     assert setter is not None
     assert setter.set_from("192.0.2.11", "192.0.2.1").ok
-    assert words.read_text(encoding="utf-8").endswith("admin@192.0.2.11 ntpd -q -n -p 192.0.2.1\n")
+    said = words.read_text(encoding="utf-8")
+    assert said.endswith("admin@192.0.2.11 ntpd -q -n -p 192.0.2.1\n")
+    assert f'UserKnownHostsFile="{shell.known_hosts}"' in said
+
+
+def test_serve_starts_with_a_state_directory_ssh_cannot_use_while_nothing_runs_ssh(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    # The settings refuse such a directory only while something runs ssh; serve's one shell must
+    # not refuse it earlier, at its start.
+    settings = _settings(tmp_path, enabled=False).model_copy(
+        update={"state": StateSettings(directory=str(tmp_path / "100%"))}
+    )
+    recording = RecordingClockSetter()
+    loop = build_testing(site=home_site, now=NOW, doubles=ServeDoubles(clock_setter=recording)).serve_loop(
+        settings, notifiers=(SpyNotifier("ntfy"),)
+    )
+    loop.run(ClockedStop(FakeClock(NOW), waits=0))
+    [shell] = recording.shells
+    refused = shell.run(SpeakerAddress("192.0.2.11"), "true", timeout_s=5)
+    assert (refused.end, "percent sign" in refused.detail) == (RunEnd.NOT_STARTABLE, True)
 
 
 # --- a report owed holds the speaker back (owner's decision, rank 29 task 7) -------------------------
@@ -888,7 +927,9 @@ def test_a_changed_host_key_keeps_its_fix_whole_in_the_report(home_site: FakeSit
     setter = HostKeyChangedSetter(
         source_list=sources,
         returncodes=dict.fromkeys(sources, 255),
-        real=SshClockSetter(ClockRepairSettings(), ssh=SshSettings(), state_dir=state_dir, run=ssh),
+        real=SshClockSetter(
+            ClockRepairSettings(), speaker_shell=SpeakerShell(SshSettings(), state_dir=state_dir, run=ssh)
+        ),
     )
     served = _serve(rig, setter, passes=1)
     [report] = [m.body for m in served.ntfy.sent if "Clock repairs:" in m.body]
@@ -950,7 +991,7 @@ class MixedFailureSetter(HostKeyChangedSetter):
         """Answer a timeout for a source in ``timeouts``, else as the host-key setter does."""
         attempt = super().set_from(ip, source)
         if source in self.timeouts:
-            return ClockSetAttempt(source=source, returncode=124, detail=_TIMED_OUT_DETAIL)
+            return ClockSetAttempt(source=source, returncode=124, detail=_TIMED_OUT_DETAIL, end=RunEnd.TIMED_OUT)
         return attempt
 
 
@@ -971,7 +1012,9 @@ def test_a_changed_host_key_s_fix_is_whole_in_the_report_at_eleven_long_sources(
         returncodes=dict.fromkeys(sources, 255),
         call_budget_s=7.0,
         tick=(lambda: rig.monotonic.advance(7.0)) if budget_stop else None,
-        real=SshClockSetter(ClockRepairSettings(), ssh=SshSettings(), state_dir=state_dir, run=ssh),
+        real=SshClockSetter(
+            ClockRepairSettings(), speaker_shell=SpeakerShell(SshSettings(), state_dir=state_dir, run=ssh)
+        ),
         timeouts=timeouts,
     )
     with caplog.at_level(logging.INFO, logger=REPAIR_LOGGER):

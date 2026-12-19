@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from .findings import FindingKind
 from .repair_types import Refusal, RefusalReason
+from .shell import RunEnd
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -45,19 +46,11 @@ __all__ = [
 
 #: ssh's own exit status when it could not connect or authenticate.
 _SSH_FAILED = 255
-#: ``timeout``'s exit status when the command ran out of time.
-_TIMED_OUT = 124
-#: The local ssh could not be started (a directory, no execute bit, an execve refusal): the
-#: speaker shell's own code for an ``OSError`` when it runs ssh (``CANNOT_EXECUTE`` in
-#: ``adapters/speaker/ssh.py``).
-_SSH_NOT_STARTABLE = 126
-#: The local ssh binary does not exist: the command runner's code when it cannot find the program
-#: (``NOT_FOUND`` in ``adapters/process.py``).
-_SSH_NOT_FOUND = 127
-#: The exit statuses of an attempt where ssh never got in, so ntpd never ran on the speaker. An
-#: attempt stopped for printing past its cap (125) is not one: only a session that got in prints
-#: that much, so it keeps the speaker's window like any other failed ntpd.
-_NEVER_GOT_IN = frozenset({_SSH_FAILED, _TIMED_OUT, _SSH_NOT_STARTABLE, _SSH_NOT_FOUND})
+#: The ends of a call this host cut short before ssh could have got in, so ntpd never ran on the
+#: speaker: out of time, or no ssh that could be started. A call stopped for printing past its cap
+#: is not one: only a session that got in prints that much, so it keeps the speaker's window like
+#: any other failed ntpd.
+_NEVER_GOT_IN = frozenset({RunEnd.TIMED_OUT, RunEnd.NOT_STARTABLE, RunEnd.NOT_FOUND})
 
 
 class ClockRepairResult(StrEnum):
@@ -93,21 +86,24 @@ class ClockSetAttempt:
 
     Attributes:
         source: The time server asked.
-        returncode: The command's exit status.
+        returncode: The command's exit status; for an ``end`` other than ``EXITED``, the code
+            reported beside that end.
         detail: What it printed, in one line.
         fix: What the owner can run to clear the failure, ``None`` when there is nothing to run;
             kept apart from ``detail`` so a report can show it whole however many sources failed.
+        end: How the call ended: ``EXITED`` when ssh ran to its end, whatever its status.
     """
 
     source: str
     returncode: int
     detail: str
     fix: str | None = None
+    end: RunEnd = RunEnd.EXITED
 
     @property
     def ok(self) -> bool:
-        """Did the command succeed?"""
-        return self.returncode == 0
+        """Did the command run to its end and succeed?"""
+        return self.end is RunEnd.EXITED and self.returncode == 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,7 +354,16 @@ def report_owed(record: ClockRepairRecord) -> bool:
 
 
 def _never_got_in(attempts: Sequence[ClockSetAttempt]) -> bool:
-    return all(a.returncode in _NEVER_GOT_IN for a in attempts)
+    return all(_attempt_never_got_in(a) for a in attempts)
+
+
+def _attempt_never_got_in(attempt: ClockSetAttempt) -> bool:
+    if attempt.end is not RunEnd.EXITED:
+        return attempt.end in _NEVER_GOT_IN
+    # ssh ran to its end: only its own 255 says it never got in. A remote command's 124 or 127
+    # came from a session that got in. A remote 255 reads the same as ssh's own, a rare case
+    # counted as never got in.
+    return attempt.returncode == _SSH_FAILED
 
 
 def _judge_verify(verify: ClockReading, tolerance_s: int) -> ClockRepairResult:

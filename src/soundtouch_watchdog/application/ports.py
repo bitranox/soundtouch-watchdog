@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
     from ..adapters.config.watchdog import HeartbeatSettings, WatchdogSettings
     from ..adapters.email.sender import EmailConfig
+    from ..adapters.speaker.ssh import SpeakerShell
     from ..domain.clock_repair import ClockReading, ClockSetAttempt
     from ..domain.digest import Message
     from ..domain.enums import DeployTarget, OutputFormat
@@ -513,9 +514,12 @@ class BuildServeLoop(Protocol):
 
 
 class MakeClockSetter(Protocol):
-    """Build the clock setter ``serve`` repairs through, or ``None`` when the clock repair is not live."""
+    """Build the clock setter ``serve`` repairs through, or ``None`` when the clock repair is not live.
 
-    def __call__(self, settings: WatchdogSettings, /, *, state_dir: Path) -> ClockSetter | None: ...
+    Its ssh runs through ``speaker_shell``, the one speaker shell ``serve`` holds for every ssh it runs.
+    """
+
+    def __call__(self, settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell) -> ClockSetter | None: ...
 
 
 class MakeRepairWriter(Protocol):

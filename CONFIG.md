@@ -1186,10 +1186,10 @@ ntp_servers = ["192.0.2.123"]
 `[watchdog.ssh]` (shipped in `68-watchdog-reachability.toml`) says how every ssh the watchdog runs
 logs in to a speaker; today that is the clock repair's.
 
-| Key      | Type   | Default  | What it sets                                                        |
-|----------|--------|----------|---------------------------------------------------------------------|
-| `user`   | string | `"root"` | The user ssh logs in to the speaker as                              |
-| `binary` | string | `"ssh"`  | The ssh client program: a name found on `PATH`, or an absolute path |
+| Key      | Type   | Default  | What it sets                                                                                                                                    |
+|----------|--------|----------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| `user`   | string | `"root"` | The user ssh logs in to the speaker as                                                                                                          |
+| `binary` | string | `"ssh"`  | The ssh client program: a name found on `PATH`, or an absolute path; refused (exit 78) when empty or holding a control character (NUL included) |
 
 - `user` reaches the command line of the ssh this host runs, as `user@<speaker address>`, so it
   is refused (exit 78) unless it is a name of letters, digits, `.` and `-` that starts with a

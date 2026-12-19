@@ -5,15 +5,16 @@ password, so the command line re-enables ``ssh-rsa``, never prompts (``BatchMode
 user ssh configuration (``-F /dev/null``). A speaker's host key is learnt on first contact into a
 ``known_hosts`` beside the state file and checked from then on; ssh reads that path in a quoted
 option value, so a state directory ssh would read as something else is refused
-(:func:`known_hosts_problem`). ``ConnectTimeout`` covers only the connect and the banner, so a
+(:func:`known_hosts_problem`): every call through such a shell ends ``NOT_STARTABLE`` without
+starting ssh. ``ConnectTimeout`` covers only the connect and the banner, so a
 speaker that stalls later is cut off by the keep-alives and, at the latest, by the caller's
 timeout; what ssh prints is capped (:func:`~soundtouch_watchdog.adapters.process.run_bounded`).
 
 The command line runs argv-only, never through a shell on this host. Its words are the program,
 ``[watchdog.ssh] binary``, which is free-form; fixed options; the ``known_hosts`` path; the
 validated ``user`` of :class:`~soundtouch_watchdog.adapters.config.watchdog.SshSettings` joined to
-the speaker's address; and the caller's command, which the speaker's shell runs, so each caller
-validates the words it puts in it.
+the speaker's address, a parsed :class:`~soundtouch_watchdog.domain.shell.SpeakerAddress`; and the
+caller's command, which the speaker's shell runs, so each caller validates the words it puts in it.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from soundtouch_watchdog.adapters.process import TimedCommandRunner, pasteable_command, run_bounded
+from soundtouch_watchdog.domain.shell import RunEnd
 from soundtouch_watchdog.domain.text import strip_control_characters
 
 if TYPE_CHECKING:
@@ -29,11 +31,12 @@ if TYPE_CHECKING:
 
     from soundtouch_watchdog.adapters.config.watchdog import SshSettings
     from soundtouch_watchdog.application.install_ports import CommandResult
+    from soundtouch_watchdog.domain.shell import SpeakerAddress
 
-__all__ = ["CANNOT_EXECUTE", "ShellResult", "SpeakerShell", "known_hosts_problem"]
+__all__ = ["CANNOT_EXECUTE", "HostKeyChanged", "ShellResult", "SpeakerShell", "known_hosts_problem"]
 
-#: The exit status of a call whose ssh could not be started at all (as a shell reports a file it
-#: cannot execute).
+#: The exit status reported beside ``RunEnd.NOT_STARTABLE``: a call whose ssh could not be started
+#: at all (as a shell reports a file it cannot execute).
 CANNOT_EXECUTE = 126
 _HOST_KEY_CHANGED = "REMOTE HOST IDENTIFICATION HAS CHANGED"
 _KEY_CHANGED = "ssh host key changed"
@@ -59,32 +62,53 @@ _SSH_OPTIONS = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class HostKeyChanged:
+    """ssh refused because the speaker's host key is not the one it learnt.
+
+    Attributes:
+        fix: The sentence naming the command that forgets the old key.
+    """
+
+    fix: str
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ShellResult:
     """What one ssh call to a speaker did.
 
     Attributes:
-        returncode: ssh's exit status: the remote command's own, 255 when ssh could not get in,
-            124 when it ran out of time, 125 when it printed past its cap, 126 when it could not be
-            started, 127 when no such program exists.
-        stdout: What the remote command printed, at most the cap; empty for 124 and 125.
+        end: How the call ended. ``EXITED``: ssh ran to its end, and ``returncode`` is ssh's own
+            (255 when it could not get in) or the remote command's, which ssh passes through.
+            ``TIMED_OUT``, ``OVER_CAP``, ``NOT_STARTABLE`` and ``NOT_FOUND``: this host ended it.
+        returncode: ssh's exit status for ``EXITED``; otherwise the code reported beside the end
+            (124, 125, :data:`CANNOT_EXECUTE`, 127), kept for reports.
+        stdout: What the remote command printed, at most the cap; empty unless ``end`` is
+            ``EXITED``, and empty for a changed host key.
+        stderr_tail: One line of stderr, at most 200 characters, its end kept; never taken from
+            stdout, which may hold what the remote command reads (an SSID). For a call this host
+            ended, the runner's own line naming why.
         detail: One line of what went wrong, at most 200 characters: the end of stderr (or of
             stdout when stderr is empty); for a changed host key, that it changed.
-        host_key_changed: ssh refused because the speaker's host key is not the one it learnt.
-        fix: For a changed host key, the sentence naming the command that forgets the old key;
-            ``None`` otherwise.
+        host_key: Set when ssh refused because the speaker's host key changed; ``None`` otherwise.
     """
 
+    end: RunEnd
     returncode: int
     stdout: str = ""
+    stderr_tail: str = ""
     detail: str = ""
-    host_key_changed: bool = False
-    fix: str | None = None
+    host_key: HostKeyChanged | None = None
 
     @property
     def ok(self) -> bool:
-        """ssh got in and the remote command exited 0."""
-        return self.returncode == 0
+        """ssh ran to its end and the remote command exited 0."""
+        return self.end is RunEnd.EXITED and self.returncode == 0
+
+    @property
+    def host_key_changed(self) -> bool:
+        """ssh refused because the speaker's host key is not the one it learnt."""
+        return self.host_key is not None
 
 
 class SpeakerShell:
@@ -93,15 +117,13 @@ class SpeakerShell:
     def __init__(self, ssh: SshSettings, *, state_dir: Path, run: TimedCommandRunner = run_bounded) -> None:
         """Keep the ssh login, the ``known_hosts`` in ``state_dir``, and ``run``, which a test replaces.
 
-        Raises:
-            ValueError: ssh would read the ``known_hosts`` path as another one
-                (:func:`known_hosts_problem`); the settings refuse such a state directory first.
+        A state directory ssh would read as another path (:func:`known_hosts_problem`) is not
+        refused here but on every call: ``serve`` holds one shell while nothing may run ssh, and
+        the settings refuse such a directory only while something that runs ssh is live.
         """
-        problem = known_hosts_problem(state_dir)
-        if problem:
-            raise ValueError(problem)
         self._ssh = ssh
         self._known_hosts = state_dir / "known_hosts"
+        self._problem = known_hosts_problem(state_dir)
         self._run = run
 
     @property
@@ -109,27 +131,29 @@ class SpeakerShell:
         """The file the speakers' host keys are learnt into and checked against."""
         return self._known_hosts
 
-    def run(self, ip: str, command: str, *, timeout_s: float) -> ShellResult:
-        """Run ``command`` on the speaker at ``ip``, within ``timeout_s``.
+    def run(self, address: SpeakerAddress, command: str, *, timeout_s: float) -> ShellResult:
+        """Run ``command`` on the speaker at ``address``, within ``timeout_s``.
 
         Args:
-            ip: The speaker's address.
+            address: The speaker's address.
             command: The command the speaker's shell runs; the caller has validated its words.
             timeout_s: The longest the whole call may take.
 
         Returns:
-            What the call did. Never raises for a failure: an ssh that cannot be started is exit
-            126 with the reason in ``detail``.
+            What the call did. Never raises for a failure: an ssh that cannot be started, or a
+            ``known_hosts`` path ssh would misread, ends ``NOT_STARTABLE`` with exit 126 and the
+            reason in ``detail``.
         """
-        argv = self._argv(ip, command)
+        if self._problem:
+            return _not_started(self._problem)
+        argv = self._argv(address.text, command)
         try:
             result = self._run(argv, timeout_s=timeout_s)
         except OSError as error:
             # [watchdog.ssh] binary is free-form: a directory, a file without the execute bit or one
             # execve cannot run raises here, and a call never raises for a failure.
-            detail = _tail(f"{argv[0]}: cannot be started: {_reason(error)}")
-            return ShellResult(returncode=CANNOT_EXECUTE, detail=detail)
-        return self._result(ip, result)
+            return _not_started(f"{argv[0]}: cannot be started: {_reason(error)}")
+        return self._result(address.text, result)
 
     def _argv(self, ip: str, command: str) -> list[str]:
         # Quoted: ssh splits an unquoted value at a blank, and accept-new then writes the key to a
@@ -150,10 +174,20 @@ class SpeakerShell:
             # Quoted for this platform's shell, so the command pasted forgets the key in the file ssh
             # keeps it in.
             forget = pasteable_command(["ssh-keygen", "-R", ip, "-f", str(self._known_hosts)])
-            fix = f"the speaker's ssh host key changed; if it was reset, run: {forget}"
-            return ShellResult(returncode=result.returncode, detail=_KEY_CHANGED, host_key_changed=True, fix=fix)
+            host_key = HostKeyChanged(fix=f"the speaker's ssh host key changed; if it was reset, run: {forget}")
+            return ShellResult(
+                end=result.end,
+                returncode=result.returncode,
+                stderr_tail=_tail(result.stderr),
+                detail=_KEY_CHANGED,
+                host_key=host_key,
+            )
         return ShellResult(
-            returncode=result.returncode, stdout=result.stdout, detail=_tail(result.stderr or result.stdout)
+            end=result.end,
+            returncode=result.returncode,
+            stdout=result.stdout,
+            stderr_tail=_tail(result.stderr),
+            detail=_tail(result.stderr or result.stdout),
         )
 
 
@@ -184,6 +218,12 @@ def known_hosts_problem(state_dir: Path) -> str:
         f"{path} holds {found[0]}, which ssh reads in its UserKnownHostsFile option as something other than "
         "the path: choose a state directory without it"
     )
+
+
+def _not_started(reason: str) -> ShellResult:
+    # This host's own line, so it is both what went wrong and the stderr tail: ssh printed nothing.
+    line = _tail(reason)
+    return ShellResult(end=RunEnd.NOT_STARTABLE, returncode=CANNOT_EXECUTE, stderr_tail=line, detail=line)
 
 
 def _reason(error: OSError) -> str:

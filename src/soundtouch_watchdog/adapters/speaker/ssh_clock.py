@@ -1,8 +1,10 @@
 """Set a speaker's clock over ssh: ``ntpd -q -n -p <source>`` run on the speaker.
 
 The ssh call itself, its hardened command line, its ``known_hosts`` and its bounds, is the speaker
-shell's (:class:`~.ssh.SpeakerShell`); this module adds the ntpd command and where its time sources
-come from. Every word of that command is a validated setting
+shell's (:class:`~.ssh.SpeakerShell`), handed in by the composition root, which builds one shell
+for every ssh ``serve`` runs; this module adds the ntpd command and where its time sources come
+from. The speaker's address reaches ssh only once it parses as a
+:class:`~soundtouch_watchdog.domain.shell.SpeakerAddress`. Every word of the command is a validated setting
 (:class:`~soundtouch_watchdog.adapters.config.watchdog.ClockRepairSettings`), this host's default
 gateway (digits and dots only) or the configured ``fallback_server``.
 """
@@ -14,40 +16,38 @@ from typing import TYPE_CHECKING
 
 from soundtouch_watchdog.adapters.process import TimedCommandRunner, run_bounded
 from soundtouch_watchdog.domain.clock_repair import ClockSetAttempt
+from soundtouch_watchdog.domain.shell import RunEnd, SpeakerAddress
 
-from .ssh import SpeakerShell
+from .ssh import CANNOT_EXECUTE
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from soundtouch_watchdog.adapters.config.watchdog import ClockRepairSettings
 
-    from soundtouch_watchdog.adapters.config.watchdog import ClockRepairSettings, SshSettings
+    from .ssh import SpeakerShell
 
 __all__ = ["GATEWAY_TIMEOUT_S", "SshClockSetter"]
 
 #: How long ``ip route show default`` may take.
 GATEWAY_TIMEOUT_S = 5.0
 _GATEWAY = re.compile(r"default via (\d+\.\d+\.\d+\.\d+)", re.ASCII)
+_REFUSED_ADDRESS = "the speaker's address is not an IP address in canonical form, so ssh is not given it"
 
 
 class SshClockSetter:
     """Sets a speaker's clock by running ntpd on it over ssh, one source per call."""
 
     def __init__(
-        self,
-        settings: ClockRepairSettings,
-        *,
-        ssh: SshSettings,
-        state_dir: Path,
-        run: TimedCommandRunner = run_bounded,
+        self, settings: ClockRepairSettings, *, speaker_shell: SpeakerShell, run: TimedCommandRunner = run_bounded
     ) -> None:
-        """Keep the settings, a speaker shell logging in as ``ssh`` says, and ``run``, which a test replaces.
+        """Keep the settings, the speaker shell every ssh runs through, and ``run`` for the gateway lookup.
 
-        Raises:
-            ValueError: ssh would read the ``known_hosts`` in ``state_dir`` as another path
-                (:func:`~.ssh.known_hosts_problem`); the settings refuse such a state directory first.
+        Args:
+            settings: ``[watchdog.repair.clock]``: the servers and the ssh timeout.
+            speaker_shell: The speaker shell ``serve`` holds; its login and ``known_hosts`` are its own.
+            run: Runs ``ip route show default``; a test replaces it.
         """
         self._settings = settings
-        self._shell = SpeakerShell(ssh, state_dir=state_dir, run=run)
+        self._shell = speaker_shell
         self._run = run
 
     @property
@@ -75,14 +75,23 @@ class SshClockSetter:
             source: The time server, one of :meth:`sources`.
 
         Returns:
-            The attempt: ssh's exit status (255 when it could not get in, 124 when it ran out of
-            time, 125 when it printed past its cap, 126 when it could not be started, 127 when no
-            such program exists; otherwise the remote command's own) and one line
-            of what it said; for a changed host key, that it changed, and as its ``fix`` the
-            sentence naming the command that forgets the old one.
+            The attempt: how the call ended and its exit status, as
+            :attr:`~.ssh.ShellResult.end` and :attr:`~.ssh.ShellResult.returncode` say, and one
+            line of what it said; for a changed host key, that it changed, and as its ``fix`` the
+            sentence naming the command that forgets the old one. An ``ip`` that is no
+            :class:`~soundtouch_watchdog.domain.shell.SpeakerAddress` never reaches ssh: it ends
+            ``NOT_STARTABLE`` with exit 126.
         """
-        done = self._shell.run(ip, f"ntpd -q -n -p {source}", timeout_s=self.call_budget_s)
-        return ClockSetAttempt(source=source, returncode=done.returncode, detail=done.detail, fix=done.fix)
+        try:
+            address = SpeakerAddress(ip)
+        except ValueError:
+            # The value itself stays out of the detail: it went into no command, and it may be anything.
+            return ClockSetAttempt(
+                source=source, returncode=CANNOT_EXECUTE, detail=_REFUSED_ADDRESS, end=RunEnd.NOT_STARTABLE
+            )
+        done = self._shell.run(address, f"ntpd -q -n -p {source}", timeout_s=self.call_budget_s)
+        fix = None if done.host_key is None else done.host_key.fix
+        return ClockSetAttempt(source=source, returncode=done.returncode, detail=done.detail, fix=fix, end=done.end)
 
     def _gateway(self) -> str | None:
         try:

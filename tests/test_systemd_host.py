@@ -73,6 +73,7 @@ from soundtouch_watchdog.application.state import FailingPasses
 from soundtouch_watchdog.application.systemd_unit import DROPIN_NAME, RunIdentity, render_dropin, service_sandbox
 from soundtouch_watchdog.application.unit_status import MINIMUM_SYSTEMD, systemd_version
 from soundtouch_watchdog.domain.account_repair import latch_words
+from soundtouch_watchdog.domain.shell import RunEnd
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
@@ -127,6 +128,18 @@ def test_the_runner_reports_a_command_that_cannot_start_as_127(tmp_path: Path) -
 def test_the_runner_ends_a_command_that_runs_too_long_as_124() -> None:
     result = run_command([sys.executable, "-c", "import time; time.sleep(30)"], timeout_s=0.5)
     assert result.returncode == TIMED_OUT
+
+
+def test_the_runner_says_how_each_command_ended(tmp_path: Path) -> None:
+    exited = run_command([sys.executable, "-c", "import sys; sys.exit(127)"], timeout_s=120)
+    missing = run_command([str(tmp_path / "no-such-command")], timeout_s=120)
+    started = time.monotonic()
+    slow = run_command([sys.executable, "-c", "import time; time.sleep(30)"], timeout_s=0.5)
+    assert time.monotonic() - started < 10
+    # A command's own 127 is its exit status; only the runner's own 127 and 124 end otherwise.
+    assert (exited.end, exited.returncode) == (RunEnd.EXITED, 127)
+    assert (missing.end, missing.returncode) == (RunEnd.NOT_FOUND, NOT_FOUND)
+    assert (slow.end, slow.returncode) == (RunEnd.TIMED_OUT, TIMED_OUT)
 
 
 #: A child that prints the environment it was started in, as JSON.

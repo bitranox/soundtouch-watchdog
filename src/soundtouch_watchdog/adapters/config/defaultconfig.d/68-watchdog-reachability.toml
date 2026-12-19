@@ -16,5 +16,5 @@
 user = "root"
 
 # Purpose: The ssh client program, a name found on PATH or an absolute path
-# Type: string
+# Type: string, not empty, without control characters (NUL included)
 binary = "ssh"

@@ -42,6 +42,7 @@ from ..adapters.notifiers import EmailNotifier, NtfyNotifier, email_configured
 from ..adapters.site_access import SystemClock, site_opener
 from ..adapters.speaker.key_presser import HttpKeyPresser
 from ..adapters.speaker.preset_storer import HttpPresetStorer
+from ..adapters.speaker.ssh import SpeakerShell
 from ..adapters.speaker.ssh_clock import SshClockSetter
 from ..adapters.state import check_serve_instance, probe_state_access, serve_instance_lock, state_store_opener
 from ..adapters.systemd import production_install_ports
@@ -58,7 +59,6 @@ from ..application.serve import ServeLoop, ServePorts, ServeSeams
 # structurally satisfies its corresponding Protocol at type-check time.
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
-    from pathlib import Path
     from typing import Any
 
     import httpx2
@@ -263,7 +263,7 @@ def release_speaker_runner(*, deadline: ProcessDeadline) -> RunReleaseSpeaker:
     return run_release_speaker_with
 
 
-def clock_setter_for(settings: WatchdogSettings, /, *, state_dir: Path) -> ClockSetter | None:
+def clock_setter_for(settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell) -> ClockSetter | None:
     """The ssh clock setter ``serve`` repairs reset clocks through, only while that repair is live.
 
     Live means enabled, not a dry run, and ``clock-reset`` in the repair kinds
@@ -271,15 +271,16 @@ def clock_setter_for(settings: WatchdogSettings, /, *, state_dir: Path) -> Clock
     and a pass runs dry runs only. ``check`` and ``accept`` never get one.
 
     Args:
-        settings: The watchdog settings: ``[watchdog.repair]`` and the ssh login of ``[watchdog.ssh]``.
-        state_dir: Where the speakers' ``known_hosts`` is kept: beside the state file.
+        settings: The watchdog settings: ``[watchdog.repair]``.
+        speaker_shell: The speaker shell ``serve`` holds, logging in as ``[watchdog.ssh]`` says and keeping
+            the speakers' ``known_hosts`` beside the state file; every ssh ``serve`` runs goes through it.
 
     Returns:
         The setter, or ``None``.
     """
     if not settings.repair.sets_clocks:
         return None
-    return SshClockSetter(settings.repair.clock, ssh=settings.ssh, state_dir=state_dir)
+    return SshClockSetter(settings.repair.clock, speaker_shell=speaker_shell)
 
 
 def writer_for(settings: WatchdogSettings, /, *, transport: httpx2.BaseTransport | None = None) -> RepairWriter | None:
@@ -385,13 +386,15 @@ def serve_loop_builder(
     anew and closes them after it. The intervals, the deadline budget and the lock-wait bound come
     from the settings (:func:`~..adapters.config.watchdog.serve_config`); ``deadline`` is how a
     pass past its deadline ends the process. ``makers`` (the production ones when ``None``) makes
-    the dead-man heartbeat, only when the settings name its URL, and the clock setter, which keeps
-    the speakers' ``known_hosts`` beside the state file.
+    the dead-man heartbeat, only when the settings name its URL, and the clock setter. Each loop
+    holds one speaker shell, which keeps the speakers' ``known_hosts`` beside the state file, and
+    hands it to every maker whose port runs ssh, so they all share it.
     """
     made = makers if makers is not None else ServeMakers()
 
     def build_serve_loop(settings: WatchdogSettings, *, notifiers: Sequence[Notifier]) -> ServeLoop:
         store = open_state_store(settings, create=True)
+        shell = SpeakerShell(settings.ssh, state_dir=store.path.parent)
         ports = ServePorts(
             open_site=lambda: open_site(settings),
             store=store,
@@ -400,7 +403,7 @@ def serve_loop_builder(
             heartbeat=made.heartbeat(settings.heartbeat) if settings.heartbeat.enabled else None,
             instance=lambda: serve_instance_lock(store.path),
             instance_check=lambda: check_serve_instance(store.path),
-            clock_setter=made.clock_setter(settings, state_dir=store.path.parent),
+            clock_setter=made.clock_setter(settings, speaker_shell=shell),
             repair_writer=made.repair_writer(settings),
             key_presser=made.key_presser(settings),
             preset_storer=made.preset_storer(settings),
@@ -528,7 +531,8 @@ def build_testing(
             ``serve`` and ``test-alert --heartbeat`` ping when the settings name a heartbeat URL, so
             no test reaches a real dead-man service, and the clock setter ``serve`` repairs reset
             clocks through while the settings make the clock repair live, so no test runs ssh; it
-            records each state directory ``serve`` hands it in its ``made_for``.
+            records each speaker shell ``serve`` hands its maker in ``shells``, and the state
+            directory of each one it was built for in ``made_for``.
         host_addresses: What each host name resolves to when the settings check
             ``repair.speaker_service_url``, keyed by the name as it is written there, in lower
             case and with no final dot added (``aftertouch.lan``, ``aftertouch``); a name not in it
@@ -576,12 +580,13 @@ def build_testing(
         # FakeSite.stored_presets, and nothing reaches a network.
         return preset_storer_for(settings, transport=fake.transport())
 
-    def make_clock_setter(settings: WatchdogSettings, /, *, state_dir: Path) -> ClockSetter | None:
-        # The same rule as production, but no test runs ssh, so no known_hosts is kept: the
-        # directory is recorded instead, where the real setter would keep it.
+    def make_clock_setter(settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell) -> ClockSetter | None:
+        # The same rule as production, but no test runs ssh through it: the shell is recorded, and
+        # the directory its known_hosts is kept in, where the real setter's ssh would use it.
+        setter.shells.append(speaker_shell)
         if not settings.repair.sets_clocks:
             return None
-        setter.made_for.append(state_dir)
+        setter.made_for.append(speaker_shell.known_hosts.parent)
         return setter
 
     # ``repair`` waits out the quiet period and the settle on its own clock: each wait moves it on

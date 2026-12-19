@@ -58,6 +58,17 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   is checked: letters, digits, `.` and `-`, starting with a letter or digit, at most 253
   characters. Before, these refusals (the user one under its old name `ssh_user`) said only "not
   starting with '-'", though a leading `.` was refused too.
+- A clock repair attempt whose ssh got in and whose remote command then exited 124, 126 or 127
+  (for example `sh: ntpd: not found`) now keeps the speaker's `[watchdog.repair] window_s` like
+  any other failed ntpd. Before, these statuses read as this host's own timeout or a missing or
+  unstartable local ssh, so the speaker was tried again on every pass. A local timeout, a local
+  ssh that is missing or cannot be started, and ssh's own exit 255 still count as never got in.
+- `[watchdog.ssh] binary` is refused (exit 78) when it is empty or holds a control character (NUL
+  included): `must name a program: not empty, and without control characters (NUL included)`.
+  Before, a NUL in it made the clock repair's ssh call raise an error instead of failing as an
+  attempt.
+- A speaker address the clock repair would hand to ssh is used only when it is an IP address in
+  its canonical form with no IPv6 zone; any other value fails the attempt without starting ssh.
 
 ### Fixed
 - A 401 on a request the watchdog sends without credentials (the device list, the BMX registry)
