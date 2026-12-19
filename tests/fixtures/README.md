@@ -51,6 +51,19 @@ provenance, not a substitute for that check.
 | `clock_time_2015.xml`           | derived from `clock_time_ok.xml`: `utcTime="1436214410"`                                                                                                                                                                                  | the 2015-07-06 reset a power cut produces                                                 |
 | `clock_time_fw20.xml`           | captured 2026-09-27, redacted                                                                                                                                                                                                             | a Wireless Link Adapter's `/clockTime` body                                               |
 
+## wifi/
+
+Re-typed, not run through `redact_captures.py`: the format (line by line, tabs kept, including the
+station dump's `signal:` key with two spaces and a tab) is that of `iw` output captured on a
+SoundTouch speaker; the BSSID is in the `f0:f0` namespace and the SSID is the placeholder
+`Example-SSID`.
+
+| File                        | Provenance                                                                                                               | Stands for                                                    |
+|-----------------------------|--------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------|
+| `iw_link_connected.txt`     | re-typed in the captured format                                                                                          | `iw dev wlan0 link` of an associated speaker                  |
+| `iw_link_not_connected.txt` | re-typed in the captured format                                                                                          | `iw dev wlan0 link` of a speaker with no association          |
+| `iw_station_dump.txt`       | re-typed in the captured format; `signal` and `tx bitrate` differ from the link view's, so a test can tell the two apart | `iw dev wlan0 station dump` of the same speaker's one station |
+
 ## former_companions/
 
 `60-watchdog-0.1.0.toml` and `60-watchdog-0.1.1.toml` are the bytes `config-deploy` of those releases
@@ -64,6 +77,7 @@ commit. They hold only the package's own defaults and examples, nothing captured
 * 12-hex device ids and MAC addresses become `F0F0` followed by a counter.
 * Serial numbers become `SERIAL-<n>`; account ids become `1000001`, `1000002`, ...
 * Speaker (room) names become `Speaker 1`, `Speaker 2`, ... everywhere they occur.
+* Wi-Fi network names (SSIDs) become `Example-SSID` (or `Example-SSID-<n>`).
 * A preset location's `data=` blob is never touched: its base64-encoded JSON holds only a
   public internet radio station name and stream URL (for example `Superfly FM`,
   `TechnikumCity`, `OE3 direct`, `88.6 direct`, `FFH Schlagerkult Direct`, `Monte Carlo 102.1`),

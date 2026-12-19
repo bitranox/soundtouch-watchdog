@@ -1,0 +1,11 @@
+Connected to f0:f0:00:00:00:01 (on wlan0)
+	SSID: Example-SSID
+	freq: 5520
+	RX: 4886202 bytes (20618 packets)
+	TX: 2305505 bytes (6504 packets)
+	signal: -19 dBm
+	tx bitrate: 150.0 MBit/s MCS 7 40MHz short GI
+
+	bss flags:	short-slot-time
+	dtim period:	1
+	beacon int:	100

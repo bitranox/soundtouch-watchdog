@@ -4,8 +4,10 @@ The fixtures are redacted copies of real speaker and service bodies. This test i
 keeps a future capture from being committed unredacted: it fails on any RFC 1918 address, any
 device id, MAC or serial that is not in the redacted namespace the tool writes, any account id or
 speaker (room) name that is not a placeholder, any linked-streaming-account name in a
-``sourceAccount`` XML attribute or ``SourceAccount``/``sourceAccount`` JSON key, and any separated
-MAC address outside the redacted namespace.
+``sourceAccount`` XML attribute or ``SourceAccount``/``sourceAccount`` JSON key, any separated
+MAC address outside the redacted namespace, and any Wi-Fi network name (an XML ``ssid`` attribute or
+an ``iw`` ``SSID:`` line) that is not the placeholder. Text captures (``.txt``) are checked as well as
+JSON and XML.
 """
 
 from __future__ import annotations
@@ -47,9 +49,16 @@ _SOURCE_ACCOUNT_ALLOWED = re.compile(r"^$|^AUX$|^[A-Za-z0-9]*UserName$")
 # namespace; the backreference on the separator keeps a match from mixing colons and hyphens.
 _SEPARATED_MAC = re.compile(r"[0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4}")
 
+# A Wi-Fi network name sits in a /networkInfo XML ``ssid`` attribute (the lookbehind keeps a
+# ``bssid`` attribute out) or on an ``iw dev <if> link`` ``SSID:`` line. Only the placeholder or an
+# empty value may be committed; fullmatch, so a trailing newline inside a value is not waved through.
+_SSID_XML = re.compile(r'(?<![A-Za-z])ssid="([^"]*)"')
+_SSID_IW = re.compile(r"^[ \t]*SSID:[ \t]*(.*?)[ \t\r]*$", re.MULTILINE)
+_SSID_ALLOWED = re.compile(r"(?:Example-SSID(?:-[0-9]+)?)?")
+
 
 def _fixture_files() -> list[Path]:
-    return sorted(p for p in FIXTURES.rglob("*") if p.is_file() and p.suffix in {".json", ".xml"})
+    return sorted(p for p in FIXTURES.rglob("*") if p.is_file() and p.suffix in {".json", ".xml", ".txt"})
 
 
 def _extract_account_ids(text: str) -> list[str]:
@@ -82,6 +91,14 @@ def _extract_separated_macs(text: str) -> list[str]:
 
 def _invalid_macs(text: str) -> list[str]:
     return [mac for mac in _extract_separated_macs(text) if not mac.upper().startswith(("F0:F0", "F0-F0"))]
+
+
+def _extract_ssids(text: str) -> list[str]:
+    return _SSID_XML.findall(text) + _SSID_IW.findall(text)
+
+
+def _invalid_ssids(text: str) -> list[str]:
+    return [value for value in _extract_ssids(text) if not _SSID_ALLOWED.fullmatch(value)]
 
 
 def test_there_are_fixtures_to_check() -> None:
@@ -127,6 +144,12 @@ def test_source_accounts_are_allowlisted(path: Path) -> None:
 def test_no_leaked_separated_macs(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     assert _invalid_macs(text) == []
+
+
+@pytest.mark.parametrize("path", _fixture_files(), ids=lambda p: p.name)
+def test_ssids_are_placeholders(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert _invalid_ssids(text) == []
 
 
 # Negative controls: each helper must fail closed on a planted leak. These are unit tests on
@@ -195,3 +218,21 @@ def test_separated_mac_helper_rejects_leak() -> None:
 def test_separated_mac_helper_accepts_redacted_namespace() -> None:
     assert _invalid_macs("F0:F0:00:00:00:01") == []
     assert _invalid_macs("F0-F0-00-00-00-01") == []
+
+
+def test_ssid_helper_rejects_leak() -> None:
+    assert _invalid_ssids('<interface type="WIFI_INTERFACE" ssid="HomeNet-5G" />') == ["HomeNet-5G"]
+    assert _invalid_ssids("Connected to f0:f0:00:00:00:01 (on wlan0)\n\tSSID: HomeNet-5G\n") == ["HomeNet-5G"]
+    assert _invalid_ssids("\tSSID: Example-SSID-guest\r\n") == ["Example-SSID-guest"]
+    assert _invalid_ssids('ssid="Example-SSID\n"') == ["Example-SSID\n"]
+
+
+def test_ssid_helper_accepts_placeholders() -> None:
+    assert _invalid_ssids('<interface ssid="Example-SSID" />') == []
+    assert _invalid_ssids('<interface ssid="Example-SSID-2" ssid="" />') == []
+    assert _invalid_ssids("\tSSID: Example-SSID\r\n\tSSID:\n") == []
+
+
+def test_ssid_helper_ignores_bssid_attribute() -> None:
+    # A BSSID is a MAC, which the separated-MAC rule judges; read as an SSID it would be flagged twice.
+    assert _extract_ssids('bssid="f0:f0:00:00:00:01"') == []

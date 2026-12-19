@@ -1,0 +1,18 @@
+Station f0:f0:00:00:00:01 (on wlan0)
+	inactive time:	10 ms
+	rx bytes:	4886650
+	rx packets:	20620
+	tx bytes:	2306427
+	tx packets:	6507
+	tx retries:	3
+	tx failed:	2
+	signal:  	-21 dBm
+	signal avg:	-24 dBm
+	tx bitrate:	135.0 MBit/s MCS 6 40MHz short GI
+	rx bitrate:	65.0 MBit/s MCS 7
+	authorized:	yes
+	authenticated:	yes
+	preamble:	long
+	WMM/WME:	yes
+	MFP:		no
+	TDLS peer:	no
