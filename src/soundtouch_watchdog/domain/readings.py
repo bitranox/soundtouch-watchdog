@@ -8,6 +8,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .wifi import NetworkInfo
 
 __all__ = [
     "RADIO_SOURCE",
@@ -142,7 +146,9 @@ class SpeakerReading:
     own wall time when ``clock_epoch`` was read: a pass reads speaker after speaker, so its start
     can lie minutes before this read, and a clock judged against that start would show the delay
     as drift. ``playing`` is what ``/now_playing`` named; ``None`` when it named nothing (a wedged
-    answer) or the speaker was not read.
+    answer) or the speaker was not read. ``network`` is what ``/networkInfo`` answered, read only
+    while Wi-Fi sampling is on; ``None`` when it was not asked, did not answer or answered garbage,
+    which says nothing about the speaker's other fields: that read never makes a reading unreachable.
     """
 
     device: DeviceRef
@@ -156,6 +162,7 @@ class SpeakerReading:
     clock_read_at: int | None = None
     stored_rows: tuple[StoredRow, ...] | None = None
     error: str = ""
+    network: NetworkInfo | None = None
 
     def resolved(self) -> SpeakerReading:
         """This reading, keyed by the id the speaker gave for itself.
@@ -164,7 +171,8 @@ class SpeakerReading:
         it; a speaker that answers ``/info`` then takes its own id and name. A box that answers
         with a DIFFERENT id than the one it was read as is not that speaker: the address has
         passed to another box (DHCP), so the speaker read as ``device`` did not answer, and
-        nothing the other box said is kept. A reading without ``/info`` is returned unchanged.
+        nothing the other box said is kept (its ``network`` included). A reading without ``/info``
+        is returned unchanged.
 
         Examples:
             >>> listed = DeviceRef("192.0.2.11", "192.0.2.11", "192.0.2.11")

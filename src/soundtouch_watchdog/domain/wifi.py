@@ -20,6 +20,7 @@ from enum import StrEnum
 from .shell import RunEnd, SpeakerAddress
 
 __all__ = [
+    "SET_RETIRE_AFTER_S",
     "STATION_MARKER",
     "Interface",
     "IwLink",
@@ -43,6 +44,14 @@ __all__ = [
     "probe_command",
     "split_probe_output",
 ]
+
+#: How long a row of the Wi-Fi set outlives the last pass that saw its speaker, in seconds. A pass
+#: sees a speaker the service's device list names, and one that answered; neither for an hour means
+#: a speaker that left the site (sold, replaced, a new device id), or one switched off through a
+#: service outage, which the first pass it answers in, or is listed again in, adds back. An hour
+#: bounds the minutes the sampler probes a departed speaker to 60, and spans several site passes,
+#: so a list missing a speaker for one pass never drops a speaker that answers.
+SET_RETIRE_AFTER_S = 3600
 
 #: The line the probe echoes between the two ``iw`` calls. Only a session that got in prints it.
 STATION_MARKER = "===STATION==="
@@ -564,7 +573,8 @@ class NetworkState(StrEnum):
         WIRED: No Wi-Fi interface is connected, an Ethernet one is: the speaker is not sampled.
         UNANSWERED: No answer: the speaker's row in the set is kept as the last good read left it.
         UNCLEAR: An answer, but neither a usable Wi-Fi link nor a wired one, or a connected Wi-Fi
-            interface whose name :class:`Interface` refuses: the speaker is left out.
+            interface whose name :class:`Interface` refuses: the speaker is left out, and a row the
+            set holds for it is kept as the last good read left it.
     """
 
     WIFI = "wifi"
@@ -666,7 +676,7 @@ def judge_network(info: NetworkInfo | None) -> NetworkJudgement:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WifiSetEntry:
-    """One speaker's line for the Wi-Fi set, as a site pass writes it.
+    """One speaker's line for the Wi-Fi set, as a site pass writes it: one per speaker the pass saw.
 
     Attributes:
         device_id: The speaker's device id.

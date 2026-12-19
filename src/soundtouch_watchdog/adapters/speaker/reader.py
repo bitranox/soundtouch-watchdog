@@ -18,6 +18,7 @@ from .parse import (
     SpeakerBodyError,
     parse_clock,
     parse_info,
+    parse_network_info,
     parse_now_playing,
     parse_presets,
     parse_radio_ready,
@@ -27,7 +28,9 @@ from .parse import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-__all__ = ["SPEAKER_PORT", "HttpSpeakerReader"]
+    from soundtouch_watchdog.domain.wifi import NetworkInfo
+
+__all__ = ["SPEAKER_PORT", "HttpSpeakerReader", "NetworkSpeakerReader"]
 
 SPEAKER_PORT = 8090
 
@@ -37,7 +40,10 @@ def _wall_seconds() -> int:
 
 
 class HttpSpeakerReader:
-    """Reads a speaker with five sequential GETs; see Task 7 for why they are sequential."""
+    """Reads a speaker with five sequential GETs; see Task 7 for why they are sequential.
+
+    :class:`NetworkSpeakerReader` adds a sixth, ``/networkInfo``, under the same deadline.
+    """
 
     def __init__(
         self,
@@ -66,6 +72,9 @@ class HttpSpeakerReader:
         One deadline spans every request to the speaker, so one that answers each request slowly
         but inside its timeout still cannot hold the pass past ``budget_s``. That includes the
         clock: an unreadable clock is only ``clock_epoch=None``, but a spent budget is unreachable.
+        A :class:`NetworkSpeakerReader` makes its sixth GET last, under the same deadline, and
+        nothing about it changes the verdict: any failure of it, a budget spent before it
+        included, is only ``network=None``.
         """
         deadline = Deadline.after(self._budget_s, clock=self._monotonic)
         try:
@@ -76,6 +85,7 @@ class HttpSpeakerReader:
             playing = parse_now_playing(now_playing)
             wedged = wedged_by(playing)
             clock_epoch, clock_read_at = self._clock(device, deadline)
+            network = self._network_info(device, deadline)
         except (httpx2.HTTPError, httpx2.InvalidURL, SpeakerBodyError) as exc:
             # httpx2.InvalidURL is NOT a subclass of HTTPError; the URL is built from the device's
             # IP (validated at the AfterTouch client boundary), but catching it here too means a
@@ -91,6 +101,7 @@ class HttpSpeakerReader:
             playing=playing,
             clock_epoch=clock_epoch,
             clock_read_at=clock_read_at,
+            network=network,
         )
 
     def read_clock(self, device: DeviceRef) -> ClockReading:
@@ -116,6 +127,10 @@ class HttpSpeakerReader:
             return None, None
         return epoch, (None if epoch is None else self._now())
 
+    def _network_info(self, device: DeviceRef, deadline: Deadline) -> NetworkInfo | None:
+        """The sixth read, which only :class:`NetworkSpeakerReader` makes: none here."""
+        return None
+
     def _get(self, device: DeviceRef, path: str, deadline: Deadline, *, keep_error_body: bool = False) -> bytes:
         # httpx2.URL builds the request from host/port parts and brackets an IPv6 host itself;
         # an f-string here would put a bare "::1:8090" in the URL, which httpx2 then reads as
@@ -132,3 +147,20 @@ class HttpSpeakerReader:
                 return read_capped(response, limit=MAX_BODY_BYTES, deadline=deadline)
         except BodyRefusedError as exc:
             raise SpeakerBodyError(f"{url}: {exception_text(exc)}") from exc
+
+
+class NetworkSpeakerReader(HttpSpeakerReader):
+    """Reads a speaker as :class:`HttpSpeakerReader` does, then ``/networkInfo`` for the Wi-Fi set.
+
+    Used only while Wi-Fi sampling is on. The sixth GET is advisory: whatever happens to it, the
+    reading is the one the five reads made, with ``network=None``.
+    """
+
+    def _network_info(self, device: DeviceRef, deadline: Deadline) -> NetworkInfo | None:
+        """Read ``/networkInfo`` under the speaker's deadline; any failure is only ``None``."""
+        # Every failure ends here, inside read()'s try: one that escaped would make a speaker that
+        # answered all five reads unreachable over a read only the Wi-Fi set needs (plan M2).
+        try:
+            return parse_network_info(self._get(device, "/networkInfo", deadline))
+        except httpx2.HTTPError, httpx2.InvalidURL, SpeakerBodyError:
+            return None

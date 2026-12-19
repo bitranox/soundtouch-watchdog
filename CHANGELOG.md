@@ -72,6 +72,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   release before this one refuses every key it does not know, so rolling back to it then sets the
   whole state file aside as corrupt (every speaker's last-known-good is taken anew). The key is
   written only while a notice waits and is removed once a message delivered it.
+- While sampling is on, each site pass reads `/networkInfo` from every speaker, inside that
+  speaker's read budget, and records which speakers are on Wi-Fi and by which interface (`wlan0`
+  to `wlan9` only; another name is left out with a warning giving its length, never the name). A
+  failed `/networkInfo` never makes a speaker unreachable or changes an alert; the speaker keeps
+  what its last good answer recorded. A refused write of the set is a warning, never a failed pass.
+  A speaker the service no longer lists and that has not answered for an hour leaves the set, so
+  the sampler stops probing a speaker that left the site; a speaker answering at an address takes
+  it over at once, and the speaker the set held there before leaves the set.
 
 ### Changed
 - A speaker's first ssh contact runs alone, so no two logins append to `known_hosts` at once. The

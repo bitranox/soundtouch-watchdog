@@ -36,11 +36,19 @@ __all__ = [
     "TickingClock",
 ]
 
-_SPEAKER_PATHS = {"/info": "info", "/presets": "presets", "/sources": "sources", "/clockTime": "clock_time"}
+_SPEAKER_PATHS = {
+    "/info": "info",
+    "/presets": "presets",
+    "/sources": "sources",
+    "/clockTime": "clock_time",
+    "/networkInfo": "network_info",
+}
 
 
 class FakeSpeaker:
     """One speaker's bodies. Set ``reachable = False`` to make every request to it refuse.
+
+    ``network_info`` is the ``/networkInfo`` body; ``None`` (the default) answers that path 404.
 
     ``now_playing_next`` holds ``(status, body)`` answers ``/now_playing`` gives first, one per
     read, before it falls back to ``now_playing``; ``after_press`` is the answer it gives from then
@@ -72,6 +80,7 @@ class FakeSpeaker:
         self.reachable = reachable
         self.now_playing_next: list[tuple[int, bytes]] = []
         self.after_press: tuple[int, bytes] | None = None
+        self.network_info: bytes | None = None
 
 
 class FakeStream:
@@ -411,11 +420,7 @@ class FakeSite:
             return self._key(request, speaker)
         if request.method == "POST" and request.url.path == "/storePreset":
             return self._store(request)
-        attribute = _SPEAKER_PATHS.get(request.url.path)
-        if attribute is None:
-            return httpx2.Response(404)
-        body: bytes = getattr(speaker, attribute)
-        return httpx2.Response(200, content=body)
+        return _get(speaker, request.url.path)
 
     def _key(self, request: httpx2.Request, speaker: FakeSpeaker) -> httpx2.Response:
         ip = request.url.host
@@ -454,6 +459,13 @@ class FakeSite:
         listed = self.speakers.items() if ips is None else ((ip, self.speakers[ip]) for ip in ips)
         data = {ip: {"info": {"device_id": s.device_id, "name": s.name}} for ip, s in listed}
         return json.dumps({"success": True, "data": data}).encode()
+
+
+def _get(speaker: FakeSpeaker, path: str) -> httpx2.Response:
+    # A path the speaker holds no body for answers 404, as a real speaker's unknown path does.
+    attribute = _SPEAKER_PATHS.get(path)
+    body: bytes | None = None if attribute is None else getattr(speaker, attribute)
+    return httpx2.Response(404) if body is None else httpx2.Response(200, content=body)
 
 
 def _registry_body(service_base: str) -> bytes:

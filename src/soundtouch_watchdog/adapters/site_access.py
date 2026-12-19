@@ -11,7 +11,7 @@ import httpx2
 from ..application.site import SiteAccess
 from .aftertouch.client import AfterTouchClient, ServiceCallLimits
 from .deadline_transport import DeadlineTransport
-from .speaker.reader import HttpSpeakerReader
+from .speaker.reader import HttpSpeakerReader, NetworkSpeakerReader
 from .stream.prober import HttpStreamProber
 
 if TYPE_CHECKING:
@@ -54,6 +54,8 @@ def site_opener(
     @contextmanager
     def open_site(settings: WatchdogSettings) -> Generator[SiteAccess]:
         limits = settings.timeouts
+        # The sixth GET, /networkInfo, only while Wi-Fi sampling is on: it feeds nothing else.
+        reader = NetworkSpeakerReader if settings.wifi.enabled else HttpSpeakerReader
         with (
             httpx2.Client(timeout=limits.service_s, transport=transport or DeadlineTransport()) as service_http,
             httpx2.Client(timeout=limits.speaker_s, transport=transport or DeadlineTransport()) as speaker_http,
@@ -69,9 +71,7 @@ def site_opener(
                     ),
                     clock=monotonic,
                 ),
-                speakers=HttpSpeakerReader(
-                    speaker_http, budget_s=limits.speaker_budget_s, clock=monotonic, now=real_clock.now
-                ),
+                speakers=reader(speaker_http, budget_s=limits.speaker_budget_s, clock=monotonic, now=real_clock.now),
                 prober=HttpStreamProber(
                     stream_http,
                     max_bytes=limits.stream_max_bytes,

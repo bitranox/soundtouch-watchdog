@@ -1237,6 +1237,23 @@ every site shares.
 | `max_parallel`      | integer         | `8`     | Speakers probed at once, 1..64; more are probed in waves                   |
 | `retention_days`    | integer         | `14`    | Days of samples kept: 1..365                                               |
 
+Which speakers are Wi-Fi speakers, the pass finds out: while `enabled` is true, every site pass
+(and every station pass, which takes a site pass's place) asks each speaker it reads for
+`/networkInfo`, within the speaker's own read budget, and records the set the sampler probes. A
+speaker whose connected Wi-Fi interface is `wlan0` to `wlan9` joins the set with that interface;
+one on its Ethernet port leaves it. A speaker that does not answer, or whose `/networkInfo` answer
+fails, keeps what the last good answer recorded, with its name and address refreshed. A failed
+`/networkInfo` never makes a speaker unreachable or changes any alert. A connected Wi-Fi interface
+with any other name keeps the speaker out of the set and logs a warning that gives the name's
+length, never the name. `exclude` keeps a speaker out of the set and out of sampling.
+
+A speaker leaves the set once no pass has seen it for an hour: a pass sees the speakers the
+service's device list names and every speaker that answers. One the list no longer names, read at
+its last address without an answer, is not seen, so a sold or replaced speaker is probed for at most
+an hour. A speaker that answers at an address takes it over at once: the speaker the set held at
+that address before leaves the set, so the sampler never logs in there expecting the old one. A
+speaker that left the set joins it again on the first pass that finds it on Wi-Fi.
+
 Every value is checked whether or not sampling is on, so switching it on never meets a refusal the
 shipped file hid. Besides each key's range, these are refused (exit 78):
 

@@ -675,6 +675,22 @@ def test_an_unclear_speaker_keeps_its_row_as_it_was(tmp_path: Path) -> None:
     assert _set_rows(path) == [(SPEAKER_1, "Speaker 1", "192.0.2.5", "wlan0", 1, NOW)]
 
 
+def test_every_entry_stamps_seen_at_while_read_at_stays_the_last_answer(tmp_path: Path) -> None:
+    path = _db_path(tmp_path)
+    wired = {"device_id": SPEAKER_2, "ip": "192.0.2.6", "name": "Speaker 2"}
+    with _open(path) as db:
+        db.record_wifi_set([_entry(NetworkState.WIFI), _entry(NetworkState.WIRED, **wired)], read_at=NOW)
+        db.record_wifi_set([_entry(NetworkState.UNANSWERED), _entry(NetworkState.UNCLEAR, **wired)], read_at=NOW + 60)
+        unanswered = _rows(path, "SELECT device_id, read_at, seen_at FROM wifi_speaker ORDER BY device_id")
+        db.record_wifi_set([_entry(NetworkState.WIRED, **wired)], read_at=NOW + 120)
+
+    assert unanswered == [(SPEAKER_1, NOW, NOW + 60), (SPEAKER_2, NOW, NOW + 60)]
+    assert _rows(path, "SELECT device_id, read_at, seen_at FROM wifi_speaker ORDER BY device_id") == [
+        (SPEAKER_1, NOW, NOW + 60),
+        (SPEAKER_2, NOW + 120, NOW + 120),
+    ]
+
+
 def test_a_wifi_entry_without_an_interface_is_refused_and_nothing_of_the_set_is_written(tmp_path: Path) -> None:
     path = _db_path(tmp_path)
     broken = WifiSetEntry(

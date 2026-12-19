@@ -1833,6 +1833,7 @@ def pass_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> Pa
         ),
         wedge_repair=wedge_repair_policy(settings),
         latch_words=latch_words(repair.kinds),
+        wifi_exclude=frozenset(settings.wifi.exclude),
     )
 
 

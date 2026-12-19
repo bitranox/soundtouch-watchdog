@@ -51,6 +51,22 @@ provenance, not a substitute for that check.
 | `clock_time_2015.xml`           | derived from `clock_time_ok.xml`: `utcTime="1436214410"`                                                                                                                                                                                  | the 2015-07-06 reset a power cut produces                                                 |
 | `clock_time_fw20.xml`           | captured 2026-09-27, redacted                                                                                                                                                                                                             | a Wireless Link Adapter's `/clockTime` body                                               |
 
+`network_info_wifi.xml` and `network_info_wired.xml` are re-typed, not run through
+`redact_captures.py`: their structure is the `/networkInfo` answer measured on two speakers on
+2026-12-05 (design `docs/plans/2026-12-05-wifi-sampler-design.md`, section 2): `<networkInfo
+wifiProfileCount="1"><interfaces>`, one `<interface>` per interface with `type`, `name`,
+`macAddress`, `ipAddress` and `state`, and on a Wi-Fi interface `ssid`, `frequencyKHz`, `signal`
+and `mode`. The interface names, states, the Wi-Fi interface's `frequencyKHz` and `signal` are the
+measured ones; MACs are in the `F0F0` namespace, addresses in `192.0.2.0/24`, the SSID is the
+placeholder. The `type` and `mode` values and the disconnected interfaces' `frequencyKHz` and
+`signal` are placeholders (the design does not record them); the parser reads only `type`, `name`,
+`state` and `ipAddress`, and the judgement only `name` and `state`.
+
+| File                     | Provenance                         | Stands for                                                                    |
+|--------------------------|------------------------------------|-------------------------------------------------------------------------------|
+| `network_info_wifi.xml`  | re-typed in the measured structure | a Wi-Fi speaker: `eth0` disconnected, `wlan0` connected, `wlan1` disconnected |
+| `network_info_wired.xml` | re-typed in the measured structure | a wired speaker: `eth0` connected, `wlan0` disconnected with no address       |
+
 ## wifi/
 
 Re-typed, not run through `redact_captures.py`: the format (line by line, tabs kept, including the

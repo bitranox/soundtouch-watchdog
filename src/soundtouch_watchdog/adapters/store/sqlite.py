@@ -55,7 +55,7 @@ from ...domain.errors import (
 )
 from ...domain.shell import SpeakerAddress
 from ...domain.text import exception_text
-from ...domain.wifi import Interface, NetworkState, Sample, WifiSpeaker
+from ...domain.wifi import SET_RETIRE_AFTER_S, Interface, NetworkState, Sample, WifiSpeaker
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -104,7 +104,8 @@ CREATE TABLE sample (
 ) WITHOUT ROWID;
 CREATE TABLE wifi_speaker (
     device_id TEXT PRIMARY KEY, name TEXT NOT NULL, ip TEXT NOT NULL,
-    interface TEXT, wifi INTEGER NOT NULL, read_at INTEGER NOT NULL
+    interface TEXT, wifi INTEGER NOT NULL, read_at INTEGER NOT NULL,
+    seen_at INTEGER NOT NULL              -- the last pass that saw the speaker, epoch seconds
 );
 CREATE TABLE import_done (
     source TEXT PRIMARY KEY, imported_at INTEGER NOT NULL,
@@ -135,12 +136,17 @@ _WRITER_PRAGMAS = (
 # The columns in schema order, which is the order of Sample's fields (a test pins the two together).
 _SAMPLE_FIELDS = tuple(field.name for field in dataclasses.fields(Sample))
 _INSERT_SAMPLE = "INSERT OR IGNORE INTO sample VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+# seen_at is set on insert only because the column is NOT NULL; _MARK_SEEN stamps every entry's row.
 _UPSERT_SPEAKER = (
-    "INSERT INTO wifi_speaker (device_id, name, ip, interface, wifi, read_at) VALUES (?, ?, ?, ?, ?, ?) "
+    "INSERT INTO wifi_speaker (device_id, name, ip, interface, wifi, read_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
     "ON CONFLICT (device_id) DO UPDATE SET name = excluded.name, ip = excluded.ip, "
     "interface = excluded.interface, wifi = excluded.wifi, read_at = excluded.read_at"
 )
 _REFRESH_ADDRESS = "UPDATE wifi_speaker SET name = ?, ip = ? WHERE device_id = ?"
+_MARK_SEEN = "UPDATE wifi_speaker SET seen_at = ? WHERE device_id = ?"
+# A row an answer of this set wrote carries this set's read_at; every other row at that address is stale.
+_RETIRE_AT_ADDRESS = "DELETE FROM wifi_speaker WHERE ip = ? AND read_at <> ?"
+_RETIRE_UNSEEN = "DELETE FROM wifi_speaker WHERE seen_at < ?"
 _SELECT_WIFI = "SELECT device_id, name, ip, interface FROM wifi_speaker WHERE wifi = 1 ORDER BY device_id"
 
 
@@ -469,15 +475,28 @@ def _record_entry(connection: sqlite3.Connection, entry: WifiSetEntry, *, read_a
     match entry.state:
         case NetworkState.WIFI:
             connection.execute(
-                _UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, _interface_name(entry), 1, read_at)
+                _UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, _interface_name(entry), 1, read_at, read_at)
             )
         case NetworkState.WIRED:
-            connection.execute(_UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, None, 0, read_at))
+            connection.execute(_UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, None, 0, read_at, read_at))
         case NetworkState.UNANSWERED:
             # Keeps the Wi-Fi status and its read time from the last good read; refreshes a row only.
             connection.execute(_REFRESH_ADDRESS, (entry.name, entry.ip, entry.device_id))
         case NetworkState.UNCLEAR:
             pass
+
+
+def _retire(connection: sqlite3.Connection, entries: Sequence[WifiSetEntry], *, read_at: int) -> None:
+    """Mark every entry's speaker seen, then delete the rows the set no longer holds.
+
+    A speaker that answered (``WIFI`` or ``WIRED``) takes its address from every row of another
+    speaker there: the sampler would log in at that address and read another box. A row no pass saw
+    for :data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_S` goes: its speaker left the site.
+    """
+    connection.executemany(_MARK_SEEN, ((read_at, entry.device_id) for entry in entries))
+    answered = (entry for entry in entries if entry.state in {NetworkState.WIFI, NetworkState.WIRED})
+    connection.executemany(_RETIRE_AT_ADDRESS, ((entry.ip, read_at) for entry in answered))
+    connection.execute(_RETIRE_UNSEEN, (read_at - SET_RETIRE_AFTER_S,))
 
 
 class WatchdogDb:
@@ -622,10 +641,14 @@ class WatchdogDb:
 
         ``WIFI`` stores the speaker as Wi-Fi with its interface, ``WIRED`` as not Wi-Fi; both stamp
         ``read_at``. ``UNANSWERED`` refreshes the name and address of a speaker the set holds and
-        keeps the rest; ``UNCLEAR`` changes nothing.
+        keeps the rest; ``UNCLEAR`` changes nothing. Every entry stamps its row's ``seen_at``. Then
+        an answer (``WIFI``, ``WIRED``) retires every row of another speaker at its address, and
+        every row whose ``seen_at`` is older than ``read_at`` less
+        :data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_S` is retired; its samples stay
+        for retention to age out.
 
         Args:
-            entries: One entry per speaker the pass read.
+            entries: One entry per speaker the pass saw.
             read_at: The pass's time, epoch seconds.
 
         Raises:
@@ -635,3 +658,4 @@ class WatchdogDb:
         with _translated(), _immediate(self._connection):
             for entry in entries:
                 _record_entry(self._connection, entry, read_at=read_at)
+            _retire(self._connection, entries, read_at=read_at)

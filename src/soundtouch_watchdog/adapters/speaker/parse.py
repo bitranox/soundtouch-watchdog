@@ -15,12 +15,14 @@ from lxml import etree
 from soundtouch_watchdog.domain.locations import decode_stream
 from soundtouch_watchdog.domain.readings import RADIO_SOURCE, NowPlaying, Preset, SpeakerInfo
 from soundtouch_watchdog.domain.text import exception_text
+from soundtouch_watchdog.domain.wifi import NetworkInfo, NetworkInterface
 
 __all__ = [
     "MAX_BODY_BYTES",
     "SpeakerBodyError",
     "parse_clock",
     "parse_info",
+    "parse_network_info",
     "parse_now_playing",
     "parse_presets",
     "parse_radio_ready",
@@ -149,6 +151,46 @@ def parse_clock(body: bytes) -> int | None:
         return None
     parsed = int(value)
     return parsed if parsed > 0 else None
+
+
+def parse_network_info(body: bytes) -> NetworkInfo:
+    """Read ``/networkInfo``: one interface per ``interfaces/interface`` element, in the answer's order.
+
+    Only the attributes the Wi-Fi set is judged by are kept (``type``, ``name``, ``state`` and
+    ``ipAddress``); a missing one reads as ``""``. The values are kept as the speaker wrote them:
+    the interface name is untrusted until :class:`~soundtouch_watchdog.domain.wifi.Interface`
+    accepts it. Memory: the one capped body and one small record per element in it.
+
+    Args:
+        body: The answer's body.
+
+    Returns:
+        The interfaces the answer lists.
+
+    Raises:
+        SpeakerBodyError: The body is over :data:`MAX_BODY_BYTES`, not XML, or not ``<networkInfo>``.
+
+    Examples:
+        >>> body = b'<networkInfo><interfaces><interface name="wlan0"/></interfaces></networkInfo>'
+        >>> parse_network_info(body).interfaces[0].name
+        'wlan0'
+        >>> parse_network_info(b"<info/>")
+        Traceback (most recent call last):
+        ...
+        soundtouch_watchdog.adapters.speaker.parse.SpeakerBodyError: expected <networkInfo>, got <info>
+    """
+    root = _parse(body, "networkInfo")
+    return NetworkInfo(
+        interfaces=tuple(
+            NetworkInterface(
+                kind=element.get("type", ""),
+                name=element.get("name", ""),
+                state=element.get("state", ""),
+                ip=element.get("ipAddress", ""),
+            )
+            for element in root.iterfind("interfaces/interface")
+        )
+    )
 
 
 def _refuse_oversized(body: bytes) -> None:

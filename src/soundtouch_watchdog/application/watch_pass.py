@@ -86,6 +86,7 @@ from .account_repair import AccountRepairRun, repair_first_account
 from .clock_repair import ClockRepairRun, repair_clocks
 from .site import read_site
 from .wedge_repair import WedgePorts, WedgeRepairRun, run_press
+from .wifi_set import record_wifi_set
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -105,7 +106,7 @@ if TYPE_CHECKING:
     from .account_repair import AccountRepairPorts, AccountRepairResult
     from .clock_repair import ClockRepairPorts
     from .pass_guard import PassGuard
-    from .ports import StateStore
+    from .ports import StateStore, WifiSetStore
     from .site import SiteAccess
     from .state import FirstPassSummary, StoredState
 
@@ -198,6 +199,7 @@ class PassConfig:
             account step, on what the clock step left of the repair budget.
         latch_words: What the site latch stops, as the configured kinds name it, for every line
             that announces the latch.
+        wifi_exclude: Speaker names and device ids the Wi-Fi set never holds.
     """
 
     policy: AlertPolicy
@@ -213,6 +215,7 @@ class PassConfig:
     latch_words: LatchWords
     tz: tzinfo | None = None
     wedge_repair: WedgePolicy = NO_WEDGE_REPAIR
+    wifi_exclude: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -296,6 +299,7 @@ def run_pass(
     clock_repair: ClockRepairPorts | None = None,
     account_repair: AccountRepairPorts | None = None,
     wedge_repair: WedgePorts | None = None,
+    wifi_set: WifiSetStore | None = None,
 ) -> PassOutcome:
     """Run one watched pass under the state lock and save its state.
 
@@ -316,6 +320,10 @@ def run_pass(
     repairs too. The wedge step (:mod:`.wedge_repair`) runs before the account step; a pass whose
     wedge step ran repairs no account: one repair per pass, site-wide.
 
+    While Wi-Fi sampling is on (``wifi_set`` given), a site or station pass records the set of
+    Wi-Fi speakers from what it read (:mod:`.wifi_set`), right after the read; a refused write is
+    a warning, never a failed pass.
+
     Args:
         access: Open connections for this pass; its clock supplies the pass's time.
         store: The state store; ``serve``'s creates the state file.
@@ -327,6 +335,7 @@ def run_pass(
             speaker's button through, with the settle's wait; ``None`` runs dry runs only.
         wedge_repair: The presser ``serve`` presses POWER through, with the settle's wait (a dry
             run waits its settle too); ``None`` runs dry runs only, waiting with ``time.sleep``.
+        wifi_set: The store the set of Wi-Fi speakers is written to; ``None`` while sampling is off.
 
     Returns:
         What the pass read, found and made due, and the state it saved. Nothing is delivered and
@@ -350,6 +359,7 @@ def run_pass(
         )
         width = pass_ending_width(prior, shortest=config.account_ending_chars, site=site)
         this = _Pass(kind, now, probe_stations, config, width)
+        _record_wifi_set(wifi_set, site, this)
         prior = _interrupted(prior, site, this)
         run = _clock_repair_run(access, this, ports=clock_repair, save=_saver(store, prior))
         clocked = _judged(_repaired(site, prior, this=this, run=run), this)
@@ -397,6 +407,16 @@ def run_pass(
         account_reports=judged.reports.account,
         wedge_reports=judged.reports.wedge,
     )
+
+
+def _record_wifi_set(store: WifiSetStore | None, site: SiteReading, this: _Pass) -> None:
+    # Every kind reads every speaker, but a station pass stands in for its tick's site pass (the
+    # first pass after a start is one), while a recheck only confirms held alerts and moves nothing
+    # else (PassKind): the set follows the regular cadence.
+    if store is None or this.kind is PassKind.RECHECK:
+        return
+    listed = frozenset(device.device_id for device in site.listed)
+    record_wifi_set(store, site.speakers, listed=listed, exclude=this.config.wifi_exclude, read_at=this.now)
 
 
 def _clock_repair_run(

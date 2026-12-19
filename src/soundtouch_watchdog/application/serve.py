@@ -184,7 +184,17 @@ if TYPE_CHECKING:
     from .delivery import Delivery
     from .floor_gate import Gated
     from .pass_guard import DeadlineBudget, StateLock
-    from .ports import Clock, ClockSetter, Heartbeat, KeyPresser, Notifier, PresetStorer, RepairWriter, StateStore
+    from .ports import (
+        Clock,
+        ClockSetter,
+        Heartbeat,
+        KeyPresser,
+        Notifier,
+        PresetStorer,
+        RepairWriter,
+        StateStore,
+        WifiSetStore,
+    )
     from .site import SiteAccess
     from .state import StoredState
     from .watch_pass import PassConfig, PassOutcome
@@ -297,6 +307,8 @@ class ServePorts:
         check_wifi_db: Checks the Wi-Fi sample database at the start and moves a damaged one
             aside, given the clock's reading to name it by; returns where it moved it, or ``None``.
             ``None`` while sampling is off: a site that does not sample never opens or checks the file.
+        wifi_set: Where each site and station pass records the set of Wi-Fi speakers
+            (:mod:`.wifi_set`); ``None`` while Wi-Fi sampling is off, and then nothing is recorded.
     """
 
     open_site: Callable[[], AbstractContextManager[SiteAccess]]
@@ -311,6 +323,7 @@ class ServePorts:
     key_presser: KeyPresser | None = None
     preset_storer: PresetStorer | None = None
     check_wifi_db: Callable[[int], Path | None] | None = None
+    wifi_set: WifiSetStore | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -978,6 +991,7 @@ class ServeLoop:
                 clock_repair=clocks,
                 account_repair=accounts,
                 wedge_repair=presses,
+                wifi_set=self._ports.wifi_set,
             )
 
     def _deliver(self, outcome: PassOutcome, guard: PassGuard) -> None:
