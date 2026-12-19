@@ -23,9 +23,10 @@ see whether the watchdog is alive. So it judges the user it runs as, and changes
   removed, and the state file is opened for writing and closed untouched. A state file this user
   may not write is no problem: a save replaces it through the directory. A probe file that could
   not be removed is a problem naming it.
-* While the clock repair is live (``serve`` then sets reset clocks over ssh), whether this user
-  finds its ssh program (:class:`~.ports.Which`); otherwise ssh is not looked for, as ``serve``
-  never runs it then.
+* While the clock repair is live (``serve`` then sets reset clocks over ssh) or Wi-Fi sampling is
+  on (``serve`` then logs in to the Wi-Fi speakers over ssh), whether this user finds the ssh
+  program and the ``ssh-keygen`` that goes with it (:class:`~.ports.Which`), naming what needs
+  them; otherwise neither is looked for, as ``serve`` never runs them then.
 * What the state says: the last completed pass and its age against the site interval, a failing
   streak and whether it was reported, a corrupt notice no message carried yet, the alert keys that
   are alerting, the notifiers that keep failing, and the account repair: whether it is latched off
@@ -89,6 +90,8 @@ __all__ = [
     "SelfCheckReport",
     "SelfCheckVerdict",
     "ShortPresence",
+    "SshNeed",
+    "SshUse",
     "StateAccess",
     "StateSummary",
     "run_self_check",
@@ -134,8 +137,54 @@ class ProblemKind(StrEnum):
     NOTIFIER_FAILING = "notifier-failing"
     #: Every message is switched off for every configured notifier: serve would send nothing.
     SENDS_NOTHING = "sends-nothing"
-    #: The clock repair is live, but this user finds no program by its ssh's name.
+    #: The clock repair is live or Wi-Fi sampling is on, but this user finds no program by the ssh's name.
     SSH_MISSING = "ssh-missing"
+
+
+class SshNeed(StrEnum):
+    """What in ``serve`` runs ssh, as a problem names it."""
+
+    CLOCK_REPAIR = "the clock repair"
+    WIFI_SAMPLING = "Wi-Fi sampling"
+
+    @property
+    def state(self) -> str:
+        """The state that makes it run ssh: what the ``ssh-missing`` problem names first.
+
+        Examples:
+            >>> SshNeed.CLOCK_REPAIR.state, SshNeed.WIFI_SAMPLING.state
+            ('the clock repair is live', 'Wi-Fi sampling is on')
+        """
+        return f"{self.value} is live" if self is SshNeed.CLOCK_REPAIR else f"{self.value} is on"
+
+    @property
+    def loss(self) -> str:
+        """What ``serve`` cannot do without ssh.
+
+        Examples:
+            >>> SshNeed.WIFI_SAMPLING.loss
+            "sample the speakers' Wi-Fi"
+        """
+        return "set a reset clock" if self is SshNeed.CLOCK_REPAIR else "sample the speakers' Wi-Fi"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SshUse:
+    """The ssh program ``serve`` runs, and what runs it.
+
+    Attributes:
+        binary: The ssh program as configured: a name looked up on ``PATH``, or an absolute path.
+        needed_by: What runs it, in a fixed order (the clock repair first); never empty, since
+            nothing running ssh is no use at all (``None`` in :class:`SelfCheckConfig`).
+        keygen: The ``ssh-keygen`` the speaker shell asks whether a speaker is in ``known_hosts``
+            (the one beside ``binary`` when that is a path). Named by whoever builds this from the
+            settings, as that rule lives in the speaker shell's adapter, which this layer cannot
+            import.
+    """
+
+    binary: str
+    needed_by: tuple[SshNeed, ...]
+    keygen: str
 
 
 class SelfCheckVerdict(StrEnum):
@@ -201,8 +250,8 @@ class SelfCheckConfig:
             (:attr:`~.routing.MessageRouting.sends_nothing`).
         sends_nothing_message: What to say then; names the configuration's own keys, so the
             configuration's side supplies it.
-        clock_ssh: The ssh program the clock repair runs while it is live, as configured; ``None``
-            while it is not, when ``serve`` builds no clock setter and runs no ssh.
+        ssh: The ssh program ``serve`` runs and what runs it, while the clock repair is live or
+            Wi-Fi sampling is on; ``None`` while neither, when ``serve`` runs no ssh.
         repair_modes: Each kind repair acts on, with its effective mode; empty while repair is off.
         account_ending_chars: How many last characters of an account id the report shows.
         latch_words: What the site latch stops, as the configured kinds name it.
@@ -219,7 +268,7 @@ class SelfCheckConfig:
     no_notifier: str
     sends_nothing: bool
     sends_nothing_message: str
-    clock_ssh: str | None = None
+    ssh: SshUse | None = None
     repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
     account_ending_chars: int = ACCOUNT_ENDING_CHARS
     latch_words: LatchWords
@@ -355,20 +404,20 @@ class SelfCheckReport:
 def run_self_check(
     store: StateStore, *, probe: ProbeStateAccess, which: Which, config: SelfCheckConfig, now: int
 ) -> SelfCheckReport:
-    """Check the notifiers, the clock repair's ssh and the state as this user meets them; see the module.
+    """Check the notifiers, the ssh ``serve`` runs and the state as this user meets them; see the module.
 
     Args:
         store: The state store; one that may not create the state file.
         probe: Proves whether this user may write the state.
-        which: Finds a program as this user's ``PATH`` does; asked only while the clock repair is live.
-        config: The notifiers, the heartbeat, the site interval and the clock repair's ssh.
+        which: Finds a program as this user's ``PATH`` does; asked only while something runs ssh.
+        config: The notifiers, the heartbeat, the site interval and the ssh ``serve`` runs.
         now: Epoch seconds of the check, the last pass's age is measured from.
 
     Returns:
         What was found, every problem listed.
     """
     report = SelfCheckReport(state_path=store.path, checked_at=now, config=config)
-    found = (*_configuration_problems(config), *_ssh_problems(config.clock_ssh, which=which))
+    found = (*_configuration_problems(config), *_ssh_problems(config.ssh, which=which))
     try:
         checked = _checked_state(store, probe=probe, config=config, now=now)
     except _REFUSALS as exc:
@@ -385,15 +434,29 @@ def _configuration_problems(config: SelfCheckConfig) -> tuple[Problem, ...]:
     return ()
 
 
-def _ssh_problems(clock_ssh: str | None, *, which: Which) -> tuple[Problem, ...]:
-    """The clock repair is live and this user finds no program by its ssh's name."""
-    if clock_ssh is None or which(clock_ssh) is not None:
+def _ssh_problems(ssh: SshUse | None, *, which: Which) -> tuple[Problem, ...]:
+    """Something in ``serve`` runs ssh and this user finds no ssh, or no ssh-keygen; the message names what."""
+    if ssh is None:
         return ()
-    message = (
-        f"the clock repair is live, but this user finds no ssh program {clock_ssh!r}: serve cannot set a "
-        "reset clock (install an ssh client, or name the one to run in [watchdog.ssh] binary)"
-    )
-    return (Problem(ProblemKind.SSH_MISSING, message),)
+    states = " and ".join(need.state for need in ssh.needed_by)
+    if which(ssh.binary) is None:
+        losses = " or ".join(need.loss for need in ssh.needed_by)
+        message = (
+            f"{states}, but this user finds no ssh program {ssh.binary!r}: serve cannot {losses} "
+            "(install an ssh client, or name the one to run in [watchdog.ssh] binary)"
+        )
+        return (Problem(ProblemKind.SSH_MISSING, message),)
+    if which(ssh.keygen) is None:
+        # serve still runs, so the message says what it costs: the shell cannot tell a speaker it
+        # knows, and the first-contact lock then serialises every call.
+        message = (
+            f"{states}, but this user finds no ssh-keygen program {ssh.keygen!r}, the one that goes with ssh "
+            f"{ssh.binary!r}: without it every ssh call is a first contact and runs alone under the "
+            "process-wide lock, so serve reaches the speakers one at a time (install the ssh-keygen of "
+            "that ssh client)"
+        )
+        return (Problem(ProblemKind.SSH_MISSING, message),)
+    return ()
 
 
 def state_refusal(store: StateStore) -> Problem | None:

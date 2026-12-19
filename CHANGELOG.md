@@ -40,6 +40,23 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   registry clean. Roll back once the registry reads clean again and the recovery of any such
   alert went out more than `cooldown_s` ago.
 
+### Added
+- **`[watchdog.wifi]`**, shipped in `68-watchdog-reachability.toml` and off by default
+  (`enabled = false`): the settings of the Wi-Fi sampler, `exclude`, `sample_interval_s`,
+  `tcp_timeout_s`, `ssh_timeout_s`, `max_parallel` and `retention_days`. They are checked whether
+  or not sampling is on, and refused (exit 78): a `sample_interval_s` that does not divide 3600;
+  `tcp_timeout_s` plus `ssh_timeout_s` not shorter than `sample_interval_s`; while sampling is on,
+  that sum above `[watchdog.intervals] pass_deadline_s`; and an `exclude` entry that is blank or
+  holds a control character, named by its position.
+- While sampling is on, `self-check` looks up the ssh program as it does while the clock repair is
+  live, and its `ssh-missing` problem names what needs ssh: the clock repair, Wi-Fi sampling, or
+  both. Its JSON is unchanged. A state directory ssh would misread is refused while sampling is
+  on too, naming the sampler.
+- While the clock repair is live or sampling is on, `self-check` also looks up the `ssh-keygen`
+  that goes with the ssh program (beside `[watchdog.ssh] binary` when that is a path); an ssh found
+  without it is an `ssh-missing` problem naming `ssh-keygen`, as without it every ssh call is a
+  first contact and runs alone.
+
 ### Changed
 - A speaker's first ssh contact runs alone, so no two logins append to `known_hosts` at once. The
   watchdog asks `ssh-keygen -F` (the one beside `[watchdog.ssh] binary` when that is a path)

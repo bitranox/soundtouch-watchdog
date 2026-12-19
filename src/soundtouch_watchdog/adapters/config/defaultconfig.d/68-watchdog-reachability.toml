@@ -1,13 +1,14 @@
 # ==============================================================================
-# Watchdog reachability - how the watchdog logs in to a speaker over ssh
+# Watchdog reachability - how the watchdog logs in to a speaker over ssh, and the
+# Wi-Fi sampler that does so every minute
 # ==============================================================================
 #
 # Environment variables and .env keys are named as in 60-watchdog-site.toml, e.g.
 #   SOUNDTOUCH_WATCHDOG___WATCHDOG__SSH__USER=root
 #
 [watchdog.ssh]
-# Every ssh the watchdog runs logs in as this table says: today the clock repair's
-# ([watchdog.repair.clock]). A configuration that still sets ssh_user or ssh_binary in
+# Every ssh the watchdog runs logs in as this table says: the clock repair's
+# ([watchdog.repair.clock]) and the Wi-Fi sampler's ([watchdog.wifi]). A configuration that still sets ssh_user or ssh_binary in
 # [watchdog.repair.clock] is refused (exit 78) with a message naming the key here.
 
 # Purpose: The user ssh logs in to a speaker as
@@ -18,3 +19,40 @@ user = "root"
 # Purpose: The ssh client program, a name found on PATH or an absolute path
 # Type: string, not empty, without control characters (NUL included)
 binary = "ssh"
+
+[watchdog.wifi]
+# The Wi-Fi sampler: while enabled, serve probes every Wi-Fi speaker once per sample interval
+# (a TCP connect to port 8090, then one ssh call reading the speaker's link). Nothing is sampled
+# while enabled is false; every value below is checked all the same. Turn it on per site, in that
+# site's host configuration. tcp_timeout_s + ssh_timeout_s (one speaker's worst case) must be
+# shorter than sample_interval_s, and while enabled it must not exceed
+# [watchdog.intervals] pass_deadline_s (a stop of serve waits for the probes already running).
+# While enabled, the state directory holds the speakers' known_hosts, as for the clock repair.
+
+# Purpose: Sample the Wi-Fi speakers' link
+# Type: boolean
+enabled = false
+
+# Purpose: Speakers never sampled, each by its name or its device id
+# Type: list of strings, each non-blank and free of control characters
+exclude = []
+
+# Purpose: Seconds between two samples of a speaker, on the wall-clock grid
+# Type: integer, 30..3600, dividing 3600 (so the grid and the hourly cells line up)
+sample_interval_s = 60
+
+# Purpose: Seconds port 8090 has to accept the connect for the speaker to count as reachable
+# Type: number, above 0 and at most 30
+tcp_timeout_s = 3.0
+
+# Purpose: Seconds one ssh call to the speaker may take, whole
+# Type: integer, 5..120
+ssh_timeout_s = 30
+
+# Purpose: Speakers probed at once; more are probed in waves
+# Type: integer, 1..64
+max_parallel = 8
+
+# Purpose: Days of samples kept
+# Type: integer, 1..365
+retention_days = 14

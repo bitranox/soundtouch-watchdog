@@ -11,11 +11,14 @@ import rich_click as click
 from click.exceptions import Exit
 
 from soundtouch_watchdog.adapters.config.watchdog import account_repair_policy, message_routing, serve_stop_sizing
+from soundtouch_watchdog.adapters.speaker.ssh import keygen_beside
 from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.application.self_check import (
     ProblemKind,
     SelfCheckConfig,
     SelfCheckVerdict,
+    SshNeed,
+    SshUse,
     run_self_check,
     state_refusal,
 )
@@ -83,8 +86,8 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
     It checks the configuration, that a notifier is configured, that one configured notifier
     carries both the ``account-short`` alert and the repair reports while account repair is on (dry
     run included; refused otherwise, with no notifier at all among it), that this user finds the
-    clock repair's ssh program while that repair is live, that this user may read and write the state
-    file and its directory and take the state lock, and whether another process holds the lock now
+    ssh program while the clock repair is live or Wi-Fi sampling is on, that this user may read and
+    write the state file and its directory and take the state lock, and whether another process holds the lock now
     (never waited for). The state is read without the lock and nothing in it is changed: a corrupt
     file is left for serve. Then: the last completed pass and its age, failing passes, a corrupt
     state not yet reported, alerting keys, failing notifiers, each repair kind's mode (live or dry
@@ -134,8 +137,7 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
         no_notifier=NO_NOTIFIER,
         sends_nothing=routing.sends_nothing,
         sends_nothing_message=SENDS_NOTHING,
-        # The rule that builds serve's clock setter (composition.clock_setter_for): ssh only then.
-        clock_ssh=settings.ssh.binary if settings.repair.sets_clocks else None,
+        ssh=_ssh_use(settings),
         repair_modes=settings.repair.repair_modes,
         account_ending_chars=settings.alerts.account_ending_chars,
         latch_words=latch_words(settings.repair.kinds),
@@ -163,6 +165,26 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
     else:
         safe_console.echo(render_self_check_text(report, tz=settings.alerts.zone()))
     ctx.exit(_EXIT[report.verdict])
+
+
+def _ssh_use(settings: WatchdogSettings) -> SshUse | None:
+    """The ssh ``serve`` runs under these settings and what runs it; ``None`` while nothing does.
+
+    The clock repair runs it while it sets clocks (the rule that builds serve's clock setter,
+    composition.clock_setter_for), the Wi-Fi sampler while it is enabled. The ``ssh-keygen`` looked
+    up beside it is the one the speaker shell runs (:func:`~.speaker.ssh.keygen_beside`).
+    """
+    needs = tuple(
+        need
+        for need, on in (
+            (SshNeed.CLOCK_REPAIR, settings.repair.sets_clocks),
+            (SshNeed.WIFI_SAMPLING, settings.wifi.enabled),
+        )
+        if on
+    )
+    if not needs:
+        return None
+    return SshUse(binary=settings.ssh.binary, needed_by=needs, keygen=keygen_beside(settings.ssh.binary))
 
 
 def _state_problems(cli_ctx: CLIContext, settings: WatchdogSettings) -> tuple[RefusalProblem, ...]:

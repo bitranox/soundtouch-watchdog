@@ -95,6 +95,7 @@ __all__ = [
     "Timeouts",
     "WatchdogSettings",
     "WedgedRepairSettings",
+    "WifiSettings",
     "account_repair_policy",
     "alert_policy",
     "budget_advice",
@@ -560,6 +561,78 @@ class SshSettings(BaseModel, frozen=True, extra="forbid"):
         if not value or any(is_control_character(character) for character in value):
             raise ValueError(_SSH_BINARY_RULE)
         return value
+
+
+#: The sample interval must divide this, so the sampling grid and the hourly cells of the report line up.
+_HOUR_S = 3600
+
+
+class WifiSettings(BaseModel, frozen=True, extra="forbid"):
+    """Whether ``serve`` samples the Wi-Fi speakers' link, and how: ``[watchdog.wifi]``.
+
+    Nothing samples while ``enabled`` is false; every value is checked all the same, so switching
+    it on at a site never meets a refusal the shipped file hid. One speaker's probe is a TCP
+    connect bounded by ``tcp_timeout_s`` and one ssh call bounded by ``ssh_timeout_s``, so their
+    sum is its worst case: it must be shorter than ``sample_interval_s``, or a round of one speaker
+    could never fit its interval. While sampling is on it must not exceed the pass deadline either
+    (checked by :class:`WatchdogSettings`, which sees the deadline). ``sample_interval_s`` divides
+    3600, so the grid and the hourly cells line up. ``exclude`` holds speaker names or device ids
+    never sampled, each kept without surrounding blanks; a blank entry, or one holding a control
+    or invisible formatting character, is refused by its position (its text may not print safely).
+    The whole list is held, one string per entry, as the configuration writes it.
+
+    Examples:
+        >>> WifiSettings().enabled, WifiSettings().sample_interval_s
+        (False, 60)
+        >>> WifiSettings(exclude=(" Speaker 1 ",)).exclude
+        ('Speaker 1',)
+    """
+
+    enabled: bool = False
+    exclude: tuple[str, ...] = ()
+    sample_interval_s: int = Field(default=60, ge=30, le=_HOUR_S)
+    tcp_timeout_s: float = Field(default=3.0, gt=0, le=30)
+    ssh_timeout_s: int = Field(default=30, ge=5, le=120)
+    max_parallel: int = Field(default=8, ge=1, le=64)
+    retention_days: int = Field(default=14, ge=1, le=365)
+
+    @field_validator("exclude")
+    @classmethod
+    def _named_entries(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        cleaned = tuple(entry.strip() for entry in value)
+        for position, entry in enumerate(cleaned, start=1):
+            if not entry:
+                raise ValueError(f"entry {position} is blank; remove it")
+            # The position, never the text: a refused entry is what may not print safely.
+            if any(is_control_character(character) for character in entry):
+                raise ValueError(f"entry {position} holds a control character or an invisible formatting character")
+        return cleaned
+
+    @field_validator("sample_interval_s")
+    @classmethod
+    def _divides_the_hour(cls, value: int) -> int:
+        if _HOUR_S % value:
+            raise ValueError(f"must divide {_HOUR_S}, so the sampling grid and the hourly cells line up")
+        return value
+
+    @model_validator(mode="after")
+    def _one_probe_fits_one_interval(self) -> WifiSettings:
+        if self.tcp_timeout_s + self.ssh_timeout_s >= self.sample_interval_s:
+            raise ValueError(
+                f"tcp_timeout_s ({self.tcp_timeout_s:g}) plus ssh_timeout_s ({self.ssh_timeout_s}) must be shorter "
+                f"than sample_interval_s ({self.sample_interval_s}): one speaker's probe must fit in one interval"
+            )
+        return self
+
+    @property
+    def probe_s(self) -> float:
+        """One speaker's worst case: the TCP connect's bound plus the ssh call's.
+
+        Examples:
+            >>> WifiSettings().probe_s
+            33.0
+        """
+        return self.tcp_timeout_s + self.ssh_timeout_s
 
 
 class ClockRepairSettings(BaseModel, frozen=True, extra="forbid"):
@@ -1090,6 +1163,7 @@ class WatchdogSettings(BaseModel, frozen=True, extra="forbid", hide_input_in_err
     state: StateSettings = Field(default_factory=StateSettings)
     repair: RepairSettings = Field(default_factory=RepairSettings)
     ssh: SshSettings = Field(default_factory=SshSettings)
+    wifi: WifiSettings = Field(default_factory=WifiSettings)
     service_manager: ServiceManagerSettings = Field(default_factory=ServiceManagerSettings)
 
     @field_validator("service_url")
@@ -1125,7 +1199,12 @@ class WatchdogSettings(BaseModel, frozen=True, extra="forbid", hide_input_in_err
         # every check here together, so following the messages loads.
         problems = [
             problem
-            for problem in (_delivery_problem(self), *_repair_problems(self), _known_hosts_problem(self))
+            for problem in (
+                _delivery_problem(self),
+                *_repair_problems(self),
+                _wifi_deadline_problem(self),
+                _known_hosts_problem(self),
+            )
             if problem
         ]
         if problems:
@@ -1242,6 +1321,8 @@ def _press_problem(settings: WatchdogSettings, *, slow_s: float) -> list[str]:
 #: What makes the clock repair live, as a refusal names it: the master switch, unless
 #: ``repair.clock.dry_run`` holds it dry.
 _LIVE_CLOCK_REPAIR = "the live clock repair (repair.dry_run and repair.clock.dry_run false)"
+#: What switches Wi-Fi sampling on, as a refusal names it.
+_WIFI_ON = "[watchdog.wifi] enabled"
 
 
 def _one_live_speaker_s(settings: WatchdogSettings) -> float:
@@ -1511,15 +1592,41 @@ def repair_warnings(settings: WatchdogSettings) -> tuple[str, ...]:
     )
 
 
+def _wifi_deadline_problem(settings: WatchdogSettings) -> str:
+    # A stop of serve waits for the probes already running, at most one speaker's worst case.
+    # serve's stop latency, which sizes the unit's TimeoutStopSec (serve_stop_sizing), is never
+    # below the pass deadline (application/serve.py stop_latency_s adds the waves, the delivery
+    # and the lock waits to it), so that wait fits inside it only while the worst case does not
+    # exceed the deadline. Nothing waits while sampling is off.
+    wifi, deadline = settings.wifi, settings.intervals.pass_deadline_s
+    if not wifi.enabled or wifi.probe_s <= deadline:
+        return ""
+    return (
+        f"{_WIFI_ON} needs wifi.tcp_timeout_s ({wifi.tcp_timeout_s:g}) plus wifi.ssh_timeout_s "
+        f"({wifi.ssh_timeout_s}) at most intervals.pass_deadline_s ({deadline}): a stop of serve waits for the "
+        "probes already running, inside the stop timeout sized from the pass deadline"
+    )
+
+
 def _known_hosts_problem(settings: WatchdogSettings) -> str:
-    # The live clock repair keeps the speakers' host keys beside the state file and hands ssh
-    # that path, so a state directory ssh would read as another path is refused while it is live.
-    if not settings.repair.sets_clocks:
+    # The live clock repair and the Wi-Fi sampler keep the speakers' host keys beside the state
+    # file and hand ssh that path, so a state directory ssh would read as another path is refused
+    # while either runs ssh.
+    users = [
+        said
+        for said, on in (
+            (f"{_LIVE_CLOCK_REPAIR} sets clocks over ssh", settings.repair.sets_clocks),
+            (f"Wi-Fi sampling ({_WIFI_ON}) logs in to the speakers over ssh", settings.wifi.enabled),
+        )
+        if on
+    ]
+    if not users:
         return ""
     problem = known_hosts_problem(state_file(settings.state).parent)
     if not problem:
         return ""
-    return f"{_LIVE_CLOCK_REPAIR} sets clocks over ssh, and state.directory cannot hold its known_hosts: {problem}"
+    whose = "its" if len(users) == 1 else "their"
+    return f"{' and '.join(users)}, and state.directory cannot hold {whose} known_hosts: {problem}"
 
 
 def _room_for(settings: WatchdogSettings, deadline: int) -> str:

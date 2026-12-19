@@ -68,7 +68,7 @@ SHIPPED_GROUPS: dict[str, set[str]] = {
         "watchdog.repair.wedged",
     },
     "67-watchdog-service-manager.toml": {"watchdog.service_manager"},
-    "68-watchdog-reachability.toml": {"watchdog.ssh"},
+    "68-watchdog-reachability.toml": {"watchdog.ssh", "watchdog.wifi"},
 }
 
 

@@ -876,6 +876,8 @@ def test_a_read_only_state_file_is_no_problem_as_a_save_replaces_it_through_the_
 #: no speaker_service_url; every enabled repair needs a pass deadline that holds its budget.
 _LIVE_CLOCK_REPAIR: dict[str, Any] = {"enabled": True, "dry_run": False, "kinds": ["clock-reset"]}
 _SSH = "/opt/ssh/bin/ssh"
+#: The ssh-keygen beside it, which the speaker shell asks whether a speaker is in known_hosts.
+_KEYGEN = "/opt/ssh/bin/ssh-keygen"
 
 
 def _clock_data(tmp_path: Path, **repair: Any) -> dict[str, Any]:
@@ -902,11 +904,14 @@ def test_a_live_clock_repair_whose_ssh_this_user_does_not_find_is_a_problem(
 
 
 def test_a_live_clock_repair_whose_configured_ssh_is_found_is_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
-    # Only the configured program is found: looking up any other name would report it missing.
+    # Only the configured program and its ssh-keygen are found: looking up any other name would
+    # report it missing.
     data = _clock_data(tmp_path)
     data["watchdog"]["ssh"] = {"binary": _SSH}
     _saved(data)
-    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH}))
+    result = cli_runner.invoke(
+        cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH, _KEYGEN: _KEYGEN})
+    )
     assert result.exit_code == 0, result.output
     assert _kinds(result) == []
 
@@ -924,6 +929,89 @@ def test_a_clock_repair_that_is_not_live_reports_no_missing_ssh(
     result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {}))
     assert result.exit_code == 0, result.output
     assert _kinds(result) == []
+
+
+# --- Wi-Fi sampling's ssh -----------------------------------------------------------------------
+
+#: What follows the name of what needs ssh, as the clock repair's problem said it before sampling.
+_NO_SSH = "but this user finds no ssh program 'ssh': serve cannot "
+_INSTALL_HINT = " (install an ssh client, or name the one to run in [watchdog.ssh] binary)"
+
+
+def _ssh_data(tmp_path: Path, *, clock: bool, sampling: bool) -> dict[str, Any]:
+    repair = _LIVE_CLOCK_REPAIR if clock else {}
+    return _data(tmp_path, intervals={"pass_deadline_s": 400}, repair=repair, wifi={"enabled": sampling})
+
+
+@pytest.mark.parametrize(
+    ("clock", "sampling", "said"),
+    [
+        pytest.param(False, True, f"Wi-Fi sampling is on, {_NO_SSH}sample the speakers' Wi-Fi", id="sampling"),
+        pytest.param(True, False, f"the clock repair is live, {_NO_SSH}set a reset clock", id="clock-repair"),
+        pytest.param(
+            True,
+            True,
+            f"the clock repair is live and Wi-Fi sampling is on, {_NO_SSH}set a reset clock or sample the "
+            "speakers' Wi-Fi",
+            id="both",
+        ),
+    ],
+)
+def test_ssh_not_found_while_something_runs_it_is_a_problem_naming_what_needs_it(
+    cli_runner: CliRunner, tmp_path: Path, *, clock: bool, sampling: bool, said: str
+) -> None:
+    data = _ssh_data(tmp_path, clock=clock, sampling=sampling)
+    _saved(data)
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {}))
+    assert result.exit_code == 1, result.output
+    (problem,) = _envelope(result)["data"]["problems"]
+    assert (problem["kind"], problem["message"]) == ("ssh-missing", said + _INSTALL_HINT)
+
+
+def test_neither_the_clock_repair_nor_sampling_on_looks_for_no_ssh(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _ssh_data(tmp_path, clock=False, sampling=False)
+    _saved(data)
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {}))
+    assert result.exit_code == 0, result.output
+    assert _kinds(result) == []
+
+
+def test_sampling_whose_configured_ssh_is_found_is_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
+    # Only the configured program and its ssh-keygen are found: looking up any other name would
+    # report it missing.
+    data = _ssh_data(tmp_path, clock=False, sampling=True)
+    data["watchdog"]["ssh"] = {"binary": _SSH}
+    _saved(data)
+    result = cli_runner.invoke(
+        cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH, _KEYGEN: _KEYGEN})
+    )
+    assert result.exit_code == 0, result.output
+    assert _kinds(result) == []
+
+
+@pytest.mark.parametrize(
+    ("clock", "sampling", "states"),
+    [
+        pytest.param(False, True, "Wi-Fi sampling is on", id="sampling"),
+        pytest.param(True, False, "the clock repair is live", id="clock-repair"),
+    ],
+)
+def test_a_found_ssh_whose_ssh_keygen_is_not_found_is_a_problem_naming_ssh_keygen(
+    cli_runner: CliRunner, tmp_path: Path, *, clock: bool, sampling: bool, states: str
+) -> None:
+    # Without it the speaker shell cannot tell a known speaker: every call is a first contact.
+    data = _ssh_data(tmp_path, clock=clock, sampling=sampling)
+    data["watchdog"]["ssh"] = {"binary": _SSH}
+    _saved(data)
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH}))
+    assert result.exit_code == 1, result.output
+    (problem,) = _envelope(result)["data"]["problems"]
+    assert (problem["kind"], problem["message"]) == (
+        "ssh-missing",
+        f"{states}, but this user finds no ssh-keygen program '{_KEYGEN}', the one that goes with ssh "
+        f"'{_SSH}': without it every ssh call is a first contact and runs alone under the process-wide "
+        "lock, so serve reaches the speakers one at a time (install the ssh-keygen of that ssh client)",
+    )
 
 
 # --- the lock -----------------------------------------------------------------------------------

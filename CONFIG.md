@@ -559,7 +559,7 @@ The `defaultconfig.toml` and files in `defaultconfig.d/` (bundled with the packa
 | `65-watchdog-notifiers.toml`       | `[watchdog.ntfy]`, `[watchdog.heartbeat]`                                                                                          |
 | `66-watchdog-repair.toml`          | `[watchdog.repair]`, `[watchdog.repair.clock]`, `[watchdog.repair.account]`, `[watchdog.repair.short]`, `[watchdog.repair.wedged]` |
 | `67-watchdog-service-manager.toml` | `[watchdog.service_manager]`                                                                                                       |
-| `68-watchdog-reachability.toml`    | `[watchdog.ssh]`                                                                                                                   |
+| `68-watchdog-reachability.toml`    | `[watchdog.ssh]`, `[watchdog.wifi]`                                                                                                |
 
 The file names group the settings; the table names are what a configuration, an environment
 variable or `--set` addresses, so a value set in `config.toml` works whichever file ships it.
@@ -1143,8 +1143,9 @@ Switching it on, step by step:
 3. Watch the dry-run reports for a week, then set `dry_run = false`. The dry-run week shows
    which clocks the watchdog would set, and nothing about ssh: a dry run never runs it.
 4. Run `self-check` as the user `serve` runs as: while the clock repair is live it reports an
-   `ssh-missing` problem (exit 1) when that user finds no program by the `[watchdog.ssh] binary` name. It
-   only looks the program up; it does not log in to a speaker.
+   `ssh-missing` problem (exit 1) when that user finds no program by the `[watchdog.ssh] binary` name,
+   or finds it but not the `ssh-keygen` that goes with it (beside `binary` when that is a path). It
+   only looks the programs up; it does not log in to a speaker.
 5. Only a live report from `serve` itself shows that ssh works where `serve` runs (its user, its
    `PATH`, its service sandbox). Before relying on the repair, for example before retiring a
    clock keeper (INSTALL.md), get one: power-cycle one speaker and read the report of the next
@@ -1184,7 +1185,7 @@ ntp_servers = ["192.0.2.123"]
 ## Logging in to a speaker over ssh
 
 `[watchdog.ssh]` (shipped in `68-watchdog-reachability.toml`) says how every ssh the watchdog runs
-logs in to a speaker; today that is the clock repair's.
+logs in to a speaker: the clock repair's and the Wi-Fi sampler's (see "Wi-Fi sampling" below).
 
 | Key      | Type   | Default  | What it sets                                                                                                                                    |
 |----------|--------|----------|-------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1209,6 +1210,56 @@ logs in to a speaker; today that is the clock repair's.
 [watchdog.ssh]
 user = "root"
 binary = "/usr/bin/ssh"
+```
+
+---
+
+## Wi-Fi sampling
+
+`[watchdog.wifi]` (shipped in `68-watchdog-reachability.toml`) switches on and tunes the Wi-Fi
+sampler: while `enabled` is true, `serve` probes every Wi-Fi speaker once per sample interval, a
+TCP connect to its port 8090 and then one ssh call (logged in as `[watchdog.ssh]` says) reading its
+link. Nothing is sampled while `enabled` is false, which is the default. Turn it on per site, in
+that site's host configuration (`hosts/<hostname>.toml`, see "Configuration Layers"), not in a file
+every site shares.
+
+| Key                 | Type            | Default | What it sets                                                               |
+|---------------------|-----------------|---------|----------------------------------------------------------------------------|
+| `enabled`           | boolean         | `false` | Sample the Wi-Fi speakers                                                  |
+| `exclude`           | list of strings | `[]`    | Speakers never sampled, each by its name or its device id                  |
+| `sample_interval_s` | integer         | `60`    | Seconds between two samples of a speaker, on the wall-clock grid: 30..3600 |
+| `tcp_timeout_s`     | number          | `3.0`   | Seconds port 8090 has to accept the connect: above 0, at most 30           |
+| `ssh_timeout_s`     | integer         | `30`    | Seconds one ssh call to the speaker may take, whole: 5..120                |
+| `max_parallel`      | integer         | `8`     | Speakers probed at once, 1..64; more are probed in waves                   |
+| `retention_days`    | integer         | `14`    | Days of samples kept: 1..365                                               |
+
+Every value is checked whether or not sampling is on, so switching it on never meets a refusal the
+shipped file hid. Besides each key's range, these are refused (exit 78):
+
+- `sample_interval_s` that does not divide 3600: the sampling grid and the hourly cells must line
+  up, so 30, 45, 60 or 120 load and 70 does not.
+- `tcp_timeout_s` plus `ssh_timeout_s` not shorter than `sample_interval_s`, whether or not sampling
+  is on: their sum is one speaker's worst case, which must fit in one interval. The refusal names
+  the three values.
+- While `enabled` is true, `tcp_timeout_s` plus `ssh_timeout_s` above
+  `[watchdog.intervals] pass_deadline_s`: a stop of `serve` waits for the probes already running,
+  and the stop timeout `install-service` gives the unit is never shorter than the pass deadline.
+- An `exclude` entry that is blank, or that holds a control character or an invisible formatting
+  character; the refusal names the entry's position, not its text.
+
+While sampling is on, as while the clock repair is live, the speakers' host keys are kept in
+`known_hosts` in the state directory, so a state directory ssh would read as another path is refused
+(see "Repair: the speaker clock"), and `self-check` reports an `ssh-missing` problem (exit 1) when
+the user it runs as finds no program by the `[watchdog.ssh] binary` name, or finds it but not the
+`ssh-keygen` that goes with it: without that `ssh-keygen` every ssh call is a first contact and runs
+alone, so the speakers are sampled one at a time. Both messages name what needs ssh: the clock
+repair, Wi-Fi sampling, or both.
+
+```toml
+# In the site's hosts/<hostname>.toml: sample every Wi-Fi speaker but one
+[watchdog.wifi]
+enabled = true
+exclude = ["Speaker 2"]
 ```
 
 ---
