@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from ..domain.readings import BmxService, DeviceListing, DeviceRef, SpeakerReading, StoredRow, StreamProbe
     from ..domain.repair_types import AdoptAttempt, RepairWrite
     from ..domain.wedge_repair import PressAttempt
-    from ..domain.wifi import Sample, WifiSetEntry
+    from ..domain.wifi import Sample, WifiSetEntry, WifiSpeaker
     from .accept import AcceptOutcome, AcceptRequest
     from .install_ports import InstallPorts
     from .release_speaker import ReleaseOutcome, ReleaseRequest
@@ -583,6 +583,14 @@ class WifiSetStore(Protocol):
     def record_wifi_set(self, entries: Sequence[WifiSetEntry], *, read_at: int) -> None: ...
 
 
+class WifiProber(Protocol):
+    """Probes one speaker's Wi-Fi link once: the sampler's view of ``adapters/speaker/wifi_probe.py``."""
+
+    def probe(self, speaker: WifiSpeaker, *, ts: int) -> Sample:
+        """Probe ``speaker`` and build its sample for the grid minute ``ts``; never raises for its failure."""
+        ...
+
+
 __all__ = [
     "BuildServeLoop",
     "Clock",
@@ -623,5 +631,6 @@ __all__ = [
     "StreamProber",
     "Which",
     "WhoRuns",
+    "WifiProber",
     "WifiSetStore",
 ]
