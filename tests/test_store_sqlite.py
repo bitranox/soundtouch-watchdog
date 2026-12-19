@@ -23,6 +23,7 @@ from soundtouch_watchdog.adapters.store.sqlite import (
     MIGRATIONS,
     SCHEMA_V1,
     SQLITE_FLOOR,
+    PerCallWifiSet,
     RoundWritten,
     WatchdogDb,
     fault_of,
@@ -50,7 +51,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from soundtouch_watchdog.application.ports import SampleSink, WifiSetStore
+    from soundtouch_watchdog.application.ports import SamplerStore, SampleSink, WifiSetStore
 
 pytestmark = pytest.mark.os_linux
 
@@ -736,5 +737,53 @@ def test_the_store_conforms_to_the_sampler_ports(tmp_path: Path) -> None:
         sink: SampleSink = db
         wifi_set: WifiSetStore = db
 
+        store: SamplerStore = db
+
         assert sink.device_ids() == ()
         assert wifi_set.wifi_speakers().speakers == ()
+        assert store.device_ids() == ()
+
+
+# ------------------------------------------------------------------------------- the pass's set store
+
+
+def _in_thread(call: Callable[[], object]) -> object:
+    # The pass's thread is another than the sampler's: a store holding one connection fails there.
+    found: list[object] = []
+    worker = threading.Thread(target=lambda: found.append(call()))
+    worker.start()
+    worker.join(10.0)
+    return found[0]
+
+
+def test_the_pass_set_store_opens_for_each_call_so_any_thread_may_call_it(tmp_path: Path) -> None:
+    path = _db_path(tmp_path)
+    store: WifiSetStore = PerCallWifiSet(path)
+    _in_thread(lambda: store.record_wifi_set([_entry(NetworkState.WIFI)], read_at=NOW))
+    found = store.wifi_speakers()
+    assert [speaker.device_id for speaker in found.speakers] == [SPEAKER_1]
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    # Closed after each call: nothing of this process holds the file, so a writer gets the lock at once.
+    with _open(path, busy_timeout_ms=0) as other:
+        other.record_wifi_set([_entry(NetworkState.WIRED)], read_at=NOW + 60)
+
+
+def test_the_pass_set_store_leaves_a_newer_file_alone_and_raises_nothing(tmp_path: Path) -> None:
+    path = _db_path(tmp_path)
+    _make_version_2(path)
+    before = _sha256(path)
+    store = PerCallWifiSet(path)
+    store.record_wifi_set([_entry(NetworkState.WIFI)], read_at=NOW)
+    assert store.wifi_speakers().speakers == ()
+    assert _sha256(path) == before
+    assert _set_rows(path) == []
+
+
+def test_the_pass_set_store_raises_the_store_error_of_a_damaged_file(tmp_path: Path) -> None:
+    # Busy, full and damaged stay WifiStoreError, so the pass warns (record_wifi_set) and goes on.
+    path = _db_path(tmp_path)
+    path.write_bytes(b"not a database" * 512)
+    with pytest.raises(_REFUSALS) as refused:
+        PerCallWifiSet(path).record_wifi_set([_entry(NetworkState.WIFI)], read_at=NOW)
+    assert isinstance(refused.value, WifiStoreError)
+    assert refused.value.fault is StoreFault.DAMAGED

@@ -1,4 +1,4 @@
-"""Test doubles for the Wi-Fi sampler: a store for its rounds and its set, a scripted prober, a jumping stop.
+"""Test doubles for the Wi-Fi sampler: its store and how it is opened, a scripted prober, two stops.
 
 :class:`MemoryWifiStore` is the database the sampler sees, both its ports at once
 (:class:`~soundtouch_watchdog.application.ports.SampleSink` and
@@ -12,8 +12,15 @@ duplicated), records every prune and vacuum, and raises
 wall-clock time each probe takes, which calls raise, and whether probes block on an event, and
 reads back which probes started and ended, in order.
 
+:class:`StoreOpener` is the sampler's ``open_store`` port over a :class:`MemoryWifiStore`: it records
+on which thread each open and close ran, refuses opens as a test scripts, and can hold a close.
+
 :class:`JumpingStop` is :class:`~.serve.ClockedStop` with a wall clock that a test also steps after
 chosen waits, as an NTP step or an operator's ``date -s`` would move it under a sleeping thread.
+
+:class:`SharedStop` is the stop one ``serve`` hands its loop and its sampler: the loop's thread sees
+a :class:`~.serve.ClockedStop` (its waits move the fake clock), every other thread a real event that
+is set when the loop's stop is, so a sampler waiting for its grid minute wakes when ``serve`` stops.
 
 Memory: the store keeps every round it is given (a test's few rounds); nothing here is for
 production.
@@ -22,7 +29,9 @@ production.
 from __future__ import annotations
 
 import threading
+import time
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -33,13 +42,13 @@ from ..store.sqlite import RoundWritten, StoredWifiSet
 from .serve import ClockedStop
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 
     from soundtouch_watchdog.domain.wifi import Sample, WifiSetEntry, WifiSpeaker
 
     from .site import FakeClock
 
-__all__ = ["JumpingStop", "MemoryWifiStore", "ProbeScript", "ScriptedProber"]
+__all__ = ["JumpingStop", "MemoryWifiStore", "ProbeScript", "ScriptedProber", "SharedStop", "StoreOpener"]
 
 #: How long a gated probe waits for its release at most, so a test that never releases fails
 #: instead of hanging the suite.
@@ -237,4 +246,100 @@ class JumpingStop:
         if not stopped:
             self._clock.advance(self._jumps.get(self._count, 0))
         self._count += 1
+        return stopped
+
+
+class StoreOpener:
+    """The sampler's ``open_store`` port over one :class:`MemoryWifiStore`, recording every open and close.
+
+    Each open records the name of the thread it ran on in :attr:`opened`, then raises ``fails_with``
+    when one is given (every open), or yields the store; each close records its thread in
+    :attr:`closed` after sleeping ``close_delay_s`` and waiting for ``hold_close`` (at most ten
+    seconds), so a test sees a sampler that is still closing.
+
+    Args:
+        store: The store every open yields.
+        fails_with: The exception every open raises; ``None`` opens.
+        close_delay_s: Real seconds each close takes.
+        hold_close: An event each close waits for before it ends.
+    """
+
+    def __init__(
+        self,
+        store: MemoryWifiStore,
+        *,
+        fails_with: Exception | None = None,
+        close_delay_s: float = 0.0,
+        hold_close: threading.Event | None = None,
+    ) -> None:
+        """Keep the store and the script; nothing opened yet."""
+        self._store = store
+        self._fails_with = fails_with
+        self._close_delay_s = close_delay_s
+        self._hold_close = hold_close
+        self.opened: list[str] = []
+        self.closed: list[str] = []
+
+    @contextmanager
+    def __call__(self) -> Generator[MemoryWifiStore]:
+        """Open the store on the calling thread, or refuse as scripted; close it after the block."""
+        self.opened.append(threading.current_thread().name)
+        if self._fails_with is not None:
+            raise self._fails_with
+        try:
+            yield self._store
+        finally:
+            time.sleep(self._close_delay_s)
+            if self._hold_close is not None:
+                self._hold_close.wait(_GATE_LIMIT_S)
+            self.closed.append(threading.current_thread().name)
+
+
+class SharedStop:
+    """One stop for a serve loop and its sampler: a :class:`~.serve.ClockedStop` for the loop's thread.
+
+    The thread that made it (the test's, which runs the loop) waits as :class:`~.serve.ClockedStop`
+    does, moving the fake clock; every other thread waits on a real event, for at most its timeout.
+    Setting the stop, or the clocked stop setting itself once its waits are used up, sets the event.
+    ``on_check`` runs on the loop's thread each time it asks whether to stop, before every pass: a
+    test hands it a wait for the sampler's thread to end, so a check never races the thread.
+
+    Args:
+        clock: The clock the loop's waits move.
+        waits: How many of the loop's waits resume it before one stops it.
+        on_check: Run each time the loop's thread asks :meth:`is_set`.
+    """
+
+    def __init__(self, clock: FakeClock, *, waits: int, on_check: Callable[[], None] | None = None) -> None:
+        """Start unset."""
+        self._clocked = ClockedStop(clock, waits=waits)
+        self._event = threading.Event()
+        self._owner = threading.get_ident()
+        self._on_check = on_check
+
+    @property
+    def waited(self) -> list[float]:
+        """The timeouts of the loop's waits so far."""
+        return self._clocked.waited
+
+    def is_set(self) -> bool:
+        """The loop was asked to stop."""
+        if threading.get_ident() != self._owner:
+            return self._event.is_set()
+        if self._on_check is not None:
+            self._on_check()
+        return self._clocked.is_set()
+
+    def set(self) -> None:
+        """Ask the loop and the sampler to stop."""
+        self._clocked.set()
+        self._event.set()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Wait as the loop's :class:`~.serve.ClockedStop`, or on the real event from any other thread."""
+        if threading.get_ident() != self._owner:
+            return self._event.wait(timeout)
+        stopped = self._clocked.wait(timeout)
+        if stopped:
+            self._event.set()
         return stopped

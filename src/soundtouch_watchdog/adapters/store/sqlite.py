@@ -8,6 +8,8 @@ not had yet. A file a newer release wrote is refused and left untouched
 :data:`SQLITE_FLOOR` is refused before any file is touched.
 
 Connections: each thread opens its own (``sqlite3`` refuses a connection used from another thread).
+The sampler holds one on its own thread for its run; a pass records the Wi-Fi set through
+:class:`PerCallWifiSet`, which opens one for each call and closes it after.
 Every connection runs with ``autocommit=True``, so no transaction stays open between two queries: a
 reader left inside one would keep its snapshot, never see a new sample, and stop the WAL checkpoint.
 Every write that spans statements runs in ``BEGIN IMMEDIATE``, which takes the write lock first and
@@ -29,9 +31,10 @@ Memory: :meth:`WatchdogDb.write_round` holds the one round it is given, :meth:`W
 the one set; :meth:`WatchdogDb.wifi_speakers` and :meth:`WatchdogDb.device_ids` hold one entry per
 speaker, bounded by the speakers sampled within the retention window. Retention and vacuum run
 inside SQLite and load nothing. SQLite's page cache is capped at 2 MB per connection
-(``cache_size=-2000``). Nothing grows with the number of stored samples. On disk, the ``-wal`` may
-grow while a reader holds back the checkpoint; a writer cuts it back to :data:`WAL_SIZE_LIMIT` when
-it restarts it.
+(``cache_size=-2000``), and ``serve`` holds two at most: the sampler's, and a pass's while it writes
+the set. Nothing grows with the number of stored samples. On disk, the ``-wal`` may grow while a
+reader holds back the checkpoint; a writer cuts it back to :data:`WAL_SIZE_LIMIT` when it restarts
+it.
 """
 
 from __future__ import annotations
@@ -70,6 +73,7 @@ __all__ = [
     "SCHEMA_V1",
     "SQLITE_FLOOR",
     "WAL_SIZE_LIMIT",
+    "PerCallWifiSet",
     "RoundWritten",
     "StoredWifiSet",
     "WatchdogDb",
@@ -659,3 +663,62 @@ class WatchdogDb:
             for entry in entries:
                 _record_entry(self._connection, entry, read_at=read_at)
             _retire(self._connection, entries, read_at=read_at)
+
+
+class PerCallWifiSet:
+    """The Wi-Fi set as a pass records it: each call opens the database, runs, and closes it.
+
+    A pass runs on ``serve``'s own thread every ``site_pass_s`` and writes the set in one short
+    transaction, so a connection held between passes would buy nothing and would tie the file to
+    that thread. A file a newer release wrote, or a library older than the floor, is no store this
+    release may use: the sampler's own open names it in its error line and sampling stays off, so
+    here the set is neither read nor written (nothing is raised, so the passes run on) and the
+    file is not opened again until ``serve`` restarts.
+
+    Args:
+        path: The database file; created by the first call, as :meth:`WatchdogDb.open` does.
+        busy_timeout_ms: How long a call waits for a lock the sampler holds.
+    """
+
+    __slots__ = ("_busy_timeout_ms", "_path", "_refused")
+
+    def __init__(self, path: Path, *, busy_timeout_ms: int = 5000) -> None:
+        """Keep the path; nothing is opened until a call."""
+        self._path = path
+        self._busy_timeout_ms = busy_timeout_ms
+        self._refused = False
+
+    def wifi_speakers(self) -> StoredWifiSet:
+        """Read the set, as :meth:`WatchdogDb.wifi_speakers`; empty once the file was refused.
+
+        Raises:
+            WifiStoreError: The open or the read was refused.
+        """
+        with self._opened() as db:
+            return StoredWifiSet(speakers=(), skipped=0) if db is None else db.wifi_speakers()
+
+    def record_wifi_set(self, entries: Sequence[WifiSetEntry], *, read_at: int) -> None:
+        """Write a pass's view of the set, as :meth:`WatchdogDb.record_wifi_set`; nothing once refused.
+
+        Raises:
+            ValueError: A ``WIFI`` entry carries no interface; nothing of the set is written.
+            WifiStoreError: The open or the write was refused; nothing of the set is written.
+        """
+        with self._opened() as db:
+            if db is not None:
+                db.record_wifi_set(entries, read_at=read_at)
+
+    @contextmanager
+    def _opened(self) -> Generator[WatchdogDb | None]:
+        """The database open for one call, or None once this release may not use the file."""
+        if self._refused:
+            yield None
+            return
+        try:
+            db = WatchdogDb.open(self._path, busy_timeout_ms=self._busy_timeout_ms)
+        except DatabaseNewerError, SqliteTooOldError:
+            self._refused = True
+            yield None
+            return
+        with db:
+            yield db

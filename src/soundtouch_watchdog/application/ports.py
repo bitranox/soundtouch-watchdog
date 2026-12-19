@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from .release_speaker import ReleaseOutcome, ReleaseRequest
     from .repair_command import RepairCommandOutcome, RepairCommandRequest
     from .repair_reset import ResetOutcome, ResetRequest
+    from .sampler import Sampler
     from .self_check import StateAccess
     from .serve import ServeLoop
     from .site import SiteAccess
@@ -524,6 +525,19 @@ class MakeClockSetter(Protocol):
     def __call__(self, settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell) -> ClockSetter | None: ...
 
 
+class MakeSampler(Protocol):
+    """Build the Wi-Fi sampler ``serve`` runs, for settings that switch sampling on.
+
+    Its probes' ssh runs through ``speaker_shell``, the one speaker shell ``serve`` holds for every
+    ssh it runs; its thread opens the database at ``db_path``; ``clock`` is the wall clock its grid
+    is read on.
+    """
+
+    def __call__(
+        self, settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell, db_path: Path, clock: Clock
+    ) -> Sampler: ...
+
+
 class MakeRepairWriter(Protocol):
     """Build the writer ``serve`` adopts presets through, or ``None`` when the account repair is not live."""
 
@@ -585,6 +599,14 @@ class WifiSetStore(Protocol):
     def record_wifi_set(self, entries: Sequence[WifiSetEntry], *, read_at: int) -> None: ...
 
 
+class SamplerStore(SampleSink, WifiSetStore, Protocol):
+    """The database as the sampler's thread uses it: its rounds, its retention and the Wi-Fi set.
+
+    The sampler opens it on its own thread and closes it when it ends (an ``sqlite3`` connection
+    may only be used by the thread that opened it).
+    """
+
+
 class WifiProber(Protocol):
     """Probes one speaker's Wi-Fi link once: the sampler's view of ``adapters/speaker/wifi_probe.py``."""
 
@@ -613,6 +635,7 @@ __all__ = [
     "MakeKeyPresser",
     "MakePresetStorer",
     "MakeRepairWriter",
+    "MakeSampler",
     "Notifier",
     "Now",
     "OpenSite",
@@ -625,6 +648,7 @@ __all__ = [
     "RunRepair",
     "RunRepairReset",
     "SampleSink",
+    "SamplerStore",
     "SendEmail",
     "SendNotification",
     "ServiceReader",

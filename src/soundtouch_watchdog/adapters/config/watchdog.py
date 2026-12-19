@@ -1931,6 +1931,8 @@ def serve_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> S
         True
         >>> config.budget.base_s, config.budget.speaker_wave_s, config.budget.stream_wave_s
         (300, 60.0, 15.0)
+        >>> config.wifi_probe_s
+        33.0
     """
     intervals = settings.intervals
     return ServeConfig(
@@ -1943,6 +1945,7 @@ def serve_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> S
         failing_passes_reported_at=settings.alerts.failing_passes_reported_at,
         repair_modes=settings.repair.repair_modes,
         repair_warnings=repair_warnings(settings),
+        wifi_probe_s=settings.wifi.probe_s,
     )
 
 

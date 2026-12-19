@@ -139,6 +139,21 @@ a site read in one wave that is 300 s + 70 s + 10 s + 1 s = 381 s for a pass tha
 300 s + 70 s + 3 s for a failing one, each extra speaker wave adding 60 s and each extra stream
 wave 15 s. A service manager's stop timeout must be longer (``TimeoutStopSec``): :func:`stop_latency_s`
 computes this figure, and ``install-service`` sizes the unit's timeout from it.
+
+While Wi-Fi sampling is on (:attr:`ServePorts.sampler`), the sampler runs on its own thread
+(:mod:`.sampler`), started right after the start message and on the same stop signal. Before each
+site pass the loop checks it: a thread that ended though nobody asked it to stop, and not on
+purpose (:attr:`~.sampler.Sampler.refused`: a database a newer release wrote, an SQLite older than
+the floor, which leave sampling off until a restart while the passes run on), is logged as an error
+and started anew, at most once per site pass. After the stop the loop joins the sampler for at most
+one speaker's worst case (``ServeConfig.wifi_probe_s``, ``tcp_timeout_s + ssh_timeout_s``) plus
+:data:`SAMPLER_JOIN_MARGIN_S`. That adds nothing to the figure above: the sampler sees the same
+stop, so the wave it was running when the stop came ends within one speaker's worst case of the
+stop, WHILE the running pass finishes, and its one write follows; that worst case is at most the
+pass deadline (the settings refuse more while sampling is on), and every stop latency is at least
+the pass deadline plus the margin. So :func:`stop_latency_s` stays the stop's bound. A write that a
+busy database holds past the join's bound is left to the process exit, which ends the daemon thread;
+SQLite rolls that one round back on the next open.
 """
 
 from __future__ import annotations
@@ -195,6 +210,7 @@ if TYPE_CHECKING:
         StateStore,
         WifiSetStore,
     )
+    from .sampler import Sampler
     from .site import SiteAccess
     from .state import StoredState
     from .watch_pass import PassConfig, PassOutcome
@@ -204,6 +220,7 @@ __all__ = [
     "DELIVERY_NOT_RECORDED_ON_STOP",
     "LOCK_WAITS_AFTER_A_FAILING_PASS",
     "LOCK_WAITS_AFTER_A_PINGED_PASS",
+    "SAMPLER_JOIN_MARGIN_S",
     "Carried",
     "ServeConfig",
     "ServeLoop",
@@ -228,6 +245,10 @@ LOCK_WAITS_AFTER_A_PINGED_PASS = 1
 #: Lock waits after its working time that a failing pass meets at most: the record, the failing
 #: count and the report's mark.
 LOCK_WAITS_AFTER_A_FAILING_PASS = 3
+#: What the join of the Wi-Fi sampler after a stop waits past one speaker's worst case: the lock-wait
+#: slices a failing pass adds past its working time, the least any stop latency adds past the pass
+#: deadline, so the join's bound never exceeds :func:`stop_latency_s`.
+SAMPLER_JOIN_MARGIN_S = LOCK_WAITS_AFTER_A_FAILING_PASS * LOCK_WAIT_SLICE_S
 
 
 class StopSignal(Protocol):
@@ -264,6 +285,8 @@ class ServeConfig:
             repair is off.
         repair_warnings: What the repair settings leave to refuse pass by pass, each logged as a
             warning at start.
+        wifi_probe_s: One Wi-Fi speaker's worst case, ``tcp_timeout_s + ssh_timeout_s``: what the
+            join of the sampler after a stop waits, plus :data:`SAMPLER_JOIN_MARGIN_S`.
     """
 
     passes: PassConfig
@@ -275,6 +298,7 @@ class ServeConfig:
     failing_passes_reported_at: int
     repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
     repair_warnings: tuple[str, ...] = ()
+    wifi_probe_s: float = 0.0
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -309,6 +333,8 @@ class ServePorts:
             ``None`` while sampling is off: a site that does not sample never opens or checks the file.
         wifi_set: Where each site and station pass records the set of Wi-Fi speakers
             (:mod:`.wifi_set`); ``None`` while Wi-Fi sampling is off, and then nothing is recorded.
+        sampler: The Wi-Fi sampler the loop runs on its own thread (see the module); ``None`` while
+            Wi-Fi sampling is off, and then nothing samples.
     """
 
     open_site: Callable[[], AbstractContextManager[SiteAccess]]
@@ -324,6 +350,7 @@ class ServePorts:
     preset_storer: PresetStorer | None = None
     check_wifi_db: Callable[[int], Path | None] | None = None
     wifi_set: WifiSetStore | None = None
+    sampler: Sampler | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -668,6 +695,11 @@ class ServeLoop:
         self._site = SiteWaves()
 
     @property
+    def ports(self) -> ServePorts:
+        """What the loop reads, writes and sends through, as it was built."""
+        return self._ports
+
+    @property
     def failing_passes(self) -> FailingPasses:
         """Passes in a row that raised, as this process counts them, and which streak was reported.
 
@@ -728,14 +760,40 @@ class ServeLoop:
                 )
             self._stop = stop
             self._start()
+            # After the start message: a sampler never runs for a serve that could not announce itself.
+            self._start_sampler(stop)
             while not stop.is_set():
                 now = self._ports.clock.now()
                 kind = self._schedule.due(now)
                 if kind is None:
                     stop.wait(self._schedule.wait_s(now))
-                else:
-                    self._tick(kind, started=now)
+                    continue
+                if kind is PassKind.SITE:
+                    self._revive_sampler(stop)
+                self._tick(kind, started=now)
+            self._join_sampler()
             logger.info("serve stopped")
+
+    def _start_sampler(self, stop: StopSignal) -> None:
+        sampler = self._ports.sampler
+        if sampler is not None:
+            sampler.start(stop)
+
+    def _revive_sampler(self, stop: StopSignal) -> None:
+        # Once per site pass, never more: a thread that dies at once is retried at the next one.
+        sampler = self._ports.sampler
+        if sampler is None or sampler.alive or sampler.refused is not None or stop.is_set():
+            return
+        logger.error(
+            "the Wi-Fi sampler's thread ended (%s); a new one is started",
+            sampler.ended_by or "no exception kept",
+        )
+        sampler.start(stop)
+
+    def _join_sampler(self) -> None:
+        sampler = self._ports.sampler
+        if sampler is not None:
+            sampler.join(self._config.wifi_probe_s + SAMPLER_JOIN_MARGIN_S)
 
     def _guard(self, deadline_s: float) -> tuple[PassGuard, Callable[[], None]]:
         deadline = self._deadline.budget(deadline_s)

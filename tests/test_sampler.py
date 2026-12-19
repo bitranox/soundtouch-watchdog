@@ -13,16 +13,24 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from contextlib import nullcontext
 from datetime import UTC, timedelta, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from soundtouch_watchdog.adapters.memory.serve import ClockedStop
 from soundtouch_watchdog.adapters.memory.site import FakeClock
-from soundtouch_watchdog.adapters.memory.wifi import JumpingStop, MemoryWifiStore, ProbeScript, ScriptedProber
+from soundtouch_watchdog.adapters.memory.wifi import (
+    JumpingStop,
+    MemoryWifiStore,
+    ProbeScript,
+    ScriptedProber,
+    StoreOpener,
+)
 from soundtouch_watchdog.application.sampler import Sampler, SamplerConfig, SamplerPorts
-from soundtouch_watchdog.domain.errors import StoreFault
+from soundtouch_watchdog.domain.errors import DatabaseNewerError, SqliteTooOldError, StoreFault
 from soundtouch_watchdog.domain.shell import SpeakerAddress
 from soundtouch_watchdog.domain.wifi import Interface, SshOutcome, WifiSpeaker
 
@@ -65,7 +73,7 @@ def _sampler(
     config = SamplerConfig(
         interval_s=interval_s, exclude=exclude, max_parallel=max_parallel, retention_s=RETENTION_S, tz=tz
     )
-    return Sampler(config, SamplerPorts(sink=store, speakers=store, prober=prober, clock=clock))
+    return Sampler(config, SamplerPorts(open_store=lambda: nullcontext(store), prober=prober, clock=clock))
 
 
 def _round_times(store: MemoryWifiStore) -> list[int]:
@@ -308,3 +316,84 @@ def test_retention_prunes_every_stored_speaker_once_an_hour_then_vacuums() -> No
         (other, second - RETENTION_S),
     ]
     assert store.vacuums == 2
+
+
+# --- the store, opened on the sampler's own thread (31 Task 13) -------------------------------------
+
+
+def _opened_sampler(opener: StoreOpener, clock: FakeClock, prober: ScriptedProber | None = None) -> Sampler:
+    config = SamplerConfig(interval_s=MINUTE, exclude=frozenset(), max_parallel=8, retention_s=RETENTION_S, tz=UTC)
+    return Sampler(config, SamplerPorts(open_store=opener, prober=prober or ScriptedProber(), clock=clock))
+
+
+@pytest.mark.os_linux
+def test_the_store_is_opened_on_the_samplers_own_thread_and_closed_when_its_run_ends() -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1])
+    opener = StoreOpener(store)
+    sampler = _opened_sampler(opener, clock)
+    sampler.start(ClockedStop(clock, waits=2))
+    sampler.join(5.0)
+    assert not sampler.alive
+    # An sqlite3 connection may only be used by the thread that opened it.
+    assert (opener.opened, opener.closed) == (["wifi-sampler"], ["wifi-sampler"])
+    assert _round_times(store) == [NOON + MINUTE, NOON + 2 * MINUTE]
+    assert (sampler.refused, sampler.ended_by) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "names"),
+    [
+        (
+            DatabaseNewerError(Path("/srv/state/watchdog.sqlite"), stored=2, known=1),
+            ("/srv/state/watchdog.sqlite", "schema version 2, newer than 1"),
+        ),
+        (SqliteTooOldError((3, 29, 9), floor=(3, 30, 0)), ("SQLite 3.29.9", "3.30.0")),
+    ],
+    ids=["newer-schema", "sqlite-too-old"],
+)
+def test_a_store_the_sampler_may_not_use_ends_its_run_on_purpose_with_one_error(
+    caplog: pytest.LogCaptureFixture, refusal: Exception, names: tuple[str, str]
+) -> None:
+    clock = FakeClock(NOON + 20)
+    opener = StoreOpener(MemoryWifiStore([S1]), fails_with=refusal)
+    sampler = _opened_sampler(opener, clock)
+    with caplog.at_level(logging.INFO, logger=SAMPLER_LOGGER):
+        sampler.run(ClockedStop(clock, waits=5))
+    [line] = _warnings(caplog)
+    assert line.startswith("Wi-Fi sampling is off until serve restarts: ")
+    assert all(name in line for name in names)
+    assert sampler.refused is not None
+    assert all(name in sampler.refused for name in names)
+    assert opener.opened == [threading.current_thread().name]
+
+
+@pytest.mark.os_linux
+def test_an_exception_that_ends_the_thread_is_kept_for_the_loops_error_line() -> None:
+    clock = FakeClock(NOON + 20)
+    sampler = _opened_sampler(StoreOpener(MemoryWifiStore([S1]), fails_with=RuntimeError("the open broke")), clock)
+    sampler.start(ClockedStop(clock, waits=2))
+    sampler.join(5.0)
+    assert not sampler.alive
+    assert (sampler.ended_by, sampler.refused) == ("RuntimeError: the open broke", None)
+
+
+@pytest.mark.os_linux
+def test_a_stopped_round_writes_what_it_gathered_and_leaves_retention_to_the_next_run() -> None:
+    # 12:00:20: the round of 12:01 is the hour's first, which would prune and vacuum.
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1, S2], stored=[("F0F000000009", NOON)])
+    gate = threading.Event()
+    prober = ScriptedProber(gate=gate)
+    stop = ClockedStop(clock, waits=5)
+    sampler = _opened_sampler(StoreOpener(store), clock, prober)
+    sampler.start(stop)
+    try:
+        assert prober.entered.wait(5.0)
+        stop.set()
+    finally:
+        gate.set()
+        stop.set()
+        sampler.join(5.0)
+    assert [[sample.device_id for sample in samples] for samples in store.rounds] == [[S1.device_id, S2.device_id]]
+    assert (store.prunes, store.vacuums) == ([], 0)

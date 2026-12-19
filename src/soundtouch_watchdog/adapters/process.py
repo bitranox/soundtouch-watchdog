@@ -209,6 +209,10 @@ def run_bounded(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=child_environment(env_overrides=env_overrides, drop_env_prefixes=drop_env_prefixes),
+            # Unbuffered: _drain reads the descriptors with os.read, so a buffered reader's buffer
+            # (io.DEFAULT_BUFFER_SIZE, 128 KiB on 3.15) per pipe would be held unused, more than
+            # either cap, for every child running at once.
+            bufsize=0,
         )
     except FileNotFoundError:
         return _not_found(argv)

@@ -80,6 +80,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   A speaker the service no longer lists and that has not answered for an hour leaves the set, so
   the sampler stops probing a speaker that left the site; a speaker answering at an address takes
   it over at once, and the speaker the set held there before leaves the set.
+- **Wi-Fi sampling runs in `serve`** while `[watchdog.wifi] enabled = true`: right after the start
+  message, a thread of its own probes every Wi-Fi speaker of the set once per `sample_interval_s`,
+  on the wall-clock grid, and writes each round into `watchdog.sqlite` in the state directory
+  (mode 0600, created by `serve`), keeping `retention_days` of samples. A stop of `serve` waits
+  for at most one round's running probes (one speaker's `tcp_timeout_s + ssh_timeout_s`), inside
+  the stop timeout `install-service` already gives the unit. A `watchdog.sqlite` a newer release
+  wrote is left untouched: sampling is off until `serve` restarts, one error line names the file and
+  both schema versions, and the passes run on. A sampler thread that ends any other way is logged as
+  an error and started again at the next site pass. With `enabled = false` nothing samples, and
+  `watchdog.sqlite` is neither created nor read.
 
 ### Changed
 - A speaker's first ssh contact runs alone, so no two logins append to `known_hosts` at once. The
@@ -99,7 +109,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   tried again until that has passed, where an ssh that could not connect is tried on the next
   pass. The `ip route` lookup of the default gateway is bounded the same way. The cap lives in a
   new runner, `run_bounded`; `run_command`, which `install-service` uses, is unchanged, so its
-  `systemctl` output stays uncapped.
+  `systemctl` output stays uncapped. `run_bounded` reads its pipes unbuffered, so a running
+  command holds no read buffer beside its capped output.
 - The refusals of `[watchdog.ssh] user`, `ntp_servers` and `fallback_server` name the rule as it
   is checked: letters, digits, `.` and `-`, starting with a letter or digit, at most 253
   characters. Before, these refusals (the user one under its old name `ssh_user`) said only "not

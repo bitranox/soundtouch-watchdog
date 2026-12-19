@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
     from ..config.watchdog import WatchdogSettings
     from ..email.config import EmailConfig
+    from ..speaker.ssh import SpeakerShell
     from .site import FakeClock
 
 __all__ = [
@@ -107,10 +108,13 @@ class ServeDoubles:
         heartbeat: Pinged when the settings name a heartbeat URL.
         clock_setter: Repairs reset clocks while the settings make the clock repair live, and
             records the state directory each maker built it for.
+        sampler_shells: Each speaker shell the Wi-Fi sampler's maker was handed (only while
+            sampling is on), so a test sees which shell its probes' ssh runs through.
     """
 
     heartbeat: SpyHeartbeat = field(default_factory=SpyHeartbeat)
     clock_setter: RecordingClockSetter = field(default_factory=RecordingClockSetter)
+    sampler_shells: list[SpeakerShell] = field(default_factory=list["SpeakerShell"])
 
 
 class RecordedTimer:

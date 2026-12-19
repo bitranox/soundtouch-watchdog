@@ -6,6 +6,7 @@ pipe and a process do, which a recording runner cannot show.
 
 from __future__ import annotations
 
+import io
 import os
 import signal
 import time
@@ -151,6 +152,14 @@ def _peak(argv: list[str], *, returncode: int) -> int:
         return tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
+
+
+def test_a_running_child_holds_no_buffered_reader_beside_the_capped_output(tmp_path: Path) -> None:
+    # The output is read from the descriptors: a buffered reader per pipe (io.DEFAULT_BUFFER_SIZE
+    # each) would be held unused for every child running at once, as many as the sampler's waves.
+    program = _program(tmp_path, "echo hi", "quiet")
+    _peak([program], returncode=0)
+    assert _peak([program], returncode=0) < 2 * io.DEFAULT_BUFFER_SIZE
 
 
 def test_memory_stays_at_the_cap_whatever_the_command_prints(tmp_path: Path) -> None:

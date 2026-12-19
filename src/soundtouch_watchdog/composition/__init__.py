@@ -44,7 +44,9 @@ from ..adapters.speaker.key_presser import HttpKeyPresser
 from ..adapters.speaker.preset_storer import HttpPresetStorer
 from ..adapters.speaker.ssh import SpeakerShell
 from ..adapters.speaker.ssh_clock import SshClockSetter
+from ..adapters.speaker.wifi_probe import WifiProbe
 from ..adapters.state import check_serve_instance, probe_state_access, serve_instance_lock, state_store_opener
+from ..adapters.store.sqlite import DB_FILE_NAME, PerCallWifiSet, WatchdogDb, set_aside_if_damaged
 from ..adapters.systemd import production_install_ports
 from ..adapters.user_name import this_user
 from ..application.accept import AcceptConfig, run_accept
@@ -53,12 +55,14 @@ from ..application.pass_guard import ProcessDeadline
 from ..application.release_speaker import ReleaseConfig, run_release_speaker
 from ..application.repair_command import RepairCommandConfig, run_repair_command
 from ..application.repair_reset import ResetConfig, run_repair_reset
+from ..application.sampler import Sampler, SamplerConfig, SamplerPorts
 from ..application.serve import ServeLoop, ServePorts, ServeSeams
 
 # Static conformance assertions - pyright verifies that each adapter function
 # structurally satisfies its corresponding Protocol at type-check time.
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
+    from pathlib import Path
     from typing import Any
 
     import httpx2
@@ -89,6 +93,7 @@ if TYPE_CHECKING:
         MakeKeyPresser,
         MakePresetStorer,
         MakeRepairWriter,
+        MakeSampler,
         Notifier,
         Now,
         OpenSite,
@@ -105,6 +110,7 @@ if TYPE_CHECKING:
         StateStore,
         Which,
         WhoRuns,
+        WifiSetStore,
     )
     from ..application.release_speaker import ReleaseOutcome, ReleaseRequest
     from ..application.repair_command import RepairCommandOutcome, RepairCommandRequest
@@ -352,6 +358,66 @@ def preset_storer_for(
     return HttpPresetStorer(timeout_s=timeouts.speaker_s, budget_s=timeouts.speaker_budget_s, transport=transport)
 
 
+_DAY_S = 86_400
+
+
+def sampler_for(settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell, db_path: Path, clock: Clock) -> Sampler:
+    """The Wi-Fi sampler ``serve`` runs while ``[watchdog.wifi] enabled`` is on.
+
+    It samples on the grid of ``sample_interval_s``, in waves of ``max_parallel``, keeps
+    ``retention_days`` and warns about a changed host key once per local day of ``alerts.timezone``.
+    Its thread opens the database at ``db_path`` (created 0600 by the first open) and closes it
+    when it ends; each probe is a :class:`~..adapters.speaker.wifi_probe.WifiProbe` whose ssh runs
+    through ``speaker_shell``.
+
+    Args:
+        settings: The watchdog settings: ``[watchdog.wifi]`` and ``alerts.timezone``.
+        speaker_shell: The speaker shell ``serve`` holds, the one the clock repair's ssh runs through
+            too: a speaker's first contact is serialised across both.
+        db_path: The database file, ``watchdog.sqlite`` in the state directory.
+        clock: The wall clock the grid is read on and a migration is stamped with.
+
+    Returns:
+        The sampler, not started.
+    """
+    wifi = settings.wifi
+    config = SamplerConfig(
+        interval_s=wifi.sample_interval_s,
+        exclude=frozenset(wifi.exclude),
+        max_parallel=wifi.max_parallel,
+        retention_s=wifi.retention_days * _DAY_S,
+        tz=settings.alerts.zone(),
+    )
+    prober = WifiProbe(speaker_shell, tcp_timeout_s=wifi.tcp_timeout_s, ssh_timeout_s=wifi.ssh_timeout_s)
+    return Sampler(
+        config,
+        SamplerPorts(open_store=lambda: WatchdogDb.open(db_path, now=clock.now), prober=prober, clock=clock),
+    )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _WifiPorts:
+    # serve's three Wi-Fi ports, all None while sampling is off.
+    check_wifi_db: Callable[[int], Path | None] | None = None
+    wifi_set: WifiSetStore | None = None
+    sampler: Sampler | None = None
+
+
+def _wifi_ports(
+    settings: WatchdogSettings, *, state_dir: Path, speaker_shell: SpeakerShell, clock: Clock, make: MakeSampler
+) -> _WifiPorts:
+    # While sampling is off nothing may open, check or create the database: a site that does not
+    # sample keeps its state directory as it was.
+    if not settings.wifi.enabled:
+        return _WifiPorts()
+    path = state_dir / DB_FILE_NAME
+    return _WifiPorts(
+        check_wifi_db=lambda now: set_aside_if_damaged(path, now=now),
+        wifi_set=PerCallWifiSet(path),
+        sampler=make(settings, speaker_shell=speaker_shell, db_path=path, clock=clock),
+    )
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ServeMakers:
     """What makes ``serve``'s optional ports from their settings sections.
@@ -362,6 +428,7 @@ class ServeMakers:
         repair_writer: Makes the preset writer, or ``None`` while the account repair is not live.
         key_presser: Makes the POWER presser, or ``None`` while the wedge repair is not live.
         preset_storer: Makes the preset storer, or ``None`` while the short repair is not live.
+        sampler: Makes the Wi-Fi sampler; asked only while ``[watchdog.wifi] enabled`` is on.
     """
 
     heartbeat: MakeHeartbeat = HttpHeartbeat
@@ -369,6 +436,7 @@ class ServeMakers:
     repair_writer: MakeRepairWriter = writer_for
     key_presser: MakeKeyPresser = key_presser_for
     preset_storer: MakePresetStorer = preset_storer_for
+    sampler: MakeSampler = sampler_for
 
 
 def serve_loop_builder(
@@ -386,15 +454,21 @@ def serve_loop_builder(
     anew and closes them after it. The intervals, the deadline budget and the lock-wait bound come
     from the settings (:func:`~..adapters.config.watchdog.serve_config`); ``deadline`` is how a
     pass past its deadline ends the process. ``makers`` (the production ones when ``None``) makes
-    the dead-man heartbeat, only when the settings name its URL, and the clock setter. Each loop
-    holds one speaker shell, which keeps the speakers' ``known_hosts`` beside the state file, and
-    hands it to every maker whose port runs ssh, so they all share it.
+    the dead-man heartbeat, only when the settings name its URL, the clock setter and the Wi-Fi
+    sampler. Each loop holds one speaker shell, which keeps the speakers' ``known_hosts`` beside the
+    state file, and hands it to every maker whose port runs ssh, so they all share it.
+
+    While ``[watchdog.wifi] enabled`` is on, the loop gets the Wi-Fi sample database
+    (``watchdog.sqlite`` beside the state file): the start's check that moves a damaged one aside,
+    the per-pass store of the Wi-Fi set, and the sampler. While it is off it gets none of them, and
+    nothing opens, checks or creates that file.
     """
     made = makers if makers is not None else ServeMakers()
 
     def build_serve_loop(settings: WatchdogSettings, *, notifiers: Sequence[Notifier]) -> ServeLoop:
         store = open_state_store(settings, create=True)
         shell = SpeakerShell(settings.ssh, state_dir=store.path.parent)
+        wifi = _wifi_ports(settings, state_dir=store.path.parent, speaker_shell=shell, clock=clock, make=made.sampler)
         ports = ServePorts(
             open_site=lambda: open_site(settings),
             store=store,
@@ -407,6 +481,9 @@ def serve_loop_builder(
             repair_writer=made.repair_writer(settings),
             key_presser=made.key_presser(settings),
             preset_storer=made.preset_storer(settings),
+            check_wifi_db=wifi.check_wifi_db,
+            wifi_set=wifi.wifi_set,
+            sampler=wifi.sampler,
         )
         return ServeLoop(
             ports, serve_config(settings, notifiers=[n.name for n in notifiers]), seams=ServeSeams(deadline=deadline)
@@ -532,7 +609,8 @@ def build_testing(
             no test reaches a real dead-man service, and the clock setter ``serve`` repairs reset
             clocks through while the settings make the clock repair live, so no test runs ssh; it
             records each speaker shell ``serve`` hands its maker in ``shells``, and the state
-            directory of each one it was built for in ``made_for``.
+            directory of each one it was built for in ``made_for``. The Wi-Fi sampler is the
+            production one; ``sampler_shells`` records the shell its maker was handed.
         host_addresses: What each host name resolves to when the settings check
             ``repair.speaker_service_url``, keyed by the name as it is written there, in lower
             case and with no final dot added (``aftertouch.lan``, ``aftertouch``); a name not in it
@@ -580,6 +658,14 @@ def build_testing(
         # FakeSite.stored_presets, and nothing reaches a network.
         return preset_storer_for(settings, transport=fake.transport())
 
+    def make_sampler(
+        settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell, db_path: Path, clock: Clock
+    ) -> Sampler:
+        # The production sampler, its shell recorded: a test that runs serve with sampling on
+        # chooses the ssh its probes run (``[watchdog.ssh] binary``), as it does for any ssh.
+        made.sampler_shells.append(speaker_shell)
+        return sampler_for(settings, speaker_shell=speaker_shell, db_path=db_path, clock=clock)
+
     def make_clock_setter(settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell) -> ClockSetter | None:
         # The same rule as production, but no test runs ssh through it: the shell is recorded, and
         # the directory its known_hosts is kept in, where the real setter's ssh would use it.
@@ -604,6 +690,7 @@ def build_testing(
             clock_setter=make_clock_setter,
             repair_writer=make_repair_writer,
             preset_storer=make_preset_storer,
+            sampler=make_sampler,
         ),
     )
 
@@ -664,6 +751,7 @@ __all__ = [
     "release_speaker_runner",
     "repair_reset_runner",
     "repair_runner",
+    "sampler_for",
     "send_email",
     "send_notification",
     "serve_loop_builder",

@@ -1227,6 +1227,18 @@ link. Nothing is sampled while `enabled` is false, which is the default. Turn it
 that site's host configuration (`hosts/<hostname>.toml`, see "Configuration Layers"), not in a file
 every site shares.
 
+While `enabled` is true, `serve` starts the sampler right after its start message, on a thread of
+its own beside the passes. Every Wi-Fi speaker of the set is sampled once per `sample_interval_s`,
+on the wall-clock grid (each sample stamped with its grid minute), and each round is written to
+`watchdog.sqlite` in the state directory (mode 0600, created by `serve`), which keeps
+`retention_days` of samples. A stop of `serve` waits for at most the probes of the round then
+running, one speaker's `tcp_timeout_s + ssh_timeout_s`, which fits inside the stop timeout
+`install-service` gives the unit. A `watchdog.sqlite` that a newer release wrote is left untouched:
+sampling is off until `serve` restarts, an error line names the file and both schema versions, and
+the passes run on. A sampler thread that ends any other way is logged as an error and started again
+at the next site pass. While `enabled` is false, nothing samples and `watchdog.sqlite` is neither
+created nor read.
+
 | Key                 | Type            | Default | What it sets                                                               |
 |---------------------|-----------------|---------|----------------------------------------------------------------------------|
 | `enabled`           | boolean         | `false` | Sample the Wi-Fi speakers                                                  |

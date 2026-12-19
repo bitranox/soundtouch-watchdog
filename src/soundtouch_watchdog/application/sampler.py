@@ -33,16 +33,30 @@ stamped with the round's grid minute. On the grid a minute without a row is a ga
   ``retention_s`` before the round's minute, then the file is vacuumed once. A refused retention
   is warned about as any store fault and tried again in the next round.
 
-Only a stop ends :meth:`Sampler.run`; a ``BaseException`` that is not an ``Exception`` ends the
-thread too, and the serve loop's restart covers it.
+The store: :meth:`Sampler.run` opens its own (``SamplerPorts.open_store``) on the thread it runs on
+and closes it when it ends, since an ``sqlite3`` connection may only be used by the thread that
+opened it. A store the sampler may not use ends :meth:`Sampler.run` on purpose, with one error line
+naming why (design 7.3): a file a newer release wrote (its path and both schema versions) or an
+SQLite library older than the floor (both library versions). Sampling is then off until ``serve``
+restarts, :attr:`Sampler.refused` says why, and the serve loop, which runs its passes on, does not
+start the sampler again.
+
+Otherwise only a stop ends :meth:`Sampler.run`. On the thread :meth:`Sampler.start` starts, any
+other exception (an open the store refused, a defect outside a round) ends the thread with its text
+kept in :attr:`Sampler.ended_by`, and the serve loop starts a new thread at its next site pass,
+naming it; a ``BaseException`` that is not an ``Exception`` ends the thread as well, with nothing
+kept. A stopped round writes what it gathered and leaves retention to the next run, so a stop waits
+for the running wave and that one write only.
 
 Memory: a round holds the set it read (one :class:`~..domain.wifi.WifiSpeaker` per Wi-Fi speaker),
 one :class:`~..domain.wifi.Sample` per speaker probed, and at most ``max_parallel`` running
 probes, each bounded by the speaker shell's output caps (64 KiB of stdout, 16 KiB of stderr); the
-write holds that one round. Between rounds the sampler keeps its warning memory only: the hour each
+write holds that one round. The store is one connection for the whole run, its SQLite page cache
+capped at 2 MB. Between rounds the sampler keeps its warning memory only: the hour each
 store fault and each exception type was last warned in (one entry per fault and type seen), the
 speakers warned about a changed host key on the current local day (cleared when the day changes),
-and three flags and counters. Nothing grows with the rounds run or with time.
+three flags and counters, and the two texts :attr:`Sampler.refused` and :attr:`Sampler.ended_by`.
+Nothing grows with the rounds run or with time.
 """
 
 from __future__ import annotations
@@ -55,15 +69,17 @@ from datetime import datetime
 from functools import partial
 from typing import TYPE_CHECKING
 
-from ..domain.errors import StoreFault, WifiStoreError
+from ..domain.errors import DatabaseNewerError, SqliteTooOldError, StoreFault, WifiStoreError
+from ..domain.text import describe_exception, without_url_secrets
 from ..domain.wifi import SshOutcome
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
+    from contextlib import AbstractContextManager
     from datetime import date, tzinfo
 
     from ..domain.wifi import Sample, WifiSpeaker
-    from .ports import Clock, SampleSink, WifiProber, WifiSetStore
+    from .ports import Clock, SamplerStore, WifiProber
     from .serve import StopSignal
 
 __all__ = ["Sampler", "SamplerConfig", "SamplerPorts"]
@@ -108,14 +124,13 @@ class SamplerPorts:
     """What the sampler talks to.
 
     Attributes:
-        sink: Where rounds are written and pruned.
-        speakers: The Wi-Fi set, read every round.
+        open_store: Opens the database :meth:`Sampler.run` writes its rounds to, prunes and reads the
+            Wi-Fi set from, on the thread it runs on; closed when it ends.
         prober: Probes one speaker.
         clock: The wall clock the grid is read on.
     """
 
-    sink: SampleSink
-    speakers: WifiSetStore
+    open_store: Callable[[], AbstractContextManager[SamplerStore]]
     prober: WifiProber
     clock: Clock
 
@@ -147,6 +162,8 @@ class Sampler:
         self._ports = ports
         self._memory = _Memory()
         self._thread: threading.Thread | None = None
+        self._refused: str | None = None
+        self._ended_by: str | None = None
 
     def start(self, stop: StopSignal) -> None:
         """Run :meth:`run` on a daemon thread named ``wifi-sampler``.
@@ -159,7 +176,8 @@ class Sampler:
         """
         if self.alive:
             raise RuntimeError("the Wi-Fi sampler already runs")
-        thread = threading.Thread(target=self.run, args=(stop,), name="wifi-sampler", daemon=True)
+        self._ended_by = None
+        thread = threading.Thread(target=self._thread_body, args=(stop,), name="wifi-sampler", daemon=True)
         self._thread = thread
         thread.start()
 
@@ -168,20 +186,50 @@ class Sampler:
         """The thread :meth:`start` started is running."""
         return self._thread is not None and self._thread.is_alive()
 
+    @property
+    def refused(self) -> str | None:
+        """Why sampling is off until ``serve`` restarts: the store's refusal; ``None`` while it is not."""
+        return self._refused
+
+    @property
+    def ended_by(self) -> str | None:
+        """The exception that ended the latest thread :meth:`start` started; ``None`` while none did."""
+        return self._ended_by
+
     def join(self, timeout_s: float) -> None:
         """Wait up to ``timeout_s`` seconds for the thread to end (at once when none was started)."""
         if self._thread is not None:
             self._thread.join(timeout_s)
 
     def run(self, stop: StopSignal) -> None:
-        """Run a round at every grid minute until ``stop`` is set: the thread's body.
+        """Open the store, then run a round at every grid minute until ``stop`` is set.
 
         Args:
             stop: The signal that ends it, checked before each wait and each wave.
+
+        Raises:
+            WifiStoreError: The store refused the open (busy past its timeout, damaged).
         """
+        try:
+            with self._ports.open_store() as store:
+                self._sample(store, stop)
+        except (DatabaseNewerError, SqliteTooOldError) as refusal:
+            # Raised by the open only (a round catches every Exception): this store is not ours to
+            # use, so sampling stays off for the run and the passes run on (design 7.3).
+            self._refused = without_url_secrets(describe_exception(refusal))
+            logger.error("Wi-Fi sampling is off until serve restarts: %s; the passes run on", self._refused)
+
+    def _thread_body(self, stop: StopSignal) -> None:
+        try:
+            self.run(stop)
+        except Exception as error:
+            # Kept for the serve loop's error line, which starts a new thread at its next site pass.
+            self._ended_by = without_url_secrets(describe_exception(error))
+
+    def _sample(self, store: SamplerStore, stop: StopSignal) -> None:
         due = self._next_grid(self._ports.clock.now())
         while (ts := self._await(due, stop)) is not None:
-            self._guarded_round(ts, stop)
+            self._guarded_round(store, ts=ts, stop=stop)
             due = self._after_round(ts)
 
     def _next_grid(self, now: int) -> int:
@@ -227,9 +275,9 @@ class Sampler:
             )
             memory.overrun_skipped = None
 
-    def _guarded_round(self, ts: int, stop: StopSignal) -> None:
+    def _guarded_round(self, store: SamplerStore, *, ts: int, stop: StopSignal) -> None:
         try:
-            self._round(ts, stop)
+            self._round(store, ts=ts, stop=stop)
         except Exception as error:
             # A round never ends the thread: the next minute is sampled whatever broke this one.
             if self._first_this_hour(f"exception:{type(error).__name__}", ts):
@@ -239,19 +287,22 @@ class Sampler:
                     error,
                 )
 
-    def _round(self, ts: int, stop: StopSignal) -> None:
-        speakers = self._read_set(ts)
+    def _round(self, store: SamplerStore, *, ts: int, stop: StopSignal) -> None:
+        speakers = self._read_set(store, ts)
         if speakers is None:
             return
         samples = self._probe(speakers, ts=ts, stop=stop)
-        self._write(samples, ts)
+        self._write(store, samples, ts)
         self._warn_host_keys(samples, ts)
-        self._retain(ts)
+        if stop.is_set():
+            # The stop waits for the running wave and its write only; retention is the next run's.
+            return
+        self._retain(store, ts)
 
-    def _read_set(self, ts: int) -> tuple[WifiSpeaker, ...] | None:
+    def _read_set(self, store: SamplerStore, ts: int) -> tuple[WifiSpeaker, ...] | None:
         """The speakers to probe, or None when the set could not be read (the round is skipped)."""
         try:
-            stored = self._ports.speakers.wifi_speakers()
+            stored = store.wifi_speakers()
         except WifiStoreError as error:
             self._warn_fault(error, ts, doing="reading the Wi-Fi set; the round is skipped")
             return None
@@ -279,11 +330,11 @@ class Sampler:
                 samples.extend(pool.map(probe, speakers[first : first + size]))
         return samples
 
-    def _write(self, samples: Sequence[Sample], ts: int) -> None:
+    def _write(self, store: SamplerStore, samples: Sequence[Sample], ts: int) -> None:
         if not samples:
             return
         try:
-            written = self._ports.sink.write_round(samples)
+            written = store.write_round(samples)
         except WifiStoreError as error:
             self._warn_fault(error, ts, doing=f"writing the round of {self._minute(ts)}; the round is dropped")
             return
@@ -318,16 +369,15 @@ class Sampler:
                 sample.error,
             )
 
-    def _retain(self, ts: int) -> None:
+    def _retain(self, store: SamplerStore, ts: int) -> None:
         hour = ts // _HOUR_S
         if self._memory.retained_hour == hour:
             return
-        sink = self._ports.sink
         before = ts - self._config.retention_s
         try:
-            for device_id in sink.device_ids():
-                sink.prune(device_id, before=before)
-            sink.vacuum()
+            for device_id in store.device_ids():
+                store.prune(device_id, before=before)
+            store.vacuum()
         except WifiStoreError as error:
             self._warn_fault(error, ts, doing="pruning the samples past their retention; the next round tries again")
             return
