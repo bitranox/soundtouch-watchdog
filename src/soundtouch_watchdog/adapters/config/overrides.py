@@ -8,9 +8,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 import pydantic_core
-from lib_layered_config import Config
+
+from .not_sensitive import app_config
 
 if TYPE_CHECKING:
+    from lib_layered_config import Config
     from lib_layered_config.domain.config import SourceInfo
 
 CLI_LAYER = "cli"
@@ -312,7 +314,7 @@ def apply_overrides(config: Config, raw_overrides: tuple[str, ...]) -> Config:
     # reader to a file holding the old value.
     merged = config.with_overrides(overrides)
     merged_as_dict = merged.as_dict()
-    return Config(merged_as_dict, _provenance_naming_the_cli(config, merged_as_dict, overridden))
+    return app_config(merged_as_dict, _provenance_naming_the_cli(config, merged_as_dict, overridden))
 
 
 __all__ = [

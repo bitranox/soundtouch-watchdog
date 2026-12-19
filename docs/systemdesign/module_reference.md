@@ -25,6 +25,7 @@ moves or removes a module, a CLI option or a public name.
 - `src/soundtouch_watchdog/adapters/config/loader.py`  -  Configuration loading with LRU caching
 - `src/soundtouch_watchdog/adapters/config/deploy.py`  -  Configuration deployment
 - `src/soundtouch_watchdog/adapters/config/display.py`  -  Configuration display (TOML/JSON output, redaction)
+- `src/soundtouch_watchdog/adapters/config/not_sensitive.py`  -  `NOT_SENSITIVE_KEYS`, the settings whose names look secret to the redaction but hold none (pass timings, payload limits, scrub patterns); `app_config` builds every rebuilt `Config` with them
 - `src/soundtouch_watchdog/adapters/config/overrides.py`  -  CLI `--set` override parsing and deep-merge
 - `src/soundtouch_watchdog/adapters/config/provenance.py`  -  Rebuild a configuration with changed values, provenance kept
 - `src/soundtouch_watchdog/adapters/config/text_fields.py`  -  Credential/name fields stay the text written: restore lossless `.env`/environment digits at load, refuse every other conversion

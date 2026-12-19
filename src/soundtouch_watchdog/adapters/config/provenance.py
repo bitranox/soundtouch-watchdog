@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
-from lib_layered_config import Config
+from .not_sensitive import app_config
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from lib_layered_config import Config
     from lib_layered_config.domain.config import SourceInfo
 
 __all__ = ["with_data"]
@@ -22,6 +23,8 @@ __all__ = ["with_data"]
 
 def with_data(config: Config, data: Mapping[str, object]) -> Config:
     """A configuration holding ``data``, each leaf keeping the provenance ``config`` records for it.
+
+    It redacts as the loaded configuration does (:func:`.app_config`).
 
     Args:
         config: The configuration whose provenance is kept.
@@ -31,6 +34,7 @@ def with_data(config: Config, data: Mapping[str, object]) -> Config:
         The new configuration.
 
     Examples:
+        >>> from lib_layered_config import Config
         >>> meta = {"a.b": {"layer": "dotenv", "path": "/x/.env", "key": "a.b"}}
         >>> rebuilt = with_data(Config({"a": {"b": 1}}, meta), {"a": {"b": "1"}})
         >>> rebuilt["a"]["b"], rebuilt.origin("a.b")["layer"]
@@ -41,7 +45,7 @@ def with_data(config: Config, data: Mapping[str, object]) -> Config:
         origin = config.origin(dotted)
         if origin is not None:
             provenance[dotted] = origin
-    return Config(data, provenance)
+    return app_config(data, provenance)
 
 
 def _leaf_keys(data: Mapping[str, object], prefix: str) -> list[str]:

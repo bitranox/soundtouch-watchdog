@@ -17,6 +17,8 @@ from lib_layered_config import (
 from soundtouch_watchdog import __init__conf__
 from soundtouch_watchdog.domain.text import exception_text
 
+from .not_sensitive import NOT_SENSITIVE_KEYS
+
 
 class ConfigLoaderProtocol(Protocol):
     """Protocol for config loader with cache_clear method."""
@@ -109,6 +111,7 @@ def _get_config_impl(
         default_file=get_default_config_path(),
         start_dir=start_dir,
         dotenv_path=dotenv_path,
+        not_sensitive=NOT_SENSITIVE_KEYS,
     )
 
 

@@ -13,7 +13,8 @@ the quoted strings it appears in, and the JSON display goes through
 :func:`~soundtouch_watchdog.adapters.cli.json_output.terminal_json`, as every other ``--json`` here
 does: ASCII that parses back to the same document.
 
-lib_layered_config redacts a value by its key's name (``password``, ``token``, ``secret_*``). A
+lib_layered_config redacts a value by its key's name (``password``, ``token``, ``secret_*``),
+except the keys the configuration was loaded with as not secret (:mod:`.not_sensitive`). A
 URL under an ordinary key can still carry a credential in its login, its query (ntfy's
 ``?auth=``) or its fragment, so those parts of every URL value are shown as the same placeholder.
 The watchdog refuses such a URL where it would use one; ``config`` shows the configuration as
@@ -26,7 +27,7 @@ from typing import Any, TextIO, cast
 from urllib.parse import urlsplit, urlunsplit
 
 import lib_log_rich.runtime
-from lib_layered_config import REDACTED_PLACEHOLDER, Config, redact_mapping
+from lib_layered_config import REDACTED_PLACEHOLDER, Config
 from lib_layered_config import OutputFormat as LibOutputFormat
 from lib_layered_config import display_config as _lib_display
 from rich.console import Console
@@ -97,10 +98,10 @@ def _json_document(config: Config, section: str | None) -> dict[str, Any]:
     """
     if section is None:
         return config.as_dict(redact=True)
-    value = config.get(section, default=None)
-    if value is None:
+    if config.get(section, default=None) is None:
         raise ValueError(f"Section '{section}' not found")
-    return redact_mapping({section: value})
+    # The config's own redaction, so the keys it was told are not secret stay visible here too.
+    return {section: config.get_redacted(section)}
 
 
 def _toml_escape(character: str) -> str:

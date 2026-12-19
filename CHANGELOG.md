@@ -25,6 +25,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   characters. Before, these refusals (the user one under its old name `ssh_user`) said only "not
   starting with '-'", though a leading `.` was refused too.
 
+### Fixed
+- `config` (both formats, with `--section` and with `--set`) shows the values of
+  `[watchdog.intervals] site_pass_s`, `station_pass_s` and `pass_deadline_s`, of `[watchdog.messages]
+  email.first_pass_summary` and `ntfy.first_pass_summary`, of `[lib_log_rich.payload_limits]
+  extra_max_keys` and `context_max_keys`, and of the shipped `[lib_log_rich.scrub_patterns]`.
+  Before, it printed `***REDACTED***` for each, because the configuration library masks every key
+  whose name holds a secret-looking word such as `pass` or `_key`. The secrets stay masked:
+  `[email] smtp_password`, `[watchdog.admin] password`, `[watchdog.ntfy] token` and
+  `[watchdog.heartbeat] secret_url`. Log events were not affected.
+
 ## [0.3.2] - 2026-12-18
 
 ### Fixed
