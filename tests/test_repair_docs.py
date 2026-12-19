@@ -15,7 +15,12 @@ import pytest
 from soundtouch_watchdog.adapters.cli.commands.repair import REPAIR_OFF, repair_not_live
 from soundtouch_watchdog.adapters.cli.notifier_config import ACCOUNT_SHORT_UNROUTED
 from soundtouch_watchdog.adapters.cli.state_file import say_waiting
-from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings, budget_advice, load_watchdog_settings
+from soundtouch_watchdog.adapters.config.watchdog import (
+    WatchdogSettings,
+    budget_advice,
+    load_watchdog_settings,
+    repair_warnings,
+)
 from soundtouch_watchdog.domain.findings import FindingKind
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -193,10 +198,11 @@ def test_no_document_says_the_preset_repair_does_not_run(document: Path) -> None
         assert stale not in text, stale
 
 
-def _shared_figures(*, clock: bool) -> tuple[str, ...]:
+def _shared_figures(*, clock: bool, short: bool = False) -> tuple[str, ...]:
     # What listing wedged beside a live account repair needs: the press and six buttons in one pass,
-    # after one live clock speaker when the clock repair is live too.
-    kinds = ["account-short", "clock-reset", "wedged"] if clock else ["account-short", "wedged"]
+    # after one live clock speaker when the clock repair is live too. With short listed the six
+    # buttons are a store by the short repair (live or dry), which takes longer than six adopts.
+    kinds = ["account-short", *(["short"] if short else []), *(["clock-reset"] if clock else []), "wedged"]
     repair = {
         "enabled": True,
         "dry_run": False,
@@ -216,6 +222,61 @@ def _shared_figures(*, clock: bool) -> tuple[str, ...]:
 def test_the_shared_pass_figures_are_the_loads_own() -> None:
     assert _shared_figures(clock=False) == ("375", "571", "642")
     assert _shared_figures(clock=True) == ("470", "666", "737")
+    assert _shared_figures(clock=False, short=True) == ("383", "579", "650")
+    assert _shared_figures(clock=True, short=True) == ("478", "674", "745")
+
+
+_COVERS = re.compile(
+    r"at least (\d+) covers it, with intervals\.pass_deadline_s at least (\d+)"
+    r" and intervals\.site_pass_s at least (\d+)"
+)
+
+
+def _warned_figures(*, clock: bool, short: bool) -> tuple[str, ...]:
+    # What serve warns of for a dry-run account repair one second below each figure the load
+    # refuses a live one by: the load accepts it (it writes nothing), and the warning names its own.
+    budget, deadline, site_pass = _shared_figures(clock=clock, short=short)
+    kinds = ["account-short", *(["short"] if short else []), *(["clock-reset"] if clock else []), "wedged"]
+    repair = {
+        "enabled": True,
+        "dry_run": False,
+        "kinds": kinds,
+        "speaker_service_url": _URL,
+        "repair_budget_s": int(budget) - 1,
+    }
+    intervals = {"pass_deadline_s": int(deadline) - 1, "site_pass_s": int(site_pass) - 1}
+    settings = load_watchdog_settings({"watchdog": {"service_url": _URL, "repair": repair, "intervals": intervals}})
+    warned = " ".join(repair_warnings(settings))
+    assert "after one wedge step" in warned
+    found = _COVERS.search(warned)
+    assert found is not None, warned
+    return found.groups()
+
+
+@pytest.mark.parametrize("short", [False, True], ids=["without-short", "with-short"])
+@pytest.mark.parametrize("clock", [False, True], ids=["clock-not-live", "clock-live"])
+def test_serve_s_warning_for_a_dry_run_repair_names_the_figures_the_load_refuses_a_live_one_by(
+    clock: bool, short: bool
+) -> None:
+    assert _warned_figures(clock=clock, short=short) == _shared_figures(clock=clock, short=short)
+
+
+def test_config_md_states_what_a_press_and_the_short_repair_need_together() -> None:
+    budget, deadline, site_pass = _warned_figures(clock=False, short=True)
+    clock_budget, clock_deadline, clock_site_pass = _warned_figures(clock=True, short=True)
+    said = (
+        f"With short listed as well, the account step reserves a store of every button, so it needs "
+        f"{budget} s ({deadline} s, {site_pass} s), and with the clock repair live too {clock_budget} s "
+        f"({clock_deadline} s, {clock_site_pass} s)"
+    )
+    assert said in _flat((_ROOT / "CONFIG.md").read_text(encoding="utf-8"))
+
+
+def test_the_repair_defaults_state_what_a_press_and_the_short_repair_need_together() -> None:
+    budget, *_ = _warned_figures(clock=False, short=True)
+    clock_budget, *_ = _warned_figures(clock=True, short=True)
+    said = f"with short listed as well {budget} s ({clock_budget} s with the clock repair live too)"
+    assert said in _flat((_DEFAULTS / "66-watchdog-repair.toml").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("document", [_ROOT / "CONFIG.md", _ROOT / "CHANGELOG.md"], ids=["CONFIG.md", "CHANGELOG.md"])

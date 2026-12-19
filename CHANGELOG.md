@@ -59,6 +59,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   starting with '-'", though a leading `.` was refused too.
 
 ### Fixed
+- CONFIG.md and the shipped `66-watchdog-repair.toml` now state what `wedged` beside an account
+  repair needs with `short` listed too: at the default timeouts `repair_budget_s` at least 383 s
+  (`intervals.pass_deadline_s` at least 579 s, `intervals.site_pass_s` at least 650 s), and with
+  the clock repair live too 478 s (674 s, 745 s). They gave only the figures without `short`
+  (375 s, 470 s with the clock repair live), which the load refuses and `serve` warns below once
+  `short` is listed, since a store of every button takes longer than six adopts.
 - `config` (both formats, with `--section` and with `--set`) shows the values of
   `[watchdog.intervals] site_pass_s`, `station_pass_s` and `pass_deadline_s`, of `[watchdog.messages]
   email.first_pass_summary` and `ntfy.first_pass_summary`, of `[lib_log_rich.payload_limits]

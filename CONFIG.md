@@ -948,8 +948,10 @@ one pass: the press is counted before the account repair's share (the load refus
 repair below it, and `serve` warns of a dry-run one), so at the default timeouts it needs,
 beside a live account repair, `repair_budget_s` at least 375 s (`intervals.pass_deadline_s` at
 least 571 s, `intervals.site_pass_s` at least 642 s), and with the clock repair live too 470 s
-(666 s, 737 s). `serve` and
-`self-check` refuse it, exit 78, when no notifier carries both:
+(666 s, 737 s). With `short` listed as well, the account step reserves a store of every button, so
+it needs 383 s (579 s, 650 s), and with the clock repair live too 478 s (674 s, 745 s): a store of
+six buttons by the short repair, live or dry, takes 252.5 s at the default timeouts, more than the
+245 s of six adopts. `serve` and `self-check` refuse it, exit 78, when no notifier carries both:
 
 > repair.enabled with wedged in repair.kinds needs one configured notifier that carries both the
 > wedged alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, wedged not in
