@@ -1,4 +1,4 @@
-"""The watchdog's messages about itself: its start, failing passes, their end, a lost state, a test.
+"""The watchdog's messages about itself: its start, failing passes, their end, a lost state or database, a test.
 
 A watchdog that restarts, fails or loses its memory must say so, or its silence reads as "all
 fine" (C1 decision 2, plan decisions 7 and 8). These messages are composed like the digest's: the
@@ -11,6 +11,10 @@ The start message goes out on its own before the first pass. A failing streak is
 own, since no pass completed to carry it. A recovery and a corrupt state found while running ride
 the next pass's message (:func:`with_self_notes`), ahead of its digest, so one pass still sends one
 message. ``test-alert`` sends :func:`compose_test_alert` through each notifier on its own.
+
+A damaged Wi-Fi sample database moved aside at the start is reported beside a corrupt state file,
+in its own words, by the same ``corrupt_state`` switch: the start message names it, and until a
+notifier took it every pass's message does.
 """
 
 from __future__ import annotations
@@ -42,12 +46,13 @@ __all__ = [
 ]
 
 _CORRUPT_SUBJECT = "the state file was corrupt"
+_DB_CORRUPT_SUBJECT = "the Wi-Fi sample database was corrupt"
 _RECOVERED_SUBJECT = "passes complete again"
 
 
 @dataclass(frozen=True, slots=True)
 class CorruptReport:
-    """A corrupt state file was moved aside (plan decision 7).
+    """A corrupt file was moved aside: the state file (plan decision 7) or the Wi-Fi sample database.
 
     Attributes:
         moved_to: Where the corrupt file now lies, for a person to look at.
@@ -72,6 +77,8 @@ class Start:
             is on or the state could not say.
         repair_modes: Each kind repair acts on, with its effective mode (live or dry run); empty
             while repair is off.
+        db_corrupt: A damaged Wi-Fi sample database moved aside that no delivered message has
+            reported yet.
     """
 
     started_at: int
@@ -80,6 +87,7 @@ class Start:
     corrupt: CorruptReport | None
     repair_latch: str = ""
     repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
+    db_corrupt: CorruptReport | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -90,31 +98,39 @@ class SelfNotes:
         corrupt: A corrupt state file no delivered message has reported yet.
         recovered: A reported streak of failing passes has ended with this pass.
         failed_in_a_row: How long that streak was; 0 when it is not known.
+        db_corrupt: A damaged Wi-Fi sample database moved aside that no delivered message has
+            reported yet.
     """
 
     corrupt: CorruptReport | None = None
     recovered: bool = False
     failed_in_a_row: int = 0
+    db_corrupt: CorruptReport | None = None
 
     @property
     def empty(self) -> bool:
         """Nothing is owed."""
-        return self.corrupt is None and not self.recovered
+        return not self.troubled and not self.recovered
+
+    @property
+    def troubled(self) -> bool:
+        """A corrupt state file or a damaged database is owed: what makes a note urgent."""
+        return self.corrupt is not None or self.db_corrupt is not None
 
 
 def compose_start(start: Start, *, site: str, tz: tzinfo | None, report_corrupt: bool = True) -> Message:
-    """The start message: the gap, a corrupt state if one was found, each repair kind's mode and the latch.
+    """The start message: the gap, a corrupt state or database if one was found, each repair kind's mode and the latch.
 
     Args:
         start: What this start knows about the time before it.
         site: The site's name, shown in the subject.
         tz: The zone times are shown in; ``None`` for the host's own.
-        report_corrupt: Whether the message reports a corrupt state; the gap line names it
-            either way, since it is why the gap is not known.
+        report_corrupt: Whether the message reports a corrupt state file and a damaged database;
+            the gap line names a corrupt state file either way, since it is why the gap is not known.
 
     Returns:
-        The message; urgent only when it reports a corrupt state, since a lost last-known-good
-        needs the owner.
+        The message; urgent only when it reports a corrupt state file or database, since a lost
+        last-known-good or lost samples need the owner.
 
     Examples:
         >>> from datetime import timezone
@@ -131,17 +147,14 @@ def compose_start(start: Start, *, site: str, tz: tzinfo | None, report_corrupt:
     lines = [_gap_line(start, tz)]
     parts = ["started"]
     switches = {MessagePart.START}
-    reported = start.corrupt if report_corrupt else None
-    if reported is not None:
-        lines.append(_corrupt_line(reported, tz))
-        parts.append(_CORRUPT_SUBJECT)
-        switches.add(MessagePart.CORRUPT_STATE)
+    reported = SelfNotes(corrupt=start.corrupt, db_corrupt=start.db_corrupt) if report_corrupt else SelfNotes()
+    _add_corrupt(reported, tz=tz, lines=lines, parts=parts, switches=switches)
     if start.repair_modes:
         # Each kind's own dry run decides whether it writes: the owner reads here which ones do.
         lines.append(f"Repair is on: {repair_modes_text(start.repair_modes)}.")
     if start.repair_latch:
         lines.append(clean_field(start.repair_latch))
-    note = WatchdogNote(lines=tuple(lines), trouble=reported is not None)
+    note = WatchdogNote(lines=tuple(lines), trouble=reported.troubled)
     return _watchdog_message(site, parts=parts, note=note, switches=switches, urgent=note.trouble)
 
 
@@ -206,7 +219,7 @@ def with_self_notes(message: Message | None, *, notes: SelfNotes, site: str, tz:
 
     Args:
         message: The pass's digest; ``None`` when the pass had nothing of its own to say.
-        notes: What is owed: a corrupt state, the end of a reported failing streak.
+        notes: What is owed: a corrupt state file or database, the end of a reported failing streak.
         site: The site's name, shown in the subject of a message made of notes alone.
         tz: The zone times are shown in; ``None`` for the host's own.
 
@@ -223,15 +236,12 @@ def with_self_notes(message: Message | None, *, notes: SelfNotes, site: str, tz:
     lines: list[str] = []
     parts: list[str] = []
     switches: set[MessagePart] = set()
-    if notes.corrupt is not None:
-        lines.append(_corrupt_line(notes.corrupt, tz))
-        parts.append(_CORRUPT_SUBJECT)
-        switches.add(MessagePart.CORRUPT_STATE)
+    _add_corrupt(notes, tz=tz, lines=lines, parts=parts, switches=switches)
     if notes.recovered:
         lines.append(_recovered_line(notes.failed_in_a_row))
         parts.append(_RECOVERED_SUBJECT)
         switches.add(MessagePart.PASSES_COMPLETE_AGAIN)
-    urgent = notes.corrupt is not None
+    urgent = notes.troubled
     note = WatchdogNote(lines=tuple(lines), trouble=urgent)
     noted = _watchdog_message(site, parts=parts, note=note, switches=switches, urgent=urgent)
     if message is None:
@@ -259,6 +269,28 @@ def _gap_line(start: Start, tz: tzinfo | None) -> str:
     if not start.state_read:
         return f"Started at {now}; how long it was not running is not known: its state could not be read."
     return f"Started at {now} for the first time: no pass has completed before."
+
+
+def _add_corrupt(
+    notes: SelfNotes, *, tz: tzinfo | None, lines: list[str], parts: list[str], switches: set[MessagePart]
+) -> None:
+    # The state file first, then the database: each in its own words, both under corrupt_state.
+    if notes.corrupt is not None:
+        lines.append(_corrupt_line(notes.corrupt, tz))
+        parts.append(_CORRUPT_SUBJECT)
+    if notes.db_corrupt is not None:
+        lines.append(_db_corrupt_line(notes.db_corrupt, tz))
+        parts.append(_DB_CORRUPT_SUBJECT)
+    if notes.troubled:
+        switches.add(MessagePart.CORRUPT_STATE)
+
+
+def _db_corrupt_line(corrupt: CorruptReport, tz: tzinfo | None) -> str:
+    return (
+        f"The Wi-Fi sample database was corrupt and was moved aside to {clean_field(corrupt.moved_to)} at "
+        f"{shown_at(corrupt.found_at, tz)}, with its -wal and -shm files; a new database was started, so the "
+        "Wi-Fi samples taken before then are not in it."
+    )
 
 
 def _corrupt_line(corrupt: CorruptReport, tz: tzinfo | None) -> str:

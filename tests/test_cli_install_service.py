@@ -64,6 +64,7 @@ from soundtouch_watchdog.application.install_service import InstallRequest, chec
 from soundtouch_watchdog.application.install_verdict import (
     EXIT_CODES,
     HISTORY_KINDS,
+    NEVER_BLOCKING_KINDS,
     NOT_YET_RUN_SUMMARY,
     PENDING_AFTER_AN_EARLIER_SERVE,
     PENDING_SINCE_START,
@@ -340,6 +341,7 @@ def test_print_json_is_one_envelope_with_the_paths_and_texts(cli_runner: CliRunn
         "problems": [],
         "before_start": [],
         "stood_before": [],
+        "never_blocking": [],
         "summary": "",
     }
     assert (data["written"], data["started"]) == ([], False)
@@ -739,6 +741,7 @@ def test_an_install_whose_self_check_reports_nothing_is_verified(cli_runner: Cli
         "problems": [],
         "before_start": [],
         "stood_before": [],
+        "never_blocking": [],
         "summary": VERIFIED_SUMMARY,
     }
     assert _envelope(result)["data"]["started"] is True
@@ -2494,3 +2497,122 @@ def test_the_help_names_the_systemd_it_needs(cli_runner: CliRunner) -> None:
     help_text = " ".join(_run(cli_runner, _host(), "--help").stdout.split())
     assert "systemd 242 or newer" in help_text
     assert "systemd older than 242" in help_text
+
+
+# --- a damaged Wi-Fi sample database: reported, never failing an install ------------------------
+
+_DB_LINE = (
+    "the Wi-Fi sample database was corrupt and was moved aside to "
+    "/var/lib/soundtouch-watchdog/watchdog.sqlite.corrupt-1 with its -wal and -shm files; "
+    "no message has reported it yet"
+)
+_DB = (ProblemKind.DB_CORRUPT_NOT_REPORTED, _DB_LINE)
+
+
+def test_a_database_notice_is_never_blocking_and_no_history_kind() -> None:
+    assert {ProblemKind.DB_CORRUPT_NOT_REPORTED.value} == NEVER_BLOCKING_KINDS
+    assert not NEVER_BLOCKING_KINDS & HISTORY_KINDS
+
+
+#: The database found damaged at the first start after an upgrade, its notice undelivered (the
+#: notifier that carries corrupt_state fails): the check after a pass since the start reports it,
+#: alone or beside what stood before; a re-install while it still waits reports it before the start too.
+#: The line is shown once, under never_blocking, from the last check: never as what earlier passes
+#: left or what stood before the install, which it is not.
+_DB_NEVER_FAILS: dict[str, tuple[CommandResult, CommandResult, list[str], list[str]]] = {
+    "first-start-after-an-upgrade": (
+        _report(last_pass_at=EARLIER_PASS),
+        _report(_DB, last_pass_at=STARTED_AT),
+        [],
+        [],
+    ),
+    "a-re-install-while-it-waits": (
+        _report(_DB, last_pass_at=EARLIER_PASS),
+        _report(_DB, last_pass_at=STARTED_AT),
+        [],
+        [],
+    ),
+    "beside-a-notifier-that-stood-before": (
+        _report(_notifier("ntfy", _NOTIFIER_LINE), _DB, last_pass_at=EARLIER_PASS),
+        _report(_notifier("ntfy", _NTFY_AFTER), _DB, last_pass_at=STARTED_AT),
+        [_NOTIFIER_LINE],
+        [_NTFY_AFTER],
+    ),
+}
+
+
+def _never_blocks(lines: list[str]) -> list[str]:
+    return [line for line in lines if line.startswith("never blocks:")]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "earlier", "stood"), list(_DB_NEVER_FAILS.values()), ids=list(_DB_NEVER_FAILS)
+)
+def test_a_database_notice_waiting_after_the_start_verifies_the_install(
+    cli_runner: CliRunner, before: CommandResult, after: CommandResult, earlier: list[str], stood: list[str]
+) -> None:
+    host = _host(before, after)
+    result = _run(cli_runner, host, "--json")
+    assert result.exit_code == 0, result.output
+    assert host.systemctl.calls[:3] == [VERSION, ("daemon-reload",), ENABLE]
+    verification = _envelope(result)["data"]["verification"]
+    assert (verification["outcome"], verification["problems"]) == ("verified", [])
+    assert verification["before_start"] == earlier
+    assert verification["stood_before"] == stood
+    assert verification["never_blocking"] == [_DB_LINE]
+    lines = _run(cli_runner, _host(before, after)).stdout.splitlines()
+    assert _never_blocks(lines) == [f"never blocks:   {_DB_LINE}"]
+    assert [line for line in lines if _DB_LINE in line] == [f"never blocks:   {_DB_LINE}"]
+    # After what stood before, ahead of the outcome's last line.
+    assert lines.index(f"never blocks:   {_DB_LINE}") == len(lines) - 2
+
+
+def test_a_database_notice_waiting_before_a_pass_since_the_start_is_not_yet_run(cli_runner: CliRunner) -> None:
+    waiting = _report(_DB, last_pass_at=EARLIER_PASS)
+    result = _run(cli_runner, _host(waiting, waiting), "--json")
+    assert result.exit_code == 0, result.output
+    verification = _envelope(result)["data"]["verification"]
+    assert (verification["outcome"], verification["summary"]) == ("not-yet-run", NOT_YET_RUN_SUMMARY)
+    assert verification["problems"] == [PENDING_AFTER_AN_EARLIER_SERVE]
+    assert (verification["before_start"], verification["stood_before"]) == ([], [])
+    assert verification["never_blocking"] == [_DB_LINE]
+    lines = _run(cli_runner, _host(waiting, waiting)).stdout.splitlines()
+    pending = f"pending:        {PENDING_AFTER_AN_EARLIER_SERVE}"
+    assert lines.index(f"never blocks:   {_DB_LINE}") + 1 == lines.index(pending)
+
+
+def test_a_database_notice_stays_shown_when_wait_runs_out_or_systemd_cannot_say(cli_runner: CliRunner) -> None:
+    waiting = _report(_DB, last_pass_at=EARLIER_PASS)
+    ran_out = _run(cli_runner, _host(waiting, waiting), "--wait", "12", "--json")
+    assert ran_out.exit_code == 1, ran_out.output
+    verification = _envelope(ran_out)["data"]["verification"]
+    assert (verification["outcome"], verification["never_blocking"]) == ("failed", [_DB_LINE])
+    unanswered = _host(_report(last_pass_at=EARLIER_PASS), _report(_DB, last_pass_at=STARTED_AT))
+    unanswered.systemctl.failing[SHOW] = CommandResult(returncode=1, stderr="Failed to connect to bus\n")
+    result = _run(cli_runner, unanswered, "--json")
+    assert result.exit_code == 2, result.output
+    verification = _envelope(result)["data"]["verification"]
+    assert (verification["outcome"], verification["never_blocking"]) == ("failed", [_DB_LINE])
+
+
+def test_beside_a_blocking_problem_the_blocking_one_still_fails_and_the_database_line_is_only_noted(
+    cli_runner: CliRunner,
+) -> None:
+    after = _report(_DB, _notifier("email", _EMAIL_AFTER), last_pass_at=STARTED_AT)
+    result = _run(cli_runner, _host(_report(last_pass_at=EARLIER_PASS), after), "--json")
+    assert result.exit_code == 1, result.output
+    verification = _envelope(result)["data"]["verification"]
+    assert verification["outcome"] == "failed"
+    assert verification["problems"] == [_EMAIL_AFTER]
+    assert (verification["stood_before"], verification["never_blocking"]) == ([], [_DB_LINE])
+    lines = _run(cli_runner, _host(_report(last_pass_at=EARLIER_PASS), after)).stdout.splitlines()
+    assert lines.index(f"never blocks:   {_DB_LINE}") + 1 == lines.index(f"problem:        {_EMAIL_AFTER}")
+    history = _HISTORY_REPORTS[ProblemKind.PASSES_FAILING]
+    blocking = _report(_DB, (ProblemKind.PASSES_FAILING, history), (ProblemKind.NO_NOTIFIER, "no notifier"))
+    blocked = _run(cli_runner, _host(blocking, after), "--json")
+    assert blocked.exit_code == 1, blocked.output
+    before = _envelope(blocked)["data"]["verification"]
+    assert (before["outcome"], before["problems"]) == ("failed", ["no notifier"])
+    assert (before["before_start"], before["stood_before"], before["never_blocking"]) == ([history], [], [_DB_LINE])
+    text = _run(cli_runner, _host(blocking, after)).stdout.splitlines()
+    assert (f"earlier passes: {history}" in text, _never_blocks(text)) == (True, [f"never blocks:   {_DB_LINE}"])

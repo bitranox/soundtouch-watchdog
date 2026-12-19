@@ -35,6 +35,15 @@ when they were left:
   the start began since the start. A stale last pass reaches a pass since the start only through
   such a new streak (a completed pass freshens it), and that streak fails the install on its own.
 
+Problems of :data:`NEVER_BLOCKING_KINDS` are reported and never fail an install, before the start
+or after it: a damaged Wi-Fi sample database that ``serve``'s start moved aside, whose notice no
+message has delivered yet. The sites' updater rolls a release back when its install fails, and a
+rollback cannot repair a database. Each verdict is judged as if the check had not reported them
+(a run whose only problems they are reads as one with nothing to say, exit 0), and their lines
+are kept apart in :attr:`Judged.never_blocking`, beside a blocking problem too: they are neither
+what earlier passes left nor what stood before the install (the database may have been found at
+this very start).
+
 After the start nothing is verified before a pass has run since it either: a report with nothing to
 say about a state whose last pass is an earlier process's says nothing about what was just
 installed (a notifier ``self-check`` cannot test), so it is "not yet run" with
@@ -77,6 +86,7 @@ if TYPE_CHECKING:
 __all__ = [
     "EXIT_CODES",
     "HISTORY_KINDS",
+    "NEVER_BLOCKING_KINDS",
     "NOT_YET_RUN_SUMMARY",
     "PENDING_AFTER_AN_EARLIER_SERVE",
     "PENDING_SINCE_START",
@@ -116,6 +126,12 @@ HISTORY_KINDS = frozenset(
         ProblemKind.CORRUPT_NOT_REPORTED,
     )
 )
+
+
+#: Problems reported and never failing an install, before or after the start. A damaged Wi-Fi
+#: sample database moved aside (``db-corrupt-not-reported``) is one: the updater rolls a release
+#: back when its install fails, and a rollback cannot repair the database (backlog [56]'s class).
+NEVER_BLOCKING_KINDS = frozenset({ProblemKind.DB_CORRUPT_NOT_REPORTED.value})
 
 
 def _notifier_named(problem: CheckedProblem, _run: SelfCheckRun) -> str | None:
@@ -177,9 +193,12 @@ class Judged:
         exit_code: The verdict's exit code: one of :data:`EXIT_CODES`.
         problems: The failure's lines, or what is still pending.
         summary: The outcome's last line.
-        noted: What was reported and did not block: before the start, what the check reported
-            about earlier passes; after a pass since the start, the history problems that stood
-            before the install (the check before the start reported the same ones).
+        noted: What was reported about earlier passes and did not block: before the start, what
+            the check reported about earlier passes; after a pass since the start, the history
+            problems that stood before the install (the check before the start reported the same
+            ones).
+        never_blocking: The lines of every problem of :data:`NEVER_BLOCKING_KINDS` the check
+            reported, before or after the start, whatever else it found.
     """
 
     verification: Verification
@@ -187,6 +206,7 @@ class Judged:
     problems: tuple[str, ...]
     summary: str
     noted: tuple[str, ...] = ()
+    never_blocking: tuple[str, ...] = ()
 
 
 def judge_before_start(run: SelfCheckRun, *, plan: InstallPlan) -> Judged:
@@ -197,8 +217,14 @@ def judge_before_start(run: SelfCheckRun, *, plan: InstallPlan) -> Judged:
         plan: The install it checked.
 
     Returns:
-        The verdict; :attr:`Judged.noted` holds the history lines, whatever else blocked.
+        The verdict; :attr:`Judged.noted` holds the history lines and
+        :attr:`Judged.never_blocking` the never-blocking ones, whatever else blocked.
     """
+    never, rest = _split_never_blocking(run)
+    return _noting(never, _judged_before_start(rest, plan=plan))
+
+
+def _judged_before_start(run: SelfCheckRun, *, plan: InstallPlan) -> Judged:
     unusable = _unusable(run, plan=plan)
     if unusable is not None:
         return unusable
@@ -230,8 +256,16 @@ def judge_after_start(
 
     Returns:
         The verdict; strict once a pass has completed since the start but for what stood before
-        the install (:attr:`Judged.noted`), and never verified before.
+        the install (:attr:`Judged.noted`) and what never blocks (:attr:`Judged.never_blocking`),
+        and never verified before.
     """
+    never, rest = _split_never_blocking(run)
+    return _noting(never, _judged_after_start(rest, before=before, plan=plan, started_at=started_at, now=now))
+
+
+def _judged_after_start(
+    run: SelfCheckRun, *, before: SelfCheckRun, plan: InstallPlan, started_at: float, now: float
+) -> Judged:
     unusable = _unusable(run, plan=plan)
     if unusable is not None:
         return unusable
@@ -322,8 +356,8 @@ def with_unit_status(
     status = read_unit_status(shown, unit_name=unit_name)
     if isinstance(status, Judged):
         if judged.verification is not Verification.FAILED:
-            # What stood before the install stays reported beside the could-not-tell.
-            return dataclasses.replace(status, noted=judged.noted)
+            # What stood before the install and what never blocks stay reported beside the could-not-tell.
+            return dataclasses.replace(status, noted=judged.noted, never_blocking=judged.never_blocking)
         return dataclasses.replace(judged, problems=(*judged.problems, *status.problems))
     failure = unit_failure(unit_name, status, baseline=baseline)
     if failure is None:
@@ -360,12 +394,16 @@ def not_started(before: Judged) -> Judged:
 
 
 def wait_ran_out(judged: Judged, *, wait_s: float) -> Judged:
-    """``--wait`` is spent and the install is still pending: a failure (1) naming what is pending."""
+    """``--wait`` is spent and the install is still pending: a failure (1) naming what is pending.
+
+    What never blocks stays reported: a pending check reports it as any other does.
+    """
     return Judged(
         verification=Verification.FAILED,
         exit_code=_PROBLEMS,
         problems=judged.problems,
         summary=f"failed: not verified within --wait {wait_s:g} s; still pending: " + "; ".join(judged.problems),
+        never_blocking=judged.never_blocking,
     )
 
 
@@ -431,6 +469,27 @@ def _judge_since_the_start(run: SelfCheckRun, *, stood: frozenset[_Subject], pla
 def _stands(problem: CheckedProblem, *, run: SelfCheckRun, stood: frozenset[_Subject]) -> bool:
     subject = _subject(problem, run=run)
     return subject is not None and subject in stood
+
+
+def _split_never_blocking(run: SelfCheckRun) -> tuple[tuple[CheckedProblem, ...], SelfCheckRun]:
+    """The problems of :data:`NEVER_BLOCKING_KINDS`, and ``run`` as it would read without them.
+
+    ``self-check`` exits 1 for any problem, so a run whose only problems they are reads as one
+    that found nothing (exit 0); any other exit code stays, its finding being another's.
+    """
+    never = tuple(problem for problem in run.problems if problem.kind in NEVER_BLOCKING_KINDS)
+    if not never:
+        return (), run
+    rest = tuple(problem for problem in run.problems if problem.kind not in NEVER_BLOCKING_KINDS)
+    code = _VERIFIED if run.exit_code == _PROBLEMS and not rest else run.exit_code
+    return never, dataclasses.replace(run, problems=rest, exit_code=code)
+
+
+def _noting(never: tuple[CheckedProblem, ...], judged: Judged) -> Judged:
+    """``judged`` with the never-blocking lines in their own field."""
+    if not never:
+        return judged
+    return dataclasses.replace(judged, never_blocking=_lines(never))
 
 
 def _split_history(run: SelfCheckRun) -> tuple[tuple[CheckedProblem, ...], SelfCheckRun]:

@@ -414,8 +414,16 @@ both versions fail to deliver through it. Where a failing notifier carries the s
 message reaches no notifier, so it exits 75 and systemd restarts it), so `install-service` still
 fails there, on every release. Where every notifier has `start = false`, `serve` sends no start
 message and runs, so a lone notifier, or every notifier, failing before the install and still
-failing stands before too: the install is verified (exit 0) though no notifier delivers. Every
-other problem fails the install
+failing stands before too: the install is verified (exit 0) though no notifier delivers.
+
+One problem never fails an install, before or after the start: a damaged Wi-Fi sample database
+that `serve`'s start moved aside and whose notice no message has delivered yet
+(`db-corrupt-not-reported`). It is shown on its own `never blocks:` line
+(`data.verification.never_blocking` under `--json`), once, from the last check made (the one after
+the start when the unit was started), and the install is judged as if it were not there: an
+updater that rolls a failing install back cannot repair the database by doing so.
+
+Every other problem fails the install
 (exit 1): a notifier failing since the start, another corrupt file, a streak of failing passes, a
 stale last pass, a `self-check` too old to name the notifier, and anything on a first install.
 

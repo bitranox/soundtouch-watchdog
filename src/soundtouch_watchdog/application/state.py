@@ -28,11 +28,14 @@ __all__ = ["CorruptNotice", "FailingPasses", "FirstPassSummary", "StoredState"]
 
 @dataclass(frozen=True, slots=True)
 class CorruptNotice:
-    """A corrupt state file was moved aside, and no delivered message has said so yet.
+    """A corrupt file was moved aside, and no delivered message has said so yet.
+
+    The state file's (:attr:`StoredState.corrupt_notice`) or the Wi-Fi sample database's
+    (:attr:`StoredState.db_corrupt_notice`): which one, the slot that holds it says.
 
     Attributes:
         moved_to: Where the corrupt file now lies, for a person to look at.
-        found_at: Epoch seconds the store found it (the same epoch names ``moved_to``).
+        found_at: Epoch seconds it was found (the same epoch names ``moved_to``).
     """
 
     moved_to: Path
@@ -203,6 +206,9 @@ class StoredState:
             read-only copy.
         account_repairs: Each account's last account repair, the account views and the site latch.
             Only a holder of the state lock turns a record left ``in-progress`` into ``interrupted``.
+        db_corrupt_notice: A damaged Wi-Fi sample database ``serve``'s start moved aside, which
+            the next delivered message must report; cleared like ``corrupt_notice``, with
+            :meth:`db_corrupt_notice_delivered`.
     """
 
     watch: WatchState
@@ -215,6 +221,7 @@ class StoredState:
     clock_repairs: Mapping[str, ClockRepairRecord]
     message_floors: Mapping[str, MessageFloor]
     account_repairs: AccountRepairs
+    db_corrupt_notice: CorruptNotice | None
 
     def __post_init__(self) -> None:
         """Freeze the mappings: a caller editing its dict afterwards must not change the state."""
@@ -240,6 +247,7 @@ class StoredState:
             clock_repairs={},
             message_floors={},
             account_repairs=AccountRepairs.empty(),
+            db_corrupt_notice=None,
         )
 
     def corrupt_notice_delivered(self, notice: CorruptNotice) -> StoredState:
@@ -268,6 +276,31 @@ class StoredState:
         if self.corrupt_notice != notice:
             return self
         return dataclasses.replace(self, corrupt_notice=None)
+
+    def db_corrupt_notice_delivered(self, notice: CorruptNotice) -> StoredState:
+        """This state without its database notice, if it is the one a delivered message reported.
+
+        Compare and clear, as :meth:`corrupt_notice_delivered`: a newer notice, a database moved
+        aside again between the delivery and its record, stays until a message reports it too.
+
+        Args:
+            notice: The database notice the delivered message reported.
+
+        Returns:
+            The state without its database notice, or this state unchanged.
+
+        Examples:
+            >>> from pathlib import Path
+            >>> notice = CorruptNotice(moved_to=Path("watchdog.sqlite.corrupt-60"), found_at=60)
+            >>> waiting = dataclasses.replace(StoredState.fresh(), db_corrupt_notice=notice)
+            >>> waiting.db_corrupt_notice_delivered(notice).db_corrupt_notice is None
+            True
+            >>> waiting.db_corrupt_notice_delivered(CorruptNotice(moved_to=Path("x"), found_at=90)) == waiting
+            True
+        """
+        if self.db_corrupt_notice != notice:
+            return self
+        return dataclasses.replace(self, db_corrupt_notice=None)
 
     def first_pass_summary_delivered(self, *, due_since: int) -> StoredState:
         """This state with the first-pass summary settled, if it is the one a message delivered.

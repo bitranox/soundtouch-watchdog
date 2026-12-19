@@ -189,6 +189,7 @@ def _rich_state() -> StoredState:
         version_change=VersionChange("0.136.0", "0.137.1", 900),
         failing_passes=FailingPasses(consecutive=2, since=1500, reported=1500),
         corrupt_notice=CorruptNotice(moved_to=Path("/state/state.json.corrupt-1700"), found_at=1700),
+        db_corrupt_notice=CorruptNotice(moved_to=Path("/state/watchdog.sqlite.corrupt-1750"), found_at=1750),
         first_pass_summary=FirstPassSummary(due_since=1200),
         notifier_health=NotifierHealth(
             streaks={"ntfy": NotifierStreak(failures=2, last_reason="the ntfy server answered HTTP 503")}
@@ -521,7 +522,8 @@ _PREVIOUS_BUILD_KEYS = frozenset(
 
 @pytest.mark.parametrize(
     "state",
-    [StoredState.fresh(), replace(_rich_state(), account_repairs=AccountRepairs.empty())],
+    # No damaged database waits either: its key is written only while one does.
+    [StoredState.fresh(), replace(_rich_state(), account_repairs=AccountRepairs.empty(), db_corrupt_notice=None)],
     ids=["fresh", "every-other-shape"],
 )
 def test_a_state_without_account_repairs_saves_only_the_keys_the_previous_build_reads(

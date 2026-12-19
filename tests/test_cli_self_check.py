@@ -1843,3 +1843,33 @@ def test_a_registry_fault_serve_s_passes_hold_at_its_threshold_is_no_self_check_
     as_json = _run(cli_runner, data, as_json=True)
     assert as_json.exit_code == 0, as_json.output
     assert _kinds(as_json) == []
+
+
+# --- a damaged Wi-Fi sample database moved aside ----------------------------------------------
+
+
+def test_an_undelivered_database_notice_is_its_own_problem_naming_the_moved_database(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _data(tmp_path)
+    moved = _path(data).with_name("watchdog.sqlite.corrupt-1")
+    _saved(data, lambda state: replace(_healthy(state), db_corrupt_notice=CorruptNotice(moved, found_at=NOW - 60)))
+    result = _run(cli_runner, data)
+    assert result.exit_code == 1, result.output
+    assert [line.split(":", 1)[1].strip() for line in _problems(result)] == [
+        f"the Wi-Fi sample database was corrupt and was moved aside to {moved} with its -wal and -shm "
+        "files; no message has reported it yet"
+    ]
+    assert f"Wi-Fi database:   moved aside to {moved}, not yet reported" in result.stdout.splitlines()
+    as_json = _run(cli_runner, data, as_json=True)
+    assert _kinds(as_json) == ["db-corrupt-not-reported"]
+    state = _envelope(as_json)["data"]["state"]
+    assert state["db_corrupt_notice"] == {"moved_to": str(moved), "found_at": NOW - 60}
+    assert state["corrupt_notice"] is None
+
+
+def test_no_database_notice_prints_no_database_key_or_line(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    _saved(data)
+    assert "Wi-Fi database" not in _run(cli_runner, data).stdout
+    assert "db_corrupt_notice" not in _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]

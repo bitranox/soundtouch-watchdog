@@ -170,7 +170,8 @@ class Routed:
         alerts: The due alerts in it.
         recoveries: The due recoveries in it.
         first_pass: It carries the first-pass summary.
-        corrupt: It carries the corrupt-state notice.
+        corrupt: It carries the corrupt notices: the state file's, the Wi-Fi sample database's, or
+            both (one switch, ``corrupt_state``, carries both).
         recovered: It carries "passes complete again".
         clock_repairs: The clock repair reports in it, by attempt.
         account_repairs: The account repair reports in it, by repair.
@@ -197,7 +198,7 @@ class DueParts:
     Attributes:
         recoveries: The due recoveries.
         first_pass: The first-pass summary was due.
-        corrupt: A corrupt notice was due.
+        corrupt: A corrupt notice was due: the state file's, the Wi-Fi sample database's, or both.
         recovered: "Passes complete again" was due.
         clock_repairs: The owed clock repair reports, by attempt.
         account_repairs: The owed account repair reports, by repair.
@@ -221,7 +222,7 @@ class Settled:
         alerts: Alerts one notifier that carried them took.
         recoveries: Recoveries one carrier took, and those no notifier carries.
         first_pass: The first-pass summary is settled.
-        corrupt: The corrupt notice is settled.
+        corrupt: The corrupt notices are settled, the state file's and the Wi-Fi sample database's.
         recovered: "Passes complete again" is settled.
         clock_repairs: Clock repair reports one carrier took, and those no notifier carries.
         account_repairs: Account repair reports one carrier took, and those no notifier carries.
@@ -298,7 +299,7 @@ def route_digest(
 
 
 def route_start(switches: NotifierSwitches, *, start: Start, site: str, tz: tzinfo | None) -> Routed:
-    """One notifier's start message: the gap where ``start`` is on, the corrupt notice where it is carried.
+    """One notifier's start message: the gap where ``start`` is on, the corrupt notices where they are carried.
 
     Args:
         switches: The notifier's switches.
@@ -307,14 +308,15 @@ def route_start(switches: NotifierSwitches, *, start: Start, site: str, tz: tzin
         tz: The zone times are shown in; ``None`` for the host's own.
 
     Returns:
-        The message (``None`` when the notifier carries neither) and whether it reports the corrupt state.
+        The message (``None`` when the notifier carries neither) and whether it reports the corrupt
+        notices (the state file's, the database's, or both).
     """
-    corrupt = start.corrupt is not None and switches.carries(MessagePart.CORRUPT_STATE)
+    owed = SelfNotes(corrupt=start.corrupt, db_corrupt=start.db_corrupt)
+    corrupt = owed.troubled and switches.carries(MessagePart.CORRUPT_STATE)
     if switches.carries(MessagePart.START):
         return Routed(message=compose_start(start, site=site, tz=tz, report_corrupt=corrupt), corrupt=corrupt)
     if corrupt:
-        notes = SelfNotes(corrupt=start.corrupt)
-        return Routed(message=with_self_notes(None, notes=notes, site=site, tz=tz), corrupt=True)
+        return Routed(message=with_self_notes(None, notes=owed, site=site, tz=tz), corrupt=True)
     return Routed(message=None)
 
 
@@ -333,11 +335,16 @@ def with_routed_notes(
     Returns:
         The notifier's message with its notes, and which notes it carries.
     """
-    corrupt = notes.corrupt if switches.carries(MessagePart.CORRUPT_STATE) else None
+    carried = switches.carries(MessagePart.CORRUPT_STATE)
     recovered = notes.recovered and switches.carries_recovered_note()
-    kept = SelfNotes(corrupt=corrupt, recovered=recovered, failed_in_a_row=notes.failed_in_a_row)
+    kept = SelfNotes(
+        corrupt=notes.corrupt if carried else None,
+        recovered=recovered,
+        failed_in_a_row=notes.failed_in_a_row,
+        db_corrupt=notes.db_corrupt if carried else None,
+    )
     message = with_self_notes(routed.message, notes=kept, site=site, tz=tz)
-    return replace(routed, message=message, corrupt=corrupt is not None, recovered=recovered)
+    return replace(routed, message=message, corrupt=kept.troubled, recovered=recovered)
 
 
 def with_routed_repairs(

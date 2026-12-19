@@ -156,8 +156,11 @@ def cli_install_service(
     message reaches no notifier), so the install still fails there; where every notifier has start
     off, serve sends no start message and runs, so a lone notifier, or every notifier, failing
     before and after stands before too, and the install is verified though no notifier delivers.
-    Every other problem fails the install, also a notifier failing since the
-    start, another corrupt file, a self-check too old to name the notifier, and a first install.
+    A Wi-Fi sample database serve's start moved aside, whose notice no message has delivered yet
+    (db-corrupt-not-reported), is shown and never fails the install, before or after the start:
+    a rollback cannot repair the database. Every other problem fails the install, also a notifier
+    failing since the start, another corrupt file, a self-check too old to name the notifier, and a
+    first install.
     --wait SECONDS keeps checking, self-check and systemd, until self-check reports nothing after a
     pass since the start but what stood before the install.
 

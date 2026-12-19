@@ -359,39 +359,35 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
     message_floors: dict[str, MessageFloorDoc] = Field(default_factory=lambda: {})
     # A file saved before account repair existed has none: nothing repaired, nothing seen, not latched.
     account_repairs: AccountRepairsDoc = _NO_ACCOUNT_REPAIRS
+    # A file saved before the Wi-Fi sample database was checked has none: none was moved aside.
+    db_corrupt_notice: CorruptNoticeDoc | None = None
 
     def saved_form(self) -> dict[str, Any]:
         """The JSON object the state file holds for this document.
 
-        ``account_repairs`` is left out while it holds nothing, its ``wedges`` while no speaker
-        was pressed, its ``presence`` while the short repair keeps none, a record's ``kind``
-        while it is ``account-short`` and its ``not_held`` while it names no speaker. The builds
-        before account repair, the wedge repair and the short repair read the file with
+        ``db_corrupt_notice`` is left out while no damaged database waits to be reported,
+        ``account_repairs`` while it holds nothing, its ``wedges`` while no speaker was pressed,
+        its ``presence`` while the short repair keeps none, a record's ``kind`` while it is
+        ``account-short`` and its ``not_held`` while it names no speaker. The builds before the
+        database check, account repair, the wedge repair and the short repair read the file with
         ``extra="forbid"``, so a file carrying such a key, even empty, would be set aside as
         corrupt after a rollback to them; loading supplies the default again. The keys are excluded
         by name: ``exclude_defaults`` would also drop the defaulted fields those builds always
         write.
 
         Returns:
-            The document dumped in JSON mode, without ``account_repairs`` while it is empty and
-            without each of its keys above while it is.
+            The document dumped in JSON mode, without each key above while it is empty.
 
         Examples:
-            >>> "account_repairs" in document_of(StoredState.fresh()).saved_form()
-            False
-            >>> sorted(document_of(StoredState.fresh()).saved_form())[:3]
+            >>> saved = document_of(StoredState.fresh()).saved_form()
+            >>> "account_repairs" in saved, "db_corrupt_notice" in saved
+            (False, False)
+            >>> sorted(saved)[:3]
             ['baselines', 'clock_repairs', 'corrupt_notice']
         """
-        repairs = self.account_repairs
-        if repairs == _NO_ACCOUNT_REPAIRS:
-            return self.model_dump(mode="json", exclude={"account_repairs"})
-        left_out: dict[str, Any] = {
-            key: True for key, held in (("wedges", repairs.wedges), ("presence", repairs.presence)) if not held
-        }
-        records = {account: _left_out_of(record) for account, record in repairs.records.items()}
-        if any(records.values()):
-            left_out["records"] = {account: keys for account, keys in records.items() if keys}
-        return self.model_dump(mode="json", exclude={"account_repairs": left_out})
+        left_out: dict[str, Any] = {"db_corrupt_notice": True} if self.db_corrupt_notice is None else {}
+        left_out["account_repairs"] = _repairs_left_out(self.account_repairs)
+        return self.model_dump(mode="json", exclude=left_out)
 
     @model_validator(mode="after")
     def _one_record_per_key(self) -> StateDocument:
@@ -406,6 +402,19 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
         if misfiled:
             raise ValueError(f"a baseline is filed under another speaker's device id: {misfiled}")
         return self
+
+
+def _repairs_left_out(repairs: AccountRepairsDoc) -> dict[str, Any] | bool:
+    """What of ``account_repairs`` the saved form leaves out: all of it while it is empty."""
+    if repairs == _NO_ACCOUNT_REPAIRS:
+        return True
+    left_out: dict[str, Any] = {
+        key: True for key, held in (("wedges", repairs.wedges), ("presence", repairs.presence)) if not held
+    }
+    records = {account: _left_out_of(record) for account, record in repairs.records.items()}
+    if any(records.values()):
+        left_out["records"] = {account: keys for account, keys in records.items() if keys}
+    return left_out
 
 
 def document_of(state: StoredState) -> StateDocument:
@@ -444,6 +453,7 @@ def document_of(state: StoredState) -> StateDocument:
         },
         message_floors={name: _floor_doc(state.message_floors[name]) for name in sorted(state.message_floors)},
         account_repairs=_account_repairs_doc(state.account_repairs),
+        db_corrupt_notice=_notice_doc(state.db_corrupt_notice),
     )
 
 
@@ -479,6 +489,7 @@ def state_of(document: StateDocument) -> StoredState:
         clock_repairs={device_id: _clock_repair(doc) for device_id, doc in document.clock_repairs.items()},
         message_floors={name: _floor(doc) for name, doc in document.message_floors.items()},
         account_repairs=_account_repairs(document.account_repairs),
+        db_corrupt_notice=_notice(document.db_corrupt_notice),
     )
 
 

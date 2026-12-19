@@ -25,6 +25,7 @@ from .json_records import held_speaker_json, latch_json, open_press_json, open_r
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from datetime import tzinfo
+    from pathlib import Path
 
     from soundtouch_watchdog.application.pass_guard import StopSizing
     from soundtouch_watchdog.application.self_check import (
@@ -136,13 +137,21 @@ def _state_lines(state: StateSummary, *, site_pass_s: int, tz: tzinfo | None) ->
     streaks = state.notifier_streaks
     health = "; ".join(f"{name}: {streak.failures} failed in a row" for name, streak in streaks.items())
     notice = state.corrupt_notice
+    db_notice = state.db_corrupt_notice
+    # The database line only while its notice waits: every other state prints the lines it printed before.
+    db_line = [] if db_notice is None else [_line("Wi-Fi database", _not_yet_reported(db_notice.moved_to))]
     return [
         _line("last pass", _last_pass(state, site_pass_s=site_pass_s, tz=tz)),
         _line("failing passes", _failing(state.failing_passes)),
-        _line("corrupt notice", "none" if notice is None else f"moved aside to {notice.moved_to}, not yet reported"),
+        _line("corrupt notice", "none" if notice is None else _not_yet_reported(notice.moved_to)),
+        *db_line,
         _line("alerting keys", str(state.alerting)),
         _line("notifier health", health or "no notifier failing"),
     ]
+
+
+def _not_yet_reported(moved_to: Path) -> str:
+    return f"moved aside to {moved_to}, not yet reported"
 
 
 def _last_pass(state: StateSummary, *, site_pass_s: int, tz: tzinfo | None) -> str:
@@ -308,6 +317,10 @@ def _state_json(state: StateSummary) -> dict[str, Any]:
     # Only while short is listed: any other configuration prints the object 0.3.0 printed, byte for byte.
     if state.short_presence is not None:
         document["short_presence"] = _presence_json(state.short_presence)
+    # Only while a damaged database waits to be reported, for the same reason.
+    db_notice = state.db_corrupt_notice
+    if db_notice is not None:
+        document["db_corrupt_notice"] = {"moved_to": str(db_notice.moved_to), "found_at": db_notice.found_at}
     return document
 
 

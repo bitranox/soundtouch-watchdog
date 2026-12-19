@@ -21,6 +21,10 @@ Errors: every refusal SQLite reports, in :meth:`WatchdogDb.open` and in every me
 :meth:`WatchdogDb.close`, or from another thread) is a bug, not a fault of the store, and stays
 ``sqlite3.ProgrammingError``.
 
+Damage: :func:`set_aside_if_damaged` runs SQLite's ``quick_check`` over the file at ``serve``'s
+start and moves a damaged file aside, with its ``-wal`` and ``-shm``, so :meth:`WatchdogDb.open`
+creates a new one. A file that is only busy is no damage: it is left for the open to report.
+
 Memory: :meth:`WatchdogDb.write_round` holds the one round it is given, :meth:`WatchdogDb.record_wifi_set`
 the one set; :meth:`WatchdogDb.wifi_speakers` and :meth:`WatchdogDb.device_ids` hold one entry per
 speaker, bounded by the speakers sampled within the retention window. Retention and vacuum run
@@ -32,6 +36,7 @@ it restarts it.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import os
 import sqlite3
@@ -70,6 +75,7 @@ __all__ = [
     "WatchdogDb",
     "fault_of",
     "require_sqlite",
+    "set_aside_if_damaged",
 ]
 
 #: The database's file name in ``serve``'s state directory.
@@ -182,6 +188,87 @@ def _translated() -> Generator[None]:
         raise
     except sqlite3.Error as error:
         raise WifiStoreError(exception_text(error), fault=fault_of(error)) from error
+
+
+def set_aside_if_damaged(path: Path, *, now: int, busy_timeout_ms: int = 5000) -> Path | None:
+    """Move the database aside, with its ``-wal`` and ``-shm``, when SQLite's ``quick_check`` finds it damaged.
+
+    The check opens the file that is there and never creates one. Damage is a first ``quick_check``
+    row other than ``ok``, or an open or check that SQLite refuses as no database or a corrupt one
+    (:attr:`~soundtouch_watchdog.domain.errors.StoreFault.DAMAGED`). A lock held past
+    ``busy_timeout_ms``, a missing file and every other refusal are no damage: the file stays, and
+    the open after the check reports what is wrong. The connection is closed before anything moves,
+    and its close writes nothing into the file: a ``-wal`` stays as it was, beside a sound file too
+    (the next open reads it).
+
+    The damaged file goes to ``<name>.corrupt-<now>`` as the state file's copy is named (``-1``,
+    ``-2`` ... after it when that name is taken), and its ``-wal`` and ``-shm`` to the same name with
+    their own suffix after it, since SQLite pairs a database with its ``-wal`` by name alone.
+
+    Memory: one ``quick_check`` row, whatever the file's size.
+
+    Args:
+        path: The database file.
+        now: Epoch seconds the moved file's name carries.
+        busy_timeout_ms: How long the check waits for a lock another connection holds.
+
+    Returns:
+        Where the damaged file now lies; ``None`` when nothing was moved.
+
+    Raises:
+        OSError: A rename was refused; whatever moved before it stays moved.
+    """
+    if not _damaged(path, timeout_s=busy_timeout_ms / 1000):
+        return None
+    return _moved_aside(path, found_at=now)
+
+
+def _damaged(path: Path, *, timeout_s: float) -> bool:
+    """SQLite's ``quick_check`` finds ``path`` damaged; ``False`` for a file it could not judge."""
+    # as_uri() percent-encodes the path; mode=rw opens only the file that is there.
+    uri = f"{path.resolve().as_uri()}?mode=rw"
+    try:
+        with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=timeout_s, autocommit=True)) as connection:
+            # The last connection's close would checkpoint the -wal into the file and delete it, a
+            # damaged one's too: the -wal must reach the moved-aside name as it was.
+            # setconfig() switches the option on unless told otherwise.
+            connection.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE)
+            row = connection.execute("PRAGMA quick_check").fetchone()
+    except sqlite3.Error as error:
+        return fault_of(error) is StoreFault.DAMAGED
+    return row is None or row[0] != "ok"
+
+
+_COMPANIONS = ("-wal", "-shm")
+
+
+def _moved_aside(path: Path, *, found_at: int) -> Path:
+    """Move ``path`` and whichever of its ``-wal`` and ``-shm`` exist to one free ``.corrupt-`` name."""
+    target = _free_name(path, found_at=found_at)
+    # The -wal first: SQLite would replay a -wal left beside the new file into it, and an
+    # interrupted move must leave the damaged file without its -wal, never a new file with it.
+    for suffix in _COMPANIONS:
+        with contextlib.suppress(FileNotFoundError):
+            path.with_name(path.name + suffix).rename(target.with_name(target.name + suffix))
+    path.rename(target)
+    return target
+
+
+def _free_name(path: Path, *, found_at: int) -> Path:
+    """The first ``.corrupt-`` name under which neither the file nor its ``-wal`` or ``-shm`` exist."""
+    # A rename overwrites what it lands on: a second damage within the second must not replace the first.
+    stamp = f"{path.name}.corrupt-{found_at}"
+    target = path.with_name(stamp)
+    attempt = 0
+    while _taken(target):
+        attempt += 1
+        target = path.with_name(f"{stamp}-{attempt}")
+    return target
+
+
+def _taken(target: Path) -> bool:
+    names = (target.name, *(target.name + suffix for suffix in _COMPANIONS))
+    return any(os.path.lexists(target.with_name(name)) for name in names)
 
 
 def require_sqlite(version_info: tuple[int, int, int]) -> None:

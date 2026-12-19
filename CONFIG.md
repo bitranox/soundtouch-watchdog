@@ -632,17 +632,17 @@ sent exactly what it was before. A switch turned off leaves that part out of tha
 message only; the other notifier still gets it. A table for a notifier that is not configured has
 no effect. The shipped file is `64-watchdog-messages.toml`.
 
-| Key                     | Type    | What it switches                                                                                                   |
-|-------------------------|---------|--------------------------------------------------------------------------------------------------------------------|
-| `start`                 | boolean | The start message: how long the watchdog was not running                                                           |
-| `corrupt_state`         | boolean | The notice that a corrupt state file was moved aside (with `start` on, the start message's gap line still says so) |
-| `alerts`                | boolean | Faults that passed their threshold and confirm hold                                                                |
-| `recoveries`            | boolean | An alerted fault has cleared                                                                                       |
-| `first_pass_summary`    | boolean | What is held so far, until every speaker has a last-known-good                                                     |
-| `failing_passes`        | boolean | Several passes in a row failed (the watchdog itself is in trouble)                                                 |
-| `passes_complete_again` | boolean | Passes complete again after that report                                                                            |
-| `repairs`               | boolean | Every clock repair result, dry runs included (see "Repair: the speaker clock")                                     |
-| `muted_kinds`           | list    | Alert kinds this notifier never sends, nor their recoveries (`"unreachable"`)                                      |
+| Key                     | Type    | What it switches                                                                                                                                                                                    |
+|-------------------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `start`                 | boolean | The start message: how long the watchdog was not running                                                                                                                                            |
+| `corrupt_state`         | boolean | The notice that a corrupt state file was moved aside (with `start` on, the start message's gap line still says so), and the notice that `serve`'s start moved a damaged Wi-Fi sample database aside |
+| `alerts`                | boolean | Faults that passed their threshold and confirm hold                                                                                                                                                 |
+| `recoveries`            | boolean | An alerted fault has cleared                                                                                                                                                                        |
+| `first_pass_summary`    | boolean | What is held so far, until every speaker has a last-known-good                                                                                                                                      |
+| `failing_passes`        | boolean | Several passes in a row failed (the watchdog itself is in trouble)                                                                                                                                  |
+| `passes_complete_again` | boolean | Passes complete again after that report                                                                                                                                                             |
+| `repairs`               | boolean | Every clock repair result, dry runs included (see "Repair: the speaker clock")                                                                                                                      |
+| `muted_kinds`           | list    | Alert kinds this notifier never sends, nor their recoveries (`"unreachable"`)                                                                                                                       |
 
 How serve routes by these switches:
 
@@ -654,11 +654,15 @@ How serve routes by these switches:
   sent twice but is never lost; while it is owed, that speaker's clock is not repaired again. With
   `repairs` off everywhere, a report is settled at once and logged as a warning.
 - A part no notifier carries is settled at once, so it is not held back or sent later. The pass's
-  log line counts the recoveries settled that way; a corrupt notice no notifier carries is logged as
-  a warning naming where the corrupt file was moved. An alert kind that no notifier carries is still
+  log line counts the recoveries settled that way; a corrupt notice no notifier carries (the state
+  file's or the Wi-Fi sample database's) is logged as a warning naming where the corrupt file was moved. An alert kind that no notifier carries is still
   found and logged, but never held, alerted or recovered.
 - The start message goes to each notifier whose `start` is on, and the corrupt-state notice to each
-  whose `corrupt_state` is on, alone when `start` is off. With `corrupt_state` off but `start` on,
+  whose `corrupt_state` is on, alone when `start` is off. While Wi-Fi sampling is on, `serve`'s
+  start checks the sample database (`watchdog.sqlite` in the state directory) first and moves a
+  damaged one aside with its `-wal` and `-shm` (`watchdog.sqlite.corrupt-<epoch seconds>`); its
+  notice goes where `corrupt_state` is on, beside the state file's, and every pass's message carries
+  it until such a notifier took it. With `corrupt_state` off but `start` on,
   the start message still says in its gap line that the state file was corrupt. serve exits 75 when
   no notifier it sent the start message to took it.
 - `muted_kinds` is spelt with the finding kinds, as `[watchdog.repair] kinds` spells them. It

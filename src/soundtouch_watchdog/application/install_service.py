@@ -195,6 +195,10 @@ class InstallOutcome:
         stood_before: What a check after a pass since the start still reported of those, about
             the same notifier or corrupt file (:data:`~.install_verdict.STANDING_KINDS`), which
             does not fail the install, also beside a problem that did.
+        never_blocking: What the last check made reported of
+            :data:`~.install_verdict.NEVER_BLOCKING_KINDS` (the check after the start when there
+            was one, else the check before it), so a line both reported is shown once; it never
+            fails the install.
         summary: The outcome's last line: ``verified``, ``installed, not yet run (first pass
             pending)``, or the failure.
     """
@@ -207,6 +211,7 @@ class InstallOutcome:
     problems: tuple[str, ...] = ()
     before_start: tuple[str, ...] = ()
     stood_before: tuple[str, ...] = ()
+    never_blocking: tuple[str, ...] = ()
     summary: str = ""
 
 
@@ -354,7 +359,9 @@ def install_checked(
     unit = _write(plan.unit, files=ports.files, same=lambda data: unit_settings_match(data, plan.unit.text))
     # Judged before the reload: what the check said of earlier passes is reported on every path after it.
     before = judge_before_start(run, plan=plan)
-    done = InstallOutcome(plan=plan, written=(unit, dropin), before_start=before.noted)
+    done = InstallOutcome(
+        plan=plan, written=(unit, dropin), before_start=before.noted, never_blocking=before.never_blocking
+    )
     failed = systemctl_failure(ports.systemctl("daemon-reload", timeout_s=request.command_timeout_s), "daemon-reload")
     if failed is not None:
         return _with(done, failed)
@@ -380,7 +387,10 @@ def install_checked(
     # kill) can no longer land inside the floored second that counts as "since the start".
     started_at = ports.clock()
     after = _verified_after_start(plan, before=run, request=request, ports=ports, started_at=started_at)
-    return _with(dataclasses.replace(done, started=True, stood_before=after.noted), after)
+    # The check after the start replaces the one before it as what never blocks: it is the newer
+    # word on the same notice, so a line both reported is shown once.
+    started = dataclasses.replace(done, started=True, stood_before=after.noted, never_blocking=after.never_blocking)
+    return _with(started, after)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

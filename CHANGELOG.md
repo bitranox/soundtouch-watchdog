@@ -56,6 +56,22 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   that goes with the ssh program (beside `[watchdog.ssh] binary` when that is a path); an ssh found
   without it is an `ssh-missing` problem naming `ssh-keygen`, as without it every ssh call is a
   first contact and runs alone.
+- While sampling is on, `serve`'s start checks the Wi-Fi sample database (`watchdog.sqlite` in the
+  state directory) with SQLite's `quick_check`. A damaged one is moved aside with its `-wal` and
+  `-shm` (`watchdog.sqlite.corrupt-<epoch seconds>`, the files keeping their suffix after it) and a
+  new one is started. The owner is told through the `corrupt_state` switch, beside a corrupt state
+  file and in the database's own words: the start message names the moved file, and every pass's
+  message carries the notice until a notifier carrying `corrupt_state` took it; with
+  `corrupt_state` off everywhere it is logged as a warning. A database that is only locked is left
+  as it is. While the notice waits, `self-check` reports it as `db-corrupt-not-reported` (its JSON
+  names the file under `data.state.db_corrupt_notice`), and `install-service` shows that problem
+  on its own `never blocks:` line (`data.verification.never_blocking` under `--json`, a list
+  present in every envelope) and never fails an install over it, before or after the start: a
+  rollback cannot repair the database.
+- **Rollback hazard:** while such a notice waits, `state.json` holds a `db_corrupt_notice` key. A
+  release before this one refuses every key it does not know, so rolling back to it then sets the
+  whole state file aside as corrupt (every speaker's last-known-good is taken anew). The key is
+  written only while a notice waits and is removed once a message delivered it.
 
 ### Changed
 - A speaker's first ssh contact runs alone, so no two logins append to `known_hosts` at once. The

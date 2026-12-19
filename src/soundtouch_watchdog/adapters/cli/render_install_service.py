@@ -53,6 +53,9 @@ def render_install_text(outcome: InstallOutcome) -> str:
     # Reported again after a pass since the start, about the same notifier or corrupt file: it
     # stood before the install, so it does not fail it.
     lines.extend(_line("stood before", problem) for problem in outcome.stood_before)
+    # Never fails an install, before or after the start: a rollback cannot repair what it names (a
+    # damaged sample database moved aside). Not history either: it may have been found at this start.
+    lines.extend(_line("never blocks", problem) for problem in outcome.never_blocking)
     label = "pending" if outcome.verification is Verification.NOT_YET_RUN else "problem"
     lines.extend(_line(label, problem) for problem in outcome.problems)
     lines.append(safe_console.strip_control_characters(outcome.summary))
@@ -97,6 +100,7 @@ def render_install_json(outcome: InstallOutcome, *, printed_only: bool) -> str:
             "problems": list(outcome.problems),
             "before_start": list(outcome.before_start),
             "stood_before": list(outcome.stood_before),
+            "never_blocking": list(outcome.never_blocking),
             "summary": outcome.summary,
         },
     }

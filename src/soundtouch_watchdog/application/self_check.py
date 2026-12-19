@@ -28,7 +28,8 @@ see whether the watchdog is alive. So it judges the user it runs as, and changes
   program and the ``ssh-keygen`` that goes with it (:class:`~.ports.Which`), naming what needs
   them; otherwise neither is looked for, as ``serve`` never runs them then.
 * What the state says: the last completed pass and its age against the site interval, a failing
-  streak and whether it was reported, a corrupt notice no message carried yet, the alert keys that
+  streak and whether it was reported, a corrupt notice no message carried yet (the state file's,
+  and the Wi-Fi sample database's, each its own problem kind), the alert keys that
   are alerting, the notifiers that keep failing, and the account repair: whether it is latched off
   for the site, a repair the state holds as in progress, and the speakers a repair still waits to
   judge. A repair in progress is shown as the file holds it: only a holder of the state lock turns
@@ -134,6 +135,8 @@ class ProblemKind(StrEnum):
     LAST_COMPLETED_STALE = "last-pass-stale"
     PASSES_FAILING = "passes-failing"
     CORRUPT_NOT_REPORTED = "corrupt-not-reported"
+    #: A damaged Wi-Fi sample database serve's start moved aside that no message has reported yet.
+    DB_CORRUPT_NOT_REPORTED = "db-corrupt-not-reported"
     NOTIFIER_FAILING = "notifier-failing"
     #: Every message is switched off for every configured notifier: serve would send nothing.
     SENDS_NOTHING = "sends-nothing"
@@ -353,6 +356,8 @@ class StateSummary:
             what its stop is sized for after a restart.
         account_repair: The latch and the repairs not ended, as the file holds them.
         short_presence: The short repair's presence history; ``None`` while ``short`` is not listed.
+        db_corrupt_notice: A damaged Wi-Fi sample database moved aside that no delivered message
+            has reported yet.
     """
 
     last_pass_at: int | None
@@ -365,6 +370,7 @@ class StateSummary:
     known_speakers: tuple[DeviceRef, ...] = ()
     account_repair: AccountRepairState = field(default_factory=AccountRepairState)
     short_presence: ShortPresence | None = None
+    db_corrupt_notice: CorruptNotice | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -564,6 +570,7 @@ def _summary(stored: StoredState, *, config: SelfCheckConfig, now: int) -> State
             stored.account_repairs, width=pass_ending_width(stored, shortest=config.account_ending_chars)
         ),
         short_presence=_short_presence(stored) if config.short_listed else None,
+        db_corrupt_notice=stored.db_corrupt_notice,
     )
 
 
@@ -628,11 +635,25 @@ def _state_problems(summary: StateSummary, *, config: SelfCheckConfig) -> list[P
         told = "reported to you" if failing.streak_reported else "not reported yet"
         message = f"{failing.consecutive} pass(es) failed in a row ({told})"
         problems.append(Problem(ProblemKind.PASSES_FAILING, message))
+    problems.extend(_notice_problems(summary))
+    for name, streak in summary.notifier_streaks.items():
+        message = f"the {name} notifier failed {streak.failures} delivery(ies) in a row; last: {streak.last_reason}"
+        problems.append(Problem(ProblemKind.NOTIFIER_FAILING, message, notifier=name))
+    return problems
+
+
+def _notice_problems(summary: StateSummary) -> list[Problem]:
+    """A corrupt state file and a damaged database no message has reported yet, each its own kind."""
+    problems: list[Problem] = []
     notice = summary.corrupt_notice
     if notice is not None:
         message = f"the state file was corrupt and was moved aside to {notice.moved_to}; no message has reported it yet"
         problems.append(Problem(ProblemKind.CORRUPT_NOT_REPORTED, message))
-    for name, streak in summary.notifier_streaks.items():
-        message = f"the {name} notifier failed {streak.failures} delivery(ies) in a row; last: {streak.last_reason}"
-        problems.append(Problem(ProblemKind.NOTIFIER_FAILING, message, notifier=name))
+    db_notice = summary.db_corrupt_notice
+    if db_notice is not None:
+        message = (
+            f"the Wi-Fi sample database was corrupt and was moved aside to {db_notice.moved_to} with its -wal and "
+            "-shm files; no message has reported it yet"
+        )
+        problems.append(Problem(ProblemKind.DB_CORRUPT_NOT_REPORTED, message))
     return problems
