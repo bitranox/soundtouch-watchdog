@@ -41,6 +41,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   alert went out more than `cooldown_s` ago.
 
 ### Changed
+- A speaker's first ssh contact runs alone, so no two logins append to `known_hosts` at once. The
+  watchdog asks `ssh-keygen -F` (the one beside `[watchdog.ssh] binary` when that is a path)
+  whether a speaker is already in the file and remembers a yes while `serve` runs; the wait for
+  another speaker's first contact counts against the call's own timeout, and a call that waits it
+  out ends as not started, never as a timeout of ssh.
 - **`[watchdog.repair.clock] ssh_user` and `ssh_binary` moved to `[watchdog.ssh] user` and
   `binary`**, shipped in the new `68-watchdog-reachability.toml`: one ssh login for everything the
   watchdog runs over ssh. A configuration that still sets either old key is refused (exit 78) with

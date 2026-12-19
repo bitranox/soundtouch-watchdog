@@ -45,4 +45,11 @@ def test_a_refusal_echoes_the_value_only_as_its_repr() -> None:
 
 
 def test_every_way_a_call_ends_has_its_own_name() -> None:
-    assert [end.value for end in RunEnd] == ["exited", "timed-out", "over-cap", "not-startable", "not-found"]
+    assert [end.value for end in RunEnd] == [
+        "exited",
+        "timed-out",
+        "over-cap",
+        "not-startable",
+        "not-found",
+        "not-started",
+    ]

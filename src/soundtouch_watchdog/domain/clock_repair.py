@@ -47,10 +47,11 @@ __all__ = [
 #: ssh's own exit status when it could not connect or authenticate.
 _SSH_FAILED = 255
 #: The ends of a call this host cut short before ssh could have got in, so ntpd never ran on the
-#: speaker: out of time, or no ssh that could be started. A call stopped for printing past its cap
+#: speaker: out of time, no ssh that could be started, or ssh never started because the call's time
+#: went waiting for another speaker's first contact. A call stopped for printing past its cap
 #: is not one: only a session that got in prints that much, so it keeps the speaker's window like
 #: any other failed ntpd.
-_NEVER_GOT_IN = frozenset({RunEnd.TIMED_OUT, RunEnd.NOT_STARTABLE, RunEnd.NOT_FOUND})
+_NEVER_GOT_IN = frozenset({RunEnd.TIMED_OUT, RunEnd.NOT_STARTABLE, RunEnd.NOT_FOUND, RunEnd.NOT_STARTED})
 
 
 class ClockRepairResult(StrEnum):

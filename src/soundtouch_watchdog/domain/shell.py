@@ -27,6 +27,9 @@ class RunEnd(StrEnum):
         NOT_STARTABLE: The program exists but could not be started (no execute bit, a directory,
             an ``execve`` refusal), or the caller refused to start it.
         NOT_FOUND: No such program.
+        NOT_STARTED: ssh was never started: the call's time went before it could (a wait for
+            another speaker's first ssh contact, or a ``known_hosts`` lookup that used it up). A
+            local end of its own, never a timeout of ssh: nothing reached the speaker.
     """
 
     EXITED = "exited"
@@ -34,6 +37,7 @@ class RunEnd(StrEnum):
     OVER_CAP = "over-cap"
     NOT_STARTABLE = "not-startable"
     NOT_FOUND = "not-found"
+    NOT_STARTED = "not-started"
 
 
 @dataclass(frozen=True, slots=True)

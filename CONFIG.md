@@ -1197,6 +1197,13 @@ logs in to a speaker; today that is the clock repair's.
 - A configuration that sets `ssh_user` or `ssh_binary` in `[watchdog.repair.clock]` is refused
   (exit 78), each with a message naming its key here: set `user` and `binary` in `[watchdog.ssh]`
   instead.
+- A speaker's first ssh contact runs alone: while one ssh learns a speaker's key into
+  `known_hosts`, no other ssh to a speaker not yet in that file starts, so no two append to it at
+  once. Whether an address is in the file is asked of `ssh-keygen -F` until it says yes, then not
+  again while `serve` runs (a changed host key asks again): the `ssh-keygen` beside `binary` when
+  `binary` is a path, else the one found on `PATH`. A call that waits its whole timeout for
+  another speaker's first contact ends as not started: ssh never ran, so the clock repair counts
+  it as never got in and keeps no window for that speaker.
 
 ```toml
 [watchdog.ssh]

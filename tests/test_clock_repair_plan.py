@@ -204,6 +204,8 @@ TIMED_OUT = _rc(124, end=RunEnd.TIMED_OUT)
 OVER_CAP = _rc(125, end=RunEnd.OVER_CAP)
 NOT_STARTABLE = _rc(126, end=RunEnd.NOT_STARTABLE)
 NOT_FOUND = _rc(127, end=RunEnd.NOT_FOUND)
+# ssh never started: the call's time went waiting for another speaker's first contact.
+NOT_STARTED = _rc(124, end=RunEnd.NOT_STARTED)
 
 
 RIGHT = ClockReading(epoch=NOW + TOLERANCE, read_at=NOW)
@@ -233,6 +235,9 @@ UNREAD = ClockReading(epoch=None, read_at=NOW)
         ([_rc(124)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
         ([TIMED_OUT], RIGHT, ClockRepairResult.NOT_CONNECTED),
         ([NOT_FOUND], RIGHT, ClockRepairResult.NOT_CONNECTED),
+        ([NOT_STARTED], RIGHT, ClockRepairResult.NOT_CONNECTED),
+        ([NOT_STARTED, _rc(255)], RIGHT, ClockRepairResult.NOT_CONNECTED),
+        ([NOT_STARTED, _rc(1)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
     ],
 )
 def test_judge(attempts: list[ClockSetAttempt], verify: ClockReading, expected: ClockRepairResult) -> None:
@@ -267,6 +272,7 @@ def test_judging_no_attempt_is_a_programming_error() -> None:
         ([_rc(127)], ClockRepairResult.NO_TIME),
         ([_rc(124)], ClockRepairResult.NO_TIME),
         ([TIMED_OUT], ClockRepairResult.NOT_CONNECTED),
+        ([NOT_STARTED], ClockRepairResult.NOT_CONNECTED),
     ],
 )
 def test_a_budget_stop_is_not_connected_unless_ntpd_ran(

@@ -52,8 +52,11 @@ def test_the_command_line_is_the_hardened_one_with_the_callers_command_last(tmp_
     SpeakerShell(SshSettings(user="admin"), state_dir=tmp_path, run=commands).run(
         SPEAKER, "iw dev wlan0 link", timeout_s=7
     )
-    (call,) = commands.calls
-    assert call.timeout_s == 7
+    # The first call is the known_hosts lookup (tests/test_first_contact.py); ssh's is the second.
+    _lookup, call = commands.calls
+    # What is left of the 7 s after the lookup: the whole call stays within its timeout.
+    assert call.timeout_s == pytest.approx(7, abs=0.5)
+    assert call.timeout_s <= 7
     assert call.argv == (
         "ssh",
         "-F",

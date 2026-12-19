@@ -99,8 +99,10 @@ def test_the_ssh_call_is_bounded_by_the_configured_timeout_and_uses_the_configur
     settings = ClockRepairSettings(ssh_timeout_s=17)
     setter = _setter(tmp_path, commands, settings, ssh=SshSettings(user="admin", binary="/opt/ssh"))
     setter.set_from("192.0.2.11", "pool.ntp.org")
-    (call,) = commands.calls
-    assert call.timeout_s == 17
+    # The first call is the known_hosts lookup (tests/test_first_contact.py); ssh's is the second.
+    _lookup, call = commands.calls
+    assert call.timeout_s == pytest.approx(17, abs=0.5)
+    assert call.timeout_s <= 17
     assert setter.call_budget_s == 17
     assert call.argv[0] == "/opt/ssh"
     assert call.argv[-2:] == ("admin@192.0.2.11", "ntpd -q -n -p pool.ntp.org")
@@ -111,7 +113,8 @@ def test_the_ssh_child_keeps_this_process_environment(tmp_path: Path, monkeypatc
     monkeypatch.setenv("STW_SSH_PROBE", "kept")
     commands = RecordingCommands()
     _setter(tmp_path, commands).set_from("192.0.2.11", "192.0.2.1")
-    assert commands.calls[0].env["STW_SSH_PROBE"] == "kept"
+    assert commands.calls[-1].argv[0] == "ssh"
+    assert commands.calls[-1].env["STW_SSH_PROBE"] == "kept"
 
 
 def test_exit_code_zero_is_a_successful_attempt(tmp_path: Path) -> None:
