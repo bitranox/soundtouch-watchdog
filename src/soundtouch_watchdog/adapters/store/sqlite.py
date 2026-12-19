@@ -1,0 +1,550 @@
+"""The watchdog's SQLite database: the Wi-Fi samples and the set of Wi-Fi speakers.
+
+``serve`` keeps one file, ``watchdog.sqlite``, in its state directory. :meth:`WatchdogDb.open`
+creates it (mode 0600, made before SQLite opens it, so its ``-wal`` and ``-shm`` files, which SQLite
+gives the main file's mode, are 0600 too), sets the pragmas and runs every migration the file has
+not had yet. A file a newer release wrote is refused and left untouched
+(:class:`~soundtouch_watchdog.domain.errors.DatabaseNewerError`); a library older than
+:data:`SQLITE_FLOOR` is refused before any file is touched.
+
+Connections: each thread opens its own (``sqlite3`` refuses a connection used from another thread).
+Every connection runs with ``autocommit=True``, so no transaction stays open between two queries: a
+reader left inside one would keep its snapshot, never see a new sample, and stop the WAL checkpoint.
+Every write that spans statements runs in ``BEGIN IMMEDIATE``, which takes the write lock first and
+waits ``busy_timeout`` for it; a deferred transaction that has read takes a snapshot, and its first
+write then fails busy at once when another writer holds the lock.
+
+Errors: every refusal SQLite reports, in :meth:`WatchdogDb.open` and in every method, is raised as
+:class:`~soundtouch_watchdog.domain.errors.WifiStoreError` naming its
+:class:`~soundtouch_watchdog.domain.errors.StoreFault` (:func:`fault_of`), with SQLite's error as its
+``__cause__``; a caller never needs ``sqlite3``. A misuse of the connection (used after
+:meth:`WatchdogDb.close`, or from another thread) is a bug, not a fault of the store, and stays
+``sqlite3.ProgrammingError``.
+
+Memory: :meth:`WatchdogDb.write_round` holds the one round it is given, :meth:`WatchdogDb.record_wifi_set`
+the one set; :meth:`WatchdogDb.wifi_speakers` and :meth:`WatchdogDb.device_ids` hold one entry per
+speaker, bounded by the speakers sampled within the retention window. Retention and vacuum run
+inside SQLite and load nothing. SQLite's page cache is capped at 2 MB per connection
+(``cache_size=-2000``). Nothing grows with the number of stored samples. On disk, the ``-wal`` may
+grow while a reader holds back the checkpoint; a writer cuts it back to :data:`WAL_SIZE_LIMIT` when
+it restarts it.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import sqlite3
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Self
+
+from ...domain.errors import (
+    DatabaseMissingError,
+    DatabaseNewerError,
+    DatabaseOlderError,
+    SqliteTooOldError,
+    StoreFault,
+    WifiStoreError,
+)
+from ...domain.shell import SpeakerAddress
+from ...domain.text import exception_text
+from ...domain.wifi import Interface, NetworkState, Sample, WifiSpeaker
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator, Sequence
+    from pathlib import Path
+    from types import TracebackType
+
+    from ...domain.wifi import WifiSetEntry
+
+__all__ = [
+    "DB_FILE_NAME",
+    "MIGRATIONS",
+    "SCHEMA_V1",
+    "SQLITE_FLOOR",
+    "WAL_SIZE_LIMIT",
+    "RoundWritten",
+    "StoredWifiSet",
+    "WatchdogDb",
+    "fault_of",
+    "require_sqlite",
+]
+
+#: The database's file name in ``serve``'s state directory.
+DB_FILE_NAME = "watchdog.sqlite"
+
+#: The oldest SQLite the store runs on: the report's queries use window functions and ``FILTER``.
+SQLITE_FLOOR: tuple[int, int, int] = (3, 30, 0)
+
+#: Schema version 1 (design section 7.2).
+SCHEMA_V1 = """
+CREATE TABLE schema_version (
+    version    INTEGER NOT NULL,
+    applied_at INTEGER NOT NULL           -- epoch seconds
+);
+CREATE TABLE sample (
+    device_id TEXT NOT NULL, ts INTEGER NOT NULL,
+    name TEXT NOT NULL, ip TEXT NOT NULL,
+    reachable INTEGER NOT NULL,
+    ssh_outcome TEXT NOT NULL CHECK (ssh_outcome IN ('ok', 'lost', 'hostkey', 'unusable')),
+    connected INTEGER, bssid TEXT, ssid TEXT, freq_mhz INTEGER,
+    signal_dbm INTEGER, signal_avg_dbm INTEGER,
+    tx_bitrate_mbit REAL, rx_bitrate_mbit REAL,
+    tx_retries INTEGER, tx_failed INTEGER, tx_packets INTEGER, rx_packets INTEGER,
+    inactive_ms INTEGER, error TEXT, took_ms INTEGER,
+    PRIMARY KEY (device_id, ts)
+) WITHOUT ROWID;
+CREATE TABLE wifi_speaker (
+    device_id TEXT PRIMARY KEY, name TEXT NOT NULL, ip TEXT NOT NULL,
+    interface TEXT, wifi INTEGER NOT NULL, read_at INTEGER NOT NULL
+);
+CREATE TABLE import_done (
+    source TEXT PRIMARY KEY, imported_at INTEGER NOT NULL,
+    rows INTEGER NOT NULL, skipped INTEGER NOT NULL
+);
+"""
+
+#: Every schema version and the SQL that makes it, oldest first; each runs in its own transaction.
+MIGRATIONS: tuple[tuple[int, str], ...] = ((1, SCHEMA_V1),)
+
+_NEWEST = MIGRATIONS[-1][0]
+_PRIVATE_FILE = 0o600
+_INCREMENTAL = 2
+#: The size a writer cuts the ``-wal`` back to when it restarts it after a checkpoint: one default
+#: autocheckpoint, 1000 pages of 4 KiB.
+WAL_SIZE_LIMIT = 4 * 1024 * 1024
+_WRITER_PRAGMAS = (
+    "PRAGMA journal_mode=WAL",
+    "PRAGMA synchronous=NORMAL",
+    "PRAGMA foreign_keys=ON",
+    "PRAGMA cache_size=-2000",
+    # serve keeps the sampler's connection open for weeks, and without a limit the -wal stays at
+    # its high-water mark (a long reader holding back the checkpoint, the first prune after a gap)
+    # for as long as that connection lives. Set per connection, never stored in the file.
+    f"PRAGMA journal_size_limit={WAL_SIZE_LIMIT}",
+)
+
+# The columns in schema order, which is the order of Sample's fields (a test pins the two together).
+_SAMPLE_FIELDS = tuple(field.name for field in dataclasses.fields(Sample))
+_INSERT_SAMPLE = "INSERT OR IGNORE INTO sample VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_UPSERT_SPEAKER = (
+    "INSERT INTO wifi_speaker (device_id, name, ip, interface, wifi, read_at) VALUES (?, ?, ?, ?, ?, ?) "
+    "ON CONFLICT (device_id) DO UPDATE SET name = excluded.name, ip = excluded.ip, "
+    "interface = excluded.interface, wifi = excluded.wifi, read_at = excluded.read_at"
+)
+_REFRESH_ADDRESS = "UPDATE wifi_speaker SET name = ?, ip = ? WHERE device_id = ?"
+_SELECT_WIFI = "SELECT device_id, name, ip, interface FROM wifi_speaker WHERE wifi = 1 ORDER BY device_id"
+
+
+_FAULTS = {
+    sqlite3.SQLITE_BUSY: StoreFault.BUSY,
+    sqlite3.SQLITE_LOCKED: StoreFault.BUSY,
+    sqlite3.SQLITE_FULL: StoreFault.FULL,
+    sqlite3.SQLITE_CORRUPT: StoreFault.DAMAGED,
+    sqlite3.SQLITE_NOTADB: StoreFault.DAMAGED,
+}
+
+
+def fault_of(error: sqlite3.Error) -> StoreFault:
+    """Name the kind of fault an ``sqlite3`` error reports.
+
+    Args:
+        error: The error ``sqlite3`` raised.
+
+    Returns:
+        The fault of its primary result code (the low byte of an extended code); ``OTHER`` for an
+        error that carries no code.
+
+    Examples:
+        >>> fault_of(sqlite3.OperationalError("no code"))
+        <StoreFault.OTHER: 'other'>
+    """
+    code = getattr(error, "sqlite_errorcode", None)
+    if not isinstance(code, int):
+        return StoreFault.OTHER
+    return _FAULTS.get(code & 0xFF, StoreFault.OTHER)
+
+
+@contextmanager
+def _translated() -> Generator[None]:
+    """Raise every ``sqlite3`` refusal in the block as :class:`WifiStoreError` naming its fault.
+
+    Raises:
+        WifiStoreError: SQLite refused; its ``__cause__`` is SQLite's error.
+        sqlite3.ProgrammingError: The connection was misused (closed, another thread): a bug that
+            no warning counter should absorb, so it is not translated.
+    """
+    try:
+        yield
+    except sqlite3.ProgrammingError:
+        raise
+    except sqlite3.Error as error:
+        raise WifiStoreError(exception_text(error), fault=fault_of(error)) from error
+
+
+def require_sqlite(version_info: tuple[int, int, int]) -> None:
+    """Refuse an SQLite library older than :data:`SQLITE_FLOOR`.
+
+    Args:
+        version_info: The linked library's version, as ``sqlite3.sqlite_version_info`` gives it.
+
+    Raises:
+        SqliteTooOldError: The library is older than the floor.
+
+    Examples:
+        >>> require_sqlite((3, 30, 0))
+        >>> require_sqlite((3, 29, 9))
+        Traceback (most recent call last):
+        ...
+        soundtouch_watchdog.domain.errors.SqliteTooOldError: SQLite 3.29.9 is linked, but ...
+    """
+    if version_info < SQLITE_FLOOR:
+        raise SqliteTooOldError(version_info, floor=SQLITE_FLOOR)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RoundWritten:
+    """What one round's write stored.
+
+    Attributes:
+        inserted: The samples stored.
+        ignored: The samples whose speaker and minute were stored already (a clock stepped back):
+            the row measured first is kept.
+    """
+
+    inserted: int
+    ignored: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StoredWifiSet:
+    """The Wi-Fi speakers the set holds, as the sampler probes them.
+
+    Attributes:
+        speakers: The rows marked Wi-Fi whose address and interface parse, by device id.
+        skipped: The rows marked Wi-Fi that do not parse (a file changed by hand); the caller
+            warns about them, at the rate it chooses.
+    """
+
+    speakers: tuple[WifiSpeaker, ...]
+    skipped: int
+
+
+def _epoch_now() -> int:
+    return int(time.time())
+
+
+@contextmanager
+def _immediate(connection: sqlite3.Connection) -> Generator[None]:
+    """Run the block in one ``BEGIN IMMEDIATE`` transaction: commit after it, roll back if it raises."""
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        connection.execute("COMMIT")
+    except BaseException:
+        # A failed COMMIT (a full disk) can leave the transaction open; a busy one always does.
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
+        raise
+
+
+def _stored_version(connection: sqlite3.Connection) -> int:
+    """Read the file's schema version: 0 for a file no migration has run on."""
+    present = connection.execute(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'"
+    ).fetchone()[0]
+    if not present:
+        return 0
+    version = connection.execute("SELECT max(version) FROM schema_version").fetchone()[0]
+    return int(version) if version is not None else 0
+
+
+def _auto_vacuum(connection: sqlite3.Connection) -> int:
+    return int(connection.execute("PRAGMA auto_vacuum").fetchone()[0])
+
+
+def _make_incremental(connection: sqlite3.Connection) -> None:
+    """Turn on incremental auto-vacuum on a file that has no table yet.
+
+    The pragma applies only while the file has no page 1. A file left between its first
+    ``journal_mode`` write and its first table already has one: there only ``VACUUM`` applies the
+    setting, and on a file with no table it costs nothing. The pragma is set only when it differs,
+    since setting it on such a file writes, and so waits for a lock another writer may hold.
+    """
+    if _auto_vacuum(connection) == _INCREMENTAL:
+        return
+    connection.execute("PRAGMA auto_vacuum=INCREMENTAL")
+    if _auto_vacuum(connection) != _INCREMENTAL:
+        connection.execute("VACUUM")
+
+
+def _migrate(connection: sqlite3.Connection, *, stored: int, now: Callable[[], int]) -> None:
+    """Run every migration above ``stored``, each in its own transaction with its version row.
+
+    The version is read again inside the transaction: two processes opening a new file at once
+    both read 0 before either migrates, and the second must then find the work done.
+    """
+    for version, script in MIGRATIONS:
+        if version <= stored:
+            continue
+        with _immediate(connection):
+            if _stored_version(connection) >= version:
+                continue
+            # With autocommit=True, executescript issues no COMMIT of its own: the script stays
+            # inside this transaction.
+            connection.executescript(script)
+            connection.execute("INSERT INTO schema_version (version, applied_at) VALUES (?, ?)", (version, now()))
+
+
+def _create_private(path: Path) -> None:
+    """Create ``path`` empty and 0600 unless it exists, before SQLite opens it.
+
+    SQLite would create it 0644 less the umask; made here first, the file is 0600, and SQLite gives
+    the ``-wal`` and ``-shm`` files it makes later the main file's mode.
+    """
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, _PRIVATE_FILE)
+    except FileExistsError:
+        return
+    os.close(descriptor)
+
+
+def _prepare_writer(connection: sqlite3.Connection, path: Path, *, now: Callable[[], int]) -> None:
+    """Refuse a newer file before writing anything, then set the pragmas and migrate."""
+    stored = _stored_version(connection)
+    if stored > _NEWEST:
+        raise DatabaseNewerError(path, stored=stored, known=_NEWEST)
+    if stored == 0:
+        _make_incremental(connection)
+    for pragma in _WRITER_PRAGMAS:
+        connection.execute(pragma)
+    _migrate(connection, stored=stored, now=now)
+
+
+def _prepare_reader(connection: sqlite3.Connection, path: Path) -> None:
+    """Cap the page cache and refuse any schema version but the newest known."""
+    connection.execute("PRAGMA cache_size=-2000")
+    stored = _stored_version(connection)
+    if stored == _NEWEST:
+        return
+    if stored < _NEWEST:
+        raise DatabaseOlderError(path, stored=stored, known=_NEWEST)
+    raise DatabaseNewerError(path, stored=stored, known=_NEWEST)
+
+
+def _prepare(connection: sqlite3.Connection, path: Path, *, read_only: bool, now: Callable[[], int]) -> None:
+    """Prepare a reader or a writer, as ``read_only`` says."""
+    if read_only:
+        _prepare_reader(connection, path)
+    else:
+        _prepare_writer(connection, path, now=now)
+
+
+def _connect(path: Path, *, read_only: bool, timeout_s: float) -> sqlite3.Connection:
+    """Open one connection; ``timeout_s`` is the busy timeout every lock wait is bounded by."""
+    if not read_only:
+        _create_private(path)
+        return sqlite3.connect(path, timeout=timeout_s, autocommit=True)
+    if not path.exists():
+        raise DatabaseMissingError(path)
+    # as_uri() percent-encodes the path, so a '?' or '#' in a directory name stays part of it.
+    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", timeout=timeout_s, uri=True, autocommit=True)
+
+
+def _row(sample: Sample) -> tuple[object, ...]:
+    return tuple(getattr(sample, name) for name in _SAMPLE_FIELDS)
+
+
+def _parsed_speaker(row: tuple[object, ...]) -> WifiSpeaker | None:
+    """Build a probed speaker from a set row, or None when its address or interface does not parse."""
+    device_id, name, ip, interface = row
+    if not (isinstance(device_id, str) and isinstance(name, str) and isinstance(ip, str)):
+        return None
+    if not isinstance(interface, str):
+        return None
+    try:
+        return WifiSpeaker(device_id=device_id, name=name, address=SpeakerAddress(ip), interface=Interface(interface))
+    except ValueError:
+        return None
+
+
+def _interface_name(entry: WifiSetEntry) -> str:
+    if entry.interface is None:
+        msg = f"the Wi-Fi set entry of {entry.device_id} is Wi-Fi but carries no interface"
+        raise ValueError(msg)
+    return entry.interface.name
+
+
+def _record_entry(connection: sqlite3.Connection, entry: WifiSetEntry, *, read_at: int) -> None:
+    """Write one speaker's line of the set, as its state says."""
+    match entry.state:
+        case NetworkState.WIFI:
+            connection.execute(
+                _UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, _interface_name(entry), 1, read_at)
+            )
+        case NetworkState.WIRED:
+            connection.execute(_UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, None, 0, read_at))
+        case NetworkState.UNANSWERED:
+            # Keeps the Wi-Fi status and its read time from the last good read; refreshes a row only.
+            connection.execute(_REFRESH_ADDRESS, (entry.name, entry.ip, entry.device_id))
+        case NetworkState.UNCLEAR:
+            pass
+
+
+class WatchdogDb:
+    """One connection to the watchdog's database; a thread opens its own.
+
+    Use it as a context manager, or call :meth:`close`.
+    """
+
+    __slots__ = ("_connection",)
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        """Wrap an open connection; :meth:`open` is the way to get one."""
+        self._connection = connection
+
+    @classmethod
+    def open(
+        cls,
+        path: Path,
+        *,
+        read_only: bool = False,
+        busy_timeout_ms: int = 5000,
+        now: Callable[[], int] = _epoch_now,
+    ) -> Self:
+        """Open the database, creating and migrating it unless ``read_only``.
+
+        Args:
+            path: The database file.
+            read_only: Open for reading only: nothing is created or migrated.
+            busy_timeout_ms: How long a statement waits for a lock another connection holds.
+            now: The clock a migration stamps its ``applied_at`` with, epoch seconds.
+
+        Returns:
+            The open database.
+
+        Raises:
+            SqliteTooOldError: The linked SQLite is older than :data:`SQLITE_FLOOR`.
+            DatabaseNewerError: The file's schema is newer than this release knows; it is left untouched.
+            DatabaseMissingError: ``read_only`` and the file does not exist.
+            DatabaseOlderError: ``read_only`` and the file is not migrated to the newest version yet.
+            WifiStoreError: SQLite refused (a lock held past the timeout: ``BUSY``; a damaged file or
+                one that is no database: ``DAMAGED``), so the caller never needs ``sqlite3``.
+        """
+        require_sqlite(sqlite3.sqlite_version_info)
+        with _translated():
+            connection = _connect(path, read_only=read_only, timeout_s=busy_timeout_ms / 1000)
+            try:
+                _prepare(connection, path, read_only=read_only, now=now)
+            except BaseException:
+                connection.close()
+                raise
+        return cls(connection)
+
+    def close(self) -> None:
+        """Close the connection."""
+        self._connection.close()
+
+    def __enter__(self) -> Self:
+        """Return the open database."""
+        return self
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None
+    ) -> None:
+        """Close the connection."""
+        self.close()
+
+    def write_round(self, samples: Sequence[Sample]) -> RoundWritten:
+        """Store one round in one transaction; a minute already stored keeps its first row.
+
+        Args:
+            samples: The round's samples.
+
+        Returns:
+            How many were stored and how many collided with a stored speaker and minute.
+
+        Raises:
+            WifiStoreError: The write was refused (busy past the timeout, a full disk, damage);
+                nothing of the round is stored.
+        """
+        inserted = 0
+        with _translated(), _immediate(self._connection):
+            for sample in samples:
+                inserted += self._connection.execute(_INSERT_SAMPLE, _row(sample)).rowcount
+        return RoundWritten(inserted=inserted, ignored=len(samples) - inserted)
+
+    def prune(self, device_id: str, *, before: int) -> int:
+        """Delete one speaker's samples older than ``before`` (served by the primary key).
+
+        Args:
+            device_id: The speaker.
+            before: The first minute kept, epoch seconds.
+
+        Returns:
+            The rows deleted.
+
+        Raises:
+            WifiStoreError: The delete was refused; nothing is deleted.
+        """
+        deleting = "DELETE FROM sample WHERE device_id = ? AND ts < ?"
+        with _translated():
+            return self._connection.execute(deleting, (device_id, before)).rowcount
+
+    def vacuum(self) -> None:
+        """Return the free pages of earlier deletes to the file system.
+
+        Raises:
+            WifiStoreError: The vacuum was refused (it takes the write lock, so busy as a write is).
+        """
+        # Each step of the pragma frees one page: fetchall() runs it to the end.
+        with _translated():
+            self._connection.execute("PRAGMA incremental_vacuum").fetchall()
+
+    def device_ids(self) -> tuple[str, ...]:
+        """List the speakers that have samples, for retention.
+
+        Returns:
+            The distinct device ids, sorted.
+
+        Raises:
+            WifiStoreError: The read was refused.
+        """
+        with _translated():
+            rows = self._connection.execute("SELECT DISTINCT device_id FROM sample ORDER BY device_id")
+            return tuple(str(row[0]) for row in rows)
+
+    def wifi_speakers(self) -> StoredWifiSet:
+        """Read the speakers the set marks Wi-Fi, parsed through the domain's address and interface.
+
+        Returns:
+            The speakers, and how many rows were skipped because they do not parse.
+
+        Raises:
+            WifiStoreError: The read was refused.
+        """
+        with _translated():
+            parsed = [_parsed_speaker(tuple(row)) for row in self._connection.execute(_SELECT_WIFI)]
+        speakers = tuple(speaker for speaker in parsed if speaker is not None)
+        return StoredWifiSet(speakers=speakers, skipped=len(parsed) - len(speakers))
+
+    def record_wifi_set(self, entries: Sequence[WifiSetEntry], *, read_at: int) -> None:
+        """Write a site pass's view of the set in one transaction.
+
+        ``WIFI`` stores the speaker as Wi-Fi with its interface, ``WIRED`` as not Wi-Fi; both stamp
+        ``read_at``. ``UNANSWERED`` refreshes the name and address of a speaker the set holds and
+        keeps the rest; ``UNCLEAR`` changes nothing.
+
+        Args:
+            entries: One entry per speaker the pass read.
+            read_at: The pass's time, epoch seconds.
+
+        Raises:
+            ValueError: A ``WIFI`` entry carries no interface; nothing of the set is written.
+            WifiStoreError: The write was refused; nothing of the set is written.
+        """
+        with _translated(), _immediate(self._connection):
+            for entry in entries:
+                _record_entry(self._connection, entry, read_at=read_at)

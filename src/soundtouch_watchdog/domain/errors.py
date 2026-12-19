@@ -487,13 +487,151 @@ class StateLockNotHeldError(RuntimeError):
     """
 
 
+def _dotted(version: tuple[int, ...]) -> str:
+    return ".".join(str(part) for part in version)
+
+
+class SqliteTooOldError(Exception):
+    """The SQLite library this Python links is older than the oldest the Wi-Fi store runs on.
+
+    The report's queries use window functions and ``FILTER``, which SQLite 3.30 brought.
+
+    Attributes:
+        found: The linked library's version.
+        floor: The oldest version the store runs on.
+
+    Example:
+        >>> str(SqliteTooOldError((3, 29, 9), floor=(3, 30, 0)))
+        'SQLite 3.29.9 is linked, but the Wi-Fi store needs SQLite 3.30.0 or newer (window functions, FILTER)'
+    """
+
+    def __init__(self, found: tuple[int, int, int], *, floor: tuple[int, int, int]) -> None:
+        """Name both versions in the message."""
+        super().__init__(
+            f"SQLite {_dotted(found)} is linked, but the Wi-Fi store needs SQLite {_dotted(floor)} or newer "
+            "(window functions, FILTER)"
+        )
+        self.found = found
+        self.floor = floor
+
+
+class DatabaseMissingError(Exception):
+    """The watchdog's database does not exist, and this command may not create it.
+
+    Only ``serve`` creates it, once sampling runs; a reader (the ``wifi report`` command) refuses.
+
+    Attributes:
+        path: The database file that was looked for.
+
+    Example:
+        >>> from pathlib import Path
+        >>> DatabaseMissingError(Path("/var/lib/w/watchdog.sqlite")).path.name
+        'watchdog.sqlite'
+    """
+
+    def __init__(self, path: Path) -> None:
+        """Name the missing file in the message."""
+        super().__init__(f"no database at {path}: only `serve` creates it, once Wi-Fi sampling runs")
+        self.path = path
+
+
+class DatabaseNewerError(Exception):
+    """The database's schema is newer than this release knows (a downgrade), so it is left untouched.
+
+    Attributes:
+        path: The database file.
+        stored: The schema version the file holds.
+        known: The newest schema version this release knows.
+
+    Example:
+        >>> from pathlib import Path
+        >>> str(DatabaseNewerError(Path("/s/watchdog.sqlite"), stored=2, known=1))
+        'the database /s/watchdog.sqlite is at schema version 2, newer than 1, the newest this release knows: ...'
+    """
+
+    def __init__(self, path: Path, *, stored: int, known: int) -> None:
+        """Name the file and both versions in the message."""
+        super().__init__(
+            f"the database {path} is at schema version {stored}, newer than {known}, the newest this release knows: "
+            "it is left untouched and Wi-Fi sampling stays off (a newer release wrote it)"
+        )
+        self.path = path
+        self.stored = stored
+        self.known = known
+
+
+class DatabaseOlderError(Exception):
+    """A reader found the database at an older schema than this release knows; only ``serve`` migrates it.
+
+    Attributes:
+        path: The database file.
+        stored: The schema version the file holds (0 for a file no migration has run on).
+        known: The schema version this release reads.
+
+    Example:
+        >>> from pathlib import Path
+        >>> DatabaseOlderError(Path("/s/watchdog.sqlite"), stored=0, known=1).stored
+        0
+    """
+
+    def __init__(self, path: Path, *, stored: int, known: int) -> None:
+        """Name the file and both versions in the message."""
+        super().__init__(
+            f"the database {path} is at schema version {stored}, older than {known}: "
+            "`serve` migrates it on its next start, a reader never does"
+        )
+        self.path = path
+        self.stored = stored
+        self.known = known
+
+
+class StoreFault(StrEnum):
+    """What kind of fault the watchdog's database reported, as the sampler counts its warnings."""
+
+    #: The lock was not free within the busy timeout (``SQLITE_BUSY``, ``SQLITE_LOCKED``).
+    BUSY = "busy"
+    #: The disk (or a quota) is full (``SQLITE_FULL``).
+    FULL = "full"
+    #: The file is damaged or is no database (``SQLITE_CORRUPT``, ``SQLITE_NOTADB``).
+    DAMAGED = "damaged"
+    #: Anything else.
+    OTHER = "other"
+
+
+class WifiStoreError(Exception):
+    """The watchdog's database refused an open, a read or a write; :attr:`fault` names what kind.
+
+    The store raises it for every refusal SQLite reports, with SQLite's own error as its
+    ``__cause__``, so a caller tells a busy database from a full disk from a damaged file without
+    importing ``sqlite3``. The message carries SQLite's words, never a sample's data.
+
+    Attributes:
+        fault: What kind of fault it is.
+        detail: The database's own message.
+
+    Example:
+        >>> str(WifiStoreError("database is locked", fault=StoreFault.BUSY))
+        'the Wi-Fi store refused (busy): database is locked'
+    """
+
+    def __init__(self, detail: str, *, fault: StoreFault) -> None:
+        """Name the fault and the database's own message in the message."""
+        super().__init__(f"the Wi-Fi store refused ({fault}): {detail}")
+        self.fault = fault
+        self.detail = detail
+
+
 __all__ = [
     "ConfigurationError",
+    "DatabaseMissingError",
+    "DatabaseNewerError",
+    "DatabaseOlderError",
     "DeliveryError",
     "InvalidRecipientError",
     "ServeAlreadyRunsError",
     "ServiceAuthRequiredError",
     "ServiceUnavailableError",
+    "SqliteTooOldError",
     "StartMessageUndeliveredError",
     "StateFileCorruptError",
     "StateFileForeignOwnerError",
@@ -504,4 +642,6 @@ __all__ = [
     "StateLockTimeoutError",
     "StateLockWaitStoppedError",
     "StateUnreadableReason",
+    "StoreFault",
+    "WifiStoreError",
 ]

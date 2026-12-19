@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from ..adapters.config.watchdog import HeartbeatSettings, WatchdogSettings
     from ..adapters.email.sender import EmailConfig
     from ..adapters.speaker.ssh import SpeakerShell
+    from ..adapters.store.sqlite import RoundWritten, StoredWifiSet
     from ..domain.clock_repair import ClockReading, ClockSetAttempt
     from ..domain.digest import Message
     from ..domain.enums import DeployTarget, OutputFormat
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
     from ..domain.readings import BmxService, DeviceListing, DeviceRef, SpeakerReading, StoredRow, StreamProbe
     from ..domain.repair_types import AdoptAttempt, RepairWrite
     from ..domain.wedge_repair import PressAttempt
+    from ..domain.wifi import Sample, WifiSetEntry
     from .accept import AcceptOutcome, AcceptRequest
     from .install_ports import InstallPorts
     from .release_speaker import ReleaseOutcome, ReleaseRequest
@@ -552,6 +554,35 @@ class LoadWatchdogSettings(Protocol):
     def __call__(self, config_dict: Mapping[str, Any]) -> WatchdogSettings: ...
 
 
+class SampleSink(Protocol):
+    """Where the sampler writes its rounds, and prunes them by retention.
+
+    Each method is its own transaction; a refused one raises
+    :class:`~soundtouch_watchdog.domain.errors.WifiStoreError` naming its fault (busy, full,
+    damaged, other) and leaves nothing half-written.
+    """
+
+    def write_round(self, samples: Sequence[Sample]) -> RoundWritten: ...
+
+    def prune(self, device_id: str, *, before: int) -> int: ...
+
+    def vacuum(self) -> None: ...
+
+    def device_ids(self) -> tuple[str, ...]: ...
+
+
+class WifiSetStore(Protocol):
+    """The set of Wi-Fi speakers: written by a site pass, read by the sampler every round.
+
+    A refused read or write raises :class:`~soundtouch_watchdog.domain.errors.WifiStoreError`
+    naming its fault (busy, full, damaged, other); a refused write leaves the set as it was.
+    """
+
+    def wifi_speakers(self) -> StoredWifiSet: ...
+
+    def record_wifi_set(self, entries: Sequence[WifiSetEntry], *, read_at: int) -> None: ...
+
+
 __all__ = [
     "BuildServeLoop",
     "Clock",
@@ -583,6 +614,7 @@ __all__ = [
     "RunReleaseSpeaker",
     "RunRepair",
     "RunRepairReset",
+    "SampleSink",
     "SendEmail",
     "SendNotification",
     "ServiceReader",
@@ -591,4 +623,5 @@ __all__ = [
     "StreamProber",
     "Which",
     "WhoRuns",
+    "WifiSetStore",
 ]
