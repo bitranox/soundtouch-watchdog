@@ -180,7 +180,9 @@ def test_a_changed_host_key_is_hostkey_and_the_port_is_still_measured(
     ssh = _prints(tmp_path, "", code=255, stderr=KEY_CHANGED)
     sample = _probe(tmp_path, ssh, port=listening if port_open else closed)
     assert (sample.ssh_outcome, sample.reachable) == (SshOutcome.HOSTKEY, port_open)
-    assert (sample.error or "").endswith("@ Host key verification failed.")
+    # The error is the shell's fix, the pasteable command that forgets the old key, not ssh's banner.
+    forget = shlex.join(["ssh-keygen", "-R", "127.0.0.1", "-f", str(tmp_path / "known_hosts")])
+    assert sample.error == f"the speaker's ssh host key changed; if it was reset, run: {forget}"
 
 
 def test_a_stalled_ssh_is_lost_at_its_bound(tmp_path: Path, listening: int) -> None:

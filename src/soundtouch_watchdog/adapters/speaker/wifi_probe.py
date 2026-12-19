@@ -12,8 +12,11 @@ never ``lost``, as nothing reached the speaker. One whose wait left ssh too litt
 in a timeout is ``unusable`` too: this host cut its time short, not the speaker's link.
 
 A sample's ``error`` is taken from ssh's stderr tail only, never from stdout or the shell's
-``detail`` (which falls back to stdout): stdout carries the SSID and the BSSID. When the call
-waited for another speaker's first contact and ssh then ran, the error names that wait first.
+``detail`` (which falls back to stdout): stdout carries the SSID and the BSSID. For a changed host
+key it is the shell's fix instead: the sentence with the pasteable ``ssh-keygen -R`` naming the
+address and the ``known_hosts`` path, kept whole (a cut command would not paste), which the
+sampler's daily warning shows. When the call waited for another speaker's first contact and ssh
+then ran, the error names that wait first.
 
 Memory: one probe holds at most the shell's output caps (64 KiB of stdout, 16 KiB of stderr) and
 the one sample built from them; nothing grows with the number of probes.
@@ -110,6 +113,9 @@ class WifiProbe:
 
 
 def _error_line(result: ShellResult) -> str:
+    # A changed key's stderr is ssh's banner; the owner needs the command that forgets the key.
+    if result.host_key is not None:
+        return result.host_key.fix
     # A NOT_STARTED line already says why ssh never ran; any other end of a call that waited names
     # the wait first, as what follows (a timeout above all) came after this host cut its time short.
     if result.waited_for_first_contact and result.end is not RunEnd.NOT_STARTED:

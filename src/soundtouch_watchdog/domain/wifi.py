@@ -444,7 +444,8 @@ class ProbeResult:
         reachable: Whether port 8090 took a TCP connect within the bound.
         outcome: How the ssh call ended (:func:`classify`).
         stdout: The ssh call's stdout (holds the SSID and the BSSID).
-        stderr_tail: One line of ssh's stderr, the only text a sample's ``error`` is taken from.
+        stderr_tail: One line of ssh's stderr, or for a changed host key the shell's fix sentence;
+            the only text a sample's ``error`` is taken from.
         took_ms: The probe's wall time.
     """
 
@@ -482,7 +483,8 @@ class Sample:
         tx_packets: Packets sent since association.
         rx_packets: Packets received since association.
         inactive_ms: Milliseconds since the station was last active.
-        error: One line of ssh's stderr when the outcome is not ``ok``.
+        error: One line of ssh's stderr when the outcome is not ``ok``; for ``hostkey`` the fix
+            sentence naming the pasteable ``ssh-keygen -R``.
         took_ms: The probe's wall time.
     """
 

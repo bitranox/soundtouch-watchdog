@@ -1,0 +1,310 @@
+"""The Wi-Fi sampler: rounds on the wall-clock grid, probes in waves, its warnings capped, retention hourly.
+
+The sampler runs on its ports only: :class:`MemoryWifiStore` is its database (rounds, prunes, the
+Wi-Fi set), :class:`ScriptedProber` its prober, and a :class:`ClockedStop` (or a
+:class:`JumpingStop`, which also steps the wall clock) its stop signal, whose every wait moves the
+:class:`FakeClock` instead of sleeping. So :meth:`Sampler.run` runs a day of rounds in the test's
+own thread, in no time and in a fixed order. Real threads appear only where the behaviour IS
+threads: the stop that arrives while a probe runs.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from datetime import UTC, timedelta, timezone
+from typing import TYPE_CHECKING
+
+import pytest
+
+from soundtouch_watchdog.adapters.memory.serve import ClockedStop
+from soundtouch_watchdog.adapters.memory.site import FakeClock
+from soundtouch_watchdog.adapters.memory.wifi import JumpingStop, MemoryWifiStore, ProbeScript, ScriptedProber
+from soundtouch_watchdog.application.sampler import Sampler, SamplerConfig, SamplerPorts
+from soundtouch_watchdog.domain.errors import StoreFault
+from soundtouch_watchdog.domain.shell import SpeakerAddress
+from soundtouch_watchdog.domain.wifi import Interface, SshOutcome, WifiSpeaker
+
+if TYPE_CHECKING:
+    from datetime import tzinfo
+
+    from soundtouch_watchdog.application.serve import StopSignal
+
+SAMPLER_LOGGER = "soundtouch_watchdog.application.sampler"
+#: 12:00:00 UTC, a whole hour.
+NOON = 1_765_022_400
+MINUTE = 60
+HOUR = 3600
+DAY = 86_400
+RETENTION_S = 14 * DAY
+
+
+def _speaker(number: int) -> WifiSpeaker:
+    return WifiSpeaker(
+        device_id=f"F0F00000000{number}",
+        name=f"Speaker {number}",
+        address=SpeakerAddress(f"192.0.2.{10 + number}"),
+        interface=Interface("wlan0"),
+    )
+
+
+S1, S2, S3 = _speaker(1), _speaker(2), _speaker(3)
+
+
+def _sampler(
+    store: MemoryWifiStore,
+    prober: ScriptedProber,
+    clock: FakeClock,
+    *,
+    interval_s: int = MINUTE,
+    exclude: frozenset[str] = frozenset(),
+    max_parallel: int = 8,
+    tz: tzinfo | None = UTC,
+) -> Sampler:
+    config = SamplerConfig(
+        interval_s=interval_s, exclude=exclude, max_parallel=max_parallel, retention_s=RETENTION_S, tz=tz
+    )
+    return Sampler(config, SamplerPorts(sink=store, speakers=store, prober=prober, clock=clock))
+
+
+def _round_times(store: MemoryWifiStore) -> list[int]:
+    return [samples[0].ts for samples in store.rounds]
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.name == SAMPLER_LOGGER]
+
+
+def _ran(sampler: Sampler, stop: StopSignal) -> BaseException | None:
+    """Run the sampler to its stop; what ended it early, if anything did."""
+    try:
+        sampler.run(stop)
+    except RuntimeError as raised:
+        # Caught to be asserted on: a round's exception must never end the thread.
+        return raised
+    return None
+
+
+@pytest.mark.parametrize(
+    ("interval_s", "waits", "rounds"),
+    [
+        (MINUTE, [40.0, 60.0, 60.0], [NOON + MINUTE, NOON + 2 * MINUTE]),
+        (300, [280.0, 300.0, 300.0], [NOON + 300, NOON + 600]),
+    ],
+)
+def test_rounds_run_on_the_grid_strictly_after_the_wall_clock(
+    interval_s: int, waits: list[float], rounds: list[int]
+) -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1, S2])
+    stop = ClockedStop(clock, waits=2)
+    _sampler(store, ScriptedProber(), clock, interval_s=interval_s).run(stop)
+    assert stop.waited == waits
+    assert _round_times(store) == rounds
+    # Every sample of a round carries the round's grid minute, not the moment it was probed.
+    assert [[sample.ts for sample in samples] for samples in store.rounds] == [[ts, ts] for ts in rounds]
+
+
+@pytest.mark.parametrize(
+    ("step_s", "rounds"),
+    [
+        # Back to 12:00:30: the sampler waits again for 12:01:00, the minute it was waiting for.
+        (-30, [NOON + MINUTE, NOON + 2 * MINUTE]),
+        # Back to 11:59:30: it waits for the grid minute that clock reads next, 12:00:00, not for
+        # the old one; a step back of an hour would otherwise blind it for that hour.
+        (-90, [NOON, NOON + MINUTE]),
+    ],
+)
+def test_a_clock_stepped_back_during_the_wait_runs_no_round_before_the_grid_minute(
+    step_s: int, rounds: list[int]
+) -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1])
+    # The first wait reaches 12:01:00, then the clock steps back: the sampler waits again.
+    stop = JumpingStop(clock, waits=3, jumps={0: step_s})
+    _sampler(store, ScriptedProber(), clock).run(stop)
+    # Both times 30 s to the next grid minute; the last wait is the one the stop ends.
+    assert stop.waited == [40.0, 30.0, 60.0, 60.0]
+    assert _round_times(store) == rounds
+
+
+def test_a_forward_jump_runs_the_minute_now_current_and_no_catch_up_rounds() -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1])
+    # The first wait reaches 12:01:00, then the clock jumps five minutes ahead to 12:06:00.
+    stop = JumpingStop(clock, waits=2, jumps={0: 5 * MINUTE})
+    _sampler(store, ScriptedProber(), clock).run(stop)
+    assert _round_times(store) == [NOON + 6 * MINUTE, NOON + 7 * MINUTE]
+
+
+def test_excluded_speakers_by_name_or_device_id_are_not_probed() -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1, S2, S3])
+    prober = ScriptedProber()
+    sampler = _sampler(store, prober, clock, exclude=frozenset({S2.name, S3.device_id}))
+    sampler.run(ClockedStop(clock, waits=1))
+    assert prober.started == [S1.device_id]
+    assert [[sample.device_id for sample in samples] for samples in store.rounds] == [[S1.device_id]]
+
+
+def test_a_refused_set_read_skips_its_round_with_one_warning(caplog: pytest.LogCaptureFixture) -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1])
+    store.fail("wifi_speakers", StoreFault.BUSY, times=3)
+    prober = ScriptedProber()
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        _sampler(store, prober, clock).run(ClockedStop(clock, waits=4))
+    assert _round_times(store) == [NOON + 4 * MINUTE]
+    assert prober.started == [S1.device_id]
+    busy = [message for message in _warnings(caplog) if "busy" in message]
+    assert len(busy) == 1
+    assert "reading the Wi-Fi set" in busy[0]
+
+
+def test_rows_of_the_set_that_do_not_parse_are_warned_about_once(caplog: pytest.LogCaptureFixture) -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1], skipped=2)
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        _sampler(store, ScriptedProber(), clock).run(ClockedStop(clock, waits=3))
+    assert len(store.rounds) == 3
+    warnings = _warnings(caplog)
+    assert len(warnings) == 1
+    assert "2 rows" in warnings[0]
+
+
+def test_an_overrun_episode_warns_once_at_its_start_and_once_naming_the_minutes_skipped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1])
+    # Five rounds take 70 s each, so each runs into the next minute; the sixth fits.
+    prober = ScriptedProber(clock, durations_s=[70.0] * 5 + [0.0])
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        _sampler(store, prober, clock, max_parallel=1).run(ClockedStop(clock, waits=6))
+    # Each overrun skips the minute it ran into: a gap, never a catch-up row.
+    assert _round_times(store) == [NOON + minute * MINUTE for minute in (1, 3, 5, 7, 9, 11)]
+    warnings = _warnings(caplog)
+    assert len(warnings) == 2
+    assert "ran past its minute" in warnings[0]
+    assert "5 sampling times were skipped" in warnings[1]
+
+
+def test_a_run_of_colliding_rounds_warns_once(caplog: pytest.LogCaptureFixture) -> None:
+    clock = FakeClock(NOON + 20)
+    # 12:01 to 12:03 and 12:05 are stored already (a clock stepped back): those rounds collide.
+    stored = [(S1.device_id, NOON + minute * MINUTE) for minute in (1, 2, 3, 5)]
+    store = MemoryWifiStore([S1], stored=stored)
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        _sampler(store, ScriptedProber(), clock).run(ClockedStop(clock, waits=5))
+    assert len(store.rounds) == 5
+    warnings = _warnings(caplog)
+    assert len(warnings) == 2
+    assert all("stored already" in message for message in warnings)
+
+
+def test_store_faults_warn_at_most_once_an_hour_each_fault_counted_apart(caplog: pytest.LogCaptureFixture) -> None:
+    clock = FakeClock(NOON - 10 * MINUTE + 20)
+    store = MemoryWifiStore([S1])
+    for fault in [StoreFault.FULL, StoreFault.DAMAGED] * 3:
+        store.fail("write_round", fault)
+    prober = ScriptedProber()
+    # Every 15 minutes from 12:00 to 13:15: the faults alternate across two wall-clock hours.
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        _sampler(store, prober, clock, interval_s=15 * MINUTE).run(ClockedStop(clock, waits=6))
+    # Every round was dropped, and sampling went on: six rounds probed.
+    assert (store.rounds, len(prober.started)) == ([], 6)
+    warnings = _warnings(caplog)
+    full = [message for message in warnings if "the disk is full" in message]
+    damaged = [message for message in warnings if "the database is damaged" in message]
+    assert (len(full), len(damaged), len(warnings)) == (2, 2, 4)
+    assert "until serve restarts" in damaged[0]
+
+
+def test_a_changed_host_key_warns_once_per_speaker_and_local_day_naming_the_fix(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fixes = {
+        speaker.device_id: (
+            "the speaker's ssh host key changed; if it was reset, run: "
+            f"ssh-keygen -R {speaker.address.text} -f /var/lib/soundtouch-watchdog/known_hosts"
+        )
+        for speaker in (S1, S2)
+    }
+    scripts = {device_id: ProbeScript(outcome=SshOutcome.HOSTKEY, error=fix) for device_id, fix in fixes.items()}
+    # UTC+5, no daylight saving: rounds at 17:00 to 20:00 UTC are 22:00 and 23:00 on one local day
+    # and 00:00 and 01:00 on the next, all on one UTC day.
+    zone = timezone(timedelta(hours=5))
+    clock = FakeClock(NOON + 4 * HOUR + 30 * MINUTE + 20)
+    store = MemoryWifiStore([S1, S2])
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        sampler = _sampler(store, ScriptedProber(scripts=scripts), clock, interval_s=HOUR, tz=zone)
+        sampler.run(ClockedStop(clock, waits=4))
+    assert _round_times(store) == [NOON + hours * HOUR for hours in (5, 6, 7, 8)]
+    warnings = _warnings(caplog)
+    assert len(warnings) == 4
+    for speaker in (S1, S2):
+        named = [message for message in warnings if fixes[speaker.device_id] in message]
+        assert len(named) == 2
+        assert all(speaker.name in message and speaker.address.text in message for message in named)
+
+
+def test_a_round_that_raises_is_logged_and_the_next_round_runs(caplog: pytest.LogCaptureFixture) -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1])
+    prober = ScriptedProber(raise_on={0: RuntimeError("the probe broke")})
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        ended_by = _ran(_sampler(store, prober, clock), ClockedStop(clock, waits=2))
+    assert ended_by is None
+    assert _round_times(store) == [NOON + 2 * MINUTE]
+    warnings = _warnings(caplog)
+    assert len(warnings) == 1
+    assert "RuntimeError" in warnings[0]
+    assert "the probe broke" in warnings[0]
+
+
+@pytest.mark.os_linux
+def test_a_stop_during_a_wave_lets_that_wave_finish_and_starts_no_later_wave() -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1, S2, S3])
+    gate = threading.Event()
+    prober = ScriptedProber(gate=gate)
+    stop = ClockedStop(clock, waits=5)
+    sampler = _sampler(store, prober, clock, max_parallel=1)
+    sampler.start(stop)
+    try:
+        assert prober.entered.wait(5.0)
+        assert "wifi-sampler" in {thread.name for thread in threading.enumerate()}
+        with pytest.raises(RuntimeError, match="already runs"):
+            sampler.start(stop)
+        stop.set()
+        released = time.monotonic()
+        gate.set()
+        sampler.join(5.0)
+        elapsed = time.monotonic() - released
+    finally:
+        gate.set()
+        stop.set()
+        sampler.join(5.0)
+    assert not sampler.alive
+    # The running probe ended, no second or third wave started, and the one sample was written.
+    assert (prober.started, prober.ended) == ([S1.device_id], [S1.device_id])
+    assert [[sample.device_id for sample in samples] for samples in store.rounds] == [[S1.device_id]]
+    assert elapsed < 1.0
+
+
+def test_retention_prunes_every_stored_speaker_once_an_hour_then_vacuums() -> None:
+    clock = FakeClock(NOON + HOUR - 2 * MINUTE + 20)
+    # Another speaker with a recent minute: retention prunes every stored id, not only the set's.
+    other = "F0F000000009"
+    store = MemoryWifiStore([S1], stored=[(other, NOON)])
+    _sampler(store, ScriptedProber(), clock).run(ClockedStop(clock, waits=3))
+    first, second = NOON + HOUR - MINUTE, NOON + HOUR
+    assert _round_times(store) == [first, second, NOON + HOUR + MINUTE]
+    assert store.prunes == [
+        (S1.device_id, first - RETENTION_S),
+        (other, first - RETENTION_S),
+        (S1.device_id, second - RETENTION_S),
+        (other, second - RETENTION_S),
+    ]
+    assert store.vacuums == 2
