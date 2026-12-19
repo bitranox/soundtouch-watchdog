@@ -226,6 +226,7 @@ def test_a_version_change_is_still_said_when_the_alert_it_explains_comes_after_a
         speakers={KITCHEN: frozenset(K)},
         device_list=True,
         registry=True,
+        registry_read=True,
         stations=frozenset(),
         pinned=None,
         all_speakers_read=True,
@@ -288,7 +289,13 @@ def test_the_accept_hint_comes_only_with_a_fault_accept_can_settle(finding: Find
         unreachable_scope=UnreachableScope.SPEAKER,
     )
     seen = Observed(
-        speakers={}, device_list=True, registry=True, stations=frozenset(), pinned=None, all_speakers_read=False
+        speakers={},
+        device_list=True,
+        registry=True,
+        registry_read=True,
+        stations=frozenset(),
+        pinned=None,
+        all_speakers_read=False,
     )
     message = compose_digest(fold({}, [finding], seen, now=T0, policy=policy), CONTEXT)
     assert message is not None
@@ -388,6 +395,7 @@ def test_a_digest_of_a_real_fold_names_what_the_fold_made_due() -> None:
         speakers={KITCHEN: frozenset(K)},
         device_list=True,
         registry=True,
+        registry_read=True,
         stations=frozenset(),
         pinned=None,
         all_speakers_read=True,
@@ -524,6 +532,8 @@ NAMES_A_SPEAKER = {
     K.DEVICE_ENTRY_UNREADABLE: False,
     K.NOTIFIER_FAILING: False,
     K.REGISTRY_FOREIGN: False,
+    K.REGISTRY_ENTRY_MISSING: False,
+    K.REGISTRY_UNREADABLE: False,
     K.ABSOLUTE_LOCATION: True,
     K.NO_SPEAKERS: False,
 }

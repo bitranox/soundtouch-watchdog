@@ -1716,3 +1716,42 @@ def test_short_presence_is_information_that_names_its_causes_and_never_a_problem
     assert _kinds(as_json) == []
     kept = _envelope(as_json)["data"]["state"]["short_presence"]
     assert {key: kept[key] for key in presence} == presence
+
+
+# --- a registry the passes judged is the site's, never the install's ---------------------------
+
+
+def _registry_unreadable(site: FakeSite) -> FakeSite:
+    site.registry = None
+    return site
+
+
+def _registry_empty(site: FakeSite) -> FakeSite:
+    site.registry = b'{"bmx_services": []}'
+    return site
+
+
+@pytest.mark.parametrize(
+    ("broken", "kind"),
+    [(_registry_unreadable, FindingKind.REGISTRY_UNREADABLE), (_registry_empty, FindingKind.REGISTRY_ENTRY_MISSING)],
+    ids=["unreadable", "entries-missing"],
+)
+def test_a_registry_fault_serve_s_passes_hold_at_its_threshold_is_no_self_check_problem(
+    cli_runner: CliRunner, tmp_path: Path, broken: Callable[[FakeSite], FakeSite], kind: FindingKind
+) -> None:
+    # A registry the service breaks is a site condition no release changes. install-service counts
+    # self-check's problems after serve's first pass, and the daily updater rolls back a failed
+    # install-service, so such a fault must stay an alert and never become a problem here.
+    data = _data(tmp_path)
+    path = _saved(data, lambda state: state)
+    _passes_at(path, data, NOW - 1500, NOW - 900, NOW - 300, site=broken(_whole_site()))
+    store = FileStateStore(path, clock=FixedClock(NOW), create=False)
+    with store.lock():
+        streak = store.load().watch.keys[AlertKey(kind, "service")].streak
+    assert streak == 3
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert _problems(result) == []
+    as_json = _run(cli_runner, data, as_json=True)
+    assert as_json.exit_code == 0, as_json.output
+    assert _kinds(as_json) == []

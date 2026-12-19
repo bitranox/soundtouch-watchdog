@@ -474,6 +474,7 @@ def run_reading(run: GuardRun) -> tuple[tuple[Finding, ...], Observed]:
         speakers=speakers,
         device_list=False,
         registry=False,
+        registry_read=False,
         stations=frozenset(),
         pinned=None,
         all_speakers_read=read_all,

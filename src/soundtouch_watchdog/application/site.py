@@ -172,8 +172,18 @@ def _read_service(service: ServiceReader) -> tuple[ServiceReading, tuple[DeviceR
         listing = service.devices()
     except ServiceUnavailableError as exc:
         return ServiceReading(ServiceStatus.DOWN, error=exception_text(exc), url=service.base_url), (), ()
+    # An unreadable registry does not fail the pass: the reading keeps why, and classify judges
+    # an answering service whose registry cannot be read as registry-unreadable.
+    try:
+        registry, registry_error = service.registry(), ""
+    except ServiceUnavailableError as exc:
+        registry, registry_error = None, exception_text(exc) or type(exc).__name__
     reading = ServiceReading(
-        ServiceStatus.UP, version=service.version(), url=service.base_url, registry=service.registry()
+        ServiceStatus.UP,
+        version=service.version(),
+        url=service.base_url,
+        registry=registry,
+        registry_error=registry_error,
     )
     return reading, listing.devices, listing.unreadable
 

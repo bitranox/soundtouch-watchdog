@@ -75,17 +75,15 @@ class AfterTouchClient:
         """The URL this watchdog reaches the service at, without a trailing slash."""
         return self._base
 
-    def registry(self) -> tuple[BmxService, ...] | None:
-        """The services the BMX registry advertises to speakers, or None when it cannot be read.
+    def registry(self) -> tuple[BmxService, ...]:
+        """The services the BMX registry advertises to speakers.
 
-        Read without credentials (the speakers read it the same way). An unreadable registry is
-        logged and left unjudged rather than failing the pass, the same as an unreadable version.
+        Read without credentials (the speakers read it the same way). Raises
+        ServiceUnavailableError, naming why, when the registry cannot be fetched or parsed: the
+        reading records that reason, and an answering service whose registry stays unreadable is
+        a finding of its own (``registry-unreadable``).
         """
-        try:
-            body = self._get(_REGISTRY_PATH, BmxRegistryBody)
-        except ServiceUnavailableError as exc:
-            logger.warning("GET %s: registry unreadable, not judged: %s", _REGISTRY_PATH, exc)
-            return None
+        body = self._get(_REGISTRY_PATH, BmxRegistryBody)
         return tuple(BmxService(name=entry.service_id.name, base_url=entry.base_url) for entry in body.bmx_services)
 
     def liveness(self) -> None:

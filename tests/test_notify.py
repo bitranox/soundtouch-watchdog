@@ -20,7 +20,13 @@ K = FindingKind
 OK = SendOutcome.sent()
 REFUSED = SendOutcome.failed("the ntfy server answered HTTP 503")
 NOTHING_SEEN = Observed(
-    speakers={}, device_list=False, registry=False, stations=frozenset(), pinned=None, all_speakers_read=False
+    speakers={},
+    device_list=False,
+    registry=False,
+    registry_read=False,
+    stations=frozenset(),
+    pinned=None,
+    all_speakers_read=False,
 )
 
 

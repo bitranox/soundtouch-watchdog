@@ -23,7 +23,7 @@ from .readings import (
     StationReading,
     StoredRow,
 )
-from .registry import foreign_services
+from .registry import foreign_services, missing_services
 
 __all__ = [
     "StoredComparison",
@@ -68,7 +68,9 @@ def classify_site(site: SiteReading, *, now: int, clock_tolerance_s: int) -> tup
     findings: list[Finding] = []
     if site.service.status is ServiceStatus.DOWN:
         findings.append(Finding(FindingKind.SERVICE_DOWN, SERVICE_SUBJECT, "AfterTouch service", site.service.error))
+    findings.extend(_registry_unreadable(site))
     findings.extend(_registry(site))
+    findings.extend(_registry_missing(site))
     findings.extend(_unreadable_entry(entry) for entry in site.unreadable_device_entries)
     for reading in site.speakers:
         findings.extend(classify_speaker(reading, now=now, clock_tolerance_s=clock_tolerance_s))
@@ -318,6 +320,28 @@ def _registry(site: SiteReading) -> list[Finding]:
     advertised = "; ".join(f"{s.name} at {s.base_url!r}" for s in foreign)
     detail = f"advertises {advertised}, not {site.service.url!r} or a speaker's margeURL"
     return [Finding(FindingKind.REGISTRY_FOREIGN, SERVICE_SUBJECT, "AfterTouch BMX registry", detail)]
+
+
+def _registry_unreadable(site: SiteReading) -> list[Finding]:
+    # Only an answering service is asked for its registry; a down one is service-down's alone.
+    service = site.service
+    if not service.registry_unreadable:
+        return []
+    detail = f"the BMX registry could not be read: {service.registry_error}"
+    return [Finding(FindingKind.REGISTRY_UNREADABLE, SERVICE_SUBJECT, "AfterTouch BMX registry", detail)]
+
+
+def _registry_missing(site: SiteReading) -> list[Finding]:
+    # Judged on every read registry, speakers heard or not: an absent entry does not depend on the
+    # name the speakers reach the service by, which is all registry_judged guards against.
+    registry = site.service.registry
+    if registry is None:
+        return []
+    missing = missing_services(registry)
+    if not missing:
+        return []
+    detail = f"has no entry for {', '.join(missing)}: a speaker reads where to fetch radio and TuneIn from these"
+    return [Finding(FindingKind.REGISTRY_ENTRY_MISSING, SERVICE_SUBJECT, "AfterTouch BMX registry", detail)]
 
 
 def _clock(reading: SpeakerReading, *, now: int, tolerance_s: int) -> list[Finding]:

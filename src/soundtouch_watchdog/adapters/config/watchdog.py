@@ -265,6 +265,9 @@ class Thresholds(BaseModel, frozen=True, extra="forbid"):
     speakers than usual, and a pass that hears none judges the registry only when it names
     ``service_url`` and holds the key otherwise (:func:`~..domain.classify.registry_judged`), so the
     guard 2 buys is narrower than it looks. The owner settles the value at checkpoint C2.
+    ``registry_entry_missing`` is 2 like ``registry_foreign``: both judge one registry body, so one
+    odd reading does not alert either. ``registry_unreadable`` is 3 like ``service_down``: the
+    service restarts nightly, and one unreadable reading after a restart must not alert.
     ``no_speakers`` is 3 like ``service_down``: the service failing at its job, where one empty list
     after an AfterTouch restart must not alert.
     """
@@ -281,6 +284,8 @@ class Thresholds(BaseModel, frozen=True, extra="forbid"):
     device_entry_unreadable: int = Field(default=1, ge=1, le=1000)
     notifier_failing: int = Field(default=3, ge=1, le=1000)
     registry_foreign: int = Field(default=2, ge=1, le=1000)
+    registry_entry_missing: int = Field(default=2, ge=1, le=1000)
+    registry_unreadable: int = Field(default=3, ge=1, le=1000)
     no_speakers: int = Field(default=3, ge=1, le=1000)
 
     def by_kind(self) -> dict[FindingKind, int]:

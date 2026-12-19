@@ -110,6 +110,11 @@ DECISION_12 = {
     # registry-foreign 2 is provisional like the rest; absolute-location never alerts (the fixed
     # threshold of a silent kind).
     K.REGISTRY_FOREIGN: 2,
+    # registry-entry-missing 2 like registry-foreign, its sibling over the same registry body;
+    # registry-unreadable 3 like service-down: the service restarts nightly, and one unreadable
+    # reading after it must not alert.
+    K.REGISTRY_ENTRY_MISSING: 2,
+    K.REGISTRY_UNREADABLE: 3,
     K.ABSOLUTE_LOCATION: 1,
     # no-speakers 3, like service-down: the service failing at its job, and one empty list after
     # an AfterTouch restart must not alert.

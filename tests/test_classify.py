@@ -14,7 +14,7 @@ from soundtouch_watchdog.domain.classify import (
     compare_stored,
     registry_judged,
 )
-from soundtouch_watchdog.domain.findings import SERVICE_SUBJECT, FindingKind
+from soundtouch_watchdog.domain.findings import SERVICE_SUBJECT, Finding, FindingKind
 from soundtouch_watchdog.domain.locations import ORION_PATH, PLAYBACK_PATH, orion_location
 from soundtouch_watchdog.domain.readings import (
     BmxService,
@@ -342,11 +342,81 @@ def test_no_speaker_heard_and_a_registry_not_matching_service_url_cannot_be_judg
     assert registry_judged(site) is False
 
 
-def test_an_unread_registry_judges_nothing() -> None:
-    service = ServiceReading(status=ServiceStatus.UP, url=SERVICE, registry=None)
+def test_an_unread_registry_judges_nothing_of_what_it_advertises() -> None:
+    # Unreadable is its own finding (below), and the only one: neither foreign nor missing entries
+    # can be told from a registry that was never read.
+    service = ServiceReading(status=ServiceStatus.UP, url=SERVICE, registry=None, registry_error="GET x: 404")
     site = SiteReading(service=service, speakers=(HEALTHY,))
-    assert classify_site(site, now=NOW, clock_tolerance_s=TOLERANCE_S) == ()
+    kinds = [f.kind for f in classify_site(site, now=NOW, clock_tolerance_s=TOLERANCE_S)]
+    assert kinds == [FindingKind.REGISTRY_UNREADABLE]
     assert registry_judged(site) is False
+
+
+def _site_findings(
+    registry: tuple[BmxService, ...] | None, *speakers: SpeakerReading, error: str = ""
+) -> list[Finding]:
+    service = ServiceReading(status=ServiceStatus.UP, url=SERVICE, registry=registry, registry_error=error)
+    site = SiteReading(service=service, speakers=speakers)
+    return list(classify_site(site, now=NOW, clock_tolerance_s=TOLERANCE_S))
+
+
+def test_a_registry_without_its_tunein_entry_names_that_entry_missing() -> None:
+    radio_only = tuple(s for s in _registry(SERVICE) if s.name != "TUNEIN")
+    findings = _site_findings(radio_only, HEALTHY)
+    assert [(f.kind, f.subject) for f in findings] == [(FindingKind.REGISTRY_ENTRY_MISSING, SERVICE_SUBJECT)]
+    assert "TUNEIN" in findings[0].detail
+    assert "LOCAL_INTERNET_RADIO" not in findings[0].detail
+
+
+def test_a_registry_without_both_entries_is_one_finding_naming_both() -> None:
+    other = (BmxService("SIRIUSXM", f"{SERVICE}/bmx/siriusxm"),)
+    findings = _site_findings(other, HEALTHY)
+    assert [f.kind for f in findings] == [FindingKind.REGISTRY_ENTRY_MISSING]
+    assert "LOCAL_INTERNET_RADIO" in findings[0].detail
+    assert "TUNEIN" in findings[0].detail
+
+
+def test_an_empty_registry_misses_both_entries() -> None:
+    findings = _site_findings((), HEALTHY)
+    assert [f.kind for f in findings] == [FindingKind.REGISTRY_ENTRY_MISSING]
+    assert "LOCAL_INTERNET_RADIO" in findings[0].detail
+    assert "TUNEIN" in findings[0].detail
+
+
+def test_a_missing_entry_is_judged_with_no_speaker_heard() -> None:
+    # Unlike registry-foreign, absence does not depend on which name the speakers use for the
+    # service: a sleeping site reports it all the same.
+    findings = _site_findings(())
+    assert [f.kind for f in findings] == [FindingKind.REGISTRY_ENTRY_MISSING]
+
+
+def test_an_entry_named_in_another_case_does_not_stand_in_for_the_missing_one() -> None:
+    # The speakers look an entry up by its exact name, as foreign_services judges it.
+    lowered = (BmxService("tunein", f"{SERVICE}/bmx/tunein"), *(s for s in _registry(SERVICE) if s.name != "TUNEIN"))
+    findings = _site_findings(lowered, HEALTHY)
+    assert [f.kind for f in findings] == [FindingKind.REGISTRY_ENTRY_MISSING]
+
+
+def test_an_unreadable_registry_on_an_answering_service_is_one_finding_with_the_reason() -> None:
+    findings = _site_findings(None, HEALTHY, error="GET /bmx/registry/v1/services: 404")
+    assert [(f.kind, f.subject) for f in findings] == [(FindingKind.REGISTRY_UNREADABLE, SERVICE_SUBJECT)]
+    assert "404" in findings[0].detail
+
+
+def test_a_registry_never_asked_for_raises_no_unreadable_finding() -> None:
+    # A reading that carries neither entries nor a reason never asked the registry at all.
+    assert _site_findings(None, HEALTHY) == []
+
+
+def test_a_down_service_is_service_down_and_never_registry_unreadable() -> None:
+    # A down service is not asked for its registry; service-down speaks for the pass alone, even
+    # where a reading carries a registry reason beside the down status.
+    service = ServiceReading(
+        status=ServiceStatus.DOWN, url=SERVICE, error="connection refused", registry_error="GET x: refused"
+    )
+    site = SiteReading(service=service, speakers=())
+    kinds = [f.kind for f in classify_site(site, now=NOW, clock_tolerance_s=TOLERANCE_S)]
+    assert kinds == [FindingKind.SERVICE_DOWN]
 
 
 def test_a_foreign_registry_entry_is_escaped_in_the_detail() -> None:

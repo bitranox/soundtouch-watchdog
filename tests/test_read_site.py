@@ -65,12 +65,24 @@ def test_a_dns_mode_registry_is_not_judged(home_site: FakeSite) -> None:
     assert all(f.kind is not FindingKind.REGISTRY_FOREIGN for f in result.findings)
 
 
-def test_an_unreadable_registry_does_not_stop_the_pass(home_site: FakeSite) -> None:
+def test_an_unreadable_registry_does_not_stop_the_pass_and_is_a_finding_with_its_reason(home_site: FakeSite) -> None:
+    # Before, an unreadable registry was only logged and the check read FINE: nothing ever told
+    # the owner that what the service sends the speakers could no longer be judged.
     home_site.registry = None
     result = _check(home_site)
     assert result.site.service.registry is None
-    assert result.verdict is CheckVerdict.FINE
     assert len(result.site.speakers) == 2
+    assert result.verdict is CheckVerdict.FINDINGS
+    unreadable = [f for f in result.findings if f.kind is FindingKind.REGISTRY_UNREADABLE]
+    assert [f.subject for f in unreadable] == ["service"]
+    assert "404" in unreadable[0].detail
+
+
+def test_a_down_service_reports_no_unreadable_registry(home_site: FakeSite) -> None:
+    home_site.service_up = False
+    result = _check(home_site)
+    assert all(f.kind is not FindingKind.REGISTRY_UNREADABLE for f in result.findings)
+    assert result.site.service.registry_error == ""
 
 
 def test_the_registry_is_read_once_next_to_the_version_and_devices(home_site: FakeSite) -> None:

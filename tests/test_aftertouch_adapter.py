@@ -80,9 +80,15 @@ def test_the_registry_lists_every_advertised_service() -> None:
     ]
 
 
-@pytest.mark.parametrize(("status", "body"), [(404, b""), (401, b""), (500, b""), (200, b"not json")])
-def test_an_unreadable_registry_is_none_not_an_error(status: int, body: bytes) -> None:
-    assert _routes({"/bmx/registry/v1/services": (status, body)}).registry() is None
+@pytest.mark.parametrize(
+    ("status", "body", "reason"),
+    [(404, b"", "404"), (401, b"", "401"), (500, b"", "HTTP 500"), (200, b"not json", "unexpected body")],
+)
+def test_an_unreadable_registry_raises_naming_why(status: int, body: bytes, reason: str) -> None:
+    # The reason reaches the registry-unreadable finding's detail; the reading, not the adapter,
+    # decides that an unreadable registry does not fail the pass.
+    with pytest.raises(ServiceUnavailableError, match=reason):
+        _routes({"/bmx/registry/v1/services": (status, body)}).registry()
 
 
 def test_the_registry_is_read_without_credentials() -> None:

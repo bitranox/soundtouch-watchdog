@@ -40,6 +40,7 @@ SEEN = Observed(
     speakers={TARGET.device_id: frozenset(FindingKind)},
     device_list=True,
     registry=True,
+    registry_read=True,
     stations=frozenset(),
     pinned=None,
     all_speakers_read=True,

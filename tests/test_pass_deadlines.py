@@ -491,7 +491,7 @@ class _CountingService:
         self.calls.append("version")
         return self._inner.version()
 
-    def registry(self) -> tuple[BmxService, ...] | None:
+    def registry(self) -> tuple[BmxService, ...]:
         self.calls.append("registry")
         return self._inner.registry()
 

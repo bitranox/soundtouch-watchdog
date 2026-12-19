@@ -54,13 +54,20 @@ SEEN = Observed(
     speakers={ONE: frozenset(K)},
     device_list=True,
     registry=True,
+    registry_read=True,
     stations=frozenset(),
     pinned=None,
     all_speakers_read=True,
 )
 #: The pass could not read speaker ONE at all, so it says nothing about ONE's keys.
 UNSEEN = Observed(
-    speakers={}, device_list=True, registry=True, stations=frozenset(), pinned=None, all_speakers_read=False
+    speakers={},
+    device_list=True,
+    registry=True,
+    registry_read=True,
+    stations=frozenset(),
+    pinned=None,
+    all_speakers_read=False,
 )
 
 

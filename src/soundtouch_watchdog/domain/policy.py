@@ -184,7 +184,8 @@ def fold(
         ...     unreachable_scope=UnreachableScope.SPEAKER,
         ... )
         >>> seen = Observed(
-        ...     speakers={}, device_list=True, registry=True, stations=frozenset(), pinned=None, all_speakers_read=False
+        ...     speakers={}, device_list=True, registry=True, registry_read=True,
+        ...     stations=frozenset(), pinned=None, all_speakers_read=False,
         ... )
         >>> down = Finding(FindingKind.SERVICE_DOWN, "service", "AfterTouch service", "refused")
         >>> folded = fold({}, [down], seen, now=100, policy=policy)

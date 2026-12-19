@@ -178,6 +178,7 @@ def _seen(*, every_speaker_read: bool) -> Observed:
         speakers={KITCHEN: every_kind, BATH: every_kind, HALL: every_kind},
         device_list=True,
         registry=True,
+        registry_read=True,
         stations=frozenset(),
         pinned=None,
         all_speakers_read=every_speaker_read,

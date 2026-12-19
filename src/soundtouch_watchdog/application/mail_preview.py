@@ -85,6 +85,8 @@ _SITE_SUBJECTS = {
     FindingKind.DEVICE_ENTRY_UNREADABLE: "device-entry:not-an-address",
     FindingKind.NOTIFIER_FAILING: notifier_subject("ntfy"),
     FindingKind.REGISTRY_FOREIGN: SERVICE_SUBJECT,
+    FindingKind.REGISTRY_ENTRY_MISSING: SERVICE_SUBJECT,
+    FindingKind.REGISTRY_UNREADABLE: SERVICE_SUBJECT,
     FindingKind.NO_SPEAKERS: SERVICE_SUBJECT,
 }
 
@@ -438,6 +440,7 @@ def _site_unreachable(now: int) -> Folded:
         speakers={device_id: frozenset(FindingKind) for device_id, _, _ in _SPEAKERS},
         device_list=True,
         registry=True,
+        registry_read=True,
         stations=frozenset(),
         pinned=None,
         all_speakers_read=True,

@@ -209,7 +209,9 @@ class ServiceReading:
     """The service at one moment.
 
     ``version`` is ``""`` when it could not be read; ``registry`` is ``None`` when the BMX
-    registry could not be read, which is different from an empty tuple (it advertises nothing).
+    registry was not read, which is different from an empty tuple (it advertises nothing).
+    ``registry_error`` says why an answering service's registry could not be read; it is ``""``
+    when the registry was read and when it was not asked for (the service was down).
     ``url`` is the base URL the watchdog reached the service at.
     """
 
@@ -218,6 +220,19 @@ class ServiceReading:
     error: str = ""
     url: str = ""
     registry: tuple[BmxService, ...] | None = None
+    registry_error: str = ""
+
+    @property
+    def registry_unreadable(self) -> bool:
+        """The service answered, was asked for its registry, and the registry could not be read.
+
+        Examples:
+            >>> ServiceReading(ServiceStatus.UP, registry_error="GET /registry: 404").registry_unreadable
+            True
+            >>> ServiceReading(ServiceStatus.UP, registry=()).registry_unreadable
+            False
+        """
+        return self.status is ServiceStatus.UP and self.registry is None and bool(self.registry_error)
 
 
 class StreamVerdict(StrEnum):

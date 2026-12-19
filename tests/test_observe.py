@@ -193,6 +193,34 @@ def test_a_pass_that_hears_no_speaker_and_a_registry_not_matching_service_url_ho
     assert not observed.covers(AlertKey(K.REGISTRY_FOREIGN, SERVICE_SUBJECT))
 
 
+UNREADABLE = replace(UP, registry=None, registry_error="GET /bmx/registry/v1/services: 404")
+
+
+@pytest.mark.parametrize("service", [UP, UNREADABLE], ids=["registry-read", "registry-unreadable"])
+def test_a_pass_that_asked_for_the_registry_speaks_for_registry_unreadable(service: ServiceReading) -> None:
+    # Read or not, the registry was asked for, so a registry-unreadable key the pass does not find
+    # has cleared.
+    observed = observe(_site(service=service), expected=frozenset(), last_seen={}, stations_probed=False)
+    assert observed.covers(AlertKey(K.REGISTRY_UNREADABLE, SERVICE_SUBJECT))
+
+
+def test_a_pass_with_the_service_down_holds_registry_unreadable() -> None:
+    # service-down speaks for that pass: its streak neither grows nor clears the registry's.
+    observed = observe(_site(service=DOWN), expected=frozenset(), last_seen={}, stations_probed=False)
+    assert not observed.covers(AlertKey(K.REGISTRY_UNREADABLE, SERVICE_SUBJECT))
+
+
+def test_a_pass_that_read_the_registry_speaks_for_registry_entry_missing_with_no_speaker_heard() -> None:
+    observed = observe(_site(service=UP), expected=frozenset(), last_seen={}, stations_probed=False)
+    assert observed.covers(AlertKey(K.REGISTRY_ENTRY_MISSING, SERVICE_SUBJECT))
+
+
+@pytest.mark.parametrize("service", [UNREADABLE, DOWN], ids=["registry-unreadable", "service-down"])
+def test_a_pass_that_could_not_read_the_registry_holds_registry_entry_missing(service: ServiceReading) -> None:
+    observed = observe(_site(service=service), expected=frozenset(), last_seen={}, stations_probed=False)
+    assert not observed.covers(AlertKey(K.REGISTRY_ENTRY_MISSING, SERVICE_SUBJECT))
+
+
 # --- stations ---------------------------------------------------------------------------------
 
 PROBED = "http://radio.example/probed"
@@ -407,7 +435,10 @@ def test_registry_foreign_and_absolute_location_are_covered_when_judged() -> Non
         stored_rows=None,
     )
     assert witness.info is not None
-    foreign = (BmxService("TUNEIN", "http://198.51.100.20:8000/bmx/tunein"),)
+    foreign = (
+        BmxService("TUNEIN", "http://198.51.100.20:8000/bmx/tunein"),
+        BmxService(RADIO_SOURCE, "http://198.51.100.20:8000/core02/svc-bmx-adapter-orion/prod/orion"),
+    )
     service = replace(UP, registry=foreign)
     site = _site(witness, service=service)
     observed = observe(site, expected=frozenset({ONE.device_id}), last_seen={}, stations_probed=False)
@@ -430,6 +461,8 @@ def test_every_kind_is_observed_by_a_complete_station_pass(kind: FindingKind) ->
         K.STATION_DEAD: f"station:{PROBED}",
         K.NOTIFIER_FAILING: "notifier:ntfy",
         K.REGISTRY_FOREIGN: SERVICE_SUBJECT,
+        K.REGISTRY_ENTRY_MISSING: SERVICE_SUBJECT,
+        K.REGISTRY_UNREADABLE: SERVICE_SUBJECT,
         K.NO_SPEAKERS: SERVICE_SUBJECT,
     }
     observed = observe(

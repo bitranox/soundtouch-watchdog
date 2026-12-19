@@ -34,7 +34,13 @@ POLICY = AlertPolicy(
 )
 NAMES = ("email", "ntfy")
 NOTHING_SEEN = Observed(
-    speakers={}, device_list=False, registry=False, stations=frozenset(), pinned=None, all_speakers_read=False
+    speakers={},
+    device_list=False,
+    registry=False,
+    registry_read=False,
+    stations=frozenset(),
+    pinned=None,
+    all_speakers_read=False,
 )
 
 

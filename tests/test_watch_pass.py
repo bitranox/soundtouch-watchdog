@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import httpx2
+import pytest
 from lxml import etree
 
 from soundtouch_watchdog.adapters.config.watchdog import (
@@ -39,8 +40,6 @@ from soundtouch_watchdog.domain.policy import UnreachableScope, record_delivery
 from soundtouch_watchdog.domain.watch import AlertKey
 
 if TYPE_CHECKING:
-    import pytest
-
     from soundtouch_watchdog.application.ports import StateStore
     from soundtouch_watchdog.domain.digest import Message
 
@@ -465,6 +464,131 @@ def test_a_registry_foreign_streak_is_held_not_grown_or_recovered_when_no_speake
     unheard = _pass(home_site, settings, at=NOW + 3 * STEP)
     assert unheard.folded.recoveries == ()
     assert unheard.folded.keys[key].streak == streak_at_alert
+
+
+def _registry_without(site: FakeSite, *names: str) -> bytes:
+    """The site's own registry body with the entries named ``names`` left out."""
+    assert site.registry is not None
+    document = json.loads(site.registry)
+    document["bmx_services"] = [s for s in document["bmx_services"] if s["id"]["name"] not in names]
+    return json.dumps(document).encode()
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [("TUNEIN",), ("LOCAL_INTERNET_RADIO", "TUNEIN")],
+    ids=["one-entry", "both-entries-an-empty-list"],
+)
+def test_a_registry_missing_an_entry_alerts_at_its_threshold_and_recovers(
+    home_site: FakeSite, tmp_path: Path, missing: tuple[str, ...]
+) -> None:
+    # The old guard counted an absent entry as a registry fault; here it is its own key, raised
+    # whether or not a speaker is heard, at threshold 2 like registry-foreign.
+    settings = _settings(tmp_path)
+    _deliver_everything(settings, _pass(home_site, settings, at=NOW))
+    healthy_registry = home_site.registry
+    home_site.registry = _registry_without(home_site, *missing)
+    key = AlertKey(K.REGISTRY_ENTRY_MISSING, SERVICE_SUBJECT)
+    first = _pass(home_site, settings, at=NOW + STEP)
+    assert key in first.folded.keys
+    assert first.folded.alerts == ()
+    _deliver_everything(settings, first)
+    second = _pass(home_site, settings, at=NOW + 2 * STEP)
+    assert second.folded.alerts == (key,)
+    body = _carried(second).body
+    assert "Site\n  registry-entry-missing" in body
+    assert all(name in body for name in missing)
+    assert K.REGISTRY_ENTRY_MISSING.fix in body
+    _deliver_everything(settings, second)
+
+    home_site.registry = healthy_registry
+    back = _pass(home_site, settings, at=NOW + 3 * STEP)
+    assert back.folded.recoveries == (key,)
+
+
+def test_one_unreadable_registry_reading_does_not_alert_and_the_next_read_clears_it(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    # The service restarts nightly: one pass that finds its registry unreadable starts a streak
+    # and nothing more, and a pass that reads it again ends that streak with nothing owed.
+    settings = _settings(tmp_path)
+    _deliver_everything(settings, _pass(home_site, settings, at=NOW))
+    healthy_registry = home_site.registry
+    home_site.registry = None
+    key = AlertKey(K.REGISTRY_UNREADABLE, SERVICE_SUBJECT)
+    unread = _pass(home_site, settings, at=NOW + STEP)
+    assert unread.folded.keys[key].streak == 1
+    assert unread.folded.alerts == ()
+    _deliver_everything(settings, unread)
+
+    home_site.registry = healthy_registry
+    back = _pass(home_site, settings, at=NOW + 2 * STEP)
+    assert key not in back.folded.keys
+    assert back.folded.alerts == ()
+    assert back.folded.recoveries == ()
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [(None, "404"), (b"<html>maintenance</html>", "unexpected body")],
+    ids=["not-found", "not-the-registry"],
+)
+def test_a_registry_that_stays_unreadable_alerts_at_its_threshold_with_the_reason_and_recovers(
+    home_site: FakeSite, tmp_path: Path, body: bytes | None, reason: str
+) -> None:
+    settings = _settings(tmp_path)
+    _deliver_everything(settings, _pass(home_site, settings, at=NOW))
+    healthy_registry = home_site.registry
+    home_site.registry = body
+    key = AlertKey(K.REGISTRY_UNREADABLE, SERVICE_SUBJECT)
+    for n in (1, 2):
+        quiet = _pass(home_site, settings, at=NOW + n * STEP)
+        assert quiet.folded.alerts == ()
+        _deliver_everything(settings, quiet)
+    third = _pass(home_site, settings, at=NOW + 3 * STEP)
+    assert third.folded.alerts == (key,)
+    assert third.folded.keys[key].streak == 3
+    message = _carried(third).body
+    assert "Site\n  registry-unreadable" in message
+    assert reason in message
+    assert K.REGISTRY_UNREADABLE.fix in message
+    _deliver_everything(settings, third)
+
+    home_site.registry = healthy_registry
+    back = _pass(home_site, settings, at=NOW + 4 * STEP)
+    assert back.folded.recoveries == (key,)
+
+
+def test_a_down_service_is_service_down_alone_and_holds_the_registry_streak(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    # A down service is not asked for its registry: service-down alerts on its own, the registry
+    # key neither grows towards a second alert nor clears, and nothing is owed for it once the
+    # service answers with a readable registry.
+    settings = _settings(tmp_path)
+    _deliver_everything(settings, _pass(home_site, settings, at=NOW))
+    healthy_registry = home_site.registry
+    home_site.registry = None
+    registry_key = AlertKey(K.REGISTRY_UNREADABLE, SERVICE_SUBJECT)
+    down_key = AlertKey(K.SERVICE_DOWN, SERVICE_SUBJECT)
+    for n in (1, 2):
+        _deliver_everything(settings, _pass(home_site, settings, at=NOW + n * STEP))
+    home_site.service_up = False
+    alerted: list[tuple[AlertKey, ...]] = []
+    for n in (3, 4, 5, 6):
+        outcome = _pass(home_site, settings, at=NOW + n * STEP)
+        assert all(f.kind is not K.REGISTRY_UNREADABLE for f in outcome.findings)
+        assert outcome.folded.keys[registry_key].streak == 2
+        if outcome.folded.alerts:
+            alerted.append(outcome.folded.alerts)
+        _deliver_everything(settings, outcome)
+    assert alerted == [(down_key,)]
+
+    home_site.service_up = True
+    home_site.registry = healthy_registry
+    back = _pass(home_site, settings, at=NOW + 7 * STEP)
+    assert back.folded.recoveries == (down_key,)
+    assert registry_key not in back.folded.keys
 
 
 def test_a_delivery_record_keeps_what_accept_changed_after_the_pass(home_site: FakeSite, tmp_path: Path) -> None:

@@ -72,7 +72,7 @@ CONFIG.md, "Repair: a wedged speaker (POWER)". Every repair starts as a dry run.
 
 ### What it checks
 
-There are 15 kinds of finding. Two of them are reported but never alert.
+There are 17 kinds of finding. Two of them are reported but never alert.
 
 | Finding                   | What it means                                                                                  | Alerts | What you do                                                                 |
 |---------------------------|------------------------------------------------------------------------------------------------|--------|-----------------------------------------------------------------------------|
@@ -87,6 +87,8 @@ There are 15 kinds of finding. Two of them are reported but never alert.
 | `service-down`            | the AfterTouch service did not answer                                                          | yes    | look at the AfterTouch container                                            |
 | `no-speakers`             | the service is up but lists no speaker, and no last-known-good names one                       | yes    | check that `service_url` names the right AfterTouch instance                |
 | `registry-foreign`        | the radio registry the service hands out names a host no speaker uses                          | yes    | set AfterTouch's `server_url`, then restart the speakers                    |
+| `registry-entry-missing`  | the radio registry lacks the internet radio or TuneIn entry a speaker needs                    | yes    | look at the AfterTouch container and its release, then restart the speakers |
+| `registry-unreadable`     | the service answers, but its radio registry cannot be read (alerts after 3 passes)             | yes    | look at the AfterTouch container and its log                                |
 | `device-entry-unreadable` | an entry in the service's device list is not a usable IP address                               | yes    | fix that entry in AfterTouch's device list                                  |
 | `notifier-failing`        | the watchdog itself could not deliver its alerts (mail server, ntfy)                           | yes    | check that notifier's settings and server                                   |
 | `unregistered`            | a speaker reports no account (firmware 20 adapters do this)                                    | never  | nothing: it is expected                                                     |

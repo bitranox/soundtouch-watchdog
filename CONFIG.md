@@ -742,6 +742,35 @@ threshold. `check` is not affected: it reports every unreachable speaker on its 
 
 ---
 
+## The service's BMX registry: three findings, and what none of them sees
+
+A speaker fetches internet radio and TuneIn from the base URLs the service's BMX registry
+(`/bmx/registry/v1/services`) hands it. Every pass (the station pass too) reads that registry once,
+next to the device list, and judges its `LOCAL_INTERNET_RADIO` and `TUNEIN` entries. Each finding has its own
+key and threshold in `[watchdog.thresholds]` (`63-watchdog-alerting.toml`):
+
+- `registry-unreadable` (`registry_unreadable`, 3 passes): the service answers, but its registry
+  cannot be fetched or parsed (a 404, an error status, a body that is not the registry). The alert
+  names why. A pass with the service down is `service-down`'s alone: it neither grows nor clears
+  this streak, so one outage never sends both alerts.
+- `registry-entry-missing` (`registry_entry_missing`, 2 passes): the registry lacks one or both
+  entries; the alert names which. It is judged on every pass that read the registry, whether or
+  not a speaker answered.
+- `registry-foreign` (`registry_foreign`, 2 passes): an entry names a host that neither
+  `service_url` nor any answering speaker's `margeURL` names. A pass that hears no speaker judges it
+  only when the registry names `service_url`, and holds it otherwise.
+
+None of the three is a `self-check` problem: they describe the service, not this install, so they
+never fail `install-service`.
+
+Known limit: an entry on a Bose cloud host (`content.api.bose.io` and the other Bose names) is
+never judged foreign. That is what AfterTouch advertises in its DNS mode, where the site's
+resolver sends that name to the service, and whether DNS mode is on is behind the admin gate the
+watchdog does not read. So a registry that advertises a Bose host while DNS mode is off, which
+sends the speakers to Bose's servers for radio, raises no registry finding.
+
+---
+
 ## Repair: the account (presets)
 
 With repair enabled and `account-short` in `[watchdog.repair] kinds` (the default), every regular

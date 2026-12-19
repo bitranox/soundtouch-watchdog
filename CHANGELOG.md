@@ -6,6 +6,39 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+- Two findings about the service's BMX registry, the base URLs a speaker fetches internet radio
+  and TuneIn from. Each is its own kind, with its own key, threshold and fix, beside
+  `registry-foreign`; neither is a `self-check` problem, so neither can fail `install-service`.
+  - `registry-entry-missing`: the registry lacks `LOCAL_INTERNET_RADIO` or `TUNEIN` (an empty list
+    lacks both); the alert names which. Its own kind rather than part of `registry-foreign`: the
+    fix differs (an absent entry is not a wrong `server_url`), and absence is judged on every pass
+    that read the registry, where `registry-foreign` is held while no speaker answers. A pass that
+    could not read the registry holds it. Threshold `[watchdog.thresholds] registry_entry_missing`,
+    2 by default like `registry_foreign`, over the same registry body.
+  - `registry-unreadable`: the service answers, but its registry cannot be fetched or parsed (a
+    404, an error status, a body that is not the registry); the alert names why. Before, this was
+    only logged as "registry unreadable, not judged" and nothing alerted. Threshold
+    `[watchdog.thresholds] registry_unreadable`, 3 by default like `service_down`, so the one
+    unreadable reading after a nightly restart does not alert. A pass with the service down does
+    not ask for the registry: `service-down` speaks for it alone, and the registry streak neither
+    grows nor clears there, so one outage sends one alert.
+- `check` reports both kinds like every other finding, so an unreadable or incomplete registry
+  now exits 1 (findings) where it exited 0 before; its `--json` `service.registry` stays `null`
+  for an unreadable registry.
+- CONFIG.md describes the three registry findings and the limit none of them covers: an entry on a
+  Bose cloud host is never judged (it is what AfterTouch's DNS mode advertises), so one advertised
+  while DNS mode is off raises no finding.
+
+### Rollback
+- A state file holding a `registry-entry-missing` or `registry-unreadable` key is read by an
+  earlier release as corrupt (copied to `<state file>.corrupt-<epoch>` and replaced with a fresh
+  state, with the losses the 0.3.0 rollback note lists). A key stays while its fault stands and,
+  once it alerted, until the cooldown of its last alert (`cooldown_s`, 6 hours by default) is over
+  after its recovery went out; one that never alerted is dropped on the first pass that reads the
+  registry clean. Roll back once the registry reads clean again and the recovery of any such
+  alert went out more than `cooldown_s` ago.
+
 ### Changed
 - **`[watchdog.repair.clock] ssh_user` and `ssh_binary` moved to `[watchdog.ssh] user` and
   `binary`**, shipped in the new `68-watchdog-reachability.toml`: one ssh login for everything the

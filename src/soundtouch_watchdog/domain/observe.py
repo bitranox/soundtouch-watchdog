@@ -28,7 +28,9 @@ The service is read on every pass; its device list only while it is up (which ju
 ``service-down`` speaks for that pass), and its BMX registry only when that answered too and the
 reading can judge it (:func:`~.classify.registry_judged`: an unreadable registry, or one read with
 no non-cloud speaker margeURL heard and no match against ``service_url`` alone, judges nothing, so
-``registry-foreign`` is held). A notifier's health is in the state on every pass, so a
+``registry-foreign`` is held). ``registry-entry-missing`` is known on every pass that read the
+registry, and ``registry-unreadable`` on every pass that asked for it (the service was up); a pass
+with the service down holds both. A notifier's health is in the state on every pass, so a
 ``notifier-failing`` key a pass does not find has cleared. A station pass speaks for every stream
 it probed, and, once the device list was read, for a stream no preset holds any more unless a
 speaker whose presets it could not see last held it (the presets recorded on that speaker's latest
@@ -66,8 +68,9 @@ _STORED_COPY_KINDS = frozenset({_K.SHORT, _K.ACCOUNT_SHORT, _K.DISAGREES})
 _NOTHING: frozenset[FindingKind] = frozenset()
 # The service is read on every pass, and every pass knows each notifier's health from the state.
 _ALWAYS_KNOWN = frozenset({_K.SERVICE_DOWN, _K.NOTIFIER_FAILING})
-# Judged from the device list, so known on every pass that read it (the service was up).
-_DEVICE_LIST_KINDS = frozenset({_K.DEVICE_ENTRY_UNREADABLE, _K.NO_SPEAKERS})
+# Known on every pass the service answered: judged from the device list it then returned, or, for
+# registry-unreadable, from asking it for its registry, which every such pass does.
+_SERVICE_UP_KINDS = frozenset({_K.DEVICE_ENTRY_UNREADABLE, _K.NO_SPEAKERS, _K.REGISTRY_UNREADABLE})
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +82,10 @@ class Observed:
             pass did not read has no entry and speaks for nothing.
         device_list: The service's device list was read, so every ``device-entry:`` key and the
             ``no-speakers`` key are known.
-        registry: The service's BMX registry was read, so ``registry-foreign`` is known.
+        registry: The service's BMX registry was read and can be judged against the speakers'
+            addresses, so ``registry-foreign`` is known.
+        registry_read: The service's BMX registry was read, so ``registry-entry-missing`` is known
+            whether or not a speaker was heard.
         stations: The ``station:`` subjects the pass probed.
         pinned: The ``station:`` subjects a speaker whose presets the pass did not see may still
             hold, from the presets it held when last seen. Every other ``station:`` key the pass
@@ -94,6 +100,7 @@ class Observed:
     speakers: Mapping[str, frozenset[FindingKind]]
     device_list: bool
     registry: bool
+    registry_read: bool
     stations: frozenset[str]
     pinned: frozenset[str] | None
     all_speakers_read: bool
@@ -103,17 +110,26 @@ class Observed:
 
         A finding that is present counts towards its streak whatever this returns.
         """
-        if key.kind in _ALWAYS_KNOWN:
-            return True
-        if key.kind in _DEVICE_LIST_KINDS:
-            return self.device_list
-        if key.kind is _K.REGISTRY_FOREIGN:
-            return self.registry
+        service = self._service_covers(key.kind)
+        if service is not None:
+            return service
         if key.kind is _K.STATION_DEAD:
             return key.subject in self.stations or (self.pinned is not None and key.subject not in self.pinned)
         if key.subject == SITE_SUBJECT:
             return key.kind is _K.UNREACHABLE and self.all_speakers_read
         return key.kind in self.speakers.get(key.subject, _NOTHING)
+
+    def _service_covers(self, kind: FindingKind) -> bool | None:
+        # The kinds judged from what the service answered; None for every other kind.
+        if kind in _ALWAYS_KNOWN:
+            return True
+        if kind in _SERVICE_UP_KINDS:
+            return self.device_list
+        if kind is _K.REGISTRY_FOREIGN:
+            return self.registry
+        if kind is _K.REGISTRY_ENTRY_MISSING:
+            return self.registry_read
+        return None
 
 
 def observe(
@@ -162,6 +178,7 @@ def observe(
         speakers=speakers,
         device_list=service_up,
         registry=service_up and registry_judged(site),
+        registry_read=service_up and site.service.registry is not None,
         stations=frozenset(station_subject(s.stream) for s in site.stations) if stations_probed else frozenset(),
         pinned=_pinned(readings, expected, last_seen) if stations_probed and service_up else None,
         all_speakers_read=bool(expected) and expected <= speakers.keys(),

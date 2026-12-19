@@ -55,6 +55,12 @@ class FindingKind(StrEnum):
     DEVICE_ENTRY_UNREADABLE = "device-entry-unreadable"
     NOTIFIER_FAILING = "notifier-failing"
     REGISTRY_FOREIGN = "registry-foreign"
+    #: The registry the service answers with lacks an entry a speaker needs for radio
+    #: (``LOCAL_INTERNET_RADIO``, ``TUNEIN``): a speaker has no address to fetch that from.
+    REGISTRY_ENTRY_MISSING = "registry-entry-missing"
+    #: The service answers, but its BMX registry cannot be fetched or parsed: what it tells the
+    #: speakers cannot be judged at all. A down service is ``service-down``'s instead.
+    REGISTRY_UNREADABLE = "registry-unreadable"
     ABSOLUTE_LOCATION = "absolute-location"
     #: The service is up and lists no speaker, and no last-known-good names one: there is nothing
     #: to watch. ``serve``'s counted form of what ``check`` calls UNKNOWN (one reading cannot count a
@@ -156,6 +162,16 @@ _FIXES: dict[FindingKind, str] = {
         "keeps the one of the container it was cloned from. Then reboot every speaker: a speaker reads "
         "the registry when it starts and keeps the old address until it restarts."
     ),
+    FindingKind.REGISTRY_ENTRY_MISSING: (
+        "Look at the AfterTouch container and its release: its BMX registry no longer lists every "
+        "service a speaker needs for internet radio and TuneIn. Once it does again, reboot every "
+        "speaker: a speaker reads the registry when it starts."
+    ),
+    FindingKind.REGISTRY_UNREADABLE: (
+        "Look at the AfterTouch container and its log: it answers, but its BMX registry (where it "
+        "tells the speakers to fetch radio and TuneIn from) cannot be read, so whether it still "
+        "names the right host is not known."
+    ),
     FindingKind.ABSOLUTE_LOCATION: (
         "Nothing is broken: the absolute form still plays. The quick fix on AfterTouch's Health tab "
         "rewrites these presets into the relative form it writes now."
@@ -174,6 +190,8 @@ _SITE_KINDS = frozenset(
         FindingKind.DEVICE_ENTRY_UNREADABLE,
         FindingKind.NOTIFIER_FAILING,
         FindingKind.REGISTRY_FOREIGN,
+        FindingKind.REGISTRY_ENTRY_MISSING,
+        FindingKind.REGISTRY_UNREADABLE,
         FindingKind.NO_SPEAKERS,
     }
 )

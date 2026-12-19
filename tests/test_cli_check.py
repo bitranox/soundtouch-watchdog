@@ -67,12 +67,16 @@ def test_json_is_one_envelope_on_stdout(cli_runner: CliRunner, home_site: FakeSi
     assert [s["name"] for s in envelope["data"]["service"]["registry"]] == ["TUNEIN", "LOCAL_INTERNET_RADIO"]
 
 
-def test_json_says_null_for_an_unread_registry(cli_runner: CliRunner, home_site: FakeSite) -> None:
+def test_json_says_null_for_an_unread_registry_and_reports_it_as_a_finding(
+    cli_runner: CliRunner, home_site: FakeSite
+) -> None:
     home_site.registry = None
     result = cli_runner.invoke(cli_mod.cli, ["check", "--json"], obj=_factory(home_site, SERVICE))
     envelope = pydantic_core.from_json(result.stdout)
-    assert result.exit_code == 0
+    assert result.exit_code == 1
     assert envelope["data"]["service"]["registry"] is None
+    kinds = [finding["kind"] for finding in envelope["data"]["findings"]]
+    assert "registry-unreadable" in kinds
 
 
 def test_stations_passed_gives_an_empty_skipped_list(cli_runner: CliRunner, home_site: FakeSite) -> None:

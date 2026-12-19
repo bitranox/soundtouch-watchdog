@@ -34,6 +34,14 @@ notifier_failing = 3
 # speaker judges the registry only when it names service_url (then it is not foreign), and holds
 # the key otherwise instead of guessing, so this threshold buys less than it looks like it does.
 registry_foreign = 2
+# registry_entry_missing: the registry lacks LOCAL_INTERNET_RADIO or TUNEIN, the entries a speaker
+# needs for internet radio. Judged whether or not a speaker answers. 2, provisional, like
+# registry_foreign: both judge the same registry body, so one odd reading does not alert either.
+registry_entry_missing = 2
+# registry_unreadable: the service answers, but its registry cannot be fetched or parsed. 3, like
+# service_down: the service restarts nightly, and one unreadable reading after a restart must not
+# alert. A pass with the service down does not count: service_down speaks for it alone.
+registry_unreadable = 3
 # no_speakers: the service is up and lists no speaker, and no last-known-good names one (a wrong
 # service_url, or speakers never redirected to it). 3, provisional like the rest, as service_down:
 # it is the service failing at its job, and an AfterTouch restart can leave the list empty for one
