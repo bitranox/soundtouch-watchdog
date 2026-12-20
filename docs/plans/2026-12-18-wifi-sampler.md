@@ -193,8 +193,9 @@ Ranked by what they could cost.
     and the unit has no `Environment=` and no `EnvironmentFile=`, so no environment layer sets them
     either. M2's tasks are then written.
   - **CP-2 (after M2):** the parallel run at the sampling site (Q1: two days), then a
-    minute-by-minute comparison of lost and slow against the old log; M3 starts on its result
-    ("CP-2: the side-by-side run").
+    minute-by-minute comparison of lost and slow against the old log, by the rule the owner
+    confirms or changes before the run (Q8); M3 starts on its result ("CP-2: the side-by-side
+    run").
   - **CP-3 (after M5):** release and cut-over, each on the owner's word.
 - **Merge step, at the end of each milestone (M1 to M5):** `git -C "$WT" fetch origin`, then rebase
   the milestone's branch onto `origin/main`; resolve `CHANGELOG.md` with `[Unreleased]` above the
@@ -227,11 +228,12 @@ Ranked by what they could cost.
 ### M2: sampling (built; signatures as committed in Tasks 4 to 13)
 
 Detailed after CP-1 and built before its text was written, like M1. Where this section departs from
-what it said before CP-1, the departure is a false premise or a decision below (D-11 to D-23).
+what it said before CP-1, the departure is a false premise or a decision below (D-11 to D-29); the
+lens review of the detailed tasks changed Tasks 5 to 9 and 11 (D-24 to D-29).
 
 - **Typed speaker calls** (Task 4) `domain/shell.py`: `RunEnd` (`EXITED`, `TIMED_OUT`, `OVER_CAP`,
-  `NOT_STARTABLE`, `NOT_FOUND`) says how a local call ended, beside the unchanged int sentinels
-  124 to 127, so a remote 124, 126 or 127 after ssh got in is no longer read as a local failure
+  `NOT_STARTABLE`, `NOT_FOUND`; Task 5 adds `NOT_STARTED`) says how a local call ended, beside the
+  unchanged int sentinels 124 to 127, so a remote 124, 126 or 127 after ssh got in is no longer read as a local failure
   (D-12); `SpeakerAddress(text)` accepts only an IP address in canonical form without a scope id.
   `ShellResult(end, returncode, stdout, stderr_tail, detail, host_key)` with `ok` and
   `host_key_changed`; `HostKeyChanged(fix)`. `SpeakerShell.run(address: SpeakerAddress, command, *,
@@ -242,8 +244,13 @@ what it said before CP-1, the departure is a false premise or a decision below (
   (`ssh-keygen -F`, the program beside the configured ssh, `keygen_beside`, bounded by
   `KNOWN_HOSTS_CHECK_TIMEOUT_S`) is called under one process-wide lock; a registry of (known_hosts
   path, address) remembers the known ones; a `host_key` result drops its entry. The wait for the
-  lock counts against the call's own `timeout_s`. Test: two shells, two threads, one new address:
-  the second first contact starts after the first ended.
+  lock counts against the call's own `timeout_s`. A call whose time went before ssh could start
+  (the wait took it all, or nothing was left) ends `RunEnd.NOT_STARTED` with exit 124, and the clock
+  repair keeps no window for it (D-24); every result of a call that had to wait for another call's
+  first contact carries `ShellResult.waited_for_first_contact` (D-25). Test: two shells, two
+  threads, one new address: the second first contact starts after the first ended; two new
+  addresses with the first contact stalled: the second ends `NOT_STARTED` without starting ssh, or,
+  started with what was left and cut off, `TIMED_OUT` with the flag set.
 - **Settings** (Task 6) `WifiSettings` at `[watchdog.wifi]`: `enabled = false`, `exclude = []`,
   `sample_interval_s = 60` (30 to 3600, a divisor of 3600), `tcp_timeout_s = 3.0`,
   `ssh_timeout_s = 30`, `max_parallel = 8`, `retention_days = 14`; `probe_s` is one speaker's worst
@@ -251,28 +258,33 @@ what it said before CP-1, the departure is a false premise or a decision below (
   `probe_s > intervals.pass_deadline_s` while sampling is on (D-15). Only M2's keys ship; the
   report's and the import's arrive with M3 and M5 (D-13). While sampling is on, the `known_hosts`
   check and self-check's ssh lookup apply as they do for the live clock repair, and `ssh-missing`
-  names what needs ssh (`SshUse(binary, needed_by)`). `ssh-missing` keeps failing an install
-  (D-11).
+  names what needs ssh (`SshUse(binary, keygen, needed_by)`); an ssh found without the
+  `ssh-keygen` that goes with it (`keygen_beside`) is `ssh-missing` too, naming `ssh-keygen`
+  (D-27). `ssh-missing` keeps failing an install (D-11).
 - **Domain** (Task 7) `domain/wifi.py`: `SshOutcome` (`ok`, `lost`, `hostkey`, `unusable`) and
-  `classify(end, returncode, *, host_key_changed, got_in)`: a changed key is `hostkey`; got in
-  (`STATION_MARKER` in stdout): exit 0 `ok`, anything else `unusable` (D-5); not got in: ssh's 255
-  and a local timeout `lost`, every other end `unusable`. `Interface(name)` only for
+  `classify(end, returncode, *, host_key_changed, got_in, waited_for_first_contact=False)`: a
+  changed key is `hostkey`; got in (`STATION_MARKER` in stdout): exit 0 `ok`, anything else
+  `unusable` (D-5); not got in: ssh's 255 and a local timeout `lost`, except a timeout of a call
+  that waited for another speaker's first contact, which is `unusable` like every other end,
+  `NOT_STARTED` included (D-24, D-25). `Interface(name)` only for
   `re.fullmatch(r"wlan[0-9]", name, re.ASCII)` (D-4); `probe_command(interface)`;
   `parse_iw_link`, `parse_station_dump`, `split_probe_output`, `link_key`; `WifiSpeaker`,
   `ProbeResult`, `Sample`, `build_sample(speaker, *, ts, probe)` (a sample's `error` is ssh's
   stderr tail, never stdout); `NetworkInterface`, `NetworkInfo`, `judge_network(info) ->
   NetworkJudgement(state, interface, refused_name_length)` with `NetworkState` (`wifi`, `wired`,
-  `unanswered`, `unclear`); `WifiSetEntry`. The redaction gate learns `ssid` attributes and text
+  `unanswered`, `unclear`); `WifiSetEntry`; `SET_RETIRE_AFTER_S = 3600` (Task 11, D-26). The redaction gate learns `ssid` attributes and text
   fixtures before the `iw` fixtures land.
 - **Store** (Task 8) `adapters/store/sqlite.py`: `WatchdogDb.open(path, *, read_only, busy_timeout_ms,
   now)` refuses an SQLite older than 3.30 (`SqliteTooOldError`) and a newer schema, left untouched
   (`DatabaseNewerError`); creates the file 0600 before SQLite opens it (so `-wal` and `-shm` are
-  0600); `autocommit=True` on every connection; WAL; `auto_vacuum = INCREMENTAL`; `MIGRATIONS`
+  0600); `autocommit=True` on every connection; WAL with `journal_size_limit` at
+  `WAL_SIZE_LIMIT` (4 MiB, D-28); `auto_vacuum = INCREMENTAL`; `MIGRATIONS`
   each in its own `BEGIN IMMEDIATE`, re-reading the version inside it. `write_round(samples) ->
   RoundWritten(inserted, ignored)` (one transaction, `INSERT OR IGNORE`); `prune(device_id, *,
   before)`; `vacuum()` (incremental to the end); `device_ids()`; `wifi_speakers() ->
   StoredWifiSet(speakers, skipped)`; `record_wifi_set(entries, *, read_at)` (an unanswered speaker
-  keeps its status and `read_at`, takes its new name and address). Every method serve calls, and the
+  keeps its status and `read_at`, takes its new name and address; Task 11 adds the `seen_at`
+  column and the retirement, D-26). Every method serve calls, and the
   open, raise the domain's `WifiStoreError(fault=StoreFault.BUSY | FULL | DAMAGED | OTHER)` with
   SQLite's error as its cause (D-16); a connection misused (closed, another thread) stays
   `sqlite3.ProgrammingError`. Ports `SampleSink` and `WifiSetStore` in `application/ports.py`.
@@ -295,10 +307,16 @@ what it said before CP-1, the departure is a false premise or a decision below (
 - **`/networkInfo` and the set** (Task 11): `parse_network_info(body)`; `NetworkSpeakerReader` (a
   subclass of `HttpSpeakerReader`, built while sampling is on) makes a sixth GET inside the same
   deadline; any failure of it leaves the reading as the five reads made it, with `network=None`.
-  `application/wifi_set.py`: `wifi_set_entries(readings, *, exclude)` and `record_wifi_set(store,
-  readings, *, exclude, read_at)`; a refused interface name is left out with one warning naming its
-  length, never its value (D-4); an unreachable speaker, or one whose sixth GET failed, is
-  `unanswered`; a `WifiStoreError` is a warning, never a failed pass. Site and station passes record
+  `application/wifi_set.py`: `wifi_set_entries(readings, *, listed, exclude)` and
+  `record_wifi_set(store, readings, *, listed, exclude, read_at)`, `listed` being the device ids of
+  the service's list (`SiteReading.listed`); a refused interface name is left out with one warning
+  naming its length, never its value (D-4); a listed speaker that did not answer, or whose sixth
+  GET failed, is `unanswered`; a speaker the list does not name and that did not answer gives no
+  entry; a `WifiStoreError` is a warning, never a failed pass. The set retires its departed
+  speakers (D-26): every entry stamps its row's `seen_at`; a row not seen for
+  `SET_RETIRE_AFTER_S` is deleted at the next record, and a speaker that answered at an address
+  retires at once every other speaker's row at that address; a retired speaker's samples stay for
+  retention. Site and station passes record
   the set, rechecks do not (D-21); `run_pass(..., wifi_set=)`, `PassConfig.wifi_exclude`.
 - **Sampler** (Task 12, wired in Task 13) `application/sampler.py`: `Sampler(SamplerConfig(interval_s,
   exclude, max_parallel, retention_s, tz), SamplerPorts(open_store, prober, clock))` with `start(stop)`
@@ -310,7 +328,7 @@ what it said before CP-1, the departure is a false premise or a decision below (
   a partial round included, go out in one `write_round`. Warnings: an overrun episode one at its
   start and one naming the minutes skipped at its end (D-9 c); a collision run (`ignored > 0`) one;
   each `WifiStoreError` fault one per wall-clock hour (a `DAMAGED` file drops rounds until the next
-  start checks it); a `hostkey` one per speaker and local day, naming the fix. Retention in the
+  start checks it, D-29); a `hostkey` one per speaker and local day, naming the fix. Retention in the
   first round of each wall-clock hour: `prune` per device id, then `vacuum`. Any other exception is
   logged and the next round runs. The sampler opens its own store on its own thread (a connection
   serves one thread); a newer schema or an old SQLite ends it on purpose (`refused`), with one
@@ -327,12 +345,12 @@ what it said before CP-1, the departure is a false premise or a decision below (
 - **Memory:** per round one `Sample` per Wi-Fi speaker and at most `max_parallel` probes, each
   holding at most its capped output (64 KiB stdout, 16 KiB stderr) and one copy while it is cut;
   one SQLite connection (2 MB page cache) on the sampler's thread and one on serve's while a pass
-  writes the set; the warning memory holds today's speakers only. Measured (Task 13, D-19): a round
+  writes the set; on disk the `-wal` is cut back to 4 MiB at each checkpoint restart (D-28); the warning memory holds today's speakers only. Measured (Task 13, D-19): a round
   of 8 speakers flooding 16 MiB each peaks less than `7 x 2 x 80 KiB` above a round of 1; that test
   found `Popen`'s buffered readers (128 KiB per pipe) and `run_bounded` now reads unbuffered.
 - **Verification:** real `sqlite3` files in `tmp_path`, a real listening socket and a closed port,
   stand-in `ssh` and `ssh-keygen` programs, the doubles of `adapters/memory`; a battery per task,
-  131 arms in all, every one killed by an assertion (see "Build and replay record").
+  149 arms in all, every one killed by an assertion (see "Build and replay record").
 
 ### M3: the daily report (to be detailed after CP-2)
 
@@ -2531,8 +2549,10 @@ Tasks 4 and 5 finish the speaker shell M2 needs (typed ends, one injected shell,
 lock); Tasks 6 to 9 add the settings, the pure rules, the store and the probe, none of them reached
 by `serve` yet; Tasks 10 and 11 add the two paths a pass takes (damage at start, the Wi-Fi set);
 Task 12 is the sampler against its ports and Task 13 wires it into `serve`. Task 14 merges, and
-CP-2 is the side-by-side run. Each task's state passes the gate alone, so the milestone can stop
-after any of them.
+CP-2 is the side-by-side run. Each task's state passes the gate alone, so the execution can pause
+after any of them; a state before Task 13 is not merged as it is: from Task 6 on `enabled = true`
+loads and does nothing but the ssh lookup and its start checks, while the `CHANGELOG.md` entries
+already promise sampling.
 
 `MA` is resolved as in "Global Constraints". `WT` is the execution worktree; `SCR` a scratch
 directory of the executor's own.
@@ -4442,6 +4462,10 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
 - Modify: `CHANGELOG.md`
 - Modify: `CONFIG.md`
 - Modify: `src/soundtouch_watchdog/adapters/speaker/ssh.py`
+- Modify: `src/soundtouch_watchdog/domain/clock_repair.py`
+- Modify: `src/soundtouch_watchdog/domain/shell.py`
+- Test: `tests/test_clock_repair_plan.py`
+- Test: `tests/test_domain_shell.py`
 - Test (new): `tests/test_first_contact.py`
 - Test: `tests/test_speaker_shell.py`
 - Test: `tests/test_ssh_clock.py`
@@ -4451,11 +4475,12 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
 **Interfaces:**
 - Consumes: Task 4's `SpeakerShell`, `SpeakerAddress`, `ShellResult.host_key` and `RunEnd`.
 - Produces (read off the built commit):
-  - `adapters/speaker/ssh.py`: `KNOWN_HOSTS_CHECK_TIMEOUT_S = 5.0`; `keygen_beside(binary: str) -> str`
+  - `adapters/speaker/ssh.py`: `KNOWN_HOSTS_CHECK_TIMEOUT_S = 5.0`; `ShellResult(end: RunEnd, returncode: int, stdout: str = ..., stderr_tail: str = ..., detail: str = ..., host_key: HostKeyChanged | None = ..., waited_for_first_contact: bool = ...) with .ok -> bool, .host_key_changed -> bool`; `keygen_beside(binary: str) -> str`
+  - `domain/shell.py`: `RunEnd (EXITED, TIMED_OUT, OVER_CAP, NOT_STARTABLE, NOT_FOUND, NOT_STARTED)`
 
 **Out of scope** - do NOT touch, though they look related:
 - The probe (Task 9): it reaches the lock only through `SpeakerShell.run`.
-- `domain/clock_repair.py`: the repair window rules do not change; a call that waited for the lock spends the wait out of its own `timeout_s`.
+- `domain/clock_repair.py` beyond `_NEVER_GOT_IN`: the repair window rules do not change; a call that waited for the lock spends the wait out of its own `timeout_s`, and one that never started ssh keeps no window (D-24).
 
 **STOP conditions** - stop and report rather than improvise, if:
 - the code at the paths above does not match what this task describes;
@@ -4606,24 +4631,34 @@ def test_a_changed_host_key_sends_the_speaker_back_under_the_lock(tmp_path: Path
     assert not _overlapped(lines)
 
 
-def test_a_call_that_cannot_get_the_lock_in_time_never_starts_ssh(tmp_path: Path) -> None:
+def test_a_call_that_waits_out_another_speaker_s_first_contact_never_starts_ssh(tmp_path: Path) -> None:
+    # Two shells over one known_hosts, each on its own thread, as a sampler's probes run: A's first
+    # contact stalls past B's whole timeout, so B never gets the lock and its ssh never starts.
     _ssh(tmp_path, sleep_s=3)
     _keygen(tmp_path, code=1)
-    shell = _shell(tmp_path)
-    holder = threading.Thread(target=_probe(shell, FIRST))
+    holder = threading.Thread(target=_probe(_shell(tmp_path), FIRST))
     holder.start()
     for _ in range(100):
         if "start 192.0.2.11" in _lines(tmp_path / "ssh.log"):
             break
         time.sleep(0.05)
-    started = time.monotonic()
-    result = shell.run(SECOND, "iw dev wlan0 link", timeout_s=1)
-    elapsed = time.monotonic() - started
+    waited: list[tuple[ShellResult, float]] = []
+
+    def second() -> None:
+        started = time.monotonic()
+        result = _shell(tmp_path).run(SECOND, "iw dev wlan0 link", timeout_s=1)
+        waited.append((result, time.monotonic() - started))
+
+    waiter = threading.Thread(target=second)
+    waiter.start()
+    waiter.join(timeout=30)
     holder.join(timeout=30)
-    assert (result.end, result.returncode, result.ok) == (RunEnd.TIMED_OUT, TIMED_OUT, False)
+    [(result, elapsed)] = waited
+    assert (result.end, result.returncode, result.ok) == (RunEnd.NOT_STARTED, TIMED_OUT, False)
+    assert result.waited_for_first_contact
     assert result.detail == "ssh not started: waited the whole timeout for another speaker's first ssh contact"
     assert result.stderr_tail == result.detail
-    assert elapsed < 1.5
+    assert 1.0 <= elapsed < 1.5
     assert _lines(tmp_path / "ssh.log") == ["start 192.0.2.11", "end 192.0.2.11"]
 
 
@@ -4633,10 +4668,65 @@ def test_the_known_hosts_lookup_counts_against_the_call_s_timeout(tmp_path: Path
     started = time.monotonic()
     result = _shell(tmp_path).run(FIRST, "iw dev wlan0 link", timeout_s=1)
     elapsed = time.monotonic() - started
-    assert (result.end, result.returncode) == (RunEnd.TIMED_OUT, TIMED_OUT)
+    assert (result.end, result.returncode) == (RunEnd.NOT_STARTED, TIMED_OUT)
     assert result.detail == "ssh not started: nothing was left of the call's timeout"
+    # The lookup used the time, not a wait for another call: the lock was never contended.
+    assert not result.waited_for_first_contact
     assert elapsed < 1.5
     assert _lines(tmp_path / "ssh.log") == []
+
+
+def _stalls(tmp_path: Path, *, first_s: int, second_s: int) -> None:
+    # A stand-in ssh that stalls first_s for FIRST and second_s for SECOND, logging each start
+    # and each end it reaches; a call cut off at its bound logs no end.
+    _program(
+        tmp_path / "ssh",
+        'for word in "$@"; do target=$last; last=$word; done\n'
+        f'echo "start ${{target#*@}}" >> {tmp_path / "ssh.log"}\n'
+        f'case "$target" in *@{FIRST.text}) sleep {first_s};; *) exec sleep {second_s};; esac\n'
+        f'echo "end ${{target#*@}}" >> {tmp_path / "ssh.log"}',
+    )
+
+
+def _second_while_first_holds(tmp_path: Path, *, timeout_s: float) -> tuple[ShellResult, ShellResult, float]:
+    # A's first contact on its own thread and shell; B on another shell once A's ssh has started.
+    held: list[ShellResult] = []
+    holder = threading.Thread(target=lambda: held.append(_probe(_shell(tmp_path), FIRST)()))
+    holder.start()
+    for _ in range(100):
+        if "start 192.0.2.11" in _lines(tmp_path / "ssh.log"):
+            break
+        time.sleep(0.05)
+    started = time.monotonic()
+    second = _shell(tmp_path).run(SECOND, "iw dev wlan0 link", timeout_s=timeout_s)
+    elapsed = time.monotonic() - started
+    holder.join(timeout=30)
+    [first] = held
+    return first, second, elapsed
+
+
+def test_a_call_that_waited_and_then_ran_out_of_time_in_ssh_says_it_waited(tmp_path: Path) -> None:
+    # A's first contact holds the lock about 2 s; B, another address not in known_hosts, waits for it
+    # and gets the second left of its 3 s, too little for its stalling login. ssh started and was
+    # cut off, a timeout like any other, but this host took most of B's time: the flag says so.
+    _stalls(tmp_path, first_s=2, second_s=5)
+    _keygen(tmp_path, code=1)
+    first, second, elapsed = _second_while_first_holds(tmp_path, timeout_s=3)
+    assert (first.ok, first.waited_for_first_contact) == (True, False)
+    assert (second.end, second.returncode, second.waited_for_first_contact) == (RunEnd.TIMED_OUT, TIMED_OUT, True)
+    assert 3.0 <= elapsed < 3.5
+    assert _lines(tmp_path / "ssh.log") == ["start 192.0.2.11", "end 192.0.2.11", "start 192.0.2.12"]
+
+
+def test_a_call_to_a_known_address_never_waits_for_another_s_first_contact(tmp_path: Path) -> None:
+    # B's address is in known_hosts: it runs at once while A's first contact holds the lock.
+    _stalls(tmp_path, first_s=2, second_s=0)
+    _keygen(tmp_path, code=1, body=f'[ "$2" = "{SECOND.text}" ] && exit 0')
+    first, second, elapsed = _second_while_first_holds(tmp_path, timeout_s=3)
+    assert (first.ok, first.waited_for_first_contact) == (True, False)
+    assert (second.ok, second.waited_for_first_contact) == (True, False)
+    assert elapsed < 1.0
+    assert _lines(tmp_path / "ssh.log") == ["start 192.0.2.11", "start 192.0.2.12", "end 192.0.2.11"]
 
 
 @pytest.mark.parametrize(
@@ -4678,9 +4768,57 @@ def test_the_clock_repair_on_another_shell_waits_for_the_same_first_contact(tmp_
     assert not _overlapped(lines)
 ```
 
-Patch `tests/test_speaker_shell.py`, `tests/test_ssh_clock.py` (apply with `git -C "$WT" apply` from a file holding this block):
+Patch `tests/test_clock_repair_plan.py`, `tests/test_domain_shell.py`, `tests/test_speaker_shell.py`, `tests/test_ssh_clock.py` (apply with `git -C "$WT" apply` from a file holding this block):
 
 ```diff
+diff --git a/tests/test_clock_repair_plan.py b/tests/test_clock_repair_plan.py
+index 86a0e85..5b9ec71 100644
+--- a/tests/test_clock_repair_plan.py
++++ b/tests/test_clock_repair_plan.py
+@@ -204,6 +204,8 @@ TIMED_OUT = _rc(124, end=RunEnd.TIMED_OUT)
+ OVER_CAP = _rc(125, end=RunEnd.OVER_CAP)
+ NOT_STARTABLE = _rc(126, end=RunEnd.NOT_STARTABLE)
+ NOT_FOUND = _rc(127, end=RunEnd.NOT_FOUND)
++# ssh never started: the call's time went waiting for another speaker's first contact.
++NOT_STARTED = _rc(124, end=RunEnd.NOT_STARTED)
+ 
+ 
+ RIGHT = ClockReading(epoch=NOW + TOLERANCE, read_at=NOW)
+@@ -233,6 +235,9 @@ UNREAD = ClockReading(epoch=None, read_at=NOW)
+         ([_rc(124)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
+         ([TIMED_OUT], RIGHT, ClockRepairResult.NOT_CONNECTED),
+         ([NOT_FOUND], RIGHT, ClockRepairResult.NOT_CONNECTED),
++        ([NOT_STARTED], RIGHT, ClockRepairResult.NOT_CONNECTED),
++        ([NOT_STARTED, _rc(255)], RIGHT, ClockRepairResult.NOT_CONNECTED),
++        ([NOT_STARTED, _rc(1)], RIGHT, ClockRepairResult.NO_SOURCE_ANSWERED),
+     ],
+ )
+ def test_judge(attempts: list[ClockSetAttempt], verify: ClockReading, expected: ClockRepairResult) -> None:
+@@ -267,6 +272,7 @@ def test_judging_no_attempt_is_a_programming_error() -> None:
+         ([_rc(127)], ClockRepairResult.NO_TIME),
+         ([_rc(124)], ClockRepairResult.NO_TIME),
+         ([TIMED_OUT], ClockRepairResult.NOT_CONNECTED),
++        ([NOT_STARTED], ClockRepairResult.NOT_CONNECTED),
+     ],
+ )
+ def test_a_budget_stop_is_not_connected_unless_ntpd_ran(
+diff --git a/tests/test_domain_shell.py b/tests/test_domain_shell.py
+index cd29108..9379608 100644
+--- a/tests/test_domain_shell.py
++++ b/tests/test_domain_shell.py
+@@ -45,4 +45,11 @@ def test_a_refusal_echoes_the_value_only_as_its_repr() -> None:
+ 
+ 
+ def test_every_way_a_call_ends_has_its_own_name() -> None:
+-    assert [end.value for end in RunEnd] == ["exited", "timed-out", "over-cap", "not-startable", "not-found"]
++    assert [end.value for end in RunEnd] == [
++        "exited",
++        "timed-out",
++        "over-cap",
++        "not-startable",
++        "not-found",
++        "not-started",
++    ]
 diff --git a/tests/test_speaker_shell.py b/tests/test_speaker_shell.py
 index 9d08807..35b7a96 100644
 --- a/tests/test_speaker_shell.py
@@ -4730,20 +4868,20 @@ index 9e8246f..510088f 100644
 
 - [ ] **Step 2: Run them to verify they fail**
 
-Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_first_contact.py tests/test_speaker_shell.py tests/test_ssh_clock.py -q -p no:cacheprovider`
+Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_clock_repair_plan.py tests/test_domain_shell.py tests/test_first_contact.py tests/test_speaker_shell.py tests/test_ssh_clock.py -q -p no:cacheprovider`
 
-Expected: `2 errors` during collection, `cannot import name 'KNOWN_HOSTS_CHECK_TIMEOUT_S'`. With that constant alone added (measured while building): `9 failed, 1 passed` (six assertions, three unpacks of a keygen call never recorded).
+Expected: `4 errors` during collection (`cannot import name 'KNOWN_HOSTS_CHECK_TIMEOUT_S'`, `RunEnd` has no `NOT_STARTED`). With that constant alone added (measured while building, before D-24): `9 failed, 1 passed` (six assertions, three unpacks of a keygen call never recorded).
 
 - [ ] **Step 3: Write the implementation**
 
-Patch `src/soundtouch_watchdog/adapters/speaker/ssh.py` (apply with `git -C "$WT" apply` from a file holding this block):
+Patch `src/soundtouch_watchdog/adapters/speaker/ssh.py`, `src/soundtouch_watchdog/domain/clock_repair.py`, `src/soundtouch_watchdog/domain/shell.py` (apply with `git -C "$WT" apply` from a file holding this block):
 
 ```diff
 diff --git a/src/soundtouch_watchdog/adapters/speaker/ssh.py b/src/soundtouch_watchdog/adapters/speaker/ssh.py
-index 207eaa7..84921ab 100644
+index 207eaa7..945485a 100644
 --- a/src/soundtouch_watchdog/adapters/speaker/ssh.py
 +++ b/src/soundtouch_watchdog/adapters/speaker/ssh.py
-@@ -15,14 +15,26 @@ The command line runs argv-only, never through a shell on this host. Its words a
+@@ -15,14 +15,29 @@ The command line runs argv-only, never through a shell on this host. Its words a
  validated ``user`` of :class:`~soundtouch_watchdog.adapters.config.watchdog.SshSettings` joined to
  the speaker's address, a parsed :class:`~soundtouch_watchdog.domain.shell.SpeakerAddress`; and the
  caller's command, which the speaker's shell runs, so each caller validates the words it puts in it.
@@ -4757,13 +4895,17 @@ index 207eaa7..84921ab 100644
 +found (or an ``ssh-keygen`` that cannot answer) runs under it. A changed host key forgets the
 +address, so the first contact after the owner ran the printed ``ssh-keygen -R`` is alone again.
 +The lock is module-level, not per shell: every shell over one ``known_hosts`` must wait for it.
++A call that had to wait for another call's first contact says so in its result
++(``waited_for_first_contact``): its ssh got less than the call's timeout, cut by this host, so a
++timeout that follows is no statement about the speaker.
  """
  
  from __future__ import annotations
  
+-from dataclasses import dataclass
 +import threading
 +import time
- from dataclasses import dataclass
++from dataclasses import dataclass, replace
  from typing import TYPE_CHECKING
  
 -from soundtouch_watchdog.adapters.process import TimedCommandRunner, pasteable_command, run_bounded
@@ -4771,7 +4913,7 @@ index 207eaa7..84921ab 100644
  from soundtouch_watchdog.domain.shell import RunEnd
  from soundtouch_watchdog.domain.text import strip_control_characters
  
-@@ -33,11 +45,31 @@ if TYPE_CHECKING:
+@@ -33,11 +48,31 @@ if TYPE_CHECKING:
      from soundtouch_watchdog.application.install_ports import CommandResult
      from soundtouch_watchdog.domain.shell import SpeakerAddress
  
@@ -4804,7 +4946,39 @@ index 207eaa7..84921ab 100644
  _HOST_KEY_CHANGED = "REMOTE HOST IDENTIFICATION HAS CHANGED"
  _KEY_CHANGED = "ssh host key changed"
  _DETAIL_LIMIT = 200
-@@ -125,6 +157,7 @@ class SpeakerShell:
+@@ -81,8 +116,11 @@ class ShellResult:
+         end: How the call ended. ``EXITED``: ssh ran to its end, and ``returncode`` is ssh's own
+             (255 when it could not get in) or the remote command's, which ssh passes through.
+             ``TIMED_OUT``, ``OVER_CAP``, ``NOT_STARTABLE`` and ``NOT_FOUND``: this host ended it.
++            ``NOT_STARTED``: ssh was never started, as the call's time went before it could.
+         returncode: ssh's exit status for ``EXITED``; otherwise the code reported beside the end
+-            (124, 125, :data:`CANNOT_EXECUTE`, 127), kept for reports.
++            (124, 125, :data:`CANNOT_EXECUTE`, 127; 124 for ``NOT_STARTED`` too, as the call's own
++            time bound is what ran out), kept for reports. Only ``end`` tells ``NOT_STARTED`` from
++            ``TIMED_OUT``.
+         stdout: What the remote command printed, at most the cap; empty unless ``end`` is
+             ``EXITED``, and empty for a changed host key.
+         stderr_tail: One line of stderr, at most 200 characters, its end kept; never taken from
+@@ -91,6 +129,10 @@ class ShellResult:
+         detail: One line of what went wrong, at most 200 characters: the end of stderr (or of
+             stdout when stderr is empty); for a changed host key, that it changed.
+         host_key: Set when ssh refused because the speaker's host key changed; ``None`` otherwise.
++        waited_for_first_contact: True when the call waited for another call's first contact
++            before ssh started, so ssh had less than the call's timeout (or none: ``NOT_STARTED``).
++            False for a call that took the first-contact lock at once and for every call to an
++            address known to be in ``known_hosts``.
+     """
+ 
+     end: RunEnd
+@@ -99,6 +141,7 @@ class ShellResult:
+     stderr_tail: str = ""
+     detail: str = ""
+     host_key: HostKeyChanged | None = None
++    waited_for_first_contact: bool = False
+ 
+     @property
+     def ok(self) -> bool:
+@@ -125,6 +168,7 @@ class SpeakerShell:
          self._known_hosts = state_dir / "known_hosts"
          self._problem = known_hosts_problem(state_dir)
          self._run = run
@@ -4812,7 +4986,7 @@ index 207eaa7..84921ab 100644
  
      @property
      def known_hosts(self) -> Path:
-@@ -134,6 +167,12 @@ class SpeakerShell:
+@@ -134,6 +178,12 @@ class SpeakerShell:
      def run(self, address: SpeakerAddress, command: str, *, timeout_s: float) -> ShellResult:
          """Run ``command`` on the speaker at ``address``, within ``timeout_s``.
  
@@ -4825,25 +4999,31 @@ index 207eaa7..84921ab 100644
          Args:
              address: The speaker's address.
              command: The command the speaker's shell runs; the caller has validated its words.
-@@ -142,13 +181,50 @@ class SpeakerShell:
+@@ -142,13 +192,56 @@ class SpeakerShell:
          Returns:
              What the call did. Never raises for a failure: an ssh that cannot be started, or a
              ``known_hosts`` path ssh would misread, ends ``NOT_STARTABLE`` with exit 126 and the
 -            reason in ``detail``.
 +            reason in ``detail``. A call that waited its whole timeout for another speaker's first
-+            contact, or had none left, ends ``TIMED_OUT`` with exit 124 without starting ssh.
++            contact, or had none left, ends ``NOT_STARTED`` with exit 124: ssh never started, so
++            nothing about the speaker or its link is known. Every result of a call that had to
++            wait for another call's first contact has ``waited_for_first_contact`` set.
          """
          if self._problem:
              return _not_started(self._problem)
 +        deadline = time.monotonic() + timeout_s
 +        if self._known(address, deadline=deadline):
 +            return self._call(address, command, deadline=deadline)
-+        if not _FIRST_CONTACT.acquire(timeout=_left(deadline)):
-+            return _ended_before_ssh(_WAITED)
-+        try:
-+            return self._call(address, command, deadline=deadline)
-+        finally:
-+            _FIRST_CONTACT.release()
++        # Only a lock another call holds is a wait: it is what cuts ssh's time short.
++        waited = not _FIRST_CONTACT.acquire(blocking=False)
++        if waited and not _FIRST_CONTACT.acquire(timeout=_left(deadline)):
++            result = _ended_before_ssh(_WAITED)
++        else:
++            try:
++                result = self._call(address, command, deadline=deadline)
++            finally:
++                _FIRST_CONTACT.release()
++        return replace(result, waited_for_first_contact=waited)
 +
 +    def _known(self, address: SpeakerAddress, *, deadline: float) -> bool:
 +        # Only a found address is kept: one not found yet is asked again, as its first contact adds it.
@@ -4878,7 +5058,7 @@ index 207eaa7..84921ab 100644
          except OSError as error:
              # [watchdog.ssh] binary is free-form: a directory, a file without the execute bit or one
              # execve cannot run raises here, and a call never raises for a failure.
-@@ -175,6 +251,9 @@ class SpeakerShell:
+@@ -175,6 +268,9 @@ class SpeakerShell:
              # keeps it in.
              forget = pasteable_command(["ssh-keygen", "-R", ip, "-f", str(self._known_hosts)])
              host_key = HostKeyChanged(fix=f"the speaker's ssh host key changed; if it was reset, run: {forget}")
@@ -4888,7 +5068,7 @@ index 207eaa7..84921ab 100644
              return ShellResult(
                  end=result.end,
                  returncode=result.returncode,
-@@ -220,6 +299,40 @@ def known_hosts_problem(state_dir: Path) -> str:
+@@ -220,6 +316,42 @@ def known_hosts_problem(state_dir: Path) -> str:
      )
  
  
@@ -4922,38 +5102,81 @@ index 207eaa7..84921ab 100644
 +
 +
 +def _ended_before_ssh(line: str) -> ShellResult:
-+    # As a call the runner cut off at its bound: the time went before ssh could start.
-+    return ShellResult(end=RunEnd.TIMED_OUT, returncode=TIMED_OUT, stderr_tail=line, detail=line)
++    # Its own end, never TIMED_OUT: that reads as ssh cut off mid-login, which a caller may count
++    # against the speaker's link, while here nothing reached the speaker. 124 rides beside it as
++    # timeout(1) reports a spent bound, so a report showing the number still reads right.
++    return ShellResult(end=RunEnd.NOT_STARTED, returncode=TIMED_OUT, stderr_tail=line, detail=line)
 +
 +
  def _not_started(reason: str) -> ShellResult:
      # This host's own line, so it is both what went wrong and the stderr tail: ssh printed nothing.
      line = _tail(reason)
+diff --git a/src/soundtouch_watchdog/domain/clock_repair.py b/src/soundtouch_watchdog/domain/clock_repair.py
+index ae72048..9219c29 100644
+--- a/src/soundtouch_watchdog/domain/clock_repair.py
++++ b/src/soundtouch_watchdog/domain/clock_repair.py
+@@ -47,10 +47,11 @@ __all__ = [
+ #: ssh's own exit status when it could not connect or authenticate.
+ _SSH_FAILED = 255
+ #: The ends of a call this host cut short before ssh could have got in, so ntpd never ran on the
+-#: speaker: out of time, or no ssh that could be started. A call stopped for printing past its cap
++#: speaker: out of time, no ssh that could be started, or ssh never started because the call's time
++#: went waiting for another speaker's first contact. A call stopped for printing past its cap
+ #: is not one: only a session that got in prints that much, so it keeps the speaker's window like
+ #: any other failed ntpd.
+-_NEVER_GOT_IN = frozenset({RunEnd.TIMED_OUT, RunEnd.NOT_STARTABLE, RunEnd.NOT_FOUND})
++_NEVER_GOT_IN = frozenset({RunEnd.TIMED_OUT, RunEnd.NOT_STARTABLE, RunEnd.NOT_FOUND, RunEnd.NOT_STARTED})
+ 
+ 
+ class ClockRepairResult(StrEnum):
+diff --git a/src/soundtouch_watchdog/domain/shell.py b/src/soundtouch_watchdog/domain/shell.py
+index 6332719..51a5798 100644
+--- a/src/soundtouch_watchdog/domain/shell.py
++++ b/src/soundtouch_watchdog/domain/shell.py
+@@ -27,6 +27,9 @@ class RunEnd(StrEnum):
+         NOT_STARTABLE: The program exists but could not be started (no execute bit, a directory,
+             an ``execve`` refusal), or the caller refused to start it.
+         NOT_FOUND: No such program.
++        NOT_STARTED: ssh was never started: the call's time went before it could (a wait for
++            another speaker's first ssh contact, or a ``known_hosts`` lookup that used it up). A
++            local end of its own, never a timeout of ssh: nothing reached the speaker.
+     """
+ 
+     EXITED = "exited"
+@@ -34,6 +37,7 @@ class RunEnd(StrEnum):
+     OVER_CAP = "over-cap"
+     NOT_STARTABLE = "not-startable"
+     NOT_FOUND = "not-found"
++    NOT_STARTED = "not-started"
+ 
+ 
+ @dataclass(frozen=True, slots=True)
 ```
 
 Patch `CHANGELOG.md`, `CONFIG.md` (apply with `git -C "$WT" apply` from a file holding this block):
 
 ````diff
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 91605d8..7ae751e 100644
+index 91605d8..f23ca3d 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -41,6 +41,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
+@@ -41,6 +41,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
    alert went out more than `cooldown_s` ago.
  
  ### Changed
 +- A speaker's first ssh contact runs alone, so no two logins append to `known_hosts` at once. The
 +  watchdog asks `ssh-keygen -F` (the one beside `[watchdog.ssh] binary` when that is a path)
 +  whether a speaker is already in the file and remembers a yes while `serve` runs; the wait for
-+  another speaker's first contact counts against the call's own timeout.
++  another speaker's first contact counts against the call's own timeout, and a call that waits it
++  out ends as not started, never as a timeout of ssh.
  - **`[watchdog.repair.clock] ssh_user` and `ssh_binary` moved to `[watchdog.ssh] user` and
    `binary`**, shipped in the new `68-watchdog-reachability.toml`: one ssh login for everything the
    watchdog runs over ssh. A configuration that still sets either old key is refused (exit 78) with
 diff --git a/CONFIG.md b/CONFIG.md
-index 876067c..438882d 100644
+index 876067c..5853c71 100644
 --- a/CONFIG.md
 +++ b/CONFIG.md
-@@ -1197,6 +1197,12 @@ logs in to a speaker; today that is the clock repair's.
+@@ -1197,6 +1197,13 @@ logs in to a speaker; today that is the clock repair's.
  - A configuration that sets `ssh_user` or `ssh_binary` in `[watchdog.repair.clock]` is refused
    (exit 78), each with a message naming its key here: set `user` and `binary` in `[watchdog.ssh]`
    instead.
@@ -4962,7 +5185,8 @@ index 876067c..438882d 100644
 +  once. Whether an address is in the file is asked of `ssh-keygen -F` until it says yes, then not
 +  again while `serve` runs (a changed host key asks again): the `ssh-keygen` beside `binary` when
 +  `binary` is a path, else the one found on `PATH`. A call that waits its whole timeout for
-+  another speaker's first contact ends as timed out without starting ssh.
++  another speaker's first contact ends as not started: ssh never ran, so the clock repair counts
++  it as never got in and keeps no window for that speaker.
  
  ```toml
  [watchdog.ssh]
@@ -4970,9 +5194,9 @@ index 876067c..438882d 100644
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_first_contact.py tests/test_speaker_shell.py tests/test_ssh_clock.py -q -p no:cacheprovider`
+Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_clock_repair_plan.py tests/test_domain_shell.py tests/test_first_contact.py tests/test_speaker_shell.py tests/test_ssh_clock.py -q -p no:cacheprovider`
 
-Expected: `82 passed`.
+Expected: `194 passed`.
 
 - [ ] **Step 5: Prove each guard with a mutation battery**
 
@@ -4984,19 +5208,22 @@ Write this spec to `$SCR/battery-t5.json`:
   "tests/test_first_contact.py::test_two_first_contacts_never_run_at_once",
   "tests/test_first_contact.py::test_speakers_in_known_hosts_run_at_once_and_are_looked_up_once",
   "tests/test_first_contact.py::test_a_changed_host_key_sends_the_speaker_back_under_the_lock",
-  "tests/test_first_contact.py::test_a_call_that_cannot_get_the_lock_in_time_never_starts_ssh",
+  "tests/test_first_contact.py::test_a_call_that_waits_out_another_speaker_s_first_contact_never_starts_ssh",
   "tests/test_first_contact.py::test_the_known_hosts_lookup_counts_against_the_call_s_timeout",
   "tests/test_first_contact.py::test_the_lookup_asks_the_ssh_keygen_beside_the_configured_ssh[ssh-ssh-keygen]",
   "tests/test_first_contact.py::test_the_lookup_asks_the_ssh_keygen_beside_the_configured_ssh[/opt/openssh/bin/ssh-/opt/openssh/bin/ssh-keygen]",
   "tests/test_first_contact.py::test_the_lookup_asks_the_ssh_keygen_beside_the_configured_ssh[./ssh-./ssh-keygen]",
   "tests/test_first_contact.py::test_an_ssh_keygen_that_cannot_be_started_leaves_each_call_to_run_alone",
-  "tests/test_first_contact.py::test_the_clock_repair_on_another_shell_waits_for_the_same_first_contact"
+  "tests/test_first_contact.py::test_the_clock_repair_on_another_shell_waits_for_the_same_first_contact",
+  "tests/test_first_contact.py::test_a_call_that_waited_and_then_ran_out_of_time_in_ssh_says_it_waited",
+  "tests/test_first_contact.py::test_a_call_to_a_known_address_never_waits_for_another_s_first_contact",
+  "tests/test_clock_repair_plan.py"
  ],
  "arms": [
   {
    "label": "no-lock-for-unknown",
    "file": "src/soundtouch_watchdog/adapters/speaker/ssh.py",
-   "old": "        if not _FIRST_CONTACT.acquire(timeout=_left(deadline)):\n            return _ended_before_ssh(_WAITED)\n        try:\n            return self._call(address, command, deadline=deadline)\n        finally:\n            _FIRST_CONTACT.release()\n",
+   "old": "        # Only a lock another call holds is a wait: it is what cuts ssh's time short.\n        waited = not _FIRST_CONTACT.acquire(blocking=False)\n        if waited and not _FIRST_CONTACT.acquire(timeout=_left(deadline)):\n            result = _ended_before_ssh(_WAITED)\n        else:\n            try:\n                result = self._call(address, command, deadline=deadline)\n            finally:\n                _FIRST_CONTACT.release()\n        return replace(result, waited_for_first_contact=waited)\n",
    "new": "        return self._call(address, command, deadline=deadline)\n"
   },
   {
@@ -5009,8 +5236,13 @@ Write this spec to `$SCR/battery-t5.json`:
     },
     {
      "file": "src/soundtouch_watchdog/adapters/speaker/ssh.py",
-     "old": "_FIRST_CONTACT.acquire(",
-     "new": "self._first_contact.acquire("
+     "old": "_FIRST_CONTACT.acquire(blocking=False)",
+     "new": "self._first_contact.acquire(blocking=False)"
+    },
+    {
+     "file": "src/soundtouch_watchdog/adapters/speaker/ssh.py",
+     "old": "_FIRST_CONTACT.acquire(timeout=",
+     "new": "self._first_contact.acquire(timeout="
     },
     {
      "file": "src/soundtouch_watchdog/adapters/speaker/ssh.py",
@@ -5060,6 +5292,24 @@ Write this spec to `$SCR/battery-t5.json`:
    "file": "src/soundtouch_watchdog/adapters/speaker/ssh.py",
    "old": "the call runs under the lock.\n            return False",
    "new": "the call runs under the lock.\n            return True"
+  },
+  {
+   "label": "waited-is-timed-out",
+   "file": "src/soundtouch_watchdog/adapters/speaker/ssh.py",
+   "old": "return ShellResult(end=RunEnd.NOT_STARTED, returncode=TIMED_OUT,",
+   "new": "return ShellResult(end=RunEnd.TIMED_OUT, returncode=TIMED_OUT,"
+  },
+  {
+   "label": "not-started-keeps-window",
+   "file": "src/soundtouch_watchdog/domain/clock_repair.py",
+   "old": "RunEnd.NOT_FOUND, RunEnd.NOT_STARTED})",
+   "new": "RunEnd.NOT_FOUND})"
+  },
+  {
+   "label": "waited-flag-never-set",
+   "file": "src/soundtouch_watchdog/adapters/speaker/ssh.py",
+   "old": "        return replace(result, waited_for_first_contact=waited)\n",
+   "new": "        return result\n"
   }
  ]
 }
@@ -5067,7 +5317,7 @@ Write this spec to `$SCR/battery-t5.json`:
 
 Run: `cd "$WT" && python3 "$MA" --battery "$SCR/battery-t5.json" --timeout 300 --log-dir "$SCR/arms-t5"`
 
-Expected: `baseline: GREEN`, 9 `KILLED` lines (`no-lock-for-unknown`, `per-instance-lock`, `cache-kept-on-host-key`, `lock-wait-unbounded`, `keygen-rc-ignored`, `keygen-not-sibling`, `lookup-not-bounded-by-the-call`, `no-time-left-starts-ssh`, `unstartable-keygen-counts-as-found`), `final baseline: GREEN`.
+Expected: `baseline: GREEN`, 12 `KILLED` lines (`no-lock-for-unknown`, `per-instance-lock`, `cache-kept-on-host-key`, `lock-wait-unbounded`, `keygen-rc-ignored`, `keygen-not-sibling`, `lookup-not-bounded-by-the-call`, `no-time-left-starts-ssh`, `unstartable-keygen-counts-as-found`, `waited-is-timed-out`, `not-started-keeps-window`, `waited-flag-never-set`), `final baseline: GREEN`.
 
 - [ ] **Step 6: Run the gate**
 
@@ -5096,10 +5346,21 @@ adapters/speaker/ssh.py, shared by every SpeakerShell in the process.
   ssh-keygen that cannot start) runs the ssh call holding the lock.
 - The lookup and the lock wait count against timeout_s; ssh gets what is left.
   A call that cannot take the lock in time, or has no time left, ends
-  TIMED_OUT with 124 without starting ssh, its detail saying why.
+  with the new RunEnd.NOT_STARTED (returncode 124 beside it) without
+  starting ssh, its detail saying why.
 - A changed host key drops the pair, so the first contact after the owner ran
   the printed ssh-keygen -R runs under the lock again.
 - Memory: the registry holds one pair per speaker address found in the file.
+
+Such a call is its own local end, never TIMED_OUT: nothing reached the
+speaker, so a caller must not read it as a timeout of ssh (a Wi-Fi sample
+would count it against the link). The clock repair counts NOT_STARTED as
+never got in, so it keeps no window; 124 is kept beside it as timeout(1)
+reports a spent bound, so reports that print the number read the same.
+A call that had to wait for another call's first contact sets
+ShellResult.waited_for_first_contact on every result (a lock taken at once and
+a known address leave it False), so a timeout after a wait that left ssh too
+little time can be told from the speaker's own.
 
 Tests (tests/test_first_contact.py) run real #!/bin/sh stand-ins named ssh and
 ssh-keygen that log their runs; the order of the log lines shows overlap.
@@ -5125,10 +5386,10 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
 **Skills:** none
 
 **Interfaces:**
-- Consumes: M1's `SshSettings` at `WatchdogSettings.ssh`; `IntervalSettings.pass_deadline_s`; self-check's ssh lookup (`ProblemKind.SSH_MISSING`).
+- Consumes: M1's `SshSettings` at `WatchdogSettings.ssh`; `IntervalSettings.pass_deadline_s`; self-check's ssh lookup (`ProblemKind.SSH_MISSING`); Task 5's `keygen_beside`.
 - Produces (read off the built commit):
   - `adapters/config/watchdog.py`: `WifiSettings(enabled: bool = ..., exclude: tuple[str, ...] = ..., sample_interval_s: int = ..., tcp_timeout_s: float = ..., ssh_timeout_s: int = ..., max_parallel: int = ..., retention_days: int = ...) with .probe_s -> float`; `WatchdogSettings(service_url: str = ..., clock_tolerance_s: int = ..., timeouts: Timeouts = ..., admin: AdminCredentials = ..., intervals: Intervals = ..., thresholds: Thresholds = ..., alerts: AlertSettings = ..., heartbeat: HeartbeatSettings = ..., ntfy: NtfySettings = ..., messages: MessagesSettings = ..., state: StateSettings = ..., repair: RepairSettings = ..., ssh: SshSettings = ..., wifi: WifiSettings = ..., service_manager: ServiceManagerSettings = ...)`
-  - `application/self_check.py`: `SshNeed (CLOCK_REPAIR, WIFI_SAMPLING)`; `SshUse(binary: str, needed_by: tuple[SshNeed, ...])`; `SelfCheckConfig(notifiers: tuple[str, ...], health_notifiers: tuple[str, ...], heartbeat: bool, site_pass_s: int, stale_after_site_intervals: int, no_notifier: str, sends_nothing: bool, sends_nothing_message: str, ssh: SshUse | None = ..., repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ..., account_ending_chars: int = ..., latch_words: LatchWords, short_listed: bool = ...)`
+  - `application/self_check.py`: `SshNeed (CLOCK_REPAIR, WIFI_SAMPLING)`; `SshUse(binary: str, needed_by: tuple[SshNeed, ...], keygen: str)`; `SelfCheckConfig(notifiers: tuple[str, ...], health_notifiers: tuple[str, ...], heartbeat: bool, site_pass_s: int, stale_after_site_intervals: int, no_notifier: str, sends_nothing: bool, sends_nothing_message: str, ssh: SshUse | None = ..., repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ..., account_ending_chars: int = ..., latch_words: LatchWords, short_listed: bool = ...)`
 
 **Out of scope** - do NOT touch, though they look related:
 - The keys of M3 to M5 (`link_back_samples`, `report_at`, `report_days`, `import_jsonl`): each arrives with the milestone that reads it (D-13).
@@ -5429,10 +5690,36 @@ Patch `tests/test_cli_self_check.py`, `tests/test_watchdog_settings.py` (apply w
 
 ```diff
 diff --git a/tests/test_cli_self_check.py b/tests/test_cli_self_check.py
-index fde1941..49e833e 100644
+index fde1941..b32ca4f 100644
 --- a/tests/test_cli_self_check.py
 +++ b/tests/test_cli_self_check.py
-@@ -926,6 +926,61 @@ def test_a_clock_repair_that_is_not_live_reports_no_missing_ssh(
+@@ -876,6 +876,8 @@ def test_a_read_only_state_file_is_no_problem_as_a_save_replaces_it_through_the_
+ #: no speaker_service_url; every enabled repair needs a pass deadline that holds its budget.
+ _LIVE_CLOCK_REPAIR: dict[str, Any] = {"enabled": True, "dry_run": False, "kinds": ["clock-reset"]}
+ _SSH = "/opt/ssh/bin/ssh"
++#: The ssh-keygen beside it, which the speaker shell asks whether a speaker is in known_hosts.
++_KEYGEN = "/opt/ssh/bin/ssh-keygen"
+ 
+ 
+ def _clock_data(tmp_path: Path, **repair: Any) -> dict[str, Any]:
+@@ -902,11 +904,14 @@ def test_a_live_clock_repair_whose_ssh_this_user_does_not_find_is_a_problem(
+ 
+ 
+ def test_a_live_clock_repair_whose_configured_ssh_is_found_is_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
+-    # Only the configured program is found: looking up any other name would report it missing.
++    # Only the configured program and its ssh-keygen are found: looking up any other name would
++    # report it missing.
+     data = _clock_data(tmp_path)
+     data["watchdog"]["ssh"] = {"binary": _SSH}
+     _saved(data)
+-    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH}))
++    result = cli_runner.invoke(
++        cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH, _KEYGEN: _KEYGEN})
++    )
+     assert result.exit_code == 0, result.output
+     assert _kinds(result) == []
+ 
+@@ -926,6 +931,89 @@ def test_a_clock_repair_that_is_not_live_reports_no_missing_ssh(
      assert _kinds(result) == []
  
  
@@ -5482,13 +5769,41 @@ index fde1941..49e833e 100644
 +
 +
 +def test_sampling_whose_configured_ssh_is_found_is_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
-+    # Only the configured program is found: looking up any other name would report it missing.
++    # Only the configured program and its ssh-keygen are found: looking up any other name would
++    # report it missing.
 +    data = _ssh_data(tmp_path, clock=False, sampling=True)
 +    data["watchdog"]["ssh"] = {"binary": _SSH}
 +    _saved(data)
-+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH}))
++    result = cli_runner.invoke(
++        cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH, _KEYGEN: _KEYGEN})
++    )
 +    assert result.exit_code == 0, result.output
 +    assert _kinds(result) == []
++
++
++@pytest.mark.parametrize(
++    ("clock", "sampling", "states"),
++    [
++        pytest.param(False, True, "Wi-Fi sampling is on", id="sampling"),
++        pytest.param(True, False, "the clock repair is live", id="clock-repair"),
++    ],
++)
++def test_a_found_ssh_whose_ssh_keygen_is_not_found_is_a_problem_naming_ssh_keygen(
++    cli_runner: CliRunner, tmp_path: Path, *, clock: bool, sampling: bool, states: str
++) -> None:
++    # Without it the speaker shell cannot tell a known speaker: every call is a first contact.
++    data = _ssh_data(tmp_path, clock=clock, sampling=sampling)
++    data["watchdog"]["ssh"] = {"binary": _SSH}
++    _saved(data)
++    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH}))
++    assert result.exit_code == 1, result.output
++    (problem,) = _envelope(result)["data"]["problems"]
++    assert (problem["kind"], problem["message"]) == (
++        "ssh-missing",
++        f"{states}, but this user finds no ssh-keygen program '{_KEYGEN}', the one that goes with ssh "
++        f"'{_SSH}': without it every ssh call is a first contact and runs alone under the process-wide "
++        "lock, so serve reaches the speakers one at a time (install the ssh-keygen of that ssh client)",
++    )
 +
 +
  # --- the lock -----------------------------------------------------------------------------------
@@ -5513,7 +5828,7 @@ index 90bfa29..0bee058 100644
 
 Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_cli_self_check.py tests/test_watchdog_settings.py tests/test_wifi_settings.py -q -p no:cacheprovider`
 
-Expected: `53 failed, 246 passed` (no `wifi` attribute, `[watchdog.wifi]` refused as an extra key, the self-check texts that do not name sampling yet).
+Expected: `55 failed, 246 passed` (no `wifi` attribute, `[watchdog.wifi]` refused as an extra key, the self-check texts that do not name sampling or `ssh-keygen` yet).
 
 - [ ] **Step 3: Write the implementation**
 
@@ -5521,10 +5836,16 @@ Patch `src/soundtouch_watchdog/adapters/cli/commands/self_check.py`, `src/soundt
 
 ```diff
 diff --git a/src/soundtouch_watchdog/adapters/cli/commands/self_check.py b/src/soundtouch_watchdog/adapters/cli/commands/self_check.py
-index 3c89896..9195f85 100644
+index 3c89896..9e0a7d6 100644
 --- a/src/soundtouch_watchdog/adapters/cli/commands/self_check.py
 +++ b/src/soundtouch_watchdog/adapters/cli/commands/self_check.py
-@@ -16,6 +16,8 @@ from soundtouch_watchdog.application.self_check import (
+@@ -11,11 +11,14 @@ import rich_click as click
+ from click.exceptions import Exit
+ 
+ from soundtouch_watchdog.adapters.config.watchdog import account_repair_policy, message_routing, serve_stop_sizing
++from soundtouch_watchdog.adapters.speaker.ssh import keygen_beside
+ from soundtouch_watchdog.application.check import CheckVerdict
+ from soundtouch_watchdog.application.self_check import (
      ProblemKind,
      SelfCheckConfig,
      SelfCheckVerdict,
@@ -5533,7 +5854,7 @@ index 3c89896..9195f85 100644
      run_self_check,
      state_refusal,
  )
-@@ -83,8 +85,8 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json:
+@@ -83,8 +86,8 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json:
      It checks the configuration, that a notifier is configured, that one configured notifier
      carries both the ``account-short`` alert and the repair reports while account repair is on (dry
      run included; refused otherwise, with no notifier at all among it), that this user finds the
@@ -5544,7 +5865,7 @@ index 3c89896..9195f85 100644
      (never waited for). The state is read without the lock and nothing in it is changed: a corrupt
      file is left for serve. Then: the last completed pass and its age, failing passes, a corrupt
      state not yet reported, alerting keys, failing notifiers, each repair kind's mode (live or dry
-@@ -134,8 +136,7 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json:
+@@ -134,8 +137,7 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json:
          no_notifier=NO_NOTIFIER,
          sends_nothing=routing.sends_nothing,
          sends_nothing_message=SENDS_NOTHING,
@@ -5554,7 +5875,7 @@ index 3c89896..9195f85 100644
          repair_modes=settings.repair.repair_modes,
          account_ending_chars=settings.alerts.account_ending_chars,
          latch_words=latch_words(settings.repair.kinds),
-@@ -165,6 +166,23 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json:
+@@ -165,6 +167,26 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json:
      ctx.exit(_EXIT[report.verdict])
  
  
@@ -5562,7 +5883,8 @@ index 3c89896..9195f85 100644
 +    """The ssh ``serve`` runs under these settings and what runs it; ``None`` while nothing does.
 +
 +    The clock repair runs it while it sets clocks (the rule that builds serve's clock setter,
-+    composition.clock_setter_for), the Wi-Fi sampler while it is enabled.
++    composition.clock_setter_for), the Wi-Fi sampler while it is enabled. The ``ssh-keygen`` looked
++    up beside it is the one the speaker shell runs (:func:`~.speaker.ssh.keygen_beside`).
 +    """
 +    needs = tuple(
 +        need
@@ -5572,7 +5894,9 @@ index 3c89896..9195f85 100644
 +        )
 +        if on
 +    )
-+    return SshUse(binary=settings.ssh.binary, needed_by=needs) if needs else None
++    if not needs:
++        return None
++    return SshUse(binary=settings.ssh.binary, needed_by=needs, keygen=keygen_beside(settings.ssh.binary))
 +
 +
  def _state_problems(cli_ctx: CLIContext, settings: WatchdogSettings) -> tuple[RefusalProblem, ...]:
@@ -5810,7 +6134,7 @@ index 56f6927..dcc9456 100644
  
  def _room_for(settings: WatchdogSettings, deadline: int) -> str:
 diff --git a/src/soundtouch_watchdog/application/self_check.py b/src/soundtouch_watchdog/application/self_check.py
-index db56eaf..9223879 100644
+index db56eaf..c0a9aba 100644
 --- a/src/soundtouch_watchdog/application/self_check.py
 +++ b/src/soundtouch_watchdog/application/self_check.py
 @@ -23,9 +23,10 @@ see whether the watchdog is alive. So it judges the user it runs as, and changes
@@ -5822,8 +6146,8 @@ index db56eaf..9223879 100644
 -  never runs it then.
 +* While the clock repair is live (``serve`` then sets reset clocks over ssh) or Wi-Fi sampling is
 +  on (``serve`` then logs in to the Wi-Fi speakers over ssh), whether this user finds the ssh
-+  program (:class:`~.ports.Which`), naming what needs it; otherwise ssh is not looked for, as
-+  ``serve`` never runs it then.
++  program and the ``ssh-keygen`` that goes with it (:class:`~.ports.Which`), naming what needs
++  them; otherwise neither is looked for, as ``serve`` never runs them then.
  * What the state says: the last completed pass and its age against the site interval, a failing
    streak and whether it was reported, a corrupt notice no message carried yet, the alert keys that
    are alerting, the notifiers that keep failing, and the account repair: whether it is latched off
@@ -5836,7 +6160,7 @@ index db56eaf..9223879 100644
      "StateAccess",
      "StateSummary",
      "run_self_check",
-@@ -134,10 +137,51 @@ class ProblemKind(StrEnum):
+@@ -134,10 +137,56 @@ class ProblemKind(StrEnum):
      NOTIFIER_FAILING = "notifier-failing"
      #: Every message is switched off for every configured notifier: serve would send nothing.
      SENDS_NOTHING = "sends-nothing"
@@ -5880,16 +6204,21 @@ index db56eaf..9223879 100644
 +        binary: The ssh program as configured: a name looked up on ``PATH``, or an absolute path.
 +        needed_by: What runs it, in a fixed order (the clock repair first); never empty, since
 +            nothing running ssh is no use at all (``None`` in :class:`SelfCheckConfig`).
++        keygen: The ``ssh-keygen`` the speaker shell asks whether a speaker is in ``known_hosts``
++            (the one beside ``binary`` when that is a path). Named by whoever builds this from the
++            settings, as that rule lives in the speaker shell's adapter, which this layer cannot
++            import.
 +    """
 +
 +    binary: str
 +    needed_by: tuple[SshNeed, ...]
++    keygen: str
 +
 +
  class SelfCheckVerdict(StrEnum):
      """The most severe thing found: the command's exit code follows it."""
  
-@@ -201,8 +245,8 @@ class SelfCheckConfig:
+@@ -201,8 +250,8 @@ class SelfCheckConfig:
              (:attr:`~.routing.MessageRouting.sends_nothing`).
          sends_nothing_message: What to say then; names the configuration's own keys, so the
              configuration's side supplies it.
@@ -5900,7 +6229,7 @@ index db56eaf..9223879 100644
          repair_modes: Each kind repair acts on, with its effective mode; empty while repair is off.
          account_ending_chars: How many last characters of an account id the report shows.
          latch_words: What the site latch stops, as the configured kinds name it.
-@@ -219,7 +263,7 @@ class SelfCheckConfig:
+@@ -219,7 +268,7 @@ class SelfCheckConfig:
      no_notifier: str
      sends_nothing: bool
      sends_nothing_message: str
@@ -5909,7 +6238,7 @@ index db56eaf..9223879 100644
      repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
      account_ending_chars: int = ACCOUNT_ENDING_CHARS
      latch_words: LatchWords
-@@ -355,20 +399,20 @@ class SelfCheckReport:
+@@ -355,20 +404,20 @@ class SelfCheckReport:
  def run_self_check(
      store: StateStore, *, probe: ProbeStateAccess, which: Which, config: SelfCheckConfig, now: int
  ) -> SelfCheckReport:
@@ -5934,7 +6263,7 @@ index db56eaf..9223879 100644
      try:
          checked = _checked_state(store, probe=probe, config=config, now=now)
      except _REFUSALS as exc:
-@@ -385,13 +429,15 @@ def _configuration_problems(config: SelfCheckConfig) -> tuple[Problem, ...]:
+@@ -385,15 +434,29 @@ def _configuration_problems(config: SelfCheckConfig) -> tuple[Problem, ...]:
      return ()
  
  
@@ -5942,29 +6271,46 @@ index db56eaf..9223879 100644
 -    """The clock repair is live and this user finds no program by its ssh's name."""
 -    if clock_ssh is None or which(clock_ssh) is not None:
 +def _ssh_problems(ssh: SshUse | None, *, which: Which) -> tuple[Problem, ...]:
-+    """Something in ``serve`` runs ssh and this user finds no program by its name; the message names what."""
-+    if ssh is None or which(ssh.binary) is not None:
++    """Something in ``serve`` runs ssh and this user finds no ssh, or no ssh-keygen; the message names what."""
++    if ssh is None:
          return ()
-+    states = " and ".join(need.state for need in ssh.needed_by)
-+    losses = " or ".join(need.loss for need in ssh.needed_by)
-     message = (
+-    message = (
 -        f"the clock repair is live, but this user finds no ssh program {clock_ssh!r}: serve cannot set a "
 -        "reset clock (install an ssh client, or name the one to run in [watchdog.ssh] binary)"
-+        f"{states}, but this user finds no ssh program {ssh.binary!r}: serve cannot {losses} "
-+        "(install an ssh client, or name the one to run in [watchdog.ssh] binary)"
-     )
-     return (Problem(ProblemKind.SSH_MISSING, message),)
+-    )
+-    return (Problem(ProblemKind.SSH_MISSING, message),)
++    states = " and ".join(need.state for need in ssh.needed_by)
++    if which(ssh.binary) is None:
++        losses = " or ".join(need.loss for need in ssh.needed_by)
++        message = (
++            f"{states}, but this user finds no ssh program {ssh.binary!r}: serve cannot {losses} "
++            "(install an ssh client, or name the one to run in [watchdog.ssh] binary)"
++        )
++        return (Problem(ProblemKind.SSH_MISSING, message),)
++    if which(ssh.keygen) is None:
++        # serve still runs, so the message says what it costs: the shell cannot tell a speaker it
++        # knows, and the first-contact lock then serialises every call.
++        message = (
++            f"{states}, but this user finds no ssh-keygen program {ssh.keygen!r}, the one that goes with ssh "
++            f"{ssh.binary!r}: without it every ssh call is a first contact and runs alone under the "
++            "process-wide lock, so serve reaches the speakers one at a time (install the ssh-keygen of "
++            "that ssh client)"
++        )
++        return (Problem(ProblemKind.SSH_MISSING, message),)
++    return ()
  
+ 
+ def state_refusal(store: StateStore) -> Problem | None:
 ```
 
 Patch `CHANGELOG.md`, `CONFIG.md` (apply with `git -C "$WT" apply` from a file holding this block):
 
 ````diff
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 7ae751e..f202bd0 100644
+index f23ca3d..fc7c4d4 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -40,6 +40,19 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
+@@ -40,6 +40,23 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
    registry clean. Roll back once the registry reads clean again and the recovery of any such
    alert went out more than `cooldown_s` ago.
  
@@ -5980,12 +6326,16 @@ index 7ae751e..f202bd0 100644
 +  live, and its `ssh-missing` problem names what needs ssh: the clock repair, Wi-Fi sampling, or
 +  both. Its JSON is unchanged. A state directory ssh would misread is refused while sampling is
 +  on too, naming the sampler.
++- While the clock repair is live or sampling is on, `self-check` also looks up the `ssh-keygen`
++  that goes with the ssh program (beside `[watchdog.ssh] binary` when that is a path); an ssh found
++  without it is an `ssh-missing` problem naming `ssh-keygen`, as without it every ssh call is a
++  first contact and runs alone.
 +
  ### Changed
  - A speaker's first ssh contact runs alone, so no two logins append to `known_hosts` at once. The
    watchdog asks `ssh-keygen -F` (the one beside `[watchdog.ssh] binary` when that is a path)
 diff --git a/CONFIG.md b/CONFIG.md
-index 438882d..663e026 100644
+index 5853c71..e102799 100644
 --- a/CONFIG.md
 +++ b/CONFIG.md
 @@ -559,7 +559,7 @@ The `defaultconfig.toml` and files in `defaultconfig.d/` (bundled with the packa
@@ -5997,7 +6347,19 @@ index 438882d..663e026 100644
  
  The file names group the settings; the table names are what a configuration, an environment
  variable or `--set` addresses, so a value set in `config.toml` works whichever file ships it.
-@@ -1184,7 +1184,7 @@ ntp_servers = ["192.0.2.123"]
+@@ -1143,8 +1143,9 @@ Switching it on, step by step:
+ 3. Watch the dry-run reports for a week, then set `dry_run = false`. The dry-run week shows
+    which clocks the watchdog would set, and nothing about ssh: a dry run never runs it.
+ 4. Run `self-check` as the user `serve` runs as: while the clock repair is live it reports an
+-   `ssh-missing` problem (exit 1) when that user finds no program by the `[watchdog.ssh] binary` name. It
+-   only looks the program up; it does not log in to a speaker.
++   `ssh-missing` problem (exit 1) when that user finds no program by the `[watchdog.ssh] binary` name,
++   or finds it but not the `ssh-keygen` that goes with it (beside `binary` when that is a path). It
++   only looks the programs up; it does not log in to a speaker.
+ 5. Only a live report from `serve` itself shows that ssh works where `serve` runs (its user, its
+    `PATH`, its service sandbox). Before relying on the repair, for example before retiring a
+    clock keeper (INSTALL.md), get one: power-cycle one speaker and read the report of the next
+@@ -1184,7 +1185,7 @@ ntp_servers = ["192.0.2.123"]
  ## Logging in to a speaker over ssh
  
  `[watchdog.ssh]` (shipped in `68-watchdog-reachability.toml`) says how every ssh the watchdog runs
@@ -6006,7 +6368,7 @@ index 438882d..663e026 100644
  
  | Key      | Type   | Default  | What it sets                                                                                                                                    |
  |----------|--------|----------|-------------------------------------------------------------------------------------------------------------------------------------------------|
-@@ -1212,6 +1212,54 @@ binary = "/usr/bin/ssh"
+@@ -1213,6 +1214,56 @@ binary = "/usr/bin/ssh"
  
  ---
  
@@ -6046,8 +6408,10 @@ index 438882d..663e026 100644
 +While sampling is on, as while the clock repair is live, the speakers' host keys are kept in
 +`known_hosts` in the state directory, so a state directory ssh would read as another path is refused
 +(see "Repair: the speaker clock"), and `self-check` reports an `ssh-missing` problem (exit 1) when
-+the user it runs as finds no program by the `[watchdog.ssh] binary` name. Both messages name what
-+needs ssh: the clock repair, Wi-Fi sampling, or both.
++the user it runs as finds no program by the `[watchdog.ssh] binary` name, or finds it but not the
++`ssh-keygen` that goes with it: without that `ssh-keygen` every ssh call is a first contact and runs
++alone, so the speakers are sampled one at a time. Both messages name what needs ssh: the clock
++repair, Wi-Fi sampling, or both.
 +
 +```toml
 +# In the site's hosts/<hostname>.toml: sample every Wi-Fi speaker but one
@@ -6067,7 +6431,7 @@ index 438882d..663e026 100644
 
 Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_cli_self_check.py tests/test_watchdog_settings.py tests/test_wifi_settings.py -q -p no:cacheprovider`
 
-Expected: `299 passed`.
+Expected: `301 passed`.
 
 - [ ] **Step 5: Prove each guard with a mutation battery**
 
@@ -6121,6 +6485,18 @@ Write this spec to `$SCR/battery-t6.json`:
    "file": "src/soundtouch_watchdog/adapters/config/watchdog.py",
    "old": "            if any(is_control_character(character) for character in entry):",
    "new": "            if False:"
+  },
+  {
+   "label": "keygen-not-looked-up",
+   "file": "src/soundtouch_watchdog/application/self_check.py",
+   "old": "    if which(ssh.keygen) is None:\n",
+   "new": "    if which(ssh.binary) is None:\n"
+  },
+  {
+   "label": "keygen-not-beside",
+   "file": "src/soundtouch_watchdog/adapters/cli/commands/self_check.py",
+   "old": "keygen=keygen_beside(settings.ssh.binary)",
+   "new": "keygen=\"ssh-keygen\""
   }
  ]
 }
@@ -6128,7 +6504,7 @@ Write this spec to `$SCR/battery-t6.json`:
 
 Run: `cd "$WT" && python3 "$MA" --battery "$SCR/battery-t6.json" --timeout 300 --log-dir "$SCR/arms-t6"`
 
-Expected: `baseline: GREEN`, 7 `KILLED` lines (`not-a-divisor`, `sum-ge-to-gt`, `deadline-check-off`, `deadline-check-when-disabled-only`, `lookup-ignores-sampling`, `known-hosts-ignores-sampling`, `exclude-control-char`), `final baseline: GREEN`.
+Expected: `baseline: GREEN`, 9 `KILLED` lines (`not-a-divisor`, `sum-ge-to-gt`, `deadline-check-off`, `deadline-check-when-disabled-only`, `lookup-ignores-sampling`, `known-hosts-ignores-sampling`, `exclude-control-char`, `keygen-not-looked-up`, `keygen-not-beside`), `final baseline: GREEN`.
 
 - [ ] **Step 6: Run the gate**
 
@@ -6156,6 +6532,12 @@ well as while the clock repair is live; both messages name what needs ssh. SelfC
 clock_ssh becomes ssh: SshUse | None (binary plus needed_by, a tuple of SshNeed). The clock-only
 ssh-missing text is unchanged, the kind stays ssh-missing, install_verdict is untouched, and the
 self-check JSON does not carry the field, so it is unchanged.
+
+self-check also looks up the ssh-keygen the speaker shell runs (keygen_beside of
+[watchdog.ssh] binary), carried in SshUse.keygen, which the CLI side fills since the
+application layer cannot import the adapter. An ssh found without that ssh-keygen is an
+ssh-missing problem naming ssh-keygen: without it every ssh call is a first contact and
+runs alone under the process-wide lock.
 ```
 
 then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t6.txt"` (after
@@ -6175,9 +6557,9 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
 **Skills:** none
 
 **Interfaces:**
-- Consumes: Task 4's `RunEnd` and `SpeakerAddress` (`domain/shell.py`).
+- Consumes: Task 4's `RunEnd` (with Task 5's `NOT_STARTED`) and `SpeakerAddress` (`domain/shell.py`).
 - Produces (read off the built commit):
-  - `domain/wifi.py`: `STATION_MARKER = '===STATION==='`; `SshOutcome (OK, LOST, HOSTKEY, UNUSABLE)`; `got_in(stdout: str) -> bool`; `classify(end: RunEnd, returncode: int, *, host_key_changed: bool, got_in: bool) -> SshOutcome`; `Interface(name: str)`; `probe_command(interface: Interface) -> str`; `IwLink(connected: bool, bssid: str | None = ..., ssid: str | None = ..., freq_mhz: int | None = ..., signal_dbm: int | None = ..., tx_bitrate_mbit: float | None = ...)`; `StationDump(signal_dbm: int | None = ..., signal_avg_dbm: int | None = ..., tx_bitrate_mbit: float | None = ..., rx_bitrate_mbit: float | None = ..., tx_retries: int | None = ..., tx_failed: int | None = ..., tx_packets: int | None = ..., rx_packets: int | None = ..., inactive_ms: int | None = ...)`; `parse_iw_link(text: str) -> IwLink`; `parse_station_dump(text: str) -> StationDump`; `split_probe_output(stdout: str) -> tuple[str, str]`; `link_key(bssid: str | None, freq_mhz: int | None) -> str | None`; `WifiSpeaker(device_id: str, name: str, address: SpeakerAddress, interface: Interface)`; `ProbeResult(reachable: bool, outcome: SshOutcome, stdout: str, stderr_tail: str, took_ms: int)`; `Sample(device_id: str, ts: int, name: str, ip: str, reachable: bool, ssh_outcome: SshOutcome, connected: bool | None, bssid: str | None, ssid: str | None, freq_mhz: int | None, signal_dbm: int | None, signal_avg_dbm: int | None, tx_bitrate_mbit: float | None, rx_bitrate_mbit: float | None, tx_retries: int | None, tx_failed: int | None, tx_packets: int | None, rx_packets: int | None, inactive_ms: int | None, error: str | None, took_ms: int)`; `build_sample(speaker: WifiSpeaker, *, ts: int, probe: ProbeResult) -> Sample`; `NetworkState (WIFI, WIRED, UNANSWERED, UNCLEAR)`; `NetworkInterface(kind: str, name: str, state: str, ip: str)`; `NetworkInfo(interfaces: tuple[NetworkInterface, ...])`; `NetworkJudgement(state: NetworkState, interface: Interface | None = ..., refused_name_length: int | None = ...)`; `judge_network(info: NetworkInfo | None) -> NetworkJudgement`; `WifiSetEntry(device_id: str, name: str, ip: str, state: NetworkState, interface: Interface | None)`
+  - `domain/wifi.py`: `STATION_MARKER = '===STATION==='`; `SshOutcome (OK, LOST, HOSTKEY, UNUSABLE)`; `got_in(stdout: str) -> bool`; `classify(end: RunEnd, returncode: int, *, host_key_changed: bool, got_in: bool, waited_for_first_contact: bool=False) -> SshOutcome`; `Interface(name: str)`; `probe_command(interface: Interface) -> str`; `IwLink(connected: bool, bssid: str | None = ..., ssid: str | None = ..., freq_mhz: int | None = ..., signal_dbm: int | None = ..., tx_bitrate_mbit: float | None = ...)`; `StationDump(signal_dbm: int | None = ..., signal_avg_dbm: int | None = ..., tx_bitrate_mbit: float | None = ..., rx_bitrate_mbit: float | None = ..., tx_retries: int | None = ..., tx_failed: int | None = ..., tx_packets: int | None = ..., rx_packets: int | None = ..., inactive_ms: int | None = ...)`; `parse_iw_link(text: str) -> IwLink`; `parse_station_dump(text: str) -> StationDump`; `split_probe_output(stdout: str) -> tuple[str, str]`; `link_key(bssid: str | None, freq_mhz: int | None) -> str | None`; `WifiSpeaker(device_id: str, name: str, address: SpeakerAddress, interface: Interface)`; `ProbeResult(reachable: bool, outcome: SshOutcome, stdout: str, stderr_tail: str, took_ms: int)`; `Sample(device_id: str, ts: int, name: str, ip: str, reachable: bool, ssh_outcome: SshOutcome, connected: bool | None, bssid: str | None, ssid: str | None, freq_mhz: int | None, signal_dbm: int | None, signal_avg_dbm: int | None, tx_bitrate_mbit: float | None, rx_bitrate_mbit: float | None, tx_retries: int | None, tx_failed: int | None, tx_packets: int | None, rx_packets: int | None, inactive_ms: int | None, error: str | None, took_ms: int)`; `build_sample(speaker: WifiSpeaker, *, ts: int, probe: ProbeResult) -> Sample`; `NetworkState (WIFI, WIRED, UNANSWERED, UNCLEAR)`; `NetworkInterface(kind: str, name: str, state: str, ip: str)`; `NetworkInfo(interfaces: tuple[NetworkInterface, ...])`; `NetworkJudgement(state: NetworkState, interface: Interface | None = ..., refused_name_length: int | None = ...)`; `judge_network(info: NetworkInfo | None) -> NetworkJudgement`; `WifiSetEntry(device_id: str, name: str, ip: str, state: NetworkState, interface: Interface | None)`
 
 **Out of scope** - do NOT touch, though they look related:
 - Any I/O: the module is pure and imports no adapter (import-linter's domain contract).
@@ -6247,7 +6629,13 @@ SPEAKER = WifiSpeaker(
 
 # ---------------------------------------------------------------------------------------------- classify
 
-_NOT_STARTED = [(RunEnd.OVER_CAP, 125), (RunEnd.NOT_STARTABLE, 126), (RunEnd.NOT_FOUND, 127)]
+#: The local ends other than a timeout, each with the code reported beside it.
+_OTHER_LOCAL_ENDS = [
+    (RunEnd.OVER_CAP, 125),
+    (RunEnd.NOT_STARTABLE, 126),
+    (RunEnd.NOT_FOUND, 127),
+    (RunEnd.NOT_STARTED, 124),
+]
 
 
 @pytest.mark.parametrize(
@@ -6259,7 +6647,7 @@ _NOT_STARTED = [(RunEnd.OVER_CAP, 125), (RunEnd.NOT_STARTABLE, 126), (RunEnd.NOT
         # ssh passes the remote command's status through: a remote 255 is not ssh's own 255.
         (RunEnd.EXITED, 255, SshOutcome.UNUSABLE),
         (RunEnd.TIMED_OUT, 124, SshOutcome.UNUSABLE),
-        *[(end, code, SshOutcome.UNUSABLE) for end, code in _NOT_STARTED],
+        *[(end, code, SshOutcome.UNUSABLE) for end, code in _OTHER_LOCAL_ENDS],
     ],
 )
 def test_classify_after_getting_in(end: RunEnd, returncode: int, expected: SshOutcome) -> None:
@@ -6274,12 +6662,39 @@ def test_classify_after_getting_in(end: RunEnd, returncode: int, expected: SshOu
         (RunEnd.EXITED, 0, SshOutcome.UNUSABLE),
         (RunEnd.EXITED, 1, SshOutcome.UNUSABLE),
         (RunEnd.EXITED, 124, SshOutcome.UNUSABLE),
-        *[(end, code, SshOutcome.UNUSABLE) for end, code in _NOT_STARTED],
+        *[(end, code, SshOutcome.UNUSABLE) for end, code in _OTHER_LOCAL_ENDS],
         (RunEnd.NOT_FOUND, 255, SshOutcome.UNUSABLE),
     ],
 )
 def test_classify_without_getting_in(end: RunEnd, returncode: int, expected: SshOutcome) -> None:
     assert classify(end, returncode, host_key_changed=False, got_in=False) is expected
+
+
+@pytest.mark.parametrize("returncode", [0, 124, 255])
+def test_a_call_whose_ssh_never_started_is_unusable_never_lost(returncode: int) -> None:
+    # Its time went waiting for another speaker's first contact: nothing reached this speaker, so
+    # nothing is known about its link (lost must mean the link).
+    assert classify(RunEnd.NOT_STARTED, returncode, host_key_changed=False, got_in=False) is SshOutcome.UNUSABLE
+
+
+@pytest.mark.parametrize(
+    ("end", "returncode", "was_in", "waited", "expected"),
+    [
+        # This host cut the call's time short: a timeout after the wait says nothing about the link.
+        (RunEnd.TIMED_OUT, 124, False, True, SshOutcome.UNUSABLE),
+        # A quick answer after the wait came from the speaker: it keeps its reading.
+        (RunEnd.EXITED, 255, False, True, SshOutcome.LOST),
+        (RunEnd.EXITED, 0, True, True, SshOutcome.OK),
+        (RunEnd.NOT_STARTED, 124, False, True, SshOutcome.UNUSABLE),
+        # No wait: a timeout is the link's.
+        (RunEnd.TIMED_OUT, 124, False, False, SshOutcome.LOST),
+    ],
+)
+def test_a_call_that_waited_for_another_speaker_s_first_contact(
+    end: RunEnd, returncode: int, was_in: bool, waited: bool, expected: SshOutcome
+) -> None:
+    outcome = classify(end, returncode, host_key_changed=False, got_in=was_in, waited_for_first_contact=waited)
+    assert outcome is expected
 
 
 @pytest.mark.parametrize("end", list(RunEnd))
@@ -6827,11 +7242,19 @@ def got_in(stdout: str) -> bool:
     return any(_is_marker(line) for line in _lines(stdout))
 
 
-def classify(end: RunEnd, returncode: int, *, host_key_changed: bool, got_in: bool) -> SshOutcome:
+def classify(
+    end: RunEnd, returncode: int, *, host_key_changed: bool, got_in: bool, waited_for_first_contact: bool = False
+) -> SshOutcome:
     """Judge one probe's ssh call.
 
     ssh passes the remote command's exit status through, so a remote ``iw`` exiting 255 has ssh's
     own number; whether the session got in is therefore read from the marker, not from the status.
+    ``lost`` means the link: only an ssh that was started and could not get in counts. A call whose
+    ssh never started (``NOT_STARTED``: its time went waiting for another speaker's first contact)
+    says nothing about this speaker, so it is ``unusable`` whatever the status beside it. Nor does
+    a timeout of a call that first waited for another speaker's first contact: this host cut its
+    time short, not the speaker, so it is ``unusable`` too; a quick answer after such a wait (ssh's
+    255, any other exit) came from the speaker and keeps its reading.
 
     ================  =======  ===============================================  ==========
     host key changed  got in   end and status                                   outcome
@@ -6839,9 +7262,11 @@ def classify(end: RunEnd, returncode: int, *, host_key_changed: bool, got_in: bo
     yes               any      any                                              hostkey
     no                yes      EXITED 0                                         ok
     no                yes      anything else                                    unusable
-    no                no       TIMED_OUT, or EXITED 255                         lost
-    no                no       anything else (OVER_CAP, NOT_STARTABLE,          unusable
-                               NOT_FOUND, EXITED with another status, 0 too)
+    no                no       TIMED_OUT without a wait for another speaker's   lost
+                               first contact, or EXITED 255
+    no                no       anything else (TIMED_OUT after such a wait,      unusable
+                               OVER_CAP, NOT_STARTABLE, NOT_FOUND,
+                               NOT_STARTED, EXITED with another status, 0 too)
     ================  =======  ===============================================  ==========
 
     Args:
@@ -6849,6 +7274,8 @@ def classify(end: RunEnd, returncode: int, *, host_key_changed: bool, got_in: bo
         returncode: The call's exit status.
         host_key_changed: Whether ssh refused over a changed host key.
         got_in: Whether stdout holds the marker line (:func:`got_in`).
+        waited_for_first_contact: Whether the call waited for another speaker's first ssh contact
+            before its ssh started, so ssh had less than the call's timeout.
 
     Returns:
         The outcome.
@@ -6862,7 +7289,11 @@ def classify(end: RunEnd, returncode: int, *, host_key_changed: bool, got_in: bo
         <SshOutcome.LOST: 'lost'>
         >>> classify(RunEnd.TIMED_OUT, 124, host_key_changed=False, got_in=False)
         <SshOutcome.LOST: 'lost'>
+        >>> classify(RunEnd.TIMED_OUT, 124, host_key_changed=False, got_in=False, waited_for_first_contact=True)
+        <SshOutcome.UNUSABLE: 'unusable'>
         >>> classify(RunEnd.NOT_FOUND, 127, host_key_changed=False, got_in=False)
+        <SshOutcome.UNUSABLE: 'unusable'>
+        >>> classify(RunEnd.NOT_STARTED, 124, host_key_changed=False, got_in=False)
         <SshOutcome.UNUSABLE: 'unusable'>
         >>> classify(RunEnd.EXITED, 255, host_key_changed=True, got_in=False)
         <SshOutcome.HOSTKEY: 'hostkey'>
@@ -6871,7 +7302,9 @@ def classify(end: RunEnd, returncode: int, *, host_key_changed: bool, got_in: bo
         return SshOutcome.HOSTKEY
     if got_in:
         return SshOutcome.OK if end is RunEnd.EXITED and returncode == 0 else SshOutcome.UNUSABLE
-    if end is RunEnd.TIMED_OUT or (end is RunEnd.EXITED and returncode == _SSH_FAILED):
+    if end is RunEnd.EXITED and returncode == _SSH_FAILED:
+        return SshOutcome.LOST
+    if end is RunEnd.TIMED_OUT and not waited_for_first_contact:
         return SshOutcome.LOST
     return SshOutcome.UNUSABLE
 
@@ -7378,7 +7811,7 @@ class WifiSetEntry:
 
 Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_domain_wifi.py tests/test_fixtures_redacted.py -q -p no:cacheprovider`
 
-Expected: `334 passed`.
+Expected: `348 passed`.
 
 - [ ] **Step 5: Prove each guard with a mutation battery**
 
@@ -7417,8 +7850,8 @@ Write this spec to `$SCR/battery-t7.json`:
   {
    "label": "timeout-unusable",
    "file": "src/soundtouch_watchdog/domain/wifi.py",
-   "old": "if end is RunEnd.TIMED_OUT or (end is RunEnd.EXITED and returncode == _SSH_FAILED):",
-   "new": "if end is RunEnd.EXITED and returncode == _SSH_FAILED:"
+   "old": "    if end is RunEnd.TIMED_OUT and not waited_for_first_contact:\n        return SshOutcome.LOST\n",
+   "new": ""
   },
   {
    "label": "hostkey-after-got-in",
@@ -7452,6 +7885,18 @@ Write this spec to `$SCR/battery-t7.json`:
    "file": "src/soundtouch_watchdog/domain/wifi.py",
    "old": "NetworkJudgement(state=NetworkState.UNCLEAR, refused_name_length=len(names[0]))",
    "new": "NetworkJudgement(state=NetworkState.WIFI, refused_name_length=len(names[0]))"
+  },
+  {
+   "label": "not-started-lost",
+   "file": "src/soundtouch_watchdog/domain/wifi.py",
+   "old": "    if end is RunEnd.TIMED_OUT and not waited_for_first_contact:\n",
+   "new": "    if end is RunEnd.NOT_STARTED or (end is RunEnd.TIMED_OUT and not waited_for_first_contact):\n"
+  },
+  {
+   "label": "waited-timeout-lost",
+   "file": "src/soundtouch_watchdog/domain/wifi.py",
+   "old": "    if end is RunEnd.TIMED_OUT and not waited_for_first_contact:\n",
+   "new": "    if end is RunEnd.TIMED_OUT:\n"
   }
  ]
 }
@@ -7459,7 +7904,7 @@ Write this spec to `$SCR/battery-t7.json`:
 
 Run: `cd "$WT" && python3 "$MA" --battery "$SCR/battery-t7.json" --timeout 300 --log-dir "$SCR/arms-t7"`
 
-Expected: `baseline: GREEN`, 10 `KILLED` lines (`fullmatch-to-match`, `digit-class-unicode`, `marker-ignored`, `remote-255-lost`, `timeout-unusable`, `hostkey-after-got-in`, `station-before-link`, `error-from-stdout`, `redaction-ssid-rule-dropped`, `judge-refused-name-as-wifi`), `final baseline: GREEN`.
+Expected: `baseline: GREEN`, 12 `KILLED` lines (`fullmatch-to-match`, `digit-class-unicode`, `marker-ignored`, `remote-255-lost`, `timeout-unusable`, `hostkey-after-got-in`, `station-before-link`, `error-from-stdout`, `redaction-ssid-rule-dropped`, `judge-refused-name-as-wifi`, `not-started-lost`, `waited-timeout-lost`), `final baseline: GREEN`.
 
 - [ ] **Step 6: Run the gate**
 
@@ -7498,6 +7943,14 @@ tests/fixtures/wifi/, re-typed in the captured format with the BSSID in f0:f0.
 
 Memory: every function holds one probe's output and copies of it, bounded by the shell's 64 KiB
 stdout cap.
+
+classify's docstring, table and a doctest name NOT_STARTED -> unusable, and a test pins
+it for any returncode: a call whose ssh never started (its time went waiting for another
+speaker's first contact) says nothing about the link, and lost must mean the link (D-5).
+The code already mapped every end but TIMED_OUT and ssh's 255 to unusable, so it is kept.
+classify also takes waited_for_first_contact: a TIMED_OUT without getting in after a
+wait for another speaker's first contact is unusable, as this host cut its time short, while
+ssh's 255 or any other exit after such a wait keeps its reading.
 ```
 
 then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t7.txt"` (after
@@ -7517,7 +7970,7 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
 **Interfaces:**
 - Consumes: Task 7's `Sample`, `WifiSpeaker`, `WifiSetEntry`, `Interface`, `NetworkState`; Task 4's `SpeakerAddress`.
 - Produces (read off the built commit):
-  - `adapters/store/sqlite.py`: `DB_FILE_NAME = 'watchdog.sqlite'`; `SQLITE_FLOOR = (3, 30, 0)`; `SCHEMA_V1 = "\nCREATE TABLE schema_version (\n    version    INTEGER NOT...`; `MIGRATIONS = ((1, SCHEMA_V1),)`; `fault_of(error: sqlite3.Error) -> StoreFault`; `require_sqlite(version_info: tuple[int, int, int]) -> None`; `RoundWritten(inserted: int, ignored: int)`; `StoredWifiSet(speakers: tuple[WifiSpeaker, ...], skipped: int)`; `WatchdogDb(connection: sqlite3.Connection) with .open(path: Path, *, read_only: bool=False, busy_timeout_ms: int=5000, now: Callable[[], int]=_epoch_now) -> Self, .close() -> None, .write_round(samples: Sequence[Sample]) -> RoundWritten, .prune(device_id: str, *, before: int) -> int, .vacuum() -> None, .device_ids() -> tuple[str, ...], .wifi_speakers() -> StoredWifiSet, .record_wifi_set(entries: Sequence[WifiSetEntry], *, read_at: int) -> None`
+  - `adapters/store/sqlite.py`: `DB_FILE_NAME = 'watchdog.sqlite'`; `SQLITE_FLOOR = (3, 30, 0)`; `SCHEMA_V1 = "\nCREATE TABLE schema_version (\n    version    INTEGER NOT...`; `MIGRATIONS = ((1, SCHEMA_V1),)`; `WAL_SIZE_LIMIT = 4 * 1024 * 1024`; `fault_of(error: sqlite3.Error) -> StoreFault`; `require_sqlite(version_info: tuple[int, int, int]) -> None`; `RoundWritten(inserted: int, ignored: int)`; `StoredWifiSet(speakers: tuple[WifiSpeaker, ...], skipped: int)`; `WatchdogDb(connection: sqlite3.Connection) with .open(path: Path, *, read_only: bool=False, busy_timeout_ms: int=5000, now: Callable[[], int]=_epoch_now) -> Self, .close() -> None, .write_round(samples: Sequence[Sample]) -> RoundWritten, .prune(device_id: str, *, before: int) -> int, .vacuum() -> None, .device_ids() -> tuple[str, ...], .wifi_speakers() -> StoredWifiSet, .record_wifi_set(entries: Sequence[WifiSetEntry], *, read_at: int) -> None`
   - `application/ports.py`: `SampleSink with .write_round(samples: Sequence[Sample]) -> RoundWritten, .prune(device_id: str, *, before: int) -> int, .vacuum() -> None, .device_ids() -> tuple[str, ...]`; `WifiSetStore with .wifi_speakers() -> StoredWifiSet, .record_wifi_set(entries: Sequence[WifiSetEntry], *, read_at: int) -> None`
   - `domain/errors.py`: `SqliteTooOldError(found: tuple[int, int, int], *, floor: tuple[int, int, int])`; `DatabaseMissingError(path: Path)`; `DatabaseNewerError(path: Path, *, stored: int, known: int)`; `DatabaseOlderError(path: Path, *, stored: int, known: int)`; `StoreFault (BUSY, FULL, DAMAGED, OTHER)`; `WifiStoreError(detail: str, *, fault: StoreFault)`
 
@@ -7826,6 +8279,36 @@ def test_a_reader_that_has_read_sees_a_row_committed_after_that_read(tmp_path: P
         writer.write_round([_sample()])
 
         assert reader.device_ids() == (SPEAKER_1,)
+
+
+#: What journal_size_limit cuts the -wal back to: one default autocheckpoint of 1000 4-KiB pages.
+_WAL_LIMIT = 4 * 1024 * 1024
+#: A filler written by another connection, so the -wal grows well past the limit first.
+_FILLER = 10 * 1024 * 1024
+
+
+@pytest.mark.parametrize("reopened", [False, True], ids=["fresh", "reopened"])
+def test_the_wal_shrinks_back_to_the_limit_after_a_checkpoint(tmp_path: Path, *, reopened: bool) -> None:
+    # The limit is a setting of each connection, never stored in the file: a reopened file needs it
+    # set again. Another connection (with no limit) grows the -wal to its high-water mark and its
+    # autocheckpoint copies it all back; the next write through the store restarts the -wal, and
+    # only a limit cuts the file back then.
+    path = _db_path(tmp_path)
+    if reopened:
+        _open(path).close()
+    wal = path.with_name(f"{path.name}-wal")
+    with _open(path) as db:
+        other = sqlite3.connect(path, autocommit=True)
+        try:
+            other.execute("CREATE TABLE filler (data BLOB)")
+            other.execute("INSERT INTO filler VALUES (randomblob(?))", (_FILLER,))
+        finally:
+            other.close()
+        grown = wal.stat().st_size
+        db.write_round([_sample()])
+        shrunk = wal.stat().st_size
+    assert grown > _FILLER
+    assert 0 < shrunk <= _WAL_LIMIT
 
 
 # ------------------------------------------------------------------------------------------- writes
@@ -8305,7 +8788,9 @@ Memory: :meth:`WatchdogDb.write_round` holds the one round it is given, :meth:`W
 the one set; :meth:`WatchdogDb.wifi_speakers` and :meth:`WatchdogDb.device_ids` hold one entry per
 speaker, bounded by the speakers sampled within the retention window. Retention and vacuum run
 inside SQLite and load nothing. SQLite's page cache is capped at 2 MB per connection
-(``cache_size=-2000``). Nothing grows with the number of stored samples.
+(``cache_size=-2000``). Nothing grows with the number of stored samples. On disk, the ``-wal`` may
+grow while a reader holds back the checkpoint; a writer cuts it back to :data:`WAL_SIZE_LIMIT` when
+it restarts it.
 """
 
 from __future__ import annotations
@@ -8342,6 +8827,7 @@ __all__ = [
     "MIGRATIONS",
     "SCHEMA_V1",
     "SQLITE_FLOOR",
+    "WAL_SIZE_LIMIT",
     "RoundWritten",
     "StoredWifiSet",
     "WatchdogDb",
@@ -8389,11 +8875,18 @@ MIGRATIONS: tuple[tuple[int, str], ...] = ((1, SCHEMA_V1),)
 _NEWEST = MIGRATIONS[-1][0]
 _PRIVATE_FILE = 0o600
 _INCREMENTAL = 2
+#: The size a writer cuts the ``-wal`` back to when it restarts it after a checkpoint: one default
+#: autocheckpoint, 1000 pages of 4 KiB.
+WAL_SIZE_LIMIT = 4 * 1024 * 1024
 _WRITER_PRAGMAS = (
     "PRAGMA journal_mode=WAL",
     "PRAGMA synchronous=NORMAL",
     "PRAGMA foreign_keys=ON",
     "PRAGMA cache_size=-2000",
+    # serve keeps the sampler's connection open for weeks, and without a limit the -wal stays at
+    # its high-water mark (a long reader holding back the checkpoint, the first prune after a gap)
+    # for as long as that connection lives. Set per connection, never stored in the file.
+    f"PRAGMA journal_size_limit={WAL_SIZE_LIMIT}",
 )
 
 # The columns in schema order, which is the order of Sample's fields (a test pins the two together).
@@ -9062,7 +9555,7 @@ index b1c51b3..7d4dc3e 100644
 
 Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_store_sqlite.py -q -p no:cacheprovider`
 
-Expected: `47 passed`.
+Expected: `49 passed`.
 
 - [ ] **Step 5: Prove each guard with a mutation battery**
 
@@ -9253,6 +9746,12 @@ Write this spec to `$SCR/battery-t8.json`:
    "file": "src/soundtouch_watchdog/domain/errors.py",
    "old": "f\"the Wi-Fi store refused ({fault}): {detail}\"",
    "new": "f\"the Wi-Fi store refused ({fault})\""
+  },
+  {
+   "label": "journal-limit-unset",
+   "file": "src/soundtouch_watchdog/adapters/store/sqlite.py",
+   "old": "    f\"PRAGMA journal_size_limit={WAL_SIZE_LIMIT}\",\n",
+   "new": ""
   }
  ]
 }
@@ -9260,7 +9759,7 @@ Write this spec to `$SCR/battery-t8.json`:
 
 Run: `cd "$WT" && python3 "$MA" --battery "$SCR/battery-t8.json" --timeout 300 --log-dir "$SCR/arms-t8"`
 
-Expected: `baseline: GREEN`, 30 `KILLED` lines (`reader-autocommit-false`, `no-0600`, `begin-deferred`, `replace-not-ignore`, `newer-version-migrates`, `unanswered-inserts`, `unanswered-moves-read-at`, `prune-all-devices`, `floor-off-by-one`, `new-file-not-incremental`, `no-vacuum-for-wal-v0`, `fault-code-unmasked`, `busy-timeout-unset`, `incremental-vacuum-one-step`, `wifi-without-interface-stored`, `tampered-not-counted`, `migration-version-not-reread`, `reader-missing-not-refused`, `write-round-untranslated`, `prune-untranslated`, `vacuum-untranslated`, `device-ids-untranslated`, `wifi-speakers-untranslated`, `record-set-untranslated`, `open-untranslated`, `notadb-other`, `programming-error-translated`, `fault-hardcoded`, `cause-dropped`, `message-without-detail`), `final baseline: GREEN`.
+Expected: `baseline: GREEN`, 31 `KILLED` lines (`reader-autocommit-false`, `no-0600`, `begin-deferred`, `replace-not-ignore`, `newer-version-migrates`, `unanswered-inserts`, `unanswered-moves-read-at`, `prune-all-devices`, `floor-off-by-one`, `new-file-not-incremental`, `no-vacuum-for-wal-v0`, `fault-code-unmasked`, `busy-timeout-unset`, `incremental-vacuum-one-step`, `wifi-without-interface-stored`, `tampered-not-counted`, `migration-version-not-reread`, `reader-missing-not-refused`, `write-round-untranslated`, `prune-untranslated`, `vacuum-untranslated`, `device-ids-untranslated`, `wifi-speakers-untranslated`, `record-set-untranslated`, `open-untranslated`, `notadb-other`, `programming-error-translated`, `fault-hardcoded`, `cause-dropped`, `message-without-detail`, `journal-limit-unset`), `final baseline: GREEN`.
 
 - [ ] **Step 6: Run the gate**
 
@@ -9297,6 +9796,13 @@ sampler and the site pass are application code and may import neither sqlite3 no
 A misuse of a connection (after close, from another thread) stays sqlite3.ProgrammingError.
 Ports SampleSink and WifiSetStore in application/ports.py; the errors sit in domain/errors.py
 beside the state file's.
+
+Every writer connection sets PRAGMA journal_size_limit to WAL_SIZE_LIMIT (4 MiB, one
+default autocheckpoint of 1000 4-KiB pages): serve keeps the sampler's connection open for
+weeks, and without a limit the -wal stays at its high-water mark after a checkpoint. A test
+grows the -wal past 10 MiB through another connection and requires the next write through
+the store to cut it back, on a fresh file and on a reopened one (the limit is per
+connection, never stored).
 ```
 
 then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t8.txt"` (after
@@ -9312,7 +9818,7 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
 **Skills:** none
 
 **Interfaces:**
-- Consumes: Task 5's `SpeakerShell.run`; Task 7's `probe_command`, `classify`, `got_in`, `build_sample`, `ProbeResult`, `Interface`; Task 6's `tcp_timeout_s` and `ssh_timeout_s`.
+- Consumes: Task 5's `SpeakerShell.run` and `ShellResult.waited_for_first_contact`; Task 7's `probe_command`, `classify`, `got_in`, `build_sample`, `ProbeResult`, `Interface`; Task 6's `tcp_timeout_s` and `ssh_timeout_s`.
 - Produces (read off the built commit):
   - `adapters/speaker/wifi_probe.py`: `WifiProbe(speaker_shell: SpeakerShell, *, tcp_timeout_s: float, ssh_timeout_s: float, port: int=SPEAKER_PORT, monotonic: Callable[[], float]=time.monotonic) with .probe(speaker: WifiSpeaker, *, ts: int) -> Sample`
   - `application/ports.py`: `WifiProber with .probe(speaker: WifiSpeaker, *, ts: int) -> Sample`
@@ -9339,14 +9845,16 @@ Create `tests/test_wifi_probe.py`:
 Everything the probe meets is real: a listening socket and a closed port on 127.0.0.1, and
 ``#!/bin/sh`` stand-ins named ``ssh`` and ``ssh-keygen`` in one ``tmp_path``, run by the speaker
 shell's own runner. The stand-in ``ssh-keygen`` exits 0, so every address reads as known and no
-first-contact lock is taken. One test steps the probe's clock from inside the shell's runner, the
-seam the shell offers for it, so the probe's wall time is exact rather than measured.
+first-contact lock is taken, except in the two tests of two first contacts on one shell. One test
+steps the probe's clock from inside the shell's runner, the seam the shell offers for it, so the
+probe's wall time is exact rather than measured.
 """
 
 from __future__ import annotations
 
 import shlex
 import socket
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -9528,6 +10036,79 @@ def test_a_stalled_ssh_is_lost_at_its_bound(tmp_path: Path, listening: int) -> N
     assert sample.took_ms >= 900
 
 
+#: A second loopback address, so two speakers are two addresses for the first-contact lock.
+LOOPBACK_2 = SpeakerAddress("127.0.0.2")
+
+
+def _started(log: Path, line: str) -> None:
+    for _ in range(100):
+        if log.exists() and line in log.read_text(encoding="utf-8").splitlines():
+            return
+        time.sleep(0.05)
+
+
+def _second_while_first_holds(
+    tmp_path: Path, listening: int, *, second_timeout_s: float
+) -> tuple[Sample, Sample, float, list[str]]:
+    # Both speakers are unknown to known_hosts, so each first contact takes the process-wide lock on
+    # the ONE shell both probes share. A's login stalls 2 s, then prints a link; B's never answers.
+    log = tmp_path / "ssh.log"
+    (tmp_path / "stdout.txt").write_text(f"{LINK}{STATION_MARKER}\n{STATION}", encoding="utf-8")
+    _program(
+        tmp_path / "ssh",
+        'for word in "$@"; do target=$last; last=$word; done\n'
+        f'echo "start ${{target#*@}}" >> {log}\n'
+        f'case "$target" in *@{LOOPBACK.text}) sleep 2;; *) exec sleep 5;; esac\n'
+        f"cat {shlex.quote(str(tmp_path / 'stdout.txt'))}\n"
+        f'echo "end ${{target#*@}}" >> {log}',
+    )
+    _program(tmp_path / "ssh-keygen", "exit 1")
+    shell = SpeakerShell(SshSettings(binary=str(tmp_path / "ssh")), state_dir=tmp_path)
+    first = WifiProbe(shell, tcp_timeout_s=1.0, ssh_timeout_s=10.0, port=listening)
+    second = WifiProbe(shell, tcp_timeout_s=1.0, ssh_timeout_s=second_timeout_s, port=listening)
+    samples: dict[str, Sample] = {}
+    holder = threading.Thread(target=lambda: samples.update(a=first.probe(_speaker(), ts=TS)))
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.bind((LOOPBACK_2.text, listening))
+        server.listen(8)
+        holder.start()
+        _started(log, "start 127.0.0.1")
+        started = time.monotonic()
+        samples["b"] = second.probe(_speaker(LOOPBACK_2), ts=TS)
+        elapsed = time.monotonic() - started
+    holder.join(timeout=30)
+    return samples["a"], samples["b"], elapsed, log.read_text(encoding="utf-8").splitlines()
+
+
+def test_a_probe_that_waited_out_another_speaker_s_first_contact_is_unusable_never_lost(
+    tmp_path: Path, listening: int
+) -> None:
+    # A's login stalls past B's whole ssh bound: B never starts ssh, which says nothing about B's
+    # link, so B's minute is unusable (lost must mean the link), and A's minute is A's own.
+    a, b, elapsed, lines = _second_while_first_holds(tmp_path, listening, second_timeout_s=1.0)
+    assert (b.ip, b.reachable, b.ssh_outcome, b.connected) == ("127.0.0.2", True, SshOutcome.UNUSABLE, None)
+    assert b.error == "ssh not started: waited the whole timeout for another speaker's first ssh contact"
+    assert elapsed < 1.0 + 1.0 + 0.5
+    assert (a.ip, a.ssh_outcome, a.connected, a.ssid) == ("127.0.0.1", SshOutcome.OK, True, "Example-SSID")
+    assert a.took_ms >= 2000
+    assert lines == ["start 127.0.0.1", "end 127.0.0.1"]
+
+
+def test_a_probe_left_too_little_time_by_another_speaker_s_first_contact_is_unusable_never_lost(
+    tmp_path: Path, listening: int
+) -> None:
+    # B waits about 2 s of its 3 s for A's login, then its own ssh starts with about a second left
+    # and is cut off: a timeout, but this host took B's time, not B's link, so B's minute is unusable.
+    a, b, elapsed, lines = _second_while_first_holds(tmp_path, listening, second_timeout_s=3.0)
+    assert (b.ip, b.reachable, b.ssh_outcome, b.connected) == ("127.0.0.2", True, SshOutcome.UNUSABLE, None)
+    assert b.error is not None
+    assert b.error.startswith("after waiting for another speaker's first ssh contact: ")
+    assert f"{tmp_path / 'ssh'}: no answer within " in b.error
+    assert 3.0 <= elapsed < 1.0 + 3.0 + 0.5
+    assert (a.ip, a.ssh_outcome, a.connected, a.ssid) == ("127.0.0.1", SshOutcome.OK, True, "Example-SSID")
+    assert lines == ["start 127.0.0.1", "end 127.0.0.1", "start 127.0.0.2"]
+
+
 def test_the_connect_is_bounded_by_tcp_timeout_s(tmp_path: Path) -> None:
     # Nothing answers on TEST-NET-1: the connect waits out its bound, or the host refuses the route
     # at once ("network unreachable"); both end within the bound and read as not reachable.
@@ -9604,10 +10185,14 @@ port did not answer while ssh got in is a slow minute, and a speaker whose host 
 its ``reachable`` recorded. The ssh call is one :meth:`SpeakerShell.run
 <soundtouch_watchdog.adapters.speaker.ssh.SpeakerShell.run>` of
 :func:`~soundtouch_watchdog.domain.wifi.probe_command`; the shell serialises a first contact and
-bounds the call in time and output, so the probe adds nothing of its own to either.
+bounds the call in time and output, so the probe adds nothing of its own to either. A call whose
+time went waiting for another speaker's first contact never starts ssh: its sample is ``unusable``,
+never ``lost``, as nothing reached the speaker. One whose wait left ssh too little time and ended
+in a timeout is ``unusable`` too: this host cut its time short, not the speaker's link.
 
 A sample's ``error`` is taken from ssh's stderr tail only, never from stdout or the shell's
-``detail`` (which falls back to stdout): stdout carries the SSID and the BSSID.
+``detail`` (which falls back to stdout): stdout carries the SSID and the BSSID. When the call
+waited for another speaker's first contact and ssh then ran, the error names that wait first.
 
 Memory: one probe holds at most the shell's output caps (64 KiB of stdout, 16 KiB of stderr) and
 the one sample built from them; nothing grows with the number of probes.
@@ -9619,6 +10204,7 @@ import socket
 import time
 from typing import TYPE_CHECKING
 
+from soundtouch_watchdog.domain.shell import RunEnd
 from soundtouch_watchdog.domain.wifi import ProbeResult, build_sample, classify, got_in, probe_command
 
 from .reader import SPEAKER_PORT
@@ -9629,9 +10215,11 @@ if TYPE_CHECKING:
     from soundtouch_watchdog.domain.shell import SpeakerAddress
     from soundtouch_watchdog.domain.wifi import Sample, WifiSpeaker
 
-    from .ssh import SpeakerShell
+    from .ssh import ShellResult, SpeakerShell
 
 __all__ = ["WifiProbe"]
+
+_WAITED_NOTE = "after waiting for another speaker's first ssh contact: "
 
 
 class WifiProbe:
@@ -9676,13 +10264,17 @@ class WifiProbe:
         )
         took_ms = round((self._monotonic() - started) * 1000)
         outcome = classify(
-            result.end, result.returncode, host_key_changed=result.host_key_changed, got_in=got_in(result.stdout)
+            result.end,
+            result.returncode,
+            host_key_changed=result.host_key_changed,
+            got_in=got_in(result.stdout),
+            waited_for_first_contact=result.waited_for_first_contact,
         )
         found = ProbeResult(
             reachable=reachable,
             outcome=outcome,
             stdout=result.stdout,
-            stderr_tail=result.stderr_tail,
+            stderr_tail=_error_line(result),
             took_ms=took_ms,
         )
         return build_sample(speaker, ts=ts, probe=found)
@@ -9694,6 +10286,14 @@ class WifiProbe:
         except OSError:
             # Refused, unreachable and timed out alike: the port did not answer within the bound.
             return False
+
+
+def _error_line(result: ShellResult) -> str:
+    # A NOT_STARTED line already says why ssh never ran; any other end of a call that waited names
+    # the wait first, as what follows (a timeout above all) came after this host cut its time short.
+    if result.waited_for_first_contact and result.end is not RunEnd.NOT_STARTED:
+        return f"{_WAITED_NOTE}{result.stderr_tail}"
+    return result.stderr_tail
 ```
 
 Patch `src/soundtouch_watchdog/application/ports.py` (apply with `git -C "$WT" apply` from a file holding this block):
@@ -9740,7 +10340,7 @@ index 79d4dbb..db8a964 100644
 
 Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_wifi_probe.py -q -p no:cacheprovider`
 
-Expected: `12 passed`.
+Expected: `14 passed`.
 
 - [ ] **Step 5: Prove each guard with a mutation battery**
 
@@ -9755,7 +10355,7 @@ Write this spec to `$SCR/battery-t9.json`:
   {
    "label": "error-from-detail",
    "file": "src/soundtouch_watchdog/adapters/speaker/wifi_probe.py",
-   "old": "stderr_tail=result.stderr_tail,",
+   "old": "stderr_tail=_error_line(result),",
    "new": "stderr_tail=result.detail,"
   },
   {
@@ -9781,6 +10381,24 @@ Write this spec to `$SCR/battery-t9.json`:
    "file": "src/soundtouch_watchdog/adapters/speaker/wifi_probe.py",
    "old": "        result = self._speaker_shell.run(\n            speaker.address, probe_command(speaker.interface), timeout_s=self._ssh_timeout_s\n        )\n        took_ms = round((self._monotonic() - started) * 1000)\n",
    "new": "        took_ms = round((self._monotonic() - started) * 1000)\n        result = self._speaker_shell.run(\n            speaker.address, probe_command(speaker.interface), timeout_s=self._ssh_timeout_s\n        )\n"
+  },
+  {
+   "label": "waited-is-timed-out",
+   "file": "src/soundtouch_watchdog/adapters/speaker/ssh.py",
+   "old": "return ShellResult(end=RunEnd.NOT_STARTED, returncode=TIMED_OUT,",
+   "new": "return ShellResult(end=RunEnd.TIMED_OUT, returncode=TIMED_OUT,"
+  },
+  {
+   "label": "probe-drops-waited",
+   "file": "src/soundtouch_watchdog/adapters/speaker/wifi_probe.py",
+   "old": "            waited_for_first_contact=result.waited_for_first_contact,\n",
+   "new": "            waited_for_first_contact=False,\n"
+  },
+  {
+   "label": "wait-not-named",
+   "file": "src/soundtouch_watchdog/adapters/speaker/wifi_probe.py",
+   "old": "        return f\"{_WAITED_NOTE}{result.stderr_tail}\"\n",
+   "new": "        return result.stderr_tail\n"
   }
  ]
 }
@@ -9788,7 +10406,7 @@ Write this spec to `$SCR/battery-t9.json`:
 
 Run: `cd "$WT" && python3 "$MA" --battery "$SCR/battery-t9.json" --timeout 300 --log-dir "$SCR/arms-t9"`
 
-Expected: `baseline: GREEN`, 5 `KILLED` lines (`error-from-detail`, `got-in-always`, `tcp-result-ignored`, `skip-ssh-when-unreachable`, `took-ms-tcp-only`), `final baseline: GREEN`.
+Expected: `baseline: GREEN`, 8 `KILLED` lines (`error-from-detail`, `got-in-always`, `tcp-result-ignored`, `skip-ssh-when-unreachable`, `took-ms-tcp-only`, `waited-is-timed-out`, `probe-drops-waited`, `wait-not-named`), `final baseline: GREEN`.
 
 - [ ] **Step 6: Run the gate**
 
@@ -9822,6 +10440,15 @@ test steps the probe's clock from the shell's runner seam. A battery of five
 mutation arms (error from detail, got_in always true, TCP result ignored, ssh
 skipped when the port is closed, took_ms stopped before ssh) is killed by
 assertions.
+
+A test runs two probes over one SpeakerShell with both speakers unknown to known_hosts:
+A's stand-in ssh stalls past B's whole ssh bound, so B never starts ssh and its sample is
+unusable (never lost), its error naming the wait, while A's minute is A's own (ok, its
+took_ms the stand-in's stall). The arm that returns TIMED_OUT for such a call again is
+killed by it.
+The probe passes the shell's waited_for_first_contact to classify, so a B whose wait
+left its ssh too little time and ended in a timeout is unusable too, its error starting
+"after waiting for another speaker's first ssh contact: " (a second test, B's bound 3 s).
 ```
 
 then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t9.txt"` (after
@@ -10524,10 +11151,10 @@ index f654f10..6d5796b 100644
 +    text = _run(cli_runner, _host(blocking, after)).stdout.splitlines()
 +    assert (f"earlier passes: {history}" in text, _never_blocks(text)) == (True, [f"never blocks:   {_DB_LINE}"])
 diff --git a/tests/test_cli_self_check.py b/tests/test_cli_self_check.py
-index 49e833e..2816127 100644
+index b32ca4f..f378a36 100644
 --- a/tests/test_cli_self_check.py
 +++ b/tests/test_cli_self_check.py
-@@ -1810,3 +1810,33 @@ def test_a_registry_fault_serve_s_passes_hold_at_its_threshold_is_no_self_check_
+@@ -1843,3 +1843,33 @@ def test_a_registry_fault_serve_s_passes_hold_at_its_threshold_is_no_self_check_
      as_json = _run(cli_runner, data, as_json=True)
      assert as_json.exit_code == 0, as_json.output
      assert _kinds(as_json) == []
@@ -10780,7 +11407,7 @@ index ba09d88..40a5a95 100644
  
  
 diff --git a/src/soundtouch_watchdog/adapters/store/sqlite.py b/src/soundtouch_watchdog/adapters/store/sqlite.py
-index 8051e33..c7d8b3a 100644
+index 17106d6..d082ec7 100644
 --- a/src/soundtouch_watchdog/adapters/store/sqlite.py
 +++ b/src/soundtouch_watchdog/adapters/store/sqlite.py
 @@ -21,6 +21,10 @@ Errors: every refusal SQLite reports, in :meth:`WatchdogDb.open` and in every me
@@ -10794,7 +11421,7 @@ index 8051e33..c7d8b3a 100644
  Memory: :meth:`WatchdogDb.write_round` holds the one round it is given, :meth:`WatchdogDb.record_wifi_set`
  the one set; :meth:`WatchdogDb.wifi_speakers` and :meth:`WatchdogDb.device_ids` hold one entry per
  speaker, bounded by the speakers sampled within the retention window. Retention and vacuum run
-@@ -30,6 +34,7 @@ inside SQLite and load nothing. SQLite's page cache is capped at 2 MB per connec
+@@ -32,6 +36,7 @@ it restarts it.
  
  from __future__ import annotations
  
@@ -10802,7 +11429,7 @@ index 8051e33..c7d8b3a 100644
  import dataclasses
  import os
  import sqlite3
-@@ -67,6 +72,7 @@ __all__ = [
+@@ -70,6 +75,7 @@ __all__ = [
      "WatchdogDb",
      "fault_of",
      "require_sqlite",
@@ -10810,7 +11437,7 @@ index 8051e33..c7d8b3a 100644
  ]
  
  #: The database's file name in ``serve``'s state directory.
-@@ -174,6 +180,87 @@ def _translated() -> Generator[None]:
+@@ -184,6 +190,87 @@ def _translated() -> Generator[None]:
          raise WifiStoreError(exception_text(error), fault=fault_of(error)) from error
  
  
@@ -11101,12 +11728,12 @@ index ca58208..f36ee8b 100644
      history = tuple(problem for problem in run.problems if problem.kind in HISTORY_KINDS)
      rest = tuple(problem for problem in run.problems if problem.kind not in HISTORY_KINDS)
 diff --git a/src/soundtouch_watchdog/application/self_check.py b/src/soundtouch_watchdog/application/self_check.py
-index 9223879..e1eb873 100644
+index c0a9aba..27137ff 100644
 --- a/src/soundtouch_watchdog/application/self_check.py
 +++ b/src/soundtouch_watchdog/application/self_check.py
 @@ -28,7 +28,8 @@ see whether the watchdog is alive. So it judges the user it runs as, and changes
-   program (:class:`~.ports.Which`), naming what needs it; otherwise ssh is not looked for, as
-   ``serve`` never runs it then.
+   program and the ``ssh-keygen`` that goes with it (:class:`~.ports.Which`), naming what needs
+   them; otherwise neither is looked for, as ``serve`` never runs them then.
  * What the state says: the last completed pass and its age against the site interval, a failing
 -  streak and whether it was reported, a corrupt notice no message carried yet, the alert keys that
 +  streak and whether it was reported, a corrupt notice no message carried yet (the state file's,
@@ -11123,7 +11750,7 @@ index 9223879..e1eb873 100644
      NOTIFIER_FAILING = "notifier-failing"
      #: Every message is switched off for every configured notifier: serve would send nothing.
      SENDS_NOTHING = "sends-nothing"
-@@ -348,6 +351,8 @@ class StateSummary:
+@@ -353,6 +356,8 @@ class StateSummary:
              what its stop is sized for after a restart.
          account_repair: The latch and the repairs not ended, as the file holds them.
          short_presence: The short repair's presence history; ``None`` while ``short`` is not listed.
@@ -11132,7 +11759,7 @@ index 9223879..e1eb873 100644
      """
  
      last_pass_at: int | None
-@@ -360,6 +365,7 @@ class StateSummary:
+@@ -365,6 +370,7 @@ class StateSummary:
      known_speakers: tuple[DeviceRef, ...] = ()
      account_repair: AccountRepairState = field(default_factory=AccountRepairState)
      short_presence: ShortPresence | None = None
@@ -11140,7 +11767,7 @@ index 9223879..e1eb873 100644
  
  
  @dataclass(frozen=True, slots=True, kw_only=True)
-@@ -547,6 +553,7 @@ def _summary(stored: StoredState, *, config: SelfCheckConfig, now: int) -> State
+@@ -564,6 +570,7 @@ def _summary(stored: StoredState, *, config: SelfCheckConfig, now: int) -> State
              stored.account_repairs, width=pass_ending_width(stored, shortest=config.account_ending_chars)
          ),
          short_presence=_short_presence(stored) if config.short_listed else None,
@@ -11148,7 +11775,7 @@ index 9223879..e1eb873 100644
      )
  
  
-@@ -611,11 +618,25 @@ def _state_problems(summary: StateSummary, *, config: SelfCheckConfig) -> list[P
+@@ -628,11 +635,25 @@ def _state_problems(summary: StateSummary, *, config: SelfCheckConfig) -> list[P
          told = "reported to you" if failing.streak_reported else "not reported yet"
          message = f"{failing.consecutive} pass(es) failed in a row ({told})"
          problems.append(Problem(ProblemKind.PASSES_FAILING, message))
@@ -11954,13 +12581,13 @@ Patch `CHANGELOG.md`, `CONFIG.md`, `INSTALL.md` (apply with `git -C "$WT" apply`
 
 ```diff
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index f202bd0..0c4ef97 100644
+index fc7c4d4..650eb6a 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -52,6 +52,22 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
-   live, and its `ssh-missing` problem names what needs ssh: the clock repair, Wi-Fi sampling, or
-   both. Its JSON is unchanged. A state directory ssh would misread is refused while sampling is
-   on too, naming the sampler.
+@@ -56,6 +56,22 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
+   that goes with the ssh program (beside `[watchdog.ssh] binary` when that is a path); an ssh found
+   without it is an `ssh-missing` problem naming `ssh-keygen`, as without it every ssh call is a
+   first contact and runs alone.
 +- While sampling is on, `serve`'s start checks the Wi-Fi sample database (`watchdog.sqlite` in the
 +  state directory) with SQLite's `quick_check`. A damaged one is moved aside with its `-wal` and
 +  `-shm` (`watchdog.sqlite.corrupt-<epoch seconds>`, the files keeping their suffix after it) and a
@@ -11981,7 +12608,7 @@ index f202bd0..0c4ef97 100644
  ### Changed
  - A speaker's first ssh contact runs alone, so no two logins append to `known_hosts` at once. The
 diff --git a/CONFIG.md b/CONFIG.md
-index 663e026..4277d54 100644
+index e102799..6012055 100644
 --- a/CONFIG.md
 +++ b/CONFIG.md
 @@ -632,17 +632,17 @@ sent exactly what it was before. A switch turned off leaves that part out of tha
@@ -12061,7 +12688,7 @@ index f7b51f2..8d6aa65 100644
 
 Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_cli_install_service.py tests/test_cli_self_check.py tests/test_db_corrupt_notice.py tests/test_serve_db_damage.py tests/test_state_store.py tests/test_store_sqlite_damage.py -q -p no:cacheprovider`
 
-Expected: `495 passed`.
+Expected: `497 passed`.
 
 - [ ] **Step 5: Prove each guard with a mutation battery**
 
@@ -12377,28 +13004,33 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
 - Modify: `src/soundtouch_watchdog/adapters/site_access.py`
 - Modify: `src/soundtouch_watchdog/adapters/speaker/parse.py`
 - Modify: `src/soundtouch_watchdog/adapters/speaker/reader.py`
+- Modify: `src/soundtouch_watchdog/adapters/store/sqlite.py`
+- Modify: `src/soundtouch_watchdog/application/ports.py`
 - Modify: `src/soundtouch_watchdog/application/serve.py`
 - Modify: `src/soundtouch_watchdog/application/watch_pass.py`
 - Create: `src/soundtouch_watchdog/application/wifi_set.py`
 - Modify: `src/soundtouch_watchdog/domain/readings.py`
+- Modify: `src/soundtouch_watchdog/domain/wifi.py`
 - Test: `tests/fixtures/README.md`
 - Test (new): `tests/fixtures/speaker/network_info_wifi.xml`
 - Test (new): `tests/fixtures/speaker/network_info_wired.xml`
 - Test (new): `tests/test_network_info.py`
+- Test: `tests/test_store_sqlite.py`
 - Test (new): `tests/test_wifi_set.py`
 
 **Skills:** none
 
 **Interfaces:**
-- Consumes: Task 7's `NetworkInfo`, `NetworkInterface`, `judge_network`, `WifiSetEntry`; Task 8's `WifiSetStore` port and `WifiStoreError`; Task 6's `WifiSettings.enabled` and `exclude`.
+- Consumes: Task 7's `NetworkInfo`, `NetworkInterface`, `judge_network`, `WifiSetEntry`; Task 8's `WifiSetStore` port, `WifiStoreError` and `WatchdogDb.record_wifi_set`, which gains `seen_at` and the retirement here (D-26); Task 6's `WifiSettings.enabled` and `exclude`.
 - Produces (read off the built commit):
   - `adapters/memory/wifi_set.py`: `RecordedSet(entries: tuple[WifiSetEntry, ...], read_at: int)`; `RecordingWifiSet(*, refuse: StoreFault | None=None) with .record_wifi_set(entries: Sequence[WifiSetEntry], *, read_at: int) -> None, .wifi_speakers() -> StoredWifiSet`
   - `adapters/speaker/parse.py`: `parse_network_info(body: bytes) -> NetworkInfo`
   - `adapters/speaker/reader.py`: `NetworkSpeakerReader`
   - `application/serve.py`: `ServePorts(open_site: Callable[[], AbstractContextManager[SiteAccess]], store: StateStore, notifiers: tuple[Notifier, ...], clock: Clock, heartbeat: Heartbeat | None = ..., instance: Callable[[], AbstractContextManager[None]] | None = ..., instance_check: Callable[[], None] | None = ..., clock_setter: ClockSetter | None = ..., repair_writer: RepairWriter | None = ..., key_presser: KeyPresser | None = ..., preset_storer: PresetStorer | None = ..., check_wifi_db: Callable[[int], Path | None] | None = ..., wifi_set: WifiSetStore | None = ...)`
   - `application/watch_pass.py`: `PassConfig(policy: AlertPolicy, max_parallel: int, clock_tolerance_s: int, site: str, account_ending_chars: int, routing: MessageRouting, clock_repair: ClockRepairPolicy, repair_budget_s: float, clock_read_budget_s: float, account_repair: AccountRepairConfig, latch_words: LatchWords, tz: tzinfo | None = ..., wedge_repair: WedgePolicy = ..., wifi_exclude: frozenset[str] = ...)`; `run_pass(access: SiteAccess, store: StateStore, *, kind: PassKind, config: PassConfig, guard: PassGuard | None=None, clock_repair: ClockRepairPorts | None=None, account_repair: AccountRepairPorts | None=None, wedge_repair: WedgePorts | None=None, wifi_set: WifiSetStore | None=None) -> PassOutcome`
-  - `application/wifi_set.py`: `wifi_set_entries(readings: Sequence[SpeakerReading], *, exclude: Collection[str]) -> tuple[WifiSetEntry, ...]`; `record_wifi_set(store: WifiSetStore, readings: Sequence[SpeakerReading], *, exclude: Collection[str], read_at: int) -> None`
+  - `application/wifi_set.py`: `wifi_set_entries(readings: Sequence[SpeakerReading], *, listed: Collection[str], exclude: Collection[str]) -> tuple[WifiSetEntry, ...]`; `record_wifi_set(store: WifiSetStore, readings: Sequence[SpeakerReading], *, listed: Collection[str], exclude: Collection[str], read_at: int) -> None`
   - `domain/readings.py`: `SpeakerReading(device: DeviceRef, reachable: bool, info: SpeakerInfo | None = ..., presets: tuple[Preset, ...] = ..., radio_ready: bool = ..., wedged: bool = ..., playing: NowPlaying | None = ..., clock_epoch: int | None = ..., clock_read_at: int | None = ..., stored_rows: tuple[StoredRow, ...] | None = ..., error: str = ..., network: NetworkInfo | None = ...) with .resolved() -> SpeakerReading`
+  - `domain/wifi.py`: `SET_RETIRE_AFTER_S = 3600`
 
 **Out of scope** - do NOT touch, though they look related:
 - The sampler and composition (Tasks 12 and 13): here a test injects the store.
@@ -12670,9 +13302,20 @@ from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, ru
 from soundtouch_watchdog.application.wifi_set import record_wifi_set, wifi_set_entries
 from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
 from soundtouch_watchdog.domain.readings import DeviceRef, SpeakerInfo, SpeakerReading
-from soundtouch_watchdog.domain.wifi import Interface, NetworkInfo, NetworkInterface, NetworkState, WifiSetEntry
+from soundtouch_watchdog.domain.wifi import (
+    SET_RETIRE_AFTER_S,
+    Interface,
+    NetworkInfo,
+    NetworkInterface,
+    NetworkState,
+    Sample,
+    SshOutcome,
+    WifiSetEntry,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from soundtouch_watchdog.adapters.memory.site import FakeSite
     from soundtouch_watchdog.application.ports import WifiSetStore
 
@@ -12682,6 +13325,8 @@ SET_LOGGER = "soundtouch_watchdog.application.wifi_set"
 FIXTURES = Path(__file__).parent / "fixtures" / "speaker"
 ONE = DeviceRef(ip="192.0.2.11", device_id="F0F000000001", name="Speaker 1")
 TWO = DeviceRef(ip="192.0.2.12", device_id="F0F000000002", name="Speaker 2")
+#: The device ids the service's list names in the unit tests: both speakers.
+LISTED = frozenset({ONE.device_id, TWO.device_id})
 #: A connected Wi-Fi interface whose name would reach a root shell on the speaker as a command.
 HOSTILE = "wlan0;reboot"
 
@@ -12713,7 +13358,7 @@ def _states(entries: tuple[WifiSetEntry, ...]) -> dict[str, NetworkState]:
 
 
 def test_a_wifi_speaker_gives_a_wifi_entry_with_its_interface() -> None:
-    (entry,) = wifi_set_entries([_read(ONE, WIFI)], exclude=())
+    (entry,) = wifi_set_entries([_read(ONE, WIFI)], listed=LISTED, exclude=())
     assert entry == WifiSetEntry(
         device_id="F0F000000001",
         name="Speaker 1",
@@ -12724,43 +13369,52 @@ def test_a_wifi_speaker_gives_a_wifi_entry_with_its_interface() -> None:
 
 
 def test_a_wired_speaker_gives_a_wired_entry_without_an_interface() -> None:
-    (entry,) = wifi_set_entries([_read(ONE, WIRED)], exclude=())
+    (entry,) = wifi_set_entries([_read(ONE, WIRED)], listed=LISTED, exclude=())
     assert entry.state is NetworkState.WIRED
     assert entry.interface is None
 
 
 def test_an_unreachable_speaker_is_unanswered_whatever_its_reading_carries() -> None:
     # The reader never gives an unreachable reading a network; the rule must not depend on that.
-    entries = wifi_set_entries([_read(ONE, WIRED, reachable=False), _read(TWO, None, reachable=False)], exclude=())
+    entries = wifi_set_entries(
+        [_read(ONE, WIRED, reachable=False), _read(TWO, None, reachable=False)], listed=LISTED, exclude=()
+    )
     assert _states(entries) == {"F0F000000001": NetworkState.UNANSWERED, "F0F000000002": NetworkState.UNANSWERED}
     assert all(entry.interface is None for entry in entries)
 
 
 def test_a_reachable_speaker_whose_sixth_get_failed_is_unanswered() -> None:
-    (entry,) = wifi_set_entries([_read(ONE, None)], exclude=())
+    (entry,) = wifi_set_entries([_read(ONE, None)], listed=LISTED, exclude=())
     assert entry.state is NetworkState.UNANSWERED
     assert (entry.device_id, entry.name, entry.ip) == ("F0F000000001", "Speaker 1", "192.0.2.11")
 
 
-def test_an_answer_that_is_neither_gives_no_entry() -> None:
-    assert wifi_set_entries([_read(ONE, NEITHER)], exclude=()) == ()
+def test_an_answer_that_is_neither_gives_an_unclear_entry_that_changes_no_row() -> None:
+    # The speaker answered, so the pass saw it: the entry keeps its row from retiring, nothing else.
+    (entry,) = wifi_set_entries([_read(ONE, NEITHER)], listed=LISTED, exclude=())
+    assert entry.state is NetworkState.UNCLEAR
+    assert entry.interface is None
 
 
 @pytest.mark.parametrize("excluded", ["Speaker 1", "F0F000000001"], ids=["by-name", "by-device-id"])
 def test_an_excluded_speaker_gives_no_entry(excluded: str) -> None:
-    entries = wifi_set_entries([_read(ONE, WIFI), _read(TWO, WIFI)], exclude=frozenset({excluded}))
+    entries = wifi_set_entries([_read(ONE, WIFI), _read(TWO, WIFI)], listed=LISTED, exclude=frozenset({excluded}))
     assert _states(entries) == {"F0F000000002": NetworkState.WIFI}
 
 
 def test_exclusion_is_an_exact_match() -> None:
-    entries = wifi_set_entries([_read(ONE, WIFI)], exclude=frozenset({"Speaker", "speaker 1", "F0F00000000"}))
+    entries = wifi_set_entries(
+        [_read(ONE, WIFI)], listed=LISTED, exclude=frozenset({"Speaker", "speaker 1", "F0F00000000"})
+    )
     assert _states(entries) == {"F0F000000001": NetworkState.WIFI}
 
 
 def test_the_entry_carries_the_id_and_name_the_speaker_resolved_to() -> None:
     listed = DeviceRef(ip="192.0.2.11", device_id="192.0.2.11", name="192.0.2.11")
     info = SpeakerInfo(device_id="F0F000000001", name="Speaker 1", account="", marge_url="")
-    (entry,) = wifi_set_entries([SpeakerReading(listed, reachable=True, info=info, network=WIFI)], exclude=())
+    (entry,) = wifi_set_entries(
+        [SpeakerReading(listed, reachable=True, info=info, network=WIFI)], listed=LISTED, exclude=()
+    )
     assert (entry.device_id, entry.name, entry.ip) == ("F0F000000001", "Speaker 1", "192.0.2.11")
 
 
@@ -12768,8 +13422,8 @@ def test_a_refused_interface_name_gives_no_entry_and_one_warning_with_its_length
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
-        entries = wifi_set_entries([_read(ONE, REFUSED)], exclude=())
-    assert entries == ()
+        entries = wifi_set_entries([_read(ONE, REFUSED)], listed=LISTED, exclude=())
+    assert [(entry.state, entry.interface) for entry in entries] == [(NetworkState.UNCLEAR, None)]
     warnings = [record for record in caplog.records if record.name == SET_LOGGER]
     assert len(warnings) == 1
     text = warnings[0].getMessage()
@@ -12782,8 +13436,27 @@ def test_a_refused_interface_name_gives_no_entry_and_one_warning_with_its_length
 
 def test_a_speaker_with_nothing_connected_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
-        wifi_set_entries([_read(ONE, NEITHER)], exclude=())
+        wifi_set_entries([_read(ONE, NEITHER)], listed=LISTED, exclude=())
     assert [record for record in caplog.records if record.name == SET_LOGGER] == []
+
+
+# --- which speakers the pass saw ----------------------------------------------------------------
+
+
+def test_a_listed_speaker_that_did_not_answer_is_seen_and_unanswered() -> None:
+    entries = wifi_set_entries([_read(ONE, None, reachable=False)], listed=frozenset({ONE.device_id}), exclude=())
+    assert _states(entries) == {"F0F000000001": NetworkState.UNANSWERED}
+
+
+def test_an_unlisted_speaker_that_did_not_answer_gives_no_entry() -> None:
+    # A fallback read at the last-known address of a speaker the list no longer names: not seen.
+    entries = wifi_set_entries([_read(ONE, WIFI), _read(TWO, None, reachable=False)], listed=frozenset(), exclude=())
+    assert _states(entries) == {"F0F000000001": NetworkState.WIFI}
+
+
+def test_an_unlisted_speaker_that_answered_is_seen() -> None:
+    entries = wifi_set_entries([_read(ONE, WIFI), _read(TWO, None)], listed=frozenset(), exclude=())
+    assert _states(entries) == {"F0F000000001": NetworkState.WIFI, "F0F000000002": NetworkState.UNANSWERED}
 
 
 # --- recording the set --------------------------------------------------------------------------
@@ -12791,7 +13464,7 @@ def test_a_speaker_with_nothing_connected_logs_nothing(caplog: pytest.LogCapture
 
 def test_the_set_is_recorded_with_the_pass_s_time() -> None:
     store = RecordingWifiSet()
-    record_wifi_set(store, [_read(ONE, WIFI), _read(TWO, WIRED)], exclude=(), read_at=NOW)
+    record_wifi_set(store, [_read(ONE, WIFI), _read(TWO, WIRED)], listed=LISTED, exclude=(), read_at=NOW)
     (recorded,) = store.recorded
     assert recorded.read_at == NOW
     assert _states(recorded.entries) == {"F0F000000001": NetworkState.WIFI, "F0F000000002": NetworkState.WIRED}
@@ -12802,13 +13475,109 @@ def test_a_refused_write_is_logged_and_never_raised(caplog: pytest.LogCaptureFix
     raised: WifiStoreError | None = None
     with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
         try:
-            record_wifi_set(store, [_read(ONE, WIFI)], exclude=(), read_at=NOW)
+            record_wifi_set(store, [_read(ONE, WIFI)], listed=LISTED, exclude=(), read_at=NOW)
         except WifiStoreError as exc:
             raised = exc
     assert raised is None
     warnings = [record.getMessage() for record in caplog.records if record.name == SET_LOGGER]
     assert len(warnings) == 1
     assert "busy" in warnings[0]
+
+
+# --- retiring rows: the real store and the test double alike ------------------------------------
+
+A_WIFI = WifiSetEntry(
+    device_id="F0F000000001", name="Speaker 1", ip="192.0.2.11", state=NetworkState.WIFI, interface=Interface("wlan0")
+)
+
+
+def _at(entry: WifiSetEntry, *, state: NetworkState, device_id: str = "F0F000000002") -> WifiSetEntry:
+    interface = Interface("wlan1") if state is NetworkState.WIFI else None
+    return WifiSetEntry(device_id=device_id, name="Speaker 2", ip=entry.ip, state=state, interface=interface)
+
+
+def _wifi_ids(store: WifiSetStore) -> list[str]:
+    return [speaker.device_id for speaker in store.wifi_speakers().speakers]
+
+
+@pytest.fixture(params=["sqlite", "memory"])
+def set_store(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[WifiSetStore]:
+    """The real store in ``tmp_path`` and the in-memory double, so the double answers as the store does."""
+    if request.param == "memory":
+        yield RecordingWifiSet()
+        return
+    with WatchdogDb.open(tmp_path / "watchdog.sqlite") as db:
+        yield db
+
+
+@pytest.mark.parametrize(
+    ("unseen_s", "kept"),
+    [(SET_RETIRE_AFTER_S - 1, True), (SET_RETIRE_AFTER_S, True), (SET_RETIRE_AFTER_S + 1, False)],
+    ids=["3599s-kept", "3600s-kept", "3601s-retired"],
+)
+def test_a_row_no_pass_saw_for_over_an_hour_is_retired_at_the_next_record(
+    set_store: WifiSetStore, unseen_s: int, kept: bool
+) -> None:
+    set_store.record_wifi_set([A_WIFI], read_at=NOW)
+    set_store.record_wifi_set([], read_at=NOW + unseen_s)
+    assert _wifi_ids(set_store) == (["F0F000000001"] if kept else [])
+
+
+@pytest.mark.parametrize("state", [NetworkState.WIFI, NetworkState.UNANSWERED, NetworkState.UNCLEAR])
+def test_an_entry_of_any_state_marks_its_row_seen(set_store: WifiSetStore, state: NetworkState) -> None:
+    # Seen again at NOW + 1800: the row outlives NOW + SET_RETIRE_AFTER_S. A wired row is invisible
+    # to wifi_speakers(); the store's own test reads its seen_at.
+    set_store.record_wifi_set([A_WIFI], read_at=NOW)
+    set_store.record_wifi_set([_at(A_WIFI, state=state, device_id=A_WIFI.device_id)], read_at=NOW + 1800)
+    set_store.record_wifi_set([], read_at=NOW + SET_RETIRE_AFTER_S + 600)
+    assert _wifi_ids(set_store) == ["F0F000000001"]
+
+
+@pytest.mark.parametrize("state", [NetworkState.WIFI, NetworkState.WIRED])
+def test_a_speaker_answering_at_an_address_retires_another_row_there_at_once(
+    set_store: WifiSetStore, state: NetworkState
+) -> None:
+    set_store.record_wifi_set([A_WIFI], read_at=NOW)
+    set_store.record_wifi_set([_at(A_WIFI, state=state)], read_at=NOW + 60)
+    assert "F0F000000001" not in _wifi_ids(set_store)
+
+
+@pytest.mark.parametrize("state", [NetworkState.UNANSWERED, NetworkState.UNCLEAR])
+def test_an_entry_that_did_not_answer_with_a_link_takes_no_address(
+    set_store: WifiSetStore, state: NetworkState
+) -> None:
+    set_store.record_wifi_set([A_WIFI], read_at=NOW)
+    set_store.record_wifi_set([_at(A_WIFI, state=state)], read_at=NOW + 60)
+    assert _wifi_ids(set_store) == ["F0F000000001"]
+
+
+def test_two_speakers_answering_at_one_address_in_one_set_both_stay(set_store: WifiSetStore) -> None:
+    # A real pass reads each address once, so this never comes from a pass; a store given it keeps both.
+    set_store.record_wifi_set([A_WIFI, _at(A_WIFI, state=NetworkState.WIFI)], read_at=NOW)
+    assert _wifi_ids(set_store) == ["F0F000000001", "F0F000000002"]
+
+
+def test_the_samples_of_a_retired_speaker_stay_for_retention(tmp_path: Path) -> None:
+    unmeasured = dict.fromkeys(
+        ("connected", "bssid", "ssid", "freq_mhz", "signal_dbm", "signal_avg_dbm", "tx_bitrate_mbit"), None
+    ) | dict.fromkeys(("rx_bitrate_mbit", "tx_retries", "tx_failed", "tx_packets", "rx_packets", "inactive_ms"), None)
+    sample = Sample(
+        device_id="F0F000000001",
+        ts=NOW,
+        name="Speaker 1",
+        ip="192.0.2.11",
+        reachable=False,
+        ssh_outcome=SshOutcome.LOST,
+        error="timed out",
+        took_ms=1,
+        **unmeasured,
+    )
+    with WatchdogDb.open(tmp_path / "watchdog.sqlite") as db:
+        db.record_wifi_set([A_WIFI], read_at=NOW)
+        db.write_round([sample])
+        db.record_wifi_set([], read_at=NOW + SET_RETIRE_AFTER_S + 1)
+        assert db.wifi_speakers().speakers == ()
+        assert db.device_ids() == ("F0F000000001",)
 
 
 # --- the pass records it ------------------------------------------------------------------------
@@ -12831,9 +13600,11 @@ def _on_wifi_and_wired(site: FakeSite) -> FakeSite:
     return site
 
 
-def _pass(site: FakeSite, settings: WatchdogSettings, *, kind: PassKind, wifi_set: WifiSetStore | None) -> PassOutcome:
-    store = state_store_opener(clock=FixedClock(NOW))(settings, create=True)
-    opener = site_opener(transport=site.transport(), clock=FixedClock(NOW))
+def _pass(
+    site: FakeSite, settings: WatchdogSettings, *, kind: PassKind, wifi_set: WifiSetStore | None, now: int = NOW
+) -> PassOutcome:
+    store = state_store_opener(clock=FixedClock(now))(settings, create=True)
+    opener = site_opener(transport=site.transport(), clock=FixedClock(now))
     with opener(settings) as access:
         config = pass_config(settings, notifiers=())
         return run_pass(access, store, kind=kind, config=config, wifi_set=wifi_set)
@@ -12911,9 +13682,30 @@ def test_the_serve_loop_hands_its_wifi_set_to_every_regular_pass(home_site: Fake
     loop.run(ClockedStop(clock, waits=1))
     # The first pass is a station pass, the second a site pass; both recorded the set.
     assert [recorded.read_at - NOW for recorded in store.recorded] == [0, SITE_S]
+
+
+def test_a_speaker_the_device_list_dropped_leaves_the_set_after_an_hour(home_site: FakeSite, tmp_path: Path) -> None:
+    # Both on Wi-Fi; then the service drops 192.0.2.11 and the box is gone: each pass reads it at its
+    # last-known address, unanswered, which keeps its row no longer once the hour has passed.
+    site = _on_wifi_and_wired(home_site)
+    site.speakers["192.0.2.12"].network_info = site.speakers["192.0.2.11"].network_info
+    settings = _settings(tmp_path)
+    with WatchdogDb.open(tmp_path / "watchdog.sqlite") as db:
+        _pass(site, settings, kind=PassKind.SITE, wifi_set=db)
+        both = _wifi_ids(db)
+        site.list_only("192.0.2.12")
+        site.speakers["192.0.2.11"].reachable = False
+        within = _pass(site, settings, kind=PassKind.SITE, wifi_set=db, now=NOW + SITE_S)
+        kept = _wifi_ids(db)
+        _pass(site, settings, kind=PassKind.SITE, wifi_set=db, now=NOW + SET_RETIRE_AFTER_S + SITE_S)
+        after = _wifi_ids(db)
+    assert both == ["F0F000000003", "F0F00000000D"]
+    assert within.site.read_at_last_known_address == ("F0F000000003",)
+    assert kept == both
+    assert after == ["F0F00000000D"]
 ```
 
-Patch `tests/fixtures/README.md`, `tests/fixtures/speaker/network_info_wifi.xml`, `tests/fixtures/speaker/network_info_wired.xml` (apply with `git -C "$WT" apply` from a file holding this block):
+Patch `tests/fixtures/README.md`, `tests/fixtures/speaker/network_info_wifi.xml`, `tests/fixtures/speaker/network_info_wired.xml`, `tests/test_store_sqlite.py` (apply with `git -C "$WT" apply` from a file holding this block):
 
 ```diff
 diff --git a/tests/fixtures/README.md b/tests/fixtures/README.md
@@ -12959,11 +13751,38 @@ index 0000000..c52e88b
 @@ -0,0 +1 @@
 +<?xml version="1.0" encoding="UTF-8" ?><networkInfo wifiProfileCount="1"><interfaces><interface type="ETHERNET_INTERFACE" name="eth0" macAddress="F0F000000024" ipAddress="192.0.2.22" state="NETWORK_ETHERNET_CONNECTED" /><interface type="WIFI_INTERFACE" name="wlan0" macAddress="F0F000000025" ipAddress="" ssid="" frequencyKHz="0" state="NETWORK_WIFI_DISCONNECTED" signal="NO_SIGNAL" mode="STATION" /></interfaces></networkInfo>
 \ No newline at end of file
+diff --git a/tests/test_store_sqlite.py b/tests/test_store_sqlite.py
+index 1e3fde2..66457de 100644
+--- a/tests/test_store_sqlite.py
++++ b/tests/test_store_sqlite.py
+@@ -675,6 +675,22 @@ def test_an_unclear_speaker_keeps_its_row_as_it_was(tmp_path: Path) -> None:
+     assert _set_rows(path) == [(SPEAKER_1, "Speaker 1", "192.0.2.5", "wlan0", 1, NOW)]
+ 
+ 
++def test_every_entry_stamps_seen_at_while_read_at_stays_the_last_answer(tmp_path: Path) -> None:
++    path = _db_path(tmp_path)
++    wired = {"device_id": SPEAKER_2, "ip": "192.0.2.6", "name": "Speaker 2"}
++    with _open(path) as db:
++        db.record_wifi_set([_entry(NetworkState.WIFI), _entry(NetworkState.WIRED, **wired)], read_at=NOW)
++        db.record_wifi_set([_entry(NetworkState.UNANSWERED), _entry(NetworkState.UNCLEAR, **wired)], read_at=NOW + 60)
++        unanswered = _rows(path, "SELECT device_id, read_at, seen_at FROM wifi_speaker ORDER BY device_id")
++        db.record_wifi_set([_entry(NetworkState.WIRED, **wired)], read_at=NOW + 120)
++
++    assert unanswered == [(SPEAKER_1, NOW, NOW + 60), (SPEAKER_2, NOW, NOW + 60)]
++    assert _rows(path, "SELECT device_id, read_at, seen_at FROM wifi_speaker ORDER BY device_id") == [
++        (SPEAKER_1, NOW, NOW + 60),
++        (SPEAKER_2, NOW + 120, NOW + 120),
++    ]
++
++
+ def test_a_wifi_entry_without_an_interface_is_refused_and_nothing_of_the_set_is_written(tmp_path: Path) -> None:
+     path = _db_path(tmp_path)
+     broken = WifiSetEntry(
 ```
 
 - [ ] **Step 2: Run them to verify they fail**
 
-Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_network_info.py tests/test_wifi_set.py -q -p no:cacheprovider`
+Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_network_info.py tests/test_store_sqlite.py tests/test_wifi_set.py -q -p no:cacheprovider`
 
 Expected: `4 errors` during collection (`cannot import name 'parse_network_info'`, `No module named 'soundtouch_watchdog.adapters.memory.wifi_set'`). The assertion-level RED is Step 5's battery.
 
@@ -12976,9 +13795,11 @@ Create `src/soundtouch_watchdog/adapters/memory/wifi_set.py`:
 
 It keeps every set a pass recorded, and the rows those sets leave by the store's rules
 (``WIFI``/``WIRED`` replace a row, ``UNANSWERED`` refreshes the name and address of a row it holds,
-``UNCLEAR`` changes nothing), so :meth:`RecordingWifiSet.wifi_speakers` answers what the real
-store would. ``refuse`` makes every call raise the store's own error, as a busy or full database
-does. Test support only: it holds every recorded set for the test to read back.
+``UNCLEAR`` changes nothing; every entry marks its row seen; an answer retires another speaker's row
+at its address, and a row unseen for longer than ``SET_RETIRE_AFTER_S`` is retired), so
+:meth:`RecordingWifiSet.wifi_speakers` answers what the real store would (a test runs both).
+``refuse`` makes every call raise the store's own error, as a busy or full database does. Test
+support only: it holds every recorded set for the test to read back.
 """
 
 from __future__ import annotations
@@ -12988,7 +13809,7 @@ from typing import TYPE_CHECKING
 
 from ...domain.errors import StoreFault, WifiStoreError
 from ...domain.shell import SpeakerAddress
-from ...domain.wifi import NetworkState, WifiSetEntry, WifiSpeaker
+from ...domain.wifi import SET_RETIRE_AFTER_S, NetworkState, WifiSetEntry, WifiSpeaker
 from ..store.sqlite import StoredWifiSet
 
 if TYPE_CHECKING:
@@ -13018,6 +13839,7 @@ class RecordingWifiSet:
         self.refuse = refuse
         self.recorded: list[RecordedSet] = []
         self._rows: dict[str, WifiSetEntry] = {}
+        self._seen: dict[str, int] = {}
 
     def record_wifi_set(self, entries: Sequence[WifiSetEntry], *, read_at: int) -> None:
         """Record ``entries`` and apply them to the rows, or raise the scripted fault first."""
@@ -13025,6 +13847,10 @@ class RecordingWifiSet:
         self.recorded.append(RecordedSet(entries=tuple(entries), read_at=read_at))
         for entry in entries:
             self._apply(entry)
+        self._seen.update((entry.device_id, read_at) for entry in entries if entry.device_id in self._rows)
+        for device_id in self._retired(entries, read_at=read_at):
+            del self._rows[device_id]
+            del self._seen[device_id]
 
     def wifi_speakers(self) -> StoredWifiSet:
         """The rows marked Wi-Fi whose address parses, by device id, as the real store reads them."""
@@ -13036,6 +13862,17 @@ class RecordingWifiSet:
     def _refuse(self) -> None:
         if self.refuse is not None:
             raise WifiStoreError("scripted refusal", fault=self.refuse)
+
+    def _retired(self, entries: Sequence[WifiSetEntry], *, read_at: int) -> list[str]:
+        answered = [entry for entry in entries if entry.state in {NetworkState.WIFI, NetworkState.WIRED}]
+        taken = {entry.ip for entry in answered}
+        owners = {entry.device_id for entry in answered}
+        cutoff = read_at - SET_RETIRE_AFTER_S
+        return [
+            device_id
+            for device_id, row in self._rows.items()
+            if (row.ip in taken and device_id not in owners) or self._seen[device_id] < cutoff
+        ]
 
     def _apply(self, entry: WifiSetEntry) -> None:
         held = self._rows.get(entry.device_id)
@@ -13061,16 +13898,23 @@ def _speaker(row: WifiSetEntry) -> WifiSpeaker | None:
 Create `src/soundtouch_watchdog/application/wifi_set.py`:
 
 ```python
-"""The set of Wi-Fi speakers, as a regular pass reads it: one entry per speaker read, then one write.
+"""The set of Wi-Fi speakers, as a regular pass reads it: one entry per speaker seen, then one write.
 
-Each reading is judged by its ``/networkInfo`` answer
+A pass sees a speaker the service's device list names, and one that answered. A speaker read at its
+last-known address because the list no longer names it, and that did not answer there, is not seen
+and gives no entry: the store retires a row no pass saw for
+:data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_S`, so a speaker that left the site leaves
+the set within that hour.
+
+Each reading of a seen speaker is judged by its ``/networkInfo`` answer
 (:func:`~soundtouch_watchdog.domain.wifi.judge_network`): ``WIFI`` with the interface the sampler
 probes, ``WIRED``, or ``UNANSWERED`` when the speaker did not answer or its ``/networkInfo`` read
 failed, which keeps the stored row as the last good read left it and only refreshes its name and
-address (design 6, owner decision Q4). An answer that is neither gives no entry. A connected Wi-Fi
-interface whose name :class:`~soundtouch_watchdog.domain.wifi.Interface` refuses gives no entry and
-one warning naming the speaker and the refused value's length, never the value: it would reach a
-root shell on the speaker (plan decision D-4).
+address (design 6, owner decision Q4). An answer that is neither is ``UNCLEAR``, which changes no
+row but marks the speaker seen. A connected Wi-Fi interface whose name
+:class:`~soundtouch_watchdog.domain.wifi.Interface` refuses is ``UNCLEAR`` too, with one warning
+naming the speaker and the refused value's length, never the value: it would reach a root shell on
+the speaker (plan decision D-4).
 
 The set is advisory to the sampler, so a refused write is a warning and the pass goes on.
 
@@ -13083,7 +13927,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from ..domain.errors import WifiStoreError
-from ..domain.wifi import NetworkState, WifiSetEntry, judge_network
+from ..domain.wifi import WifiSetEntry, judge_network
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -13096,35 +13940,44 @@ __all__ = ["record_wifi_set", "wifi_set_entries"]
 logger = logging.getLogger(__name__)
 
 
-def wifi_set_entries(readings: Sequence[SpeakerReading], *, exclude: Collection[str]) -> tuple[WifiSetEntry, ...]:
-    """Judge each reading for the Wi-Fi set.
+def wifi_set_entries(
+    readings: Sequence[SpeakerReading], *, listed: Collection[str], exclude: Collection[str]
+) -> tuple[WifiSetEntry, ...]:
+    """Judge each reading of a seen speaker for the Wi-Fi set.
 
     Args:
         readings: The pass's speaker readings.
+        listed: The device ids the service's device list named in this pass; a reading that did
+            not answer gives an entry only when its speaker is among them.
         exclude: Speaker names and device ids never in the set; a reading matching either, exactly,
             gives no entry.
 
     Returns:
-        One entry per reading that is neither excluded nor unclear, in the readings' order, keyed
-        by the id, name and address the reading resolved to.
+        One entry per seen speaker that is not excluded, in the readings' order, keyed by the id,
+        name and address the reading resolved to.
     """
     resolved = (reading.resolved() for reading in readings)
-    entries = (_entry(reading) for reading in resolved if not _excluded(reading, exclude))
-    return tuple(entry for entry in entries if entry is not None)
+    return tuple(_entry(reading) for reading in resolved if _seen(reading, listed) and not _excluded(reading, exclude))
 
 
 def record_wifi_set(
-    store: WifiSetStore, readings: Sequence[SpeakerReading], *, exclude: Collection[str], read_at: int
+    store: WifiSetStore,
+    readings: Sequence[SpeakerReading],
+    *,
+    listed: Collection[str],
+    exclude: Collection[str],
+    read_at: int,
 ) -> None:
     """Write the pass's view of the Wi-Fi set; a refused write is logged and swallowed.
 
     Args:
         store: Where the set is kept.
         readings: The pass's speaker readings.
+        listed: The device ids the service's device list named in this pass.
         exclude: Speaker names and device ids never in the set.
         read_at: The pass's time, epoch seconds.
     """
-    entries = wifi_set_entries(readings, exclude=exclude)
+    entries = wifi_set_entries(readings, listed=listed, exclude=exclude)
     try:
         store.record_wifi_set(entries, read_at=read_at)
     except WifiStoreError as exc:
@@ -13137,19 +13990,21 @@ def record_wifi_set(
         )
 
 
+def _seen(reading: SpeakerReading, listed: Collection[str]) -> bool:
+    return reading.reachable or reading.device.device_id in listed
+
+
 def _excluded(reading: SpeakerReading, exclude: Collection[str]) -> bool:
     device = reading.device
     return device.device_id in exclude or device.name in exclude
 
 
-def _entry(reading: SpeakerReading) -> WifiSetEntry | None:
+def _entry(reading: SpeakerReading) -> WifiSetEntry:
     # An unreachable reading says nothing about the link, whatever it carries: UNANSWERED keeps the row.
     judgement = judge_network(reading.network if reading.reachable else None)
     device = reading.device
-    if judgement.state is NetworkState.UNCLEAR:
-        if judgement.refused_name_length is not None:
-            _warn_refused(reading, judgement.refused_name_length)
-        return None
+    if judgement.refused_name_length is not None:
+        _warn_refused(reading, judgement.refused_name_length)
     return WifiSetEntry(
         device_id=device.device_id, name=device.name, ip=device.ip, state=judgement.state, interface=judgement.interface
     )
@@ -13167,7 +14022,7 @@ def _warn_refused(reading: SpeakerReading, length: int) -> None:
     )
 ```
 
-Patch `src/soundtouch_watchdog/adapters/config/watchdog.py`, `src/soundtouch_watchdog/adapters/memory/site.py`, `src/soundtouch_watchdog/adapters/site_access.py`, `src/soundtouch_watchdog/adapters/speaker/parse.py`, `src/soundtouch_watchdog/adapters/speaker/reader.py`, `src/soundtouch_watchdog/application/serve.py`, `src/soundtouch_watchdog/application/watch_pass.py`, `src/soundtouch_watchdog/domain/readings.py` (apply with `git -C "$WT" apply` from a file holding this block):
+Patch `src/soundtouch_watchdog/adapters/config/watchdog.py`, `src/soundtouch_watchdog/adapters/memory/site.py`, `src/soundtouch_watchdog/adapters/site_access.py`, `src/soundtouch_watchdog/adapters/speaker/parse.py`, `src/soundtouch_watchdog/adapters/speaker/reader.py`, `src/soundtouch_watchdog/adapters/store/sqlite.py`, `src/soundtouch_watchdog/application/ports.py`, `src/soundtouch_watchdog/application/serve.py`, `src/soundtouch_watchdog/application/watch_pass.py`, `src/soundtouch_watchdog/domain/readings.py`, `src/soundtouch_watchdog/domain/wifi.py` (apply with `git -C "$WT" apply` from a file holding this block):
 
 ```diff
 diff --git a/src/soundtouch_watchdog/adapters/config/watchdog.py b/src/soundtouch_watchdog/adapters/config/watchdog.py
@@ -13435,6 +14290,116 @@ index d0a754c..d1cc345 100644
 +            return parse_network_info(self._get(device, "/networkInfo", deadline))
 +        except httpx2.HTTPError, httpx2.InvalidURL, SpeakerBodyError:
 +            return None
+diff --git a/src/soundtouch_watchdog/adapters/store/sqlite.py b/src/soundtouch_watchdog/adapters/store/sqlite.py
+index d082ec7..98eed6f 100644
+--- a/src/soundtouch_watchdog/adapters/store/sqlite.py
++++ b/src/soundtouch_watchdog/adapters/store/sqlite.py
+@@ -55,7 +55,7 @@ from ...domain.errors import (
+ )
+ from ...domain.shell import SpeakerAddress
+ from ...domain.text import exception_text
+-from ...domain.wifi import Interface, NetworkState, Sample, WifiSpeaker
++from ...domain.wifi import SET_RETIRE_AFTER_S, Interface, NetworkState, Sample, WifiSpeaker
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Callable, Generator, Sequence
+@@ -104,7 +104,8 @@ CREATE TABLE sample (
+ ) WITHOUT ROWID;
+ CREATE TABLE wifi_speaker (
+     device_id TEXT PRIMARY KEY, name TEXT NOT NULL, ip TEXT NOT NULL,
+-    interface TEXT, wifi INTEGER NOT NULL, read_at INTEGER NOT NULL
++    interface TEXT, wifi INTEGER NOT NULL, read_at INTEGER NOT NULL,
++    seen_at INTEGER NOT NULL              -- the last pass that saw the speaker, epoch seconds
+ );
+ CREATE TABLE import_done (
+     source TEXT PRIMARY KEY, imported_at INTEGER NOT NULL,
+@@ -135,12 +136,17 @@ _WRITER_PRAGMAS = (
+ # The columns in schema order, which is the order of Sample's fields (a test pins the two together).
+ _SAMPLE_FIELDS = tuple(field.name for field in dataclasses.fields(Sample))
+ _INSERT_SAMPLE = "INSERT OR IGNORE INTO sample VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
++# seen_at is set on insert only because the column is NOT NULL; _MARK_SEEN stamps every entry's row.
+ _UPSERT_SPEAKER = (
+-    "INSERT INTO wifi_speaker (device_id, name, ip, interface, wifi, read_at) VALUES (?, ?, ?, ?, ?, ?) "
++    "INSERT INTO wifi_speaker (device_id, name, ip, interface, wifi, read_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+     "ON CONFLICT (device_id) DO UPDATE SET name = excluded.name, ip = excluded.ip, "
+     "interface = excluded.interface, wifi = excluded.wifi, read_at = excluded.read_at"
+ )
+ _REFRESH_ADDRESS = "UPDATE wifi_speaker SET name = ?, ip = ? WHERE device_id = ?"
++_MARK_SEEN = "UPDATE wifi_speaker SET seen_at = ? WHERE device_id = ?"
++# A row an answer of this set wrote carries this set's read_at; every other row at that address is stale.
++_RETIRE_AT_ADDRESS = "DELETE FROM wifi_speaker WHERE ip = ? AND read_at <> ?"
++_RETIRE_UNSEEN = "DELETE FROM wifi_speaker WHERE seen_at < ?"
+ _SELECT_WIFI = "SELECT device_id, name, ip, interface FROM wifi_speaker WHERE wifi = 1 ORDER BY device_id"
+ 
+ 
+@@ -469,10 +475,10 @@ def _record_entry(connection: sqlite3.Connection, entry: WifiSetEntry, *, read_a
+     match entry.state:
+         case NetworkState.WIFI:
+             connection.execute(
+-                _UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, _interface_name(entry), 1, read_at)
++                _UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, _interface_name(entry), 1, read_at, read_at)
+             )
+         case NetworkState.WIRED:
+-            connection.execute(_UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, None, 0, read_at))
++            connection.execute(_UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, None, 0, read_at, read_at))
+         case NetworkState.UNANSWERED:
+             # Keeps the Wi-Fi status and its read time from the last good read; refreshes a row only.
+             connection.execute(_REFRESH_ADDRESS, (entry.name, entry.ip, entry.device_id))
+@@ -480,6 +486,19 @@ def _record_entry(connection: sqlite3.Connection, entry: WifiSetEntry, *, read_a
+             pass
+ 
+ 
++def _retire(connection: sqlite3.Connection, entries: Sequence[WifiSetEntry], *, read_at: int) -> None:
++    """Mark every entry's speaker seen, then delete the rows the set no longer holds.
++
++    A speaker that answered (``WIFI`` or ``WIRED``) takes its address from every row of another
++    speaker there: the sampler would log in at that address and read another box. A row no pass saw
++    for :data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_S` goes: its speaker left the site.
++    """
++    connection.executemany(_MARK_SEEN, ((read_at, entry.device_id) for entry in entries))
++    answered = (entry for entry in entries if entry.state in {NetworkState.WIFI, NetworkState.WIRED})
++    connection.executemany(_RETIRE_AT_ADDRESS, ((entry.ip, read_at) for entry in answered))
++    connection.execute(_RETIRE_UNSEEN, (read_at - SET_RETIRE_AFTER_S,))
++
++
+ class WatchdogDb:
+     """One connection to the watchdog's database; a thread opens its own.
+ 
+@@ -622,10 +641,14 @@ class WatchdogDb:
+ 
+         ``WIFI`` stores the speaker as Wi-Fi with its interface, ``WIRED`` as not Wi-Fi; both stamp
+         ``read_at``. ``UNANSWERED`` refreshes the name and address of a speaker the set holds and
+-        keeps the rest; ``UNCLEAR`` changes nothing.
++        keeps the rest; ``UNCLEAR`` changes nothing. Every entry stamps its row's ``seen_at``. Then
++        an answer (``WIFI``, ``WIRED``) retires every row of another speaker at its address, and
++        every row whose ``seen_at`` is older than ``read_at`` less
++        :data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_S` is retired; its samples stay
++        for retention to age out.
+ 
+         Args:
+-            entries: One entry per speaker the pass read.
++            entries: One entry per speaker the pass saw.
+             read_at: The pass's time, epoch seconds.
+ 
+         Raises:
+@@ -635,3 +658,4 @@ class WatchdogDb:
+         with _translated(), _immediate(self._connection):
+             for entry in entries:
+                 _record_entry(self._connection, entry, read_at=read_at)
++            _retire(self._connection, entries, read_at=read_at)
+diff --git a/src/soundtouch_watchdog/application/ports.py b/src/soundtouch_watchdog/application/ports.py
+index db8a964..140399b 100644
+--- a/src/soundtouch_watchdog/application/ports.py
++++ b/src/soundtouch_watchdog/application/ports.py
+@@ -574,6 +574,8 @@ class SampleSink(Protocol):
+ class WifiSetStore(Protocol):
+     """The set of Wi-Fi speakers: written by a site pass, read by the sampler every round.
+ 
++    A write marks every entry's speaker seen; a speaker that answered takes its address from every
++    other row there, and a row no write saw for ``SET_RETIRE_AFTER_S`` is retired.
+     A refused read or write raises :class:`~soundtouch_watchdog.domain.errors.WifiStoreError`
+     naming its fault (busy, full, damaged, other); a refused write leaves the set as it was.
+     """
 diff --git a/src/soundtouch_watchdog/application/serve.py b/src/soundtouch_watchdog/application/serve.py
 index 47eee50..7725715 100644
 --- a/src/soundtouch_watchdog/application/serve.py
@@ -13484,7 +14449,7 @@ index 47eee50..7725715 100644
  
      def _deliver(self, outcome: PassOutcome, guard: PassGuard) -> None:
 diff --git a/src/soundtouch_watchdog/application/watch_pass.py b/src/soundtouch_watchdog/application/watch_pass.py
-index d5e5584..1427d41 100644
+index d5e5584..117b54f 100644
 --- a/src/soundtouch_watchdog/application/watch_pass.py
 +++ b/src/soundtouch_watchdog/application/watch_pass.py
 @@ -86,6 +86,7 @@ from .account_repair import AccountRepairRun, repair_first_account
@@ -13555,7 +14520,7 @@ index d5e5584..1427d41 100644
          prior = _interrupted(prior, site, this)
          run = _clock_repair_run(access, this, ports=clock_repair, save=_saver(store, prior))
          clocked = _judged(_repaired(site, prior, this=this, run=run), this)
-@@ -399,6 +409,15 @@ def run_pass(
+@@ -399,6 +409,16 @@ def run_pass(
      )
  
  
@@ -13565,7 +14530,8 @@ index d5e5584..1427d41 100644
 +    # else (PassKind): the set follows the regular cadence.
 +    if store is None or this.kind is PassKind.RECHECK:
 +        return
-+    record_wifi_set(store, site.speakers, exclude=this.config.wifi_exclude, read_at=this.now)
++    listed = frozenset(device.device_id for device in site.listed)
++    record_wifi_set(store, site.speakers, listed=listed, exclude=this.config.wifi_exclude, read_at=this.now)
 +
 +
  def _clock_repair_run(
@@ -13615,16 +14581,62 @@ index 6df95e6..2d9d0b2 100644
  
          Examples:
              >>> listed = DeviceRef("192.0.2.11", "192.0.2.11", "192.0.2.11")
+diff --git a/src/soundtouch_watchdog/domain/wifi.py b/src/soundtouch_watchdog/domain/wifi.py
+index e817671..a9123e8 100644
+--- a/src/soundtouch_watchdog/domain/wifi.py
++++ b/src/soundtouch_watchdog/domain/wifi.py
+@@ -20,6 +20,7 @@ from enum import StrEnum
+ from .shell import RunEnd, SpeakerAddress
+ 
+ __all__ = [
++    "SET_RETIRE_AFTER_S",
+     "STATION_MARKER",
+     "Interface",
+     "IwLink",
+@@ -44,6 +45,14 @@ __all__ = [
+     "split_probe_output",
+ ]
+ 
++#: How long a row of the Wi-Fi set outlives the last pass that saw its speaker, in seconds. A pass
++#: sees a speaker the service's device list names, and one that answered; neither for an hour means
++#: a speaker that left the site (sold, replaced, a new device id), or one switched off through a
++#: service outage, which the first pass it answers in, or is listed again in, adds back. An hour
++#: bounds the minutes the sampler probes a departed speaker to 60, and spans several site passes,
++#: so a list missing a speaker for one pass never drops a speaker that answers.
++SET_RETIRE_AFTER_S = 3600
++
+ #: The line the probe echoes between the two ``iw`` calls. Only a session that got in prints it.
+ STATION_MARKER = "===STATION==="
+ 
+@@ -564,7 +573,8 @@ class NetworkState(StrEnum):
+         WIRED: No Wi-Fi interface is connected, an Ethernet one is: the speaker is not sampled.
+         UNANSWERED: No answer: the speaker's row in the set is kept as the last good read left it.
+         UNCLEAR: An answer, but neither a usable Wi-Fi link nor a wired one, or a connected Wi-Fi
+-            interface whose name :class:`Interface` refuses: the speaker is left out.
++            interface whose name :class:`Interface` refuses: the speaker is left out, and a row the
++            set holds for it is kept as the last good read left it.
+     """
+ 
+     WIFI = "wifi"
+@@ -666,7 +676,7 @@ def judge_network(info: NetworkInfo | None) -> NetworkJudgement:
+ 
+ @dataclass(frozen=True, slots=True, kw_only=True)
+ class WifiSetEntry:
+-    """One speaker's line for the Wi-Fi set, as a site pass writes it.
++    """One speaker's line for the Wi-Fi set, as a site pass writes it: one per speaker the pass saw.
+ 
+     Attributes:
+         device_id: The speaker's device id.
 ```
 
 Patch `CHANGELOG.md`, `CONFIG.md` (apply with `git -C "$WT" apply` from a file holding this block):
 
 ```diff
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 0c4ef97..89984ab 100644
+index 650eb6a..2d9b798 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -68,6 +68,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
+@@ -72,6 +72,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
    release before this one refuses every key it does not know, so rolling back to it then sets the
    whole state file aside as corrupt (every speaker's last-known-good is taken anew). The key is
    written only while a notice waits and is removed once a message delivered it.
@@ -13633,14 +14645,17 @@ index 0c4ef97..89984ab 100644
 +  to `wlan9` only; another name is left out with a warning giving its length, never the name). A
 +  failed `/networkInfo` never makes a speaker unreachable or changes an alert; the speaker keeps
 +  what its last good answer recorded. A refused write of the set is a warning, never a failed pass.
++  A speaker the service no longer lists and that has not answered for an hour leaves the set, so
++  the sampler stops probing a speaker that left the site; a speaker answering at an address takes
++  it over at once, and the speaker the set held there before leaves the set.
  
  ### Changed
  - A speaker's first ssh contact runs alone, so no two logins append to `known_hosts` at once. The
 diff --git a/CONFIG.md b/CONFIG.md
-index 4277d54..8685ae2 100644
+index 6012055..d11cb3c 100644
 --- a/CONFIG.md
 +++ b/CONFIG.md
-@@ -1235,6 +1235,16 @@ every site shares.
+@@ -1237,6 +1237,23 @@ every site shares.
  | `max_parallel`      | integer         | `8`     | Speakers probed at once, 1..64; more are probed in waves                   |
  | `retention_days`    | integer         | `14`    | Days of samples kept: 1..365                                               |
  
@@ -13654,6 +14669,13 @@ index 4277d54..8685ae2 100644
 +with any other name keeps the speaker out of the set and logs a warning that gives the name's
 +length, never the name. `exclude` keeps a speaker out of the set and out of sampling.
 +
++A speaker leaves the set once no pass has seen it for an hour: a pass sees the speakers the
++service's device list names and every speaker that answers. One the list no longer names, read at
++its last address without an answer, is not seen, so a sold or replaced speaker is probed for at most
++an hour. A speaker that answers at an address takes it over at once: the speaker the set held at
++that address before leaves the set, so the sampler never logs in there expecting the old one. A
++speaker that left the set joins it again on the first pass that finds it on Wi-Fi.
++
  Every value is checked whether or not sampling is on, so switching it on never meets a refusal the
  shipped file hid. Besides each key's range, these are refused (exit 78):
  
@@ -13661,9 +14683,9 @@ index 4277d54..8685ae2 100644
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_network_info.py tests/test_wifi_set.py -q -p no:cacheprovider`
+Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_network_info.py tests/test_store_sqlite.py tests/test_wifi_set.py -q -p no:cacheprovider`
 
-Expected: `37 passed`.
+Expected: `114 passed`.
 
 - [ ] **Step 5: Prove each guard with a mutation battery**
 
@@ -13673,7 +14695,8 @@ Write this spec to `$SCR/battery-t11.json`:
 {
  "tests": [
   "tests/test_network_info.py",
-  "tests/test_wifi_set.py"
+  "tests/test_wifi_set.py",
+  "tests/test_store_sqlite.py"
  ],
  "arms": [
   {
@@ -13723,6 +14746,48 @@ Write this spec to `$SCR/battery-t11.json`:
    "file": "src/soundtouch_watchdog/adapters/config/watchdog.py",
    "old": "        wifi_exclude=frozenset(settings.wifi.exclude),\n",
    "new": ""
+  },
+  {
+   "label": "retire-disabled",
+   "file": "src/soundtouch_watchdog/adapters/store/sqlite.py",
+   "old": "    connection.execute(_RETIRE_UNSEEN, (read_at - SET_RETIRE_AFTER_S,))\n",
+   "new": ""
+  },
+  {
+   "label": "retire-off-by-sign",
+   "file": "src/soundtouch_watchdog/adapters/store/sqlite.py",
+   "old": "_RETIRE_UNSEEN = \"DELETE FROM wifi_speaker WHERE seen_at < ?\"",
+   "new": "_RETIRE_UNSEEN = \"DELETE FROM wifi_speaker WHERE seen_at > ?\""
+  },
+  {
+   "label": "fallback-still-entered",
+   "file": "src/soundtouch_watchdog/application/wifi_set.py",
+   "old": "    return reading.reachable or reading.device.device_id in listed\n",
+   "new": "    return True\n"
+  },
+  {
+   "label": "address-reuse-kept",
+   "file": "src/soundtouch_watchdog/adapters/store/sqlite.py",
+   "old": "    connection.executemany(_RETIRE_AT_ADDRESS, ((entry.ip, read_at) for entry in answered))\n",
+   "new": ""
+  },
+  {
+   "label": "seen-only-wifi",
+   "file": "src/soundtouch_watchdog/adapters/store/sqlite.py",
+   "old": "    connection.executemany(_MARK_SEEN, ((read_at, entry.device_id) for entry in entries))\n",
+   "new": "    connection.executemany(\n        _MARK_SEEN, ((read_at, entry.device_id) for entry in entries if entry.state is NetworkState.WIFI)\n    )\n"
+  },
+  {
+   "label": "memory-retire-disabled",
+   "file": "src/soundtouch_watchdog/adapters/memory/wifi_set.py",
+   "old": " or self._seen[device_id] < cutoff\n",
+   "new": "\n"
+  },
+  {
+   "label": "memory-address-reuse-kept",
+   "file": "src/soundtouch_watchdog/adapters/memory/wifi_set.py",
+   "old": "(row.ip in taken and device_id not in owners) or ",
+   "new": ""
   }
  ]
 }
@@ -13730,7 +14795,7 @@ Write this spec to `$SCR/battery-t11.json`:
 
 Run: `cd "$WT" && python3 "$MA" --battery "$SCR/battery-t11.json" --timeout 300 --log-dir "$SCR/arms-t11"`
 
-Expected: `baseline: GREEN`, 8 `KILLED` lines (`network-failure-unreachable`, `network-always`, `exclude-ignored`, `refused-name-logged-with-value`, `unreachable-as-wired`, `store-error-raises`, `recheck-records`, `settings-exclude-dropped`), `final baseline: GREEN`.
+Expected: `baseline: GREEN`, 15 `KILLED` lines (`network-failure-unreachable`, `network-always`, `exclude-ignored`, `refused-name-logged-with-value`, `unreachable-as-wired`, `store-error-raises`, `recheck-records`, `settings-exclude-dropped`, `retire-disabled`, `retire-off-by-sign`, `fallback-still-entered`, `address-reuse-kept`, `seen-only-wifi`, `memory-retire-disabled`, `memory-address-reuse-kept`), `final baseline: GREEN`.
 
 - [ ] **Step 6: Run the gate**
 
@@ -13753,23 +14818,32 @@ parse_network_info reads one NetworkInterface per interfaces/interface element t
 lxml parser; SpeakerReading gains network (last field; resolved() keeps it on a replace and drops
 it with the other box's data).
 
-application/wifi_set.py judges each reading: WIFI with its interface, WIRED, UNANSWERED for an
-unreachable speaker or a failed /networkInfo (the stored row keeps its last good read), nothing for
-an unclear answer or an excluded speaker (exact match on device id or name). A connected Wi-Fi
-interface whose name Interface refuses gives no entry and one warning naming the speaker and the
-value's length, never the value (D-4). record_wifi_set writes the entries; a WifiStoreError is a
-warning, never a failed pass.
+application/wifi_set.py judges each reading of a speaker the pass saw (one the service's device
+list names, or one that answered): WIFI with its interface, WIRED, UNANSWERED for an unreachable
+speaker or a failed /networkInfo (the stored row keeps its last good read), UNCLEAR for an unclear
+answer (no row changes), nothing for an excluded speaker (exact match on device id or name). A
+connected Wi-Fi interface whose name Interface refuses is UNCLEAR with one warning naming the
+speaker and the value's length, never the value (D-4). record_wifi_set writes the entries; a
+WifiStoreError is a warning, never a failed pass.
+
+Rows leave the set: wifi_speaker carries seen_at, which every entry stamps, and record_wifi_set
+retires, in its one transaction, every row no pass saw for SET_RETIRE_AFTER_S (3600, domain/wifi.py)
+and every row of another speaker at an address a WIFI or WIRED entry answered at. A speaker read at
+its last-known address because the list no longer names it, and silent there, gives no entry, so a
+departed speaker is probed for at most an hour; its samples stay for retention.
 
 run_pass gains wifi_set (None while sampling is off) and records the set right after the site read
-on SITE and STATION passes: every kind reads every speaker, a station pass takes its tick's site
-pass's place (the first pass after a start is one), and a recheck moves nothing but held alerts.
+on SITE and STATION passes, with the device ids SiteReading.listed names: every kind reads every
+speaker, a station pass takes its tick's site pass's place (the first pass after a start is one),
+and a recheck moves nothing but held alerts.
 PassConfig gains wifi_exclude from [watchdog.wifi] exclude; ServePorts gains wifi_set (last field)
 and ServeLoop hands it to every pass. Building the real store for serve is the wiring task's.
 
 Fixtures network_info_wifi.xml and network_info_wired.xml follow the structure measured in design
 section 2. The test double RecordingWifiSet lives in adapters/memory/wifi_set.py.
 
-Memory: per pass one entry per speaker read, held for one write; the parse holds one capped body.
+Memory: per pass one entry per speaker seen, held for one write (the retire runs in SQLite);
+the parse holds one capped body.
 ```
 
 then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t11.txt"` (after
@@ -14126,10 +15200,10 @@ Patch `tests/test_wifi_probe.py` (apply with `git -C "$WT" apply` from a file ho
 
 ```diff
 diff --git a/tests/test_wifi_probe.py b/tests/test_wifi_probe.py
-index ecf673c..25fd4ae 100644
+index b8ce8d0..434485d 100644
 --- a/tests/test_wifi_probe.py
 +++ b/tests/test_wifi_probe.py
-@@ -178,7 +178,9 @@ def test_a_changed_host_key_is_hostkey_and_the_port_is_still_measured(
+@@ -180,7 +180,9 @@ def test_a_changed_host_key_is_hostkey_and_the_port_is_still_measured(
      ssh = _prints(tmp_path, "", code=255, stderr=KEY_CHANGED)
      sample = _probe(tmp_path, ssh, port=listening if port_open else closed)
      assert (sample.ssh_outcome, sample.reachable) == (SshOutcome.HOSTKEY, port_open)
@@ -14146,7 +15220,7 @@ index ecf673c..25fd4ae 100644
 
 Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_sampler.py tests/test_wifi_probe.py -q -p no:cacheprovider`
 
-Expected: `2 errors` during collection, `No module named 'soundtouch_watchdog.adapters.memory.wifi'`; `tests/test_wifi_probe.py` alone: `2 failed, 10 passed` (the host-key fix is not yet the error).
+Expected: `2 errors` during collection, `No module named 'soundtouch_watchdog.adapters.memory.wifi'`; `tests/test_wifi_probe.py` alone: `2 failed, 12 passed` (the host-key fix is not yet the error).
 
 - [ ] **Step 3: Write the implementation**
 
@@ -14758,41 +15832,38 @@ Patch `src/soundtouch_watchdog/adapters/speaker/wifi_probe.py`, `src/soundtouch_
 
 ```diff
 diff --git a/src/soundtouch_watchdog/adapters/speaker/wifi_probe.py b/src/soundtouch_watchdog/adapters/speaker/wifi_probe.py
-index 6b3b78e..4c59702 100644
+index 009df9f..9920545 100644
 --- a/src/soundtouch_watchdog/adapters/speaker/wifi_probe.py
 +++ b/src/soundtouch_watchdog/adapters/speaker/wifi_probe.py
-@@ -9,7 +9,10 @@ its ``reachable`` recorded. The ssh call is one :meth:`SpeakerShell.run
- bounds the call in time and output, so the probe adds nothing of its own to either.
+@@ -12,8 +12,11 @@ never ``lost``, as nothing reached the speaker. One whose wait left ssh too litt
+ in a timeout is ``unusable`` too: this host cut its time short, not the speaker's link.
  
  A sample's ``error`` is taken from ssh's stderr tail only, never from stdout or the shell's
--``detail`` (which falls back to stdout): stdout carries the SSID and the BSSID.
+-``detail`` (which falls back to stdout): stdout carries the SSID and the BSSID. When the call
+-waited for another speaker's first contact and ssh then ran, the error names that wait first.
 +``detail`` (which falls back to stdout): stdout carries the SSID and the BSSID. For a changed host
 +key it is the shell's fix instead: the sentence with the pasteable ``ssh-keygen -R`` naming the
 +address and the ``known_hosts`` path, kept whole (a cut command would not paste), which the
-+sampler's daily warning shows.
++sampler's daily warning shows. When the call waited for another speaker's first contact and ssh
++then ran, the error names that wait first.
  
  Memory: one probe holds at most the shell's output caps (64 KiB of stdout, 16 KiB of stderr) and
  the one sample built from them; nothing grows with the number of probes.
-@@ -80,11 +83,13 @@ class WifiProbe:
-         outcome = classify(
-             result.end, result.returncode, host_key_changed=result.host_key_changed, got_in=got_in(result.stdout)
-         )
-+        # A changed key's stderr is ssh's banner; the owner needs the command that forgets the key.
-+        error_text = result.host_key.fix if result.host_key is not None else result.stderr_tail
-         found = ProbeResult(
-             reachable=reachable,
-             outcome=outcome,
-             stdout=result.stdout,
--            stderr_tail=result.stderr_tail,
-+            stderr_tail=error_text,
-             took_ms=took_ms,
-         )
-         return build_sample(speaker, ts=ts, probe=found)
+@@ -110,6 +113,9 @@ class WifiProbe:
+ 
+ 
+ def _error_line(result: ShellResult) -> str:
++    # A changed key's stderr is ssh's banner; the owner needs the command that forgets the key.
++    if result.host_key is not None:
++        return result.host_key.fix
+     # A NOT_STARTED line already says why ssh never ran; any other end of a call that waited names
+     # the wait first, as what follows (a timeout above all) came after this host cut its time short.
+     if result.waited_for_first_contact and result.end is not RunEnd.NOT_STARTED:
 diff --git a/src/soundtouch_watchdog/domain/wifi.py b/src/soundtouch_watchdog/domain/wifi.py
-index aed7b6f..fc79546 100644
+index a9123e8..39ba549 100644
 --- a/src/soundtouch_watchdog/domain/wifi.py
 +++ b/src/soundtouch_watchdog/domain/wifi.py
-@@ -417,7 +417,8 @@ class ProbeResult:
+@@ -444,7 +444,8 @@ class ProbeResult:
          reachable: Whether port 8090 took a TCP connect within the bound.
          outcome: How the ssh call ended (:func:`classify`).
          stdout: The ssh call's stdout (holds the SSID and the BSSID).
@@ -14802,7 +15873,7 @@ index aed7b6f..fc79546 100644
          took_ms: The probe's wall time.
      """
  
-@@ -455,7 +456,8 @@ class Sample:
+@@ -482,7 +483,8 @@ class Sample:
          tx_packets: Packets sent since association.
          rx_packets: Packets received since association.
          inactive_ms: Milliseconds since the station was last active.
@@ -14818,7 +15889,7 @@ index aed7b6f..fc79546 100644
 
 Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_sampler.py tests/test_wifi_probe.py -q -p no:cacheprovider`
 
-Expected: `27 passed`.
+Expected: `29 passed`.
 
 - [ ] **Step 5: Prove each guard with a mutation battery**
 
@@ -14912,8 +15983,8 @@ Write this spec to `$SCR/battery-t12.json`:
   {
    "label": "probe-error-is-stderr",
    "file": "src/soundtouch_watchdog/adapters/speaker/wifi_probe.py",
-   "old": "error_text = result.host_key.fix if result.host_key is not None else result.stderr_tail",
-   "new": "error_text = result.stderr_tail"
+   "old": "        return result.host_key.fix\n",
+   "new": "        return result.stderr_tail\n"
   }
  ]
 }
@@ -15657,7 +16728,7 @@ index bb3a3dd..a778361 100644
 +    assert [[sample.device_id for sample in samples] for samples in store.rounds] == [[S1.device_id, S2.device_id]]
 +    assert (store.prunes, store.vacuums) == ([], 0)
 diff --git a/tests/test_store_sqlite.py b/tests/test_store_sqlite.py
-index 396fc85..aa2ffd9 100644
+index 66457de..d86a9d4 100644
 --- a/tests/test_store_sqlite.py
 +++ b/tests/test_store_sqlite.py
 @@ -23,6 +23,7 @@ from soundtouch_watchdog.adapters.store.sqlite import (
@@ -15677,7 +16748,7 @@ index 396fc85..aa2ffd9 100644
  
  pytestmark = pytest.mark.os_linux
  
-@@ -690,5 +691,53 @@ def test_the_store_conforms_to_the_sampler_ports(tmp_path: Path) -> None:
+@@ -736,5 +737,53 @@ def test_the_store_conforms_to_the_sampler_ports(tmp_path: Path) -> None:
          sink: SampleSink = db
          wifi_set: WifiSetStore = db
  
@@ -15980,7 +17051,7 @@ index d27ccf5..9436e1b 100644
      "StoredWifiSet",
      "WatchdogDb",
 diff --git a/src/soundtouch_watchdog/adapters/store/sqlite.py b/src/soundtouch_watchdog/adapters/store/sqlite.py
-index c7d8b3a..b3a4dc9 100644
+index 98eed6f..ffdb7d9 100644
 --- a/src/soundtouch_watchdog/adapters/store/sqlite.py
 +++ b/src/soundtouch_watchdog/adapters/store/sqlite.py
 @@ -8,6 +8,8 @@ not had yet. A file a newer release wrote is refused and left untouched
@@ -15992,28 +17063,32 @@ index c7d8b3a..b3a4dc9 100644
  Every connection runs with ``autocommit=True``, so no transaction stays open between two queries: a
  reader left inside one would keep its snapshot, never see a new sample, and stop the WAL checkpoint.
  Every write that spans statements runs in ``BEGIN IMMEDIATE``, which takes the write lock first and
-@@ -29,7 +31,8 @@ Memory: :meth:`WatchdogDb.write_round` holds the one round it is given, :meth:`W
+@@ -29,9 +31,10 @@ Memory: :meth:`WatchdogDb.write_round` holds the one round it is given, :meth:`W
  the one set; :meth:`WatchdogDb.wifi_speakers` and :meth:`WatchdogDb.device_ids` hold one entry per
  speaker, bounded by the speakers sampled within the retention window. Retention and vacuum run
  inside SQLite and load nothing. SQLite's page cache is capped at 2 MB per connection
--(``cache_size=-2000``). Nothing grows with the number of stored samples.
+-(``cache_size=-2000``). Nothing grows with the number of stored samples. On disk, the ``-wal`` may
+-grow while a reader holds back the checkpoint; a writer cuts it back to :data:`WAL_SIZE_LIMIT` when
+-it restarts it.
 +(``cache_size=-2000``), and ``serve`` holds two at most: the sampler's, and a pass's while it writes
-+the set. Nothing grows with the number of stored samples.
++the set. Nothing grows with the number of stored samples. On disk, the ``-wal`` may grow while a
++reader holds back the checkpoint; a writer cuts it back to :data:`WAL_SIZE_LIMIT` when it restarts
++it.
  """
  
  from __future__ import annotations
-@@ -67,6 +70,7 @@ __all__ = [
-     "MIGRATIONS",
+@@ -70,6 +73,7 @@ __all__ = [
      "SCHEMA_V1",
      "SQLITE_FLOOR",
+     "WAL_SIZE_LIMIT",
 +    "PerCallWifiSet",
      "RoundWritten",
      "StoredWifiSet",
      "WatchdogDb",
-@@ -625,3 +629,62 @@ class WatchdogDb:
-         with _translated(), _immediate(self._connection):
+@@ -659,3 +663,62 @@ class WatchdogDb:
              for entry in entries:
                  _record_entry(self._connection, entry, read_at=read_at)
+             _retire(self._connection, entries, read_at=read_at)
 +
 +
 +class PerCallWifiSet:
@@ -16074,7 +17149,7 @@ index c7d8b3a..b3a4dc9 100644
 +        with db:
 +            yield db
 diff --git a/src/soundtouch_watchdog/application/ports.py b/src/soundtouch_watchdog/application/ports.py
-index db8a964..4eb547e 100644
+index 140399b..cf5aa77 100644
 --- a/src/soundtouch_watchdog/application/ports.py
 +++ b/src/soundtouch_watchdog/application/ports.py
 @@ -38,6 +38,7 @@ if TYPE_CHECKING:
@@ -16105,7 +17180,7 @@ index db8a964..4eb547e 100644
  class MakeRepairWriter(Protocol):
      """Build the writer ``serve`` adopts presets through, or ``None`` when the account repair is not live."""
  
-@@ -583,6 +597,14 @@ class WifiSetStore(Protocol):
+@@ -585,6 +599,14 @@ class WifiSetStore(Protocol):
      def record_wifi_set(self, entries: Sequence[WifiSetEntry], *, read_at: int) -> None: ...
  
  
@@ -16120,7 +17195,7 @@ index db8a964..4eb547e 100644
  class WifiProber(Protocol):
      """Probes one speaker's Wi-Fi link once: the sampler's view of ``adapters/speaker/wifi_probe.py``."""
  
-@@ -611,6 +633,7 @@ __all__ = [
+@@ -613,6 +635,7 @@ __all__ = [
      "MakeKeyPresser",
      "MakePresetStorer",
      "MakeRepairWriter",
@@ -16128,7 +17203,7 @@ index db8a964..4eb547e 100644
      "Notifier",
      "Now",
      "OpenSite",
-@@ -623,6 +646,7 @@ __all__ = [
+@@ -625,6 +648,7 @@ __all__ = [
      "RunRepair",
      "RunRepairReset",
      "SampleSink",
@@ -16715,13 +17790,13 @@ Patch `CHANGELOG.md`, `CONFIG.md` (apply with `git -C "$WT" apply` from a file h
 
 ```diff
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 89984ab..a6e6722 100644
+index 2d9b798..2249d41 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -73,6 +73,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
-   to `wlan9` only; another name is left out with a warning giving its length, never the name). A
-   failed `/networkInfo` never makes a speaker unreachable or changes an alert; the speaker keeps
-   what its last good answer recorded. A refused write of the set is a warning, never a failed pass.
+@@ -80,6 +80,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
+   A speaker the service no longer lists and that has not answered for an hour leaves the set, so
+   the sampler stops probing a speaker that left the site; a speaker answering at an address takes
+   it over at once, and the speaker the set held there before leaves the set.
 +- **Wi-Fi sampling runs in `serve`** while `[watchdog.wifi] enabled = true`: right after the start
 +  message, a thread of its own probes every Wi-Fi speaker of the set once per `sample_interval_s`,
 +  on the wall-clock grid, and writes each round into `watchdog.sqlite` in the state directory
@@ -16735,7 +17810,7 @@ index 89984ab..a6e6722 100644
  
  ### Changed
  - A speaker's first ssh contact runs alone, so no two logins append to `known_hosts` at once. The
-@@ -91,7 +101,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
+@@ -99,7 +109,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
    tried again until that has passed, where an ssh that could not connect is tried on the next
    pass. The `ip route` lookup of the default gateway is bounded the same way. The cap lives in a
    new runner, `run_bounded`; `run_command`, which `install-service` uses, is unchanged, so its
@@ -16746,10 +17821,10 @@ index 89984ab..a6e6722 100644
    is checked: letters, digits, `.` and `-`, starting with a letter or digit, at most 253
    characters. Before, these refusals (the user one under its old name `ssh_user`) said only "not
 diff --git a/CONFIG.md b/CONFIG.md
-index 8685ae2..f2387ca 100644
+index d11cb3c..f0dcd1d 100644
 --- a/CONFIG.md
 +++ b/CONFIG.md
-@@ -1225,6 +1225,18 @@ link. Nothing is sampled while `enabled` is false, which is the default. Turn it
+@@ -1227,6 +1227,18 @@ link. Nothing is sampled while `enabled` is false, which is the default. Turn it
  that site's host configuration (`hosts/<hostname>.toml`, see "Configuration Layers"), not in a file
  every site shares.
  
@@ -16774,7 +17849,7 @@ index 8685ae2..f2387ca 100644
 
 Run: `cd "$WT" && .venv/bin/python -m pytest tests/test_process_bounded.py tests/test_sampler.py tests/test_sampler_live.py tests/test_serve_sampler.py tests/test_store_sqlite.py -q -p no:cacheprovider`
 
-Expected: `101 passed`.
+Expected: `104 passed`.
 
 - [ ] **Step 5: Prove each guard with a mutation battery**
 
@@ -16982,23 +18057,31 @@ scratch tool, never committed.
 1. **The site runs a release that knows `[watchdog.wifi]`.** A release before M2 refuses the table
    (`WatchdogSettings` forbids unknown keys: exit 78, `serve` does not start), so the switch goes in
    only after such a release is installed and verified there, never before. How M2 reaches that
-   site is the owner's (Q6).
+   site was settled with CP-1's Q3 (Q6): M1 and M2 ship in one release.
 2. **Switch on at that site only**, through its machine repository: a drop-in setting
    `[watchdog.wifi] enabled = true` (and `exclude` for a speaker that must not be probed), deployed
    and `serve` restarted. Every other site keeps the default `false`, and so creates no
    `watchdog.sqlite`.
-3. **Check it runs**, read-only: `self-check` reports no `ssh-missing`; `watchdog.sqlite` exists in
-   the state directory with mode 0600; its sample count grows each minute
+3. **Check it runs**, read-only, once the first site pass after the restart has written the Wi-Fi
+   set (until then the set is empty and the rounds probe nothing): `self-check` reports no
+   `ssh-missing`; `watchdog.sqlite` exists in the state directory with mode 0600; its sample count
+   grows by N each minute, N being the Wi-Fi speakers in the set less the excluded ones
+   (`SELECT COUNT(*) FROM wifi_speaker WHERE wifi = 1`, read the same way)
    (`python3 -I -c 'import sqlite3,sys; c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro", uri=True); print(c.execute("SELECT COUNT(*) FROM sample").fetchone()[0])' <state dir>/watchdog.sqlite`);
    the journal of the unit holds none of `Wi-Fi sampling is off until serve restarts`,
-   `the Wi-Fi sampler's thread ended`, `Wi-Fi sampling failed`.
-4. **Two whole local days** with both samplers running. Both start their ssh on the full minute, so
+   `the Wi-Fi sampler's thread ended`, `Wi-Fi sampling failed`, `a Wi-Fi sampling round failed`,
+   `Wi-Fi set not recorded`, `a sampling round ran past its minute`.
+4. **Two whole local days** with both samplers running, the first beginning after step 3 passed
+   (the script's `--since`). Both start their ssh on the full minute, so
    each Wi-Fi speaker gets two logins a minute (accepted with Q1).
 5. **Compare** with the script below, run on the site as the service user over the two days, the
-   old log's rotations named too. It keys both sides by (address, wall-clock minute) and reports per
+   old log's rotations named too, with the site's own `python3 -I` (measured read-only 2026-12-20:
+   the site's container runs Python 3.14.4, which reads the script's PEP 758 `except` clause, 3.14
+   or newer, and `sqlite3`'s `autocommit=`, 3.12 or newer, so no other interpreter is needed). It keys both sides by (address, wall-clock minute) and reports per
    address the minutes each side holds and lost and slow found by both, by one side only, or (a
    minute the old sampler calls lost and the new one "no login": a changed host key or a local
-   failure) reclassified. The rule, fixed before the run (D-23): an address is alike when lost and
+   failure) reclassified. The rule, fixed before the run (D-23; Q8 asks the owner, before the run,
+   whether it stays as it is): an address is alike when lost and
    slow each disagree on at most 2 plus 5 % of the minutes either side found. Every address alike:
    M3 starts. Any address not alike: M3 waits, the minutes that disagree are read from both sides
    and the cause is found before the cut-over is planned.
@@ -17246,6 +18329,17 @@ if __name__ == "__main__":
   both sides kept); Task 11's pass step runs after `read_site` and reads no registry field. Every
   task's gate, battery, GREEN and RED were measured again at the rebased states, and the blocks
   below are generated from those.
+- **Found by the lens review of the detailed tasks** (all three changed the built code, not only the
+  text): MID M2 let the wait for another speaker's first contact count against a call's timeout
+  AND read a not-got-in local timeout as `lost`, so a speaker that never reached ssh, or reached it
+  with seconds left, was `lost` against D-5 (D-24, D-25); the set was only ever upserted, so a
+  speaker that left the site was probed every minute for good, and its address, once reused, read
+  as `hostkey` (D-26); and CP-2's rule judged only lost and slow, which the measured base rate
+  barely produces in two days, and never coverage (Q8, D-23 unchanged).
+- **The planner's own fix brief** placed `ShellResult` in `domain/shell.py` and `WifiProbe` in
+  `application/`; both live in `adapters/speaker/` (`ssh.py`, `wifi_probe.py`). Its retirement
+  rule had two gaps the build closed: an `unclear` answer stamps `seen_at`, and rows answered in the
+  same record spare each other at a shared address (D-26).
 
 ## Decisions (autonomous)
 
@@ -17349,6 +18443,52 @@ if __name__ == "__main__":
   slow each disagree on at most 2 plus 5 % of the minutes either side found; a minute the old
   sampler calls lost and the new one "no login" is counted apart. The owner may set another
   threshold before the run, not after it.
+- **D-24 (Task 5, lens review I-1):** a call whose time went before ssh could start (the wait for
+  another speaker's first contact took it all, or nothing was left) ends `RunEnd.NOT_STARTED`, no
+  longer `TIMED_OUT`: classify read that as a timeout of ssh and so as `lost`, though ssh never ran,
+  and `lost` must mean the link (D-5, design 4.4: any other local failure is `unusable`). Its exit
+  stays 124, the call's own bound having run out as `timeout(1)` reports it, so the clock repair's
+  `rc N` text does not change; only `end` tells it apart. The clock repair adds `NOT_STARTED` to the
+  ends that never reached the speaker and keep no repair window.
+- **D-25 (Tasks 5, 7, 9, lens review I-1):** a call that had to wait for another call's first
+  contact (the lock was not free at once) carries `waited_for_first_contact`; if it then ends
+  `TIMED_OUT` without getting in, classify reads `unusable`, since this host cut its time short and
+  the timeout says nothing about the link. A waiting call that got a quick answer from ssh (255, any
+  exit) keeps its normal reading: that end came from the speaker. The probe's error names the wait
+  first. Without this, a speaker that waited for another's stalled first contact and got a few
+  seconds of ssh was still `lost`, the second half of the reviewed scenario.
+- **D-26 (Task 11, lens review I-2):** the set retires a departed speaker. Seen by a pass is a
+  speaker the service's device list names, or one that answered a read; a speaker read only at its
+  last-known address that did not answer gives no entry. Every entry stamps its row's `seen_at`
+  (a new column of the unreleased schema v1, so no migration); `record_wifi_set` then deletes every
+  row not seen for `SET_RETIRE_AFTER_S` = 3600 s, and a speaker that answered (Wi-Fi or wired) at an
+  address deletes every other speaker's row at that address at once. Why an hour: it spans several
+  site passes, so a list that misses a speaker for one pass never drops one that answers, and it
+  bounds the minutes a departed speaker is probed (`lost` each) to 60. Why the address rule: a
+  row left at an address DHCP gave to another speaker would make the sampler log in there and read
+  the other speaker's key as `hostkey`. Two refinements the build needed: an `unclear` answer only
+  stamps `seen_at` (else a listed speaker that answers with an unreadable `/networkInfo` would retire
+  after an hour), and rows answered in the same record spare each other (the live test puts eight
+  speakers on 127.0.0.1). A retired speaker's samples stay until retention ages them out.
+- **D-27 (Task 6, lens review M-3):** self-check looks up the `ssh-keygen` the shell will run
+  (`keygen_beside`) wherever it looks up ssh; ssh found without it is `ssh-missing` naming
+  `ssh-keygen`, since without it every call is a first contact and all of them run one at a time
+  under the process-wide lock, which also feeds D-24 and D-25.
+- **D-28 (Task 8, lens review M-4):** every connection sets `journal_size_limit` to `WAL_SIZE_LIMIT`
+  = 4 MiB, one default autocheckpoint of 1000 4 KiB pages: `serve` keeps the sampler's connection for
+  weeks, and without a limit the `-wal` stays at its high-water mark after a long reader (a
+  report, the CP-2 script) held the checkpoint back. Tested by effect, since the pragma is per
+  connection: another connection grows the `-wal` past 10 MiB, the store's next write cuts it to at
+  most 4 MiB, on a fresh file and a reopened one.
+- **D-29 (Task 12, lens review M-8), accepted:** damage found while `serve` runs is not checked
+  again until the next start: on the sampler's open connection every round is dropped with one
+  warning per wall-clock hour; an open that meets the damage raises `WifiStoreError(DAMAGED)` and
+  ends the thread, which `ServeLoop` revives once per site pass, one error line each. No rounds are
+  written until `serve` restarts, and the owner's notice (D-17) waits for that restart. Accepted because
+  `quick_check` at every revival would read the whole file once per site pass while another
+  connection may be writing, and the gaps are visible: M3's daily report shows the missing minutes.
+  If the owner wants mid-run damage on a notice of its own, it is a change to the revival, not to
+  the store.
 
 ## Self-review record
 
@@ -17403,7 +18543,8 @@ Run against the design (sections 3 to 7, 11, 12, 15) and MID M2 after the tasks 
    built code.
 4. **Absence checks:** none prescribed (no task removes a name a grep must not find).
 5. **Observable pass criteria:** CP-2's checks name what the build records: the file and its mode,
-   a row count, and three exact journal lines taken from `sampler.py` and `serve.py`.
+   a row count growing by the set's size each minute, and six exact journal lines taken from
+   `sampler.py`, `wifi_set.py` and `serve.py`.
 6. **Quoted user decisions:** Q1 (side-by-side run: CP-2 steps 1 to 5, "sampling switchable per
    site" is `enabled` per site's configuration, "comparable output" is the script keyed by address
    and minute); Q3 (one release with M1: Task 14 Step 3); Q5 (site cooldown) is M4's; P-1 (mute
@@ -17412,7 +18553,9 @@ Run against the design (sections 3 to 7, 11, 12, 15) and MID M2 after the tasks 
    speaker, at most `max_parallel` probes of at most 80 KiB plus one copy each; measured at 1 and 8
    flooding speakers, Task 13); a speaker's output (cut at the caps, Task 4's `run_bounded`, now
    unbuffered); `/networkInfo` (the capped body reader); the set (one entry per speaker read);
-   `wifi_speakers` (one row per Wi-Fi speaker; unparsable rows counted, not kept); the host-key
+   `wifi_speakers` (one row per Wi-Fi speaker; unparsable rows counted, not kept; a departed
+   speaker's row retired within `SET_RETIRE_AFTER_S`, D-26); the `-wal` on disk (cut back to
+   `WAL_SIZE_LIMIT`, D-28); the host-key
    warning memory (today's speakers only); the comparison script (the old log's minutes in the
    window, one small tuple each; the database streamed). Time: a flood stops at the cap; a stop waits
    one wave.
@@ -17422,14 +18565,20 @@ Run against the design (sections 3 to 7, 11, 12, 15) and MID M2 after the tasks 
     `os_linux`.
 11. **Code against MID:** MID M2 was rewritten from the built code; where the earlier MID differed,
     "False premises" says so.
-12. **Tests that can show what they claim:** each task's assertion-level RED is its battery (131
+12. **Tests that can show what they claim:** each task's assertion-level RED is its battery (149
     arms); order and state constraints use observable doubles (the first-contact test records start
     and end per call; the stop test records which probes started; the grid tests read each wait).
 13. **Text replaced by a pointer:** none.
-14. **Refusals that must fire:** the load refusals of Task 6 fail at Task 5's state (`53 failed`); the
+14. **Refusals that must fire:** the load refusals of Task 6 fail at Task 5's state (`55 failed`); the
     newer-schema refusal is tested against a real version-2 file (Tasks 8 and 13).
 15. **Changelog:** Tasks 4, 5, 6, 10, 11 and 13 write their entries under `[Unreleased]`; Task 13's
     states what a site with `enabled = true` and one with `false` get.
+16. **Lens review of the detailed tasks** (three Important, eight Minor findings): the two that
+    broke a rule the plan states were fixed in the code and the tasks rebuilt (I-1: D-24, D-25; I-2:
+    D-26); the one that changes the pre-registered CP-2 rule went to the owner (Q8); of the Minor
+    ones, the plan now obeys itself on the CP-2 interpreter (measured), the journal check, the
+    `ssh-keygen` lookup (D-27), the `-wal` limit (D-28), Q6, the pause between tasks, the first
+    rounds before the set exists, and mid-run damage (D-29, accepted).
 
 ## Build and replay record
 
@@ -17452,18 +18601,24 @@ Run against the design (sections 3 to 7, 11, 12, 15) and MID M2 after the tasks 
 - Rebased onto `origin/main` at `c5ed4c1` (see "False premises"), the branch `plan31m2/m2d-onorigin2`:
   Task 4 `ad3c7d5`, Task 5 `7336332`, Task 6 `1e8a8f8`, Task 7 `5aea414`, Task 8 `d4e38d7`, Task 9
   `4ca417a`, Task 10 `ca3ce39`, Task 11 `42a5b39`, Task 12 `09e922a`, Task 13 `9caf643`.
-- `make test` at each of the ten rebased states: `{"result":"pass","stages":6,"scripts":15}`; at the
+- Rebuilt after the lens review (D-24 to D-28), the branch `plan31m2/m2fix` on the same Task 4:
+  Task 5 `d9b9ac1`, Task 6 `83a22e0`, Task 7 `2c1e4f7`, Task 8 `d13ee46`, Task 9 `b08591e` (each fix
+  folded into its task's commit), then Task 10 `c8a1bff`, Task 11 `e90bb89` (with D-26 folded in),
+  Task 12 `02ad2f7` and Task 13 `a05d421` replayed on them (three conflicts, each two additions at
+  one place: `CHANGELOG.md` at Task 10, the probe's error line at Task 12, the store's docstring and
+  `__all__` at Task 13, both sides kept). The blocks below are generated from this branch.
+- `make test` at each state of `plan31m2/m2fix`: `{"result":"pass","stages":6,"scripts":15}`; at the
   last one with this plan in the tree too.
-- Batteries, each run at its own rebased state: Task 4 14 arms, Task 5 9, Task 6 7, Task 7 10, Task 8
-  30, Task 9 5, Task 10 21, Task 11 8, Task 12 14, Task 13 13: 131 arms, every one `KILLED` with
-  pytest's exit 1 (an assertion), baselines green first and last.
-- GREEN and RED as written (Steps 2 and 4) were run at each rebased state and its parent with the
-  task's test files applied; the counts with names stubbed are the builders', measured at
-  `3bc535e`.
+- Batteries, each run at its own state of `plan31m2/m2fix`: Task 4 14 arms, Task 5 12, Task 6 9,
+  Task 7 12, Task 8 31, Task 9 8, Task 10 21, Task 11 15, Task 12 14, Task 13 13: 149 arms, every
+  one `KILLED` with pytest's exit 1 (an assertion), baselines green first and last.
+- GREEN and RED as written (Steps 2 and 4) were run at each state of `plan31m2/m2fix` and its
+  parent with the task's test files applied; the counts with names stubbed are the builders',
+  measured at `3bc535e`.
 - Replay: `replay_m2.py` (scratch) cut each task's "Create" and "Patch" blocks out of this file,
-  applied them in order onto a fresh worktree at `c5ed4c1`, and compared the tree with the rebased
-  commit after each task: identical for Tasks 4 to 13. Control: the same replay of a copy with one
-  line changed inside Task 9's `wifi_probe.py` (`SPEAKER_PORT` to `SPEAKER_PORX`) reported Task 9
+  applied them in order onto a fresh worktree at `c5ed4c1`, and compared the tree with the commit of
+  `plan31m2/m2fix` after each task: identical for Tasks 4 to 13. Control: the same replay of a copy
+  with one character changed inside Task 9's `wifi_probe.py` (in `_WAITED_NOTE`) reported Task 9
   `1 file changed, 1 insertion(+), 1 deletion(-)` and every other task identical.
 - CP-2's comparison script: four tests green and a battery of four arms, every one killed.
 
@@ -17471,7 +18626,8 @@ Run against the design (sections 3 to 7, 11, 12, 15) and MID M2 after the tasks 
 
 Each changes what M2 or the cut-over builds. Q1, Q3 and Q5 are the owner's, asked one at a time at
 CP-1 with upsides, downsides and the recommendation below; answered there: Q1 yes (two days), Q3
-with M2 in one release, Q5 the cooldown wins. Q6 and Q7 come from M2's tasks. Q2 and Q4 were
+with M2 in one release, Q5 the cooldown wins. Q6 and Q7 come from M2's tasks and Q8 from their
+lens review: Q6 is settled by Q3, Q7 is asked at CP-2 and Q8 before its run. Q2 and Q4 were
 settled on 2026-12-18 without asking, each by a rule the owner had already stated; the decision log
 of the main checkout records the reasons, and either is reopened on the owner's word.
 
@@ -17506,17 +18662,44 @@ of the main checkout records the reasons, and either is reopened on the owner's 
   site alert per cooldown, which is what site scope means. Downside: the decided "the unreachable
   mail follows at once" does not hold then (design 13.2). Recommended: the cooldown wins, as
   designed.
-- **Q6. How does M2 reach the sampling site for CP-2?** A release before M2 refuses `[watchdog.wifi]`
-  (exit 78), so the switch waits for a release that knows it. Upside of releasing M1 and M2 together
-  after the merge (as Q3 decided), sampling off by default: the site gets M2 the normal way and no
-  site changes until its owner switches sampling on. Downside: every site gets the release the next
-  morning, before the side-by-side run has shown anything (with sampling off nothing of M2 runs
-  there but the typed ssh results and the first-contact lock of the clock repair). Upside of
-  installing the branch build by hand at that one site: nothing reaches the other sites before CP-2.
-  Downside: the next 06:15 update may replace a hand-installed build with the latest release, which
-  does not know the table (unverified: it depends on how the updater compares versions), so
-  sampling would have to be switched off first or that update fails.
+- **Q6. How does M2 reach the sampling site for CP-2?** SETTLED 2026-12-20 by CP-1's Q3, "Merge to
+  main, release with M2" (CP-2 step 1 follows it). The question as it was put: a release before M2
+  refuses `[watchdog.wifi]` (exit 78), so the switch waits for a release that knows it. Upside of
+  releasing M1 and M2 together after the merge (as Q3 decided), sampling off by default: the site
+  gets M2 the normal way and no site changes until its owner switches sampling on. Downside: every
+  site gets the release the next morning, before the side-by-side run has shown anything (with
+  sampling off nothing of M2 runs there but the typed ssh results and the first-contact lock of the
+  clock repair). Upside of installing the branch build by hand at that one site: nothing reaches the
+  other sites before CP-2. Downside: the next 06:15 update may replace a hand-installed build with
+  the latest release, which does not know the table (unverified: it depends on how the updater
+  compares versions), so sampling would have to be switched off first or that update fails.
   Recommended: release M1 and M2 together after the merge, then switch on at that site.
 - **Q7. After CP-2, does sampling stay on until the cut-over?** Upside of leaving it on: M3 is built
   against real samples, and the cut-over finds a populated database. Downside: two ssh logins a
   minute per Wi-Fi speaker continue until CP-3. Recommended: leave it on.
+- **Q8. Does CP-2's comparison rule (D-23) stay as it is? Asked before the CP-2 run starts.** The
+  rule judges only lost and slow. The measured base rate (design section 2: 6 lost samples in 60894,
+  three speakers, two weeks, about one in 10000 minutes; slow was not counted there) expects about
+  0.3 lost minutes per address in the two days, so with 2 plus 5 % allowed every address is alike
+  whatever the new sampler does, and the rule does not look at coverage: a new sampler that writes
+  every other minute, or marks most minutes "no login", passes, and M3 and the cut-over would rest on
+  a comparison that asserted nothing.
+  (a) **Keep D-23.** Upside: nothing changes, the run starts once M2 is installed there. Downside:
+  as above, alike is near certain and says little.
+  (b) **Add a coverage floor and an "inconclusive" outcome:** per address the new side holds at
+  least 99 % of the grid minutes the old log holds and at most 5 "no login" minutes, and an address
+  with fewer than 5 lost-or-slow minutes on both sides together is "inconclusive" (not alike: the run
+  is extended or judged by hand). Upside: gaps and local failures fail, and a quiet run says it was
+  quiet. Downside: at the measured rate nearly every address is inconclusive after two days (5
+  events would take weeks), so the run ends in an extension or a judgement by hand anyway; the
+  script gains two rules and their arms.
+  (c) **Add per-minute checks of the fields that have data every minute,** with (b)'s coverage floor
+  but without its inconclusive outcome: on at least 99 % of the minutes both sides hold, `reachable`,
+  `connected`, BSSID and frequency agree and the signal agrees within 6 dB (the two logins are
+  seconds apart). Upside: about 2880 comparisons per address in two days, so the new sampler's
+  parsing, interface choice and timing are checked against the old one's on every minute, not on
+  0.3 events. Downside: the 6 dB is a guess (the jitter of two readings seconds apart was never
+  measured), a disagreement can be timing rather than a defect, and the script gains the most code,
+  tests and arms before the run.
+  Recommended: (c), because only fields that have a value every minute can tell a working sampler
+  from a broken one in two days at this base rate; D-23's lost and slow rule stays beside it.
