@@ -420,7 +420,9 @@ def _enter_wal(connection: sqlite3.Connection) -> None:
 
     Two connections creating one new file at once (``serve``'s first start: the sampler's open and
     the first pass's set write) both ask for WAL, and SQLite answers one of them busy at once,
-    without waiting for its busy handler (about one open in a hundred of such a pair). Asked again,
+    without waiting for its busy handler (measured without this retry, with the two connections'
+    statements drifting apart by up to a millisecond: from one pair in 11 to one in 1000 per run of
+    a thousand; none of 2000 pairs started in lockstep). Asked again,
     it finds the file in WAL. An open that waited out the busy timeout is not asked again.
     """
     timeout_ms = int(connection.execute("PRAGMA busy_timeout").fetchone()[0])

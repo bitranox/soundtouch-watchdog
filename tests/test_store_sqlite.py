@@ -490,11 +490,33 @@ def test_a_second_first_open_finds_the_migration_done_while_it_waited(tmp_path: 
 
 #: The two roles that open a new file at once on serve's first start with sampling on: the
 #: sampler's own open and the first site pass's per-call set write.
+#:
+#: Each child sleeps a random 0-1 ms before every statement the store sends, through a connection
+#: factory set in the child alone. Without it the two children run in lockstep and never meet the
+#: race: with the retry in ``_enter_wal`` removed, lockstep children failed 0 first opens of 2000,
+#: jittered ones 54 of 2000, each within milliseconds.
 _FIRST_OPEN_CHILD = """
+import random
+import sqlite3
 import sys
+import time
 from pathlib import Path
 
 from soundtouch_watchdog.adapters.store.sqlite import PerCallWifiSet, WatchdogDb
+
+
+class Jittered(sqlite3.Connection):
+    def execute(self, *args):
+        time.sleep(random.uniform(0, 0.001))
+        return super().execute(*args)
+
+    def executescript(self, *args):
+        time.sleep(random.uniform(0, 0.001))
+        return super().executescript(*args)
+
+
+_connect = sqlite3.connect
+sqlite3.connect = lambda *args, **kwargs: _connect(*args, factory=Jittered, **kwargs)
 
 role = sys.argv[1]
 busy_timeout_ms = int(sys.argv[2])
@@ -509,14 +531,14 @@ for line in sys.stdin:
     except Exception as error:
         print(f"{role}: {type(error).__name__}: {error}", flush=True)
 """
-#: Without the fix SQLite refused one first open in 40 to 80 when the two children's statements
-#: drifted apart by a millisecond or two; started in lockstep on an idle host, none in 3000.
+#: Without the retry in ``_enter_wal`` eight runs of this test all failed, after 33 to 1000 trials
+#: (about one failed trial in 110 overall): a thousand trials meet it.
 _FIRST_OPEN_TRIALS = 1000
 #: The race this test guards is SQLite answering busy sooner than the busy timeout, which fails
 #: as fast with a long timeout as with serve's 5 s. A loaded host can block file creation for
 #: seconds (measured: 2-5 s, up to 9 s), and a child holding the lock inside such a stall made the
 #: other wait out serve's 5 s: an environment stall, not the race. A minute keeps it from reading
-#: as one. A trial costs about 10 ms; one whose child waits the whole minute costs about a minute.
+#: as one. A trial costs about 25 ms; one whose child waits the whole minute costs about a minute.
 _FIRST_OPEN_BUSY_TIMEOUT_MS = 60_000
 #: The test stops after this many failed trials: the assertion shows no more, and a store that
 #: waits out the minute in every trial would otherwise hold the run for hours, not 3 minutes.
