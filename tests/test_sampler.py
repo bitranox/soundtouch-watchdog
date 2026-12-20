@@ -271,6 +271,20 @@ def test_a_round_that_raises_is_logged_and_the_next_round_runs(caplog: pytest.Lo
     assert "the probe broke" in warnings[0]
 
 
+def test_a_round_s_error_line_cuts_every_url_to_its_host(caplog: pytest.LogCaptureFixture) -> None:
+    # The same treatment as the thread's and the run's error lines: an exception's text can quote a
+    # URL carrying credentials, a token in its path or a key in its query.
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1])
+    error = RuntimeError("could not reach https://user:SECRET-PW@hc.example:8443/ping/SECRET-TOKEN?k=SECRET-KEY")
+    prober = ScriptedProber(raise_on={0: error})
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        _ran(_sampler(store, prober, clock), ClockedStop(clock, waits=2))
+    [line] = _warnings(caplog)
+    assert "RuntimeError: could not reach https://hc.example:8443/..." in line
+    assert "SECRET" not in line
+
+
 @pytest.mark.os_linux
 def test_a_stop_during_a_wave_lets_that_wave_finish_and_starts_no_later_wave() -> None:
     clock = FakeClock(NOON + 20)

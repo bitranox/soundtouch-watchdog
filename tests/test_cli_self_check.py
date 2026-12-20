@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import errno
 import json
+import logging
 import os
 import tempfile
 import threading
@@ -989,18 +990,17 @@ def test_sampling_whose_configured_ssh_is_found_is_no_problem(cli_runner: CliRun
     assert _kinds(result) == []
 
 
-@pytest.mark.parametrize(
-    ("clock", "sampling", "states"),
-    [
-        pytest.param(False, True, "Wi-Fi sampling is on", id="sampling"),
-        pytest.param(True, False, "the clock repair is live", id="clock-repair"),
-    ],
-)
-def test_a_found_ssh_whose_ssh_keygen_is_not_found_is_a_problem_naming_ssh_keygen(
-    cli_runner: CliRunner, tmp_path: Path, *, clock: bool, sampling: bool, states: str
+#: The logger self-check's warnings come from.
+_SELF_CHECK_LOGGER = "soundtouch_watchdog.application.self_check"
+
+
+@pytest.mark.parametrize("clock", [False, True], ids=["sampling", "sampling-and-clock-repair"])
+def test_a_found_ssh_whose_ssh_keygen_is_not_found_is_a_problem_while_sampling_is_on(
+    cli_runner: CliRunner, tmp_path: Path, *, clock: bool
 ) -> None:
-    # Without it the speaker shell cannot tell a known speaker: every call is a first contact.
-    data = _ssh_data(tmp_path, clock=clock, sampling=sampling)
+    # Without it the speaker shell cannot tell a known speaker: every call is a first contact, and
+    # the sampler's probes, which would run side by side, run one at a time. Only sampling pays.
+    data = _ssh_data(tmp_path, clock=clock, sampling=True)
     data["watchdog"]["ssh"] = {"binary": _SSH}
     _saved(data)
     result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH}))
@@ -1008,10 +1008,41 @@ def test_a_found_ssh_whose_ssh_keygen_is_not_found_is_a_problem_naming_ssh_keyge
     (problem,) = _envelope(result)["data"]["problems"]
     assert (problem["kind"], problem["message"]) == (
         "ssh-missing",
-        f"{states}, but this user finds no ssh-keygen program '{_KEYGEN}', the one that goes with ssh "
-        f"'{_SSH}': without it every ssh call is a first contact and runs alone under the process-wide "
-        "lock, so serve reaches the speakers one at a time (install the ssh-keygen of that ssh client)",
+        f"Wi-Fi sampling is on, but this user finds no ssh-keygen program '{_KEYGEN}', the one that goes "
+        f"with ssh '{_SSH}': without it every ssh call is a first contact and runs alone under the "
+        "process-wide lock, so the sampler reaches the speakers one at a time (install the ssh-keygen of "
+        "that ssh client)",
     )
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_found_ssh_whose_ssh_keygen_is_not_found_is_only_a_warning_while_sampling_is_off(
+    cli_runner: CliRunner, tmp_path: Path, caplog: pytest.LogCaptureFixture, *, as_json: bool
+) -> None:
+    # A configuration the release before sampling accepted must not fail install-service now: the
+    # clock repair runs its ssh one call at a time, so the first-contact lock never makes it wait.
+    data = _ssh_data(tmp_path, clock=True, sampling=False)
+    data["watchdog"]["ssh"] = {"binary": _SSH}
+    _saved(data)
+    args = ["self-check", "--json"] if as_json else ["self-check"]
+    with caplog.at_level(logging.WARNING, logger=_SELF_CHECK_LOGGER):
+        result = cli_runner.invoke(cli_mod.cli, args, obj=_finding(data, {_SSH: _SSH}))
+    assert result.exit_code == 0, result.output
+    if as_json:
+        assert _kinds(result) == []
+    else:
+        assert _problems(result) == []
+        assert result.stdout.splitlines()[-1] == "all good"
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == _SELF_CHECK_LOGGER and record.levelno == logging.WARNING
+    ]
+    assert warnings == [
+        f"the clock repair is live, and this user finds no ssh-keygen program '{_KEYGEN}', the one that goes "
+        f"with ssh '{_SSH}': no problem while Wi-Fi sampling is off, as the clock repair runs one ssh call at "
+        "a time; with sampling on it is an ssh-missing problem (install the ssh-keygen of that ssh client)"
+    ]
 
 
 # --- the lock -----------------------------------------------------------------------------------

@@ -26,7 +26,11 @@ see whether the watchdog is alive. So it judges the user it runs as, and changes
 * While the clock repair is live (``serve`` then sets reset clocks over ssh) or Wi-Fi sampling is
   on (``serve`` then logs in to the Wi-Fi speakers over ssh), whether this user finds the ssh
   program and the ``ssh-keygen`` that goes with it (:class:`~.ports.Which`), naming what needs
-  them; otherwise neither is looked for, as ``serve`` never runs them then.
+  them; otherwise neither is looked for, as ``serve`` never runs them then. A missing
+  ``ssh-keygen`` is a problem only while sampling is on: without it every ssh call is a first
+  contact and runs alone, which makes the sampler's probes wait for each other, while the clock
+  repair runs one call at a time anyway. With sampling off it is a warning in the log, so a
+  configuration a release before sampling accepted never fails ``install-service`` over it.
 * What the state says: the last completed pass and its age against the site interval, a failing
   streak and whether it was reported, a corrupt notice no message carried yet (the state file's,
   and the Wi-Fi sample database's, each its own problem kind), the alert keys that
@@ -52,6 +56,7 @@ Every problem found is listed; the verdict is the most severe of them.
 from __future__ import annotations
 
 import dataclasses
+import logging
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -99,6 +104,8 @@ __all__ = [
     "state_refusal",
 ]
 
+logger = logging.getLogger(__name__)
+
 #: The kind a refusal names a name lookup the resolver could not answer now with, problem by
 #: problem beside the others (``error.problems`` of the envelope): ``self-check`` refused for a
 #: missing state file beside it names ``state-missing`` and this, so ``install-service`` can tell
@@ -140,7 +147,8 @@ class ProblemKind(StrEnum):
     NOTIFIER_FAILING = "notifier-failing"
     #: Every message is switched off for every configured notifier: serve would send nothing.
     SENDS_NOTHING = "sends-nothing"
-    #: The clock repair is live or Wi-Fi sampling is on, but this user finds no program by the ssh's name.
+    #: The clock repair is live or Wi-Fi sampling is on, but this user finds no program by the ssh's
+    #: name; or sampling is on and it finds no ssh-keygen beside that ssh.
     SSH_MISSING = "ssh-missing"
 
 
@@ -441,28 +449,40 @@ def _configuration_problems(config: SelfCheckConfig) -> tuple[Problem, ...]:
 
 
 def _ssh_problems(ssh: SshUse | None, *, which: Which) -> tuple[Problem, ...]:
-    """Something in ``serve`` runs ssh and this user finds no ssh, or no ssh-keygen; the message names what."""
+    """Something in ``serve`` runs ssh and this user finds no ssh, or no ssh-keygen while sampling.
+
+    The message names what needs ssh. A missing ``ssh-keygen`` while sampling is off is logged as a
+    warning instead, never a problem: see the module.
+    """
     if ssh is None:
         return ()
-    states = " and ".join(need.state for need in ssh.needed_by)
     if which(ssh.binary) is None:
+        states = " and ".join(need.state for need in ssh.needed_by)
         losses = " or ".join(need.loss for need in ssh.needed_by)
         message = (
             f"{states}, but this user finds no ssh program {ssh.binary!r}: serve cannot {losses} "
             "(install an ssh client, or name the one to run in [watchdog.ssh] binary)"
         )
         return (Problem(ProblemKind.SSH_MISSING, message),)
-    if which(ssh.keygen) is None:
-        # serve still runs, so the message says what it costs: the shell cannot tell a speaker it
-        # knows, and the first-contact lock then serialises every call.
-        message = (
-            f"{states}, but this user finds no ssh-keygen program {ssh.keygen!r}, the one that goes with ssh "
-            f"{ssh.binary!r}: without it every ssh call is a first contact and runs alone under the "
-            "process-wide lock, so serve reaches the speakers one at a time (install the ssh-keygen of "
-            "that ssh client)"
+    if which(ssh.keygen) is not None:
+        return ()
+    # serve still runs: the shell cannot tell a speaker it knows, so the first-contact lock takes
+    # every call. Only the sampler's probes, which run side by side, pay for that.
+    keygen = f"this user finds no ssh-keygen program {ssh.keygen!r}, the one that goes with ssh {ssh.binary!r}"
+    if SshNeed.WIFI_SAMPLING not in ssh.needed_by:
+        logger.warning(
+            "%s, and %s: no problem while Wi-Fi sampling is off, as the clock repair runs one ssh call at a "
+            "time; with sampling on it is an ssh-missing problem (install the ssh-keygen of that ssh client)",
+            SshNeed.CLOCK_REPAIR.state,
+            keygen,
         )
-        return (Problem(ProblemKind.SSH_MISSING, message),)
-    return ()
+        return ()
+    message = (
+        f"{SshNeed.WIFI_SAMPLING.state}, but {keygen}: without it every ssh call is a first contact and runs "
+        "alone under the process-wide lock, so the sampler reaches the speakers one at a time (install the "
+        "ssh-keygen of that ssh client)"
+    )
+    return (Problem(ProblemKind.SSH_MISSING, message),)
 
 
 def state_refusal(store: StateStore) -> Problem | None:

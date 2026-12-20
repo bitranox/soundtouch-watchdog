@@ -1147,9 +1147,11 @@ Switching it on, step by step:
 3. Watch the dry-run reports for a week, then set `dry_run = false`. The dry-run week shows
    which clocks the watchdog would set, and nothing about ssh: a dry run never runs it.
 4. Run `self-check` as the user `serve` runs as: while the clock repair is live it reports an
-   `ssh-missing` problem (exit 1) when that user finds no program by the `[watchdog.ssh] binary` name,
-   or finds it but not the `ssh-keygen` that goes with it (beside `binary` when that is a path). It
-   only looks the programs up; it does not log in to a speaker.
+   `ssh-missing` problem (exit 1) when that user finds no program by the `[watchdog.ssh] binary` name.
+   When it finds that program but not the `ssh-keygen` that goes with it (beside `binary` when that
+   is a path), it logs a warning: the repair works without it, as it runs one ssh call at a time
+   (with Wi-Fi sampling on, that is a problem too; see "Wi-Fi sampling"). It only looks the
+   programs up; it does not log in to a speaker.
 5. Only a live report from `serve` itself shows that ssh works where `serve` runs (its user, its
    `PATH`, its service sandbox). Before relying on the repair, for example before retiring a
    clock keeper (INSTALL.md), get one: power-cycle one speaker and read the report of the next
@@ -1283,10 +1285,10 @@ shipped file hid. Besides each key's range, these are refused (exit 78):
 While sampling is on, as while the clock repair is live, the speakers' host keys are kept in
 `known_hosts` in the state directory, so a state directory ssh would read as another path is refused
 (see "Repair: the speaker clock"), and `self-check` reports an `ssh-missing` problem (exit 1) when
-the user it runs as finds no program by the `[watchdog.ssh] binary` name, or finds it but not the
-`ssh-keygen` that goes with it: without that `ssh-keygen` every ssh call is a first contact and runs
-alone, so the speakers are sampled one at a time. Both messages name what needs ssh: the clock
-repair, Wi-Fi sampling, or both.
+the user it runs as finds no program by the `[watchdog.ssh] binary` name, naming what needs ssh:
+the clock repair, Wi-Fi sampling, or both. It reports an `ssh-missing` problem too when that user
+finds the program but not the `ssh-keygen` that goes with it: without that `ssh-keygen` every ssh
+call is a first contact and runs alone, so the speakers are sampled one at a time.
 
 ```toml
 # In the site's hosts/<hostname>.toml: sample every Wi-Fi speaker but one

@@ -53,9 +53,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   both. Its JSON is unchanged. A state directory ssh would misread is refused while sampling is
   on too, naming the sampler.
 - While the clock repair is live or sampling is on, `self-check` also looks up the `ssh-keygen`
-  that goes with the ssh program (beside `[watchdog.ssh] binary` when that is a path); an ssh found
-  without it is an `ssh-missing` problem naming `ssh-keygen`, as without it every ssh call is a
-  first contact and runs alone.
+  that goes with the ssh program (beside `[watchdog.ssh] binary` when that is a path). While
+  sampling is on, an ssh found without it is an `ssh-missing` problem naming `ssh-keygen`: without
+  it every ssh call is a first contact and runs alone, so the sampler reaches the speakers one at
+  a time. While sampling is off it is only a warning in the log, never a problem: the clock repair
+  runs one ssh call at a time anyway, and works without it as before, so a configuration the
+  previous release accepted does not fail `install-service` over it.
 - While sampling is on, `serve`'s start checks the Wi-Fi sample database (`watchdog.sqlite` in the
   state directory) with SQLite's `quick_check`. A damaged one is moved aside with its `-wal` and
   `-shm` (`watchdog.sqlite.corrupt-<epoch seconds>`, the files keeping their suffix after it) and a

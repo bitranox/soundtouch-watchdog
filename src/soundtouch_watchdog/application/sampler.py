@@ -282,9 +282,8 @@ class Sampler:
             # A round never ends the thread: the next minute is sampled whatever broke this one.
             if self._first_this_hour(f"exception:{type(error).__name__}", ts):
                 logger.error(
-                    "a Wi-Fi sampling round failed (%s: %s); the next round runs (logged at most once an hour)",
-                    type(error).__name__,
-                    error,
+                    "a Wi-Fi sampling round failed (%s); the next round runs (logged at most once an hour)",
+                    without_url_secrets(describe_exception(error)),
                 )
 
     def _round(self, store: SamplerStore, *, ts: int, stop: StopSignal) -> None:

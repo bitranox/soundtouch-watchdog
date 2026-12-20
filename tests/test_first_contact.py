@@ -18,14 +18,16 @@ import pytest
 
 from soundtouch_watchdog.adapters.config.watchdog import ClockRepairSettings, SshSettings
 from soundtouch_watchdog.adapters.memory.clock import RecordingCommands
-from soundtouch_watchdog.adapters.process import TIMED_OUT
+from soundtouch_watchdog.adapters.process import NO_ENV_OVERRIDES, TIMED_OUT, run_bounded
 from soundtouch_watchdog.adapters.speaker.ssh import KNOWN_HOSTS_CHECK_TIMEOUT_S, ShellResult, SpeakerShell
 from soundtouch_watchdog.adapters.speaker.ssh_clock import SshClockSetter
 from soundtouch_watchdog.domain.shell import RunEnd, SpeakerAddress
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
+
+    from soundtouch_watchdog.application.install_ports import CommandResult
 
 pytestmark = pytest.mark.os_linux
 
@@ -269,3 +271,40 @@ def test_the_clock_repair_on_another_shell_waits_for_the_same_first_contact(tmp_
     lines = _lines(tmp_path / "ssh.log")
     assert sorted(lines) == ["end 192.0.2.11", "end 192.0.2.12", "start 192.0.2.11", "start 192.0.2.12"]
     assert not _overlapped(lines)
+
+
+class _Timed:
+    """:func:`run_bounded` itself, recording each program's name and the timeout it was given."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, float]] = []
+
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        env_overrides: Mapping[str, str] = NO_ENV_OVERRIDES,
+        drop_env_prefixes: Sequence[str] = (),
+        timeout_s: float,
+    ) -> CommandResult:
+        self.calls.append((argv[0].rsplit("/", 1)[-1], timeout_s))
+        return run_bounded(argv, env_overrides=env_overrides, drop_env_prefixes=drop_env_prefixes, timeout_s=timeout_s)
+
+
+def test_without_ssh_keygen_the_clock_repair_alone_runs_each_ssh_with_its_whole_timeout(tmp_path: Path) -> None:
+    # Sampling off, the clock repair is serve's only ssh. With no ssh-keygen beside ssh every address
+    # is a first contact, but the repair sets one speaker at a time, so the lock is always free: no
+    # call waits, none is cut short, each runs ssh as the release before the lock did.
+    _ssh(tmp_path, sleep_s=0)
+    run = _Timed()
+    shell = SpeakerShell(SshSettings(binary=str(tmp_path / "ssh")), state_dir=tmp_path, run=run)
+    setter = SshClockSetter(ClockRepairSettings(), speaker_shell=shell, run=RecordingCommands())
+    attempts = [setter.set_from(address.text, "192.0.2.1") for address in (FIRST, SECOND, FIRST)]
+    assert not (tmp_path / "ssh-keygen").exists()
+    assert [(attempt.end, attempt.returncode) for attempt in attempts] == [(RunEnd.EXITED, 0)] * 3
+    assert [name for name, _ in run.calls] == ["ssh-keygen", "ssh"] * 3
+    ssh_timeouts = [timeout_s for name, timeout_s in run.calls if name == "ssh"]
+    assert ssh_timeouts == pytest.approx([setter.call_budget_s] * 3, abs=0.5)
+    assert _lines(tmp_path / "ssh.log") == [
+        f"{word} {address.text}" for address in (FIRST, SECOND, FIRST) for word in ("start", "end")
+    ]

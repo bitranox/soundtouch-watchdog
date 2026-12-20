@@ -228,8 +228,9 @@ Ranked by what they could cost.
 ### M2: sampling (built; signatures as committed in Tasks 4 to 13)
 
 Detailed after CP-1 and built before its text was written, like M1. Where this section departs from
-what it said before CP-1, the departure is a false premise or a decision below (D-11 to D-29); the
-lens review of the detailed tasks changed Tasks 5 to 9 and 11 (D-24 to D-29).
+what it said before CP-1, the departure is a false premise or a decision below (D-11 to D-30); the
+lens review of the detailed tasks changed Tasks 5 to 9 and 11 (D-24 to D-29), the final review
+Task 6's self-check (D-30).
 
 - **Typed speaker calls** (Task 4) `domain/shell.py`: `RunEnd` (`EXITED`, `TIMED_OUT`, `OVER_CAP`,
   `NOT_STARTABLE`, `NOT_FOUND`; Task 5 adds `NOT_STARTED`) says how a local call ended, beside the
@@ -258,9 +259,10 @@ lens review of the detailed tasks changed Tasks 5 to 9 and 11 (D-24 to D-29).
   `probe_s > intervals.pass_deadline_s` while sampling is on (D-15). Only M2's keys ship; the
   report's and the import's arrive with M3 and M5 (D-13). While sampling is on, the `known_hosts`
   check and self-check's ssh lookup apply as they do for the live clock repair, and `ssh-missing`
-  names what needs ssh (`SshUse(binary, keygen, needed_by)`); an ssh found without the
-  `ssh-keygen` that goes with it (`keygen_beside`) is `ssh-missing` too, naming `ssh-keygen`
-  (D-27). `ssh-missing` keeps failing an install (D-11).
+  names what needs ssh (`SshUse(binary, keygen, needed_by)`); while sampling is on, an ssh found
+  without the `ssh-keygen` that goes with it (`keygen_beside`) is `ssh-missing` too, naming
+  `ssh-keygen` (D-27); with sampling off that is a logged warning, never a problem (D-30).
+  `ssh-missing` keeps failing an install (D-11).
 - **Domain** (Task 7) `domain/wifi.py`: `SshOutcome` (`ok`, `lost`, `hostkey`, `unusable`) and
   `classify(end, returncode, *, host_key_changed, got_in, waited_for_first_contact=False)`: a
   changed key is `hostkey`; got in (`STATION_MARKER` in stdout): exit 0 `ok`, anything else
@@ -18489,6 +18491,19 @@ if __name__ == "__main__":
   connection may be writing, and the gaps are visible: M3's daily report shows the missing minutes.
   If the owner wants mid-run damage on a notice of its own, it is a change to the revival, not to
   the store.
+- **D-30 (Task 6, final review I-1, amends D-27; decided by the controller):** a missing
+  `ssh-keygen` is a self-check problem (part of `ssh-missing`) only while `[watchdog.wifi] enabled`
+  is on. With sampling off, whatever the clock repair or `[watchdog.ssh] binary` says, it is logged
+  as a warning and is never a problem, so a configuration the release before sampling accepts (a
+  path-form `binary` with no `ssh-keygen` beside it, the clock repair live) cannot fail
+  `install-service`, which the sites' daily updater would answer with a rollback. D-11's ground (a
+  release that cannot run what its configuration asks for) does not hold there: at run time the
+  clock repair is `serve`'s only ssh while sampling is off and sets one speaker at a time, so its
+  call finds the first-contact lock free, takes it without waiting and gives ssh the whole
+  `ssh_timeout_s`; the only cost is one failed start of the missing `ssh-keygen` per call. Pinned
+  by `test_without_ssh_keygen_the_clock_repair_alone_runs_each_ssh_with_its_whole_timeout`. The
+  `ssh-missing` message names Wi-Fi sampling only, since only the sampler's probes, which run side
+  by side, pay for the serialised calls.
 
 ## Self-review record
 
