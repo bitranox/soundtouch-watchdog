@@ -3,10 +3,10 @@
 It is the non-systemd route install-service's INSTALL.md section points at: one service running
 `uvx soundtouch-watchdog==<pinned version> serve` on the uv-maintained image (design correction 8,
 docs/plans/2026-09-27-soundtouch-watchdog-implementation.md), since stock python slim images have
-no uv, plus ``compose.prerelease.yaml``, the override that runs a locally built wheel before the
-first release. These tests never start a container (the brief forbids it): they load the YAML and
-check its shape, and replay INSTALL.md's deployment-directory steps with `docker compose config`
-for real only when docker is installed here.
+no uv, plus ``compose.prerelease.yaml``, the optional override that runs a locally built wheel
+of an unreleased checkout. These tests never start a container (the brief forbids it): they load
+the YAML and check its shape, and replay INSTALL.md's deployment-directory steps with
+`docker compose config` for real only when docker is installed here.
 """
 
 from __future__ import annotations

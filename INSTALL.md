@@ -10,9 +10,9 @@ isolated environments and system package managers. Pick the option that matches 
 > default, uv will download Python if a version cannot be found"). The pip and pipx routes need a
 > Python 3.15 that is already installed.
 
-> Until version 1 is released the package is not on PyPI, so every PyPI form below finds nothing:
-> build a wheel from the checkout instead, as "Running as a service", "Before the first release:
-> build the wheel" describes.
+> Every form below installs a release from PyPI. To run an unreleased checkout instead (`main`
+> between releases), build a wheel from it, as "Running as a service", "Running an unreleased
+> checkout: build the wheel" describes.
 
 
 ## We recommend `uv` to install the package
@@ -86,12 +86,12 @@ that release wrote it (every value commented out, so it sets nothing). One you e
 place, and `config-deploy` names it in a warning: a key you uncommented there still applies, so
 move it to `config.toml` (`hosts/<hostname>.toml` for a host layer), then delete the file.
 
-### Before the first release: build the wheel
+### Running an unreleased checkout: build the wheel
 
-Until version 1 is released, `soundtouch-watchdog` is not on PyPI, so `uv tool install
-soundtouch-watchdog` and `uvx soundtouch-watchdog==0.3.2` find nothing. Both routes then run a
-wheel built from this checkout instead; each step below that differs says so ("before the first
-release" / "after the v1 release"). Build it in the checkout:
+Both routes below install a release from PyPI: Route A with `uv tool install soundtouch-watchdog`,
+Route B with `uvx soundtouch-watchdog==0.3.2`. To run a checkout that is not released yet (`main`
+between releases), build a wheel from it and run that instead. This is optional; each step below
+that differs says so ("from PyPI" / "from the checkout"). Build it in the checkout:
 
 ```bash
 uv build --wheel
@@ -139,20 +139,20 @@ which can sit under a home directory (a `~/.local/bin/python3.15`, say), and `in
 refuses the result. `--python 3.15` picks the version the package needs. `"$(command -v uv)"` hands `sudo` the `uv` you run, since
 `sudo`'s own `PATH` may not include it.
 
-Before the first release, from the wheel built above (in the checkout):
-
-```bash
-sudo env UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools \
-  UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_MANAGED_PYTHON=1 \
-  "$(command -v uv)" tool install --python 3.15 ./dist/soundtouch_watchdog-0.3.2-py3-none-any.whl
-```
-
-After the v1 release, from PyPI:
+From PyPI:
 
 ```bash
 sudo env UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools \
   UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_MANAGED_PYTHON=1 \
   "$(command -v uv)" tool install --python 3.15 soundtouch-watchdog
+```
+
+Or, to run an unreleased checkout, from the wheel built above (in the checkout):
+
+```bash
+sudo env UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools \
+  UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_MANAGED_PYTHON=1 \
+  "$(command -v uv)" tool install --python 3.15 ./dist/soundtouch_watchdog-0.3.2-py3-none-any.whl
 ```
 
 Check that uv reads the three directory variables (the help of `uv tool install` does not list
@@ -166,7 +166,7 @@ soundtouch-watchdog --version
 
 prints `soundtouch-watchdog version 0.3.2`.
 
-**After rebuilding at the same version** (see "Before the first release"), re-install with
+**After rebuilding at the same version** (see "Running an unreleased checkout"), re-install with
 `--reinstall --no-cache` added to the `tool install` line above, then compare the files the
 installed copy holds with the files the wheel lists: a wheel's `RECORD` names every file it
 contains with its hash, and the installed `RECORD` keeps those lines, so the two agree only when
@@ -494,12 +494,12 @@ version it needs.
 `docs/examples/compose.yaml` is the full, commented file (image, volumes, the state directory
 setting, the pinned package version, the stop grace period and the restart policy are all
 explained inline there), `docs/examples/soundtouch-watchdog.env.example` the secrets template,
-and `docs/examples/compose.prerelease.yaml` the override that runs the wheel before the first
-release. Compose resolves `./soundtouch-watchdog.env` and `./config` against the directory of
-the compose file, so the files go into a **deployment directory outside the checkout** (here
-`/opt/soundtouch-watchdog`), and every `docker compose` command runs there. The filled-in env
-file holds secrets: it lives only there, readable by root only (`.gitignore` also lists
-`soundtouch-watchdog.env`, a second guard should a copy land in a checkout).
+and `docs/examples/compose.prerelease.yaml` the optional override that runs a wheel built from an
+unreleased checkout. Compose resolves `./soundtouch-watchdog.env` and `./config` against the
+directory of the compose file, so the files go into a **deployment directory outside the
+checkout** (here `/opt/soundtouch-watchdog`), and every `docker compose` command runs there.
+The filled-in env file holds secrets: it lives only there, readable by root only (`.gitignore`
+also lists `soundtouch-watchdog.env`, a second guard should a copy land in a checkout).
 
 From the checkout:
 
@@ -507,7 +507,7 @@ From the checkout:
 sudo install -d -m 0755 /opt/soundtouch-watchdog /opt/soundtouch-watchdog/config
 sudo install -m 0644 docs/examples/compose.yaml /opt/soundtouch-watchdog/
 sudo install -m 0600 docs/examples/soundtouch-watchdog.env.example /opt/soundtouch-watchdog/soundtouch-watchdog.env
-# before the first release only: the override and the wheel built above
+# an unreleased checkout only: the override and the wheel built above
 sudo install -m 0644 docs/examples/compose.prerelease.yaml /opt/soundtouch-watchdog/
 sudo install -d -m 0755 /opt/soundtouch-watchdog/wheels
 sudo install -m 0644 dist/soundtouch_watchdog-0.3.2-py3-none-any.whl /opt/soundtouch-watchdog/wheels/
@@ -553,9 +553,17 @@ sudo docker run --rm --user 0 \
   chown -R 10001:10001 /state /cache
 ```
 
-Before the first release, name both compose files on every command (the image only has
-`uv`/`uvx` on `PATH`, not a standalone `soundtouch-watchdog`, so `self-check` and `test-alert`
-run through `uvx` the same way the service does):
+`compose.yaml` alone installs the pinned version from PyPI (the image only has `uv`/`uvx` on
+`PATH`, not a standalone `soundtouch-watchdog`, so `self-check` and `test-alert` run through
+`uvx` the same way the service does):
+
+```bash
+sudo docker compose config -q   # validates, starts nothing
+sudo docker compose up -d --force-recreate
+sudo docker compose exec soundtouch-watchdog uvx soundtouch-watchdog==0.3.2 self-check
+```
+
+To run an unreleased checkout instead, name both compose files on every command:
 
 ```bash
 sudo docker compose -f compose.yaml -f compose.prerelease.yaml config -q   # validates, starts nothing
@@ -574,14 +582,8 @@ sudo docker volume rm soundtouch-watchdog-uv-cache
 # up -d --force-recreate
 ```
 
-After the v1 release, `compose.yaml` alone installs the pinned version from PyPI: delete
-`compose.prerelease.yaml` and `wheels/`, and drop the `-f` options:
-
-```bash
-sudo docker compose config -q
-sudo docker compose up -d --force-recreate
-sudo docker compose exec soundtouch-watchdog uvx soundtouch-watchdog==0.3.2 self-check
-```
+To go back to the release on PyPI, delete `compose.prerelease.yaml` and `wheels/` and drop the
+`-f` options from every command.
 
 A container that restart-loops with `uv`'s own error in `docker compose logs`, either `` `<pkg>`
 was filtered by `exclude-newer` `` or `only <pkg><=<version> is available`, means the
@@ -589,16 +591,16 @@ was filtered by `exclude-newer` `` or `only <pkg><=<version> is available`, mean
 than a package upload uv now needs: a dependency floor in `pyproject.toml` moved past it (a `bmk`
 gate run raises floors to the newest PyPI release on its own). Raise `exclude-newer` to at or
 after that upload (check the package's PyPI release history for the date), redeploy
-`compose.yaml`, and recreate the container on the edited file. Before the first release:
-
-```bash
-sudo docker compose -f compose.yaml -f compose.prerelease.yaml up -d --force-recreate
-```
-
-After it:
+`compose.yaml`, and recreate the container on the edited file:
 
 ```bash
 sudo docker compose up -d --force-recreate
+```
+
+With the override for an unreleased checkout:
+
+```bash
+sudo docker compose -f compose.yaml -f compose.prerelease.yaml up -d --force-recreate
 ```
 
 Compose does not hash the `configs:` block's inline content, so a plain `up -d` keeps the container

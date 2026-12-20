@@ -1,11 +1,11 @@
-# Before the first release only: soundtouch-watchdog is not on PyPI yet, so compose.yaml's
-# `uvx soundtouch-watchdog==<version>` cannot resolve. This override runs the wheel you built
-# with `uv build --wheel` instead (INSTALL.md, "Before the first release"). Copy it beside
-# compose.yaml in the deployment directory, copy the wheel into wheels/ there, and name both
-# files on every command, this one last so its settings win:
+# Optional: runs an unreleased checkout (main between releases) instead of the release on PyPI.
+# compose.yaml alone runs `uvx soundtouch-watchdog==<version>` from PyPI; this override runs the
+# wheel you built with `uv build --wheel` instead (INSTALL.md, "Running an unreleased
+# checkout"). Copy it beside compose.yaml in the deployment directory, copy the wheel into
+# wheels/ there, and name both files on every command, this one last so its settings win:
 #   docker compose -f compose.yaml -f compose.prerelease.yaml config -q
 #   docker compose -f compose.yaml -f compose.prerelease.yaml up -d --force-recreate
-# Drop it (and wheels/) once the release is on PyPI: compose.yaml alone is the released route.
+# Drop it (and wheels/) to go back to the release on PyPI: compose.yaml alone is that route.
 
 services:
   soundtouch-watchdog:
