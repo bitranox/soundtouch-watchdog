@@ -30,17 +30,6 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - CONFIG.md describes the three registry findings and the limit none of them covers: an entry on a
   Bose cloud host is never judged (it is what AfterTouch's DNS mode advertises), so one advertised
   while DNS mode is off raises no finding.
-
-### Rollback
-- A state file holding a `registry-entry-missing` or `registry-unreadable` key is read by an
-  earlier release as corrupt (copied to `<state file>.corrupt-<epoch>` and replaced with a fresh
-  state, with the losses the 0.3.0 rollback note lists). A key stays while its fault stands and,
-  once it alerted, until the cooldown of its last alert (`cooldown_s`, 6 hours by default) is over
-  after its recovery went out; one that never alerted is dropped on the first pass that reads the
-  registry clean. Roll back once the registry reads clean again and the recovery of any such
-  alert went out more than `cooldown_s` ago.
-
-### Added
 - **`[watchdog.wifi]`**, shipped in `68-watchdog-reachability.toml` and off by default
   (`enabled = false`): the settings of the Wi-Fi sampler, `exclude`, `sample_interval_s`,
   `tcp_timeout_s`, `ssh_timeout_s`, `max_parallel` and `retention_days`. They are checked whether
@@ -168,6 +157,15 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   whose name holds a secret-looking word such as `pass` or `_key`. The secrets stay masked:
   `[email] smtp_password`, `[watchdog.admin] password`, `[watchdog.ntfy] token` and
   `[watchdog.heartbeat] secret_url`. Log events were not affected.
+
+### Rollback
+- A state file holding a `registry-entry-missing` or `registry-unreadable` key is read by an
+  earlier release as corrupt (copied to `<state file>.corrupt-<epoch>` and replaced with a fresh
+  state, with the losses the 0.3.0 rollback note lists). A key stays while its fault stands and,
+  once it alerted, until the cooldown of its last alert (`cooldown_s`, 6 hours by default) is over
+  after its recovery went out; one that never alerted is dropped on the first pass that reads the
+  registry clean. Roll back once the registry reads clean again and the recovery of any such
+  alert went out more than `cooldown_s` ago.
 
 ## [0.3.2] - 2026-12-18
 
