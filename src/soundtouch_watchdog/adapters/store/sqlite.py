@@ -128,6 +128,15 @@ CREATE TABLE import_done (
 MIGRATIONS: tuple[tuple[int, str], ...] = ((1, SCHEMA_V1),)
 
 _NEWEST = MIGRATIONS[-1][0]
+#: The distinct device ids of ``sample`` in key order, one index search per id (``device_ids``).
+_DEVICE_IDS = """
+WITH RECURSIVE ids(id) AS (
+    SELECT min(device_id) FROM sample
+    UNION ALL
+    SELECT (SELECT min(device_id) FROM sample WHERE device_id > ids.id) FROM ids WHERE ids.id IS NOT NULL
+)
+SELECT id FROM ids WHERE id IS NOT NULL
+"""
 _PRIVATE_FILE = 0o600
 _INCREMENTAL = 2
 #: The size a writer cuts the ``-wal`` back to when it restarts it after a checkpoint: one default
@@ -597,14 +606,18 @@ class WatchdogDb:
     def device_ids(self) -> tuple[str, ...]:
         """List the speakers that have samples, for retention.
 
+        A skip scan: each step asks the primary key for the smallest id above the last one, so the
+        read costs one index search per speaker, where ``SELECT DISTINCT`` walks every row of the
+        table (a ``WITHOUT ROWID`` table is its primary-key B-tree), the whole file once an hour.
+
         Returns:
-            The distinct device ids, sorted.
+            The distinct device ids, sorted as ``SELECT DISTINCT ... ORDER BY device_id`` sorts them.
 
         Raises:
             WifiStoreError: The read was refused.
         """
         with _translated():
-            rows = self._connection.execute("SELECT DISTINCT device_id FROM sample ORDER BY device_id")
+            rows = self._connection.execute(_DEVICE_IDS)
             return tuple(str(row[0]) for row in rows)
 
     def wifi_speakers(self) -> StoredWifiSet:

@@ -228,7 +228,7 @@ Ranked by what they could cost.
 ### M2: sampling (built; signatures as committed in Tasks 4 to 13)
 
 Detailed after CP-1 and built before its text was written, like M1. Where this section departs from
-what it said before CP-1, the departure is a false premise or a decision below (D-11 to D-30); the
+what it said before CP-1, the departure is a false premise or a decision below (D-11 to D-31); the
 lens review of the detailed tasks changed Tasks 5 to 9 and 11 (D-24 to D-29), the final review
 Task 6's self-check (D-30).
 
@@ -325,8 +325,9 @@ Task 6's self-check (D-30).
   (a daemon thread named `wifi-sampler`), `alive`, `refused`, `ended_by`, `join(timeout_s)`. The
   round's `ts` is the next grid minute strictly after the wall clock, waited for with
   `stop.wait` (monotonic); a clock stepped back waits again, one stepped forward runs the current
-  minute and leaves the skipped ones as gaps. Probes run in waves of `max_parallel` on one pool, the
-  stop checked before each wave, so a stop waits for one wave at most (D-20); the samples gathered,
+  minute and leaves the skipped ones as gaps. Probes run on one pool of `max_parallel` workers, each
+  probe checking the stop before it starts, so a stop waits for the running probes only (D-20,
+  amended by D-31); the samples gathered,
   a partial round included, go out in one `write_round`. Warnings: an overrun episode one at its
   start and one naming the minutes skipped at its end (D-9 c); a collision run (`ignored > 0`) one;
   each `WifiStoreError` fault one per wall-clock hour (a `DAMAGED` file drops rounds until the next
@@ -2546,7 +2547,7 @@ there with every arm killed by an assertion. The blocks below are generated from
 (new files that are not Python, such as fixtures, come as Patch blocks too, so their bytes survive
 exactly). Replaying the blocks onto `c5ed4c1` reproduces each task's tree byte for byte (see "Build
 and replay record"), as each task was built; what the reviews after that changed is in the decisions
-(D-10, D-30) and in the notes under Tasks 6 and 12, not in the blocks. The "Produces" lines are read off each commit's `__all__` with `ast`.
+(D-10, D-30, D-31) and in the notes under Tasks 6 and 12, not in the blocks. The "Produces" lines are read off each commit's `__all__` with `ast`.
 
 Tasks 4 and 5 finish the speaker shell M2 needs (typed ends, one injected shell, the first-contact
 lock); Tasks 6 to 9 add the settings, the pure rules, the store and the probe, none of them reached
@@ -14873,7 +14874,9 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
 
 > **As the code now stands (`f0116a8`; the dedicated review):** the round error line passes through
 > `without_url_secrets(describe_exception(error))`, not `type(error).__name__` and the bare error.
-> `_FAULT_TEXT` is a read-only mapping pinned
+> The waves below are one bounded pool (D-31): `_probe` maps `_probe_unless_stopped` over the set on
+> a `ThreadPoolExecutor(max_workers=max_parallel)`, each probe returning `None` without probing once
+> the stop is set, the `None`s dropped. `_FAULT_TEXT` is a read-only mapping pinned
 > to `StoreFault` by a doctest; the hourly cap is `HourlyCap` in `application/wifi_set.py`, shared
 > with the set writer; the exclude list is matched by `domain.wifi.excludes`.
 
@@ -18313,7 +18316,8 @@ if __name__ == "__main__":
   local timeout (124) from a remote command that exited 124 after ssh got in; M1's int sentinels
   needed a typed end (`RunEnd`) beside them first (Task 4, D-12).
 - **MID M2, the stop "calls `executor.shutdown(wait=True, cancel_futures=True)`".** Built as waves:
-  the stop is checked before each wave, so a stop waits for one wave by construction (D-20).
+  the stop is checked before each wave, so a stop waits for one wave by construction (D-20). Since
+  D-31 one pool, every probe checking the stop before it starts.
 - **MID M2, damage while `serve` runs: "a `sqlite3.DatabaseError`".** Application code may not import
   the adapter or `sqlite3` (import-linter), so it could not tell a busy file from a full disk from a
   damaged one. The store raises the domain's `WifiStoreError` naming a `StoreFault` (D-16).
@@ -18455,7 +18459,7 @@ if __name__ == "__main__":
   and of 8 flooding speakers, not by a child's RSS as D-7 does for the report: the probe's buffers
   are Python allocations, and SQLite holds one round of a few rows. The test found the buffered
   readers that `run_bounded` now goes without.
-- **D-20 (Task 12):** probes run in waves of `max_parallel` with the stop checked before each wave;
+- **D-20 (Task 12; amended by D-31):** probes run in waves of `max_parallel` with the stop checked before each wave;
   the samples a stopped round gathered are written (they are measurements); a stopped round skips
   retention.
 - **D-21 (Task 11):** site and station passes record the set (both read every speaker), rechecks do
@@ -18540,6 +18544,21 @@ if __name__ == "__main__":
   the text as it stands. Replaying Task 6 from this plan must take `self_check.py`, its test and the
   battery arm from `f0116a8`, and Task 12's round error line from `f0116a8` too (its M-2: the line
   passes through `without_url_secrets(describe_exception(...))`), not from the blocks.
+- **D-31 (Task 12, dedicated performance review m-2, amends D-20; decided by the controller):** probes
+  run on one pool of `max_parallel` workers for the round, each worker taking the next speaker as
+  its probe ends, instead of waves. With waves, one stalled speaker held its whole wave and every
+  later wave for up to `tcp_timeout_s + ssh_timeout_s`; on the pool it holds one worker. Every
+  probe checks the stop as it is about to start and returns no sample once it is set, so a stop
+  still waits for the probes already running only, and a round still takes at most
+  `ceil(speakers / max_parallel)` worst cases, the waves' own bound, within its deadline. The
+  samples keep the set's order. Pinned by
+  `test_two_stalled_probes_among_more_than_the_cap_do_not_hold_the_others_back` (six speakers, three
+  workers, two stalled: the other four end within 1 s, RED on the waves) and
+  `test_a_stop_while_probes_stall_waits_only_for_the_running_ones_and_starts_none_queued` (the stop
+  ends within 1 s of the running probes' release, no queued probe starts). The same review's m-1:
+  `device_ids` reads the speakers by a skip scan of the primary key (one index search per id)
+  instead of `SELECT DISTINCT`, which walked the whole table once an hour; the answer is pinned
+  equal to `DISTINCT`'s.
 
 ## Self-review record
 

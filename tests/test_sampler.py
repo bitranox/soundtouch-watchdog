@@ -1,4 +1,4 @@
-"""The Wi-Fi sampler: rounds on the wall-clock grid, probes in waves, its warnings capped, retention hourly.
+"""The Wi-Fi sampler: rounds on the wall-clock grid, probes on a bounded pool, its warnings capped, retention hourly.
 
 The sampler runs on its ports only: :class:`MemoryWifiStore` is its database (rounds, prunes, the
 Wi-Fi set), :class:`ScriptedProber` its prober, and a :class:`ClockedStop` (or a
@@ -35,6 +35,7 @@ from soundtouch_watchdog.domain.shell import SpeakerAddress
 from soundtouch_watchdog.domain.wifi import Interface, SshOutcome, WifiSpeaker
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from datetime import tzinfo
 
     from soundtouch_watchdog.application.serve import StopSignal
@@ -295,7 +296,7 @@ def test_a_round_s_error_line_cuts_every_url_to_its_host(caplog: pytest.LogCaptu
 
 
 @pytest.mark.os_linux
-def test_a_stop_during_a_wave_lets_that_wave_finish_and_starts_no_later_wave() -> None:
+def test_a_stop_during_a_probe_lets_it_finish_and_starts_no_queued_probe() -> None:
     clock = FakeClock(NOON + 20)
     store = MemoryWifiStore([S1, S2, S3])
     gate = threading.Event()
@@ -318,9 +319,78 @@ def test_a_stop_during_a_wave_lets_that_wave_finish_and_starts_no_later_wave() -
         stop.set()
         sampler.join(5.0)
     assert not sampler.alive
-    # The running probe ended, no second or third wave started, and the one sample was written.
+    # The running probe ended, neither queued probe started, and the one sample was written.
     assert (prober.started, prober.ended) == ([S1.device_id], [S1.device_id])
     assert [[sample.device_id for sample in samples] for samples in store.rounds] == [[S1.device_id]]
+    assert elapsed < 1.0
+
+
+def _until(done: Callable[[], bool], *, within_s: float) -> float | None:
+    """Seconds until ``done`` holds, polled every 10 ms; ``None`` when it did not within ``within_s``."""
+    started = time.monotonic()
+    while time.monotonic() - started < within_s:
+        if done():
+            return time.monotonic() - started
+        time.sleep(0.01)
+    return None
+
+
+@pytest.mark.os_linux
+def test_two_stalled_probes_among_more_than_the_cap_do_not_hold_the_others_back() -> None:
+    # Six speakers, three probes at a time, the first two stalled: the other four are each probed as
+    # a worker frees, long before the stalled two end, and the round keeps the set's order (D-31).
+    clock = FakeClock(NOON + 20)
+    speakers = [_speaker(number) for number in range(1, 7)]
+    store = MemoryWifiStore(speakers)
+    stalled = threading.Event()
+    held = ProbeScript(hold=stalled)
+    prober = ScriptedProber(scripts={speakers[0].device_id: held, speakers[1].device_id: held})
+    stop = ClockedStop(clock, waits=1)
+    sampler = _sampler(store, prober, clock, max_parallel=3)
+    rest = {speaker.device_id for speaker in speakers[2:]}
+    sampler.start(stop)
+    try:
+        elapsed = _until(lambda: rest <= set(prober.ended), within_s=5.0)
+        stalled_still = not stalled.is_set() and len(prober.ended) == len(rest)
+    finally:
+        stalled.set()
+        sampler.join(10.0)
+        stop.set()
+        sampler.join(5.0)
+    assert elapsed is not None
+    assert elapsed < 1.0
+    assert stalled_still
+    assert [sample.device_id for sample in store.rounds[0]] == [speaker.device_id for speaker in speakers]
+
+
+@pytest.mark.os_linux
+def test_a_stop_while_probes_stall_waits_only_for_the_running_ones_and_starts_none_queued() -> None:
+    # Five speakers, two probes at a time, every probe stalled: the stop lets the two running ones
+    # end, the three queued never start, and the stop costs no more than the running probes' end.
+    clock = FakeClock(NOON + 20)
+    speakers = [_speaker(number) for number in range(1, 6)]
+    store = MemoryWifiStore(speakers)
+    gate = threading.Event()
+    prober = ScriptedProber(gate=gate)
+    stop = ClockedStop(clock, waits=5)
+    sampler = _sampler(store, prober, clock, max_parallel=2)
+    sampler.start(stop)
+    try:
+        assert _until(lambda: len(prober.started) == 2, within_s=5.0) is not None
+        stop.set()
+        released = time.monotonic()
+        gate.set()
+        sampler.join(5.0)
+        elapsed = time.monotonic() - released
+    finally:
+        gate.set()
+        stop.set()
+        sampler.join(5.0)
+    assert not sampler.alive
+    assert sorted(prober.started) == sorted(prober.ended) == [speakers[0].device_id, speakers[1].device_id]
+    assert [[sample.device_id for sample in samples] for samples in store.rounds] == [
+        [speakers[0].device_id, speakers[1].device_id]
+    ]
     assert elapsed < 1.0
 
 
@@ -412,7 +482,8 @@ def test_a_stopped_round_writes_what_it_gathered_and_leaves_retention_to_the_nex
     sampler = _opened_sampler(StoreOpener(store), clock, prober)
     sampler.start(stop)
     try:
-        assert prober.entered.wait(5.0)
+        # Both probes running: a probe a worker has not yet started when the stop comes never runs.
+        assert _until(lambda: len(prober.started) == 2, within_s=5.0) is not None
         stop.set()
     finally:
         gate.set()

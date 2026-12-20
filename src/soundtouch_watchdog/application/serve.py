@@ -148,12 +148,13 @@ the floor, which leave sampling off until a restart while the passes run on), is
 and started anew, at most once per site pass. After the stop the loop joins the sampler for at most
 one speaker's worst case (``ServeConfig.wifi_probe_s``, ``tcp_timeout_s + ssh_timeout_s``) plus
 :data:`SAMPLER_JOIN_MARGIN_S`. That adds nothing to the figure above: the sampler sees the same
-stop, so the wave it was running when the stop came ends within one speaker's worst case of the
-stop, WHILE the running pass finishes, and its one write follows; that worst case is at most the
-pass deadline (the settings refuse more while sampling is on), and every stop latency is at least
-the pass deadline plus the margin. So :func:`stop_latency_s` stays the stop's bound. A write that a
-busy database holds past the join's bound is left to the process exit, which ends the daemon thread;
-SQLite rolls that one round back on the next open.
+stop, so the probes it was running when the stop came end within one speaker's worst case of the
+stop (a queued probe starts no more), WHILE the running pass finishes, and its one write
+follows; that worst case is at most the pass deadline (the settings refuse more while sampling is
+on), and every stop latency is at least the pass deadline plus the margin. So
+:func:`stop_latency_s` stays the stop's bound. A write that a busy database holds past the join's
+bound is left to the process exit, which ends the daemon thread; SQLite rolls that one round back
+on the next open.
 """
 
 from __future__ import annotations

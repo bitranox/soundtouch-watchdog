@@ -49,7 +49,7 @@ tcp_timeout_s = 3.0
 # Type: integer, 5..120
 ssh_timeout_s = 30
 
-# Purpose: Speakers probed at once; more are probed in waves
+# Purpose: Speakers probed at once; each further one is probed as a probe ends
 # Type: integer, 1..64
 max_parallel = 8
 

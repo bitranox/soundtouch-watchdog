@@ -92,8 +92,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - **Wi-Fi sampling runs in `serve`** while `[watchdog.wifi] enabled = true`: right after the start
   message, a thread of its own probes every Wi-Fi speaker of the set once per `sample_interval_s`,
   on the wall-clock grid, and writes each round into `watchdog.sqlite` in the state directory
-  (mode 0600, created by `serve`), keeping `retention_days` of samples. A stop of `serve` waits
-  for at most one round's running probes (one speaker's `tcp_timeout_s + ssh_timeout_s`), inside
+  (mode 0600, created by `serve`), keeping `retention_days` of samples. At most `max_parallel`
+  probes run at once, each further speaker probed as a probe ends, so a speaker that stalls holds
+  back no other. A stop of `serve` waits for at most one round's running probes (one speaker's `tcp_timeout_s + ssh_timeout_s`), inside
   the stop timeout `install-service` already gives the unit. A `watchdog.sqlite` a newer release
   wrote is left untouched: sampling is off until `serve` restarts, one error line names the file and
   both schema versions, and the passes run on. A sampler thread that ends any other way is logged as

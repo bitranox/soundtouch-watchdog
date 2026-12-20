@@ -1,4 +1,4 @@
-"""The Wi-Fi sampler: one round per wall-clock grid minute, probed in waves, written as one transaction.
+"""The Wi-Fi sampler: one round per wall-clock grid minute, probed on a bounded pool, written as one transaction.
 
 A round runs at each multiple of ``interval_s`` of the wall clock (design 4.1): it reads the Wi-Fi
 set, leaves out the excluded speakers, probes the rest on a pool of at most ``max_parallel``
@@ -13,12 +13,14 @@ stamped with the round's grid minute. On the grid a minute without a row is a ga
 * A round that ends at or after the next grid minute skips the minutes it ran into. An overrun
   episode logs one warning when it starts and one, naming the minutes skipped, when a round fits
   again (not one per minute: a site always over its minute would log 1440 a day).
-* Speakers are probed in waves of ``max_parallel``; the stop signal is checked before each wave,
-  so a stop waits for the running wave only (one speaker's worst case, ``tcp_timeout_s +
-  ssh_timeout_s``, which the settings keep below the interval) and starts no later one. The
-  samples gathered before a stop are real measurements and are written. Waves rather than one
-  queue of futures: the stop's wait is one wave by construction, with no queued probe left to
-  cancel. The pool lives for one round, so no worker outlives it.
+* Speakers are probed on a pool of ``max_parallel`` workers, each taking the next speaker as soon
+  as its probe ends (D-31), so a stalled speaker holds one worker and no other speaker. Every probe
+  checks the stop signal before it starts, so a stop waits for the probes already running only
+  (one speaker's worst case, ``tcp_timeout_s + ssh_timeout_s``, which the settings keep below the
+  interval) and a queued probe ends at once without probing. A round takes no longer than waves of
+  ``max_parallel`` would at worst (``ceil(speakers / max_parallel)`` worst cases), and usually far
+  less. The samples gathered before a stop are real measurements and are written, in the set's
+  order. The pool lives for one round, so no worker outlives it.
 * Every warning is capped. A store fault (busy, full, damaged, other) on reading the set, writing
   the round or pruning: at most once per wall-clock hour per fault, the round dropped (or
   skipped) and sampling going on every minute. Any other exception in a round: logged with its
@@ -46,7 +48,7 @@ other exception (an open the store refused, a defect outside a round) ends the t
 kept in :attr:`Sampler.ended_by`, and the serve loop starts a new thread at its next site pass,
 naming it; a ``BaseException`` that is not an ``Exception`` ends the thread as well, with nothing
 kept. A stopped round writes what it gathered and leaves retention to the next run, so a stop waits
-for the running wave and that one write only.
+for the running probes and that one write only.
 
 Memory: a round holds the set it read (one :class:`~..domain.wifi.WifiSpeaker` per Wi-Fi speaker),
 one :class:`~..domain.wifi.Sample` per speaker probed, and at most ``max_parallel`` running
@@ -109,7 +111,7 @@ class SamplerConfig:
     Attributes:
         interval_s: Seconds between rounds, a divisor of 3600 (the settings refuse any other).
         exclude: Speakers never probed, by name or device id.
-        max_parallel: The most probes running at once, the size of a wave.
+        max_parallel: The most probes running at once, the size of the round's pool.
         retention_s: How long a sample is kept, seconds.
         tz: The zone whose local day a changed host key is warned about once in; ``None`` for the
             host's own.
@@ -155,7 +157,7 @@ class Sampler:
     """Samples the Wi-Fi speakers once per grid minute until stopped.
 
     Args:
-        config: The cadence, the exclusions, the wave size, the retention and the zone.
+        config: The cadence, the exclusions, the pool size, the retention and the zone.
         ports: The store, the set, the prober and the wall clock.
     """
 
@@ -208,7 +210,7 @@ class Sampler:
         """Open the store, then run a round at every grid minute until ``stop`` is set.
 
         Args:
-            stop: The signal that ends it, checked before each wait and each wave.
+            stop: The signal that ends it, checked before each wait and before each probe starts.
 
         Raises:
             WifiStoreError: The store refused the open (busy past its timeout, damaged).
@@ -297,7 +299,7 @@ class Sampler:
         self._write(store, samples, ts)
         self._warn_host_keys(samples, ts)
         if stop.is_set():
-            # The stop waits for the running wave and its write only; retention is the next run's.
+            # The stop waits for the running probes and their write only; retention is the next run's.
             return
         self._retain(store, ts)
 
@@ -323,16 +325,21 @@ class Sampler:
         )
 
     def _probe(self, speakers: Sequence[WifiSpeaker], *, ts: int, stop: StopSignal) -> list[Sample]:
-        """Probe ``speakers`` in waves of ``max_parallel``; a stop starts no further wave."""
-        size = self._config.max_parallel
-        probe = partial(self._ports.prober.probe, ts=ts)
-        samples: list[Sample] = []
-        with ThreadPoolExecutor(max_workers=size, thread_name_prefix="wifi-probe") as pool:
-            for first in range(0, len(speakers), size):
-                if stop.is_set():
-                    break
-                samples.extend(pool.map(probe, speakers[first : first + size]))
-        return samples
+        """Probe ``speakers`` on a pool of ``max_parallel``; after a stop no further probe starts.
+
+        The samples come back in the order of ``speakers``; a speaker whose turn came after the
+        stop has none.
+        """
+        probe = partial(self._probe_unless_stopped, ts=ts, stop=stop)
+        with ThreadPoolExecutor(max_workers=self._config.max_parallel, thread_name_prefix="wifi-probe") as pool:
+            return [sample for sample in pool.map(probe, speakers) if sample is not None]
+
+    def _probe_unless_stopped(self, speaker: WifiSpeaker, *, ts: int, stop: StopSignal) -> Sample | None:
+        # Checked as each probe is about to start, not once per batch: a queued probe after a stop
+        # ends here at once, so the stop waits for the running probes only.
+        if stop.is_set():
+            return None
+        return self._ports.prober.probe(speaker, ts=ts)
 
     def _write(self, store: SamplerStore, samples: Sequence[Sample], ts: int) -> None:
         if not samples:

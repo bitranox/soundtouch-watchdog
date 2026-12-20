@@ -1248,7 +1248,7 @@ created nor read.
 | `sample_interval_s` | integer         | `60`    | Seconds between two samples of a speaker, on the wall-clock grid: 30..3600 |
 | `tcp_timeout_s`     | number          | `3.0`   | Seconds port 8090 has to accept the connect: above 0, at most 30           |
 | `ssh_timeout_s`     | integer         | `30`    | Seconds one ssh call to the speaker may take, whole: 5..120                |
-| `max_parallel`      | integer         | `8`     | Speakers probed at once, 1..64; more are probed in waves                   |
+| `max_parallel`      | integer         | `8`     | Speakers probed at once, 1..64; each next one as a probe ends              |
 | `retention_days`    | integer         | `14`    | Days of samples kept: 1..365                                               |
 
 Which speakers are Wi-Fi speakers, the pass finds out: while `enabled` is true, every site pass

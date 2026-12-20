@@ -138,19 +138,23 @@ class ProbeScript:
     Attributes:
         outcome: The ssh outcome every probe of the speaker reports.
         error: The sample's ``error`` for an outcome other than ``ok``.
+        hold: An event every probe of this speaker alone waits for (at most ten seconds) before it
+            ends: a stalled speaker among others that answer at once.
     """
 
     outcome: SshOutcome = SshOutcome.OK
     error: str = ""
+    hold: threading.Event | None = None
 
 
 class ScriptedProber:
     """A :class:`~soundtouch_watchdog.application.ports.WifiProber` whose probes a test scripts.
 
     Each probe records its speaker in :attr:`started`, sets :attr:`entered`, waits for ``gate``
-    when one is given (at most ten seconds), moves ``clock`` by the next of ``durations_s``, then
-    raises the exception ``raise_on`` names for its call number (from 0), or returns the sample
-    its speaker's :class:`ProbeScript` describes, and records the speaker in :attr:`ended`.
+    when one is given and for its speaker's :attr:`ProbeScript.hold` (each at most ten seconds),
+    moves ``clock`` by the next of ``durations_s``, then raises the exception ``raise_on`` names for
+    its call number (from 0), or returns the sample its speaker's :class:`ProbeScript` describes,
+    and records the speaker in :attr:`ended`.
 
     Args:
         clock: The wall clock each probe's duration moves; ``None`` for probes that take no time.
@@ -190,10 +194,12 @@ class ScriptedProber:
         self.entered.set()
         if self._gate is not None:
             self._gate.wait(_GATE_LIMIT_S)
+        script = self._scripts.get(speaker.device_id, ProbeScript())
+        if script.hold is not None:
+            script.hold.wait(_GATE_LIMIT_S)
         self._take_time()
         if call in self._raise_on:
             raise self._raise_on[call]
-        script = self._scripts.get(speaker.device_id, ProbeScript())
         found = ProbeResult(reachable=True, outcome=script.outcome, stdout="", stderr_tail=script.error, took_ms=0)
         with self._lock:
             self.ended.append(speaker.device_id)

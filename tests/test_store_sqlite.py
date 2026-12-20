@@ -595,6 +595,23 @@ def test_prune_deletes_only_that_devices_rows_older_than_before(tmp_path: Path) 
     ]
 
 
+def test_device_ids_lists_exactly_what_a_distinct_scan_lists_in_its_order(tmp_path: Path) -> None:
+    # The store walks the primary key from one id to the next instead of reading every row; the
+    # answer must stay the plain DISTINCT one: ids that differ only in case, ids sharing a prefix,
+    # one with many rows, one with a single row, and one pruned away entirely.
+    path = _db_path(tmp_path)
+    rows_per_id = {"F0F000000001": 40, "f0f000000001": 1, "F0F0000000011": 3, "A": 7, "Z9": 1, "GONE": 2}
+    with _open(path) as db:
+        assert db.device_ids() == ()
+        for device_id, count in rows_per_id.items():
+            db.write_round([_sample(device_id, ts=MINUTE + 60 * minute) for minute in range(count)])
+        db.prune("GONE", before=MINUTE + 3600)
+        ids = db.device_ids()
+    distinct = tuple(row[0] for row in _rows(path, "SELECT DISTINCT device_id FROM sample ORDER BY device_id"))
+    assert ids == distinct
+    assert ids == ("A", "F0F000000001", "F0F0000000011", "Z9", "f0f000000001")
+
+
 def test_vacuum_returns_every_free_page_after_a_large_delete(tmp_path: Path) -> None:
     path = _db_path(tmp_path)
     long_error = "e" * 200
