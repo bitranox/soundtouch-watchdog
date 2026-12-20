@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import os
+import re
 import sqlite3
 import stat
 import threading
@@ -618,7 +619,7 @@ def _entry(
     state: NetworkState, *, device_id: str = SPEAKER_1, ip: str = "192.0.2.5", name: str = "Speaker 1"
 ) -> WifiSetEntry:
     interface = Interface("wlan0") if state is NetworkState.WIFI else None
-    return WifiSetEntry(device_id=device_id, name=name, ip=ip, state=state, interface=interface)
+    return WifiSetEntry(device_id=device_id, name=name, address=SpeakerAddress(ip), state=state, interface=interface)
 
 
 def _set_rows(path: Path) -> list[tuple[object, ...]]:
@@ -690,17 +691,6 @@ def test_every_entry_stamps_seen_at_while_read_at_stays_the_last_answer(tmp_path
         (SPEAKER_1, NOW, NOW + 60),
         (SPEAKER_2, NOW + 120, NOW + 120),
     ]
-
-
-def test_a_wifi_entry_without_an_interface_is_refused_and_nothing_of_the_set_is_written(tmp_path: Path) -> None:
-    path = _db_path(tmp_path)
-    broken = WifiSetEntry(
-        device_id=SPEAKER_2, name="Speaker 2", ip="192.0.2.6", state=NetworkState.WIFI, interface=None
-    )
-    with _open(path) as db, pytest.raises(ValueError, match="no interface"):
-        db.record_wifi_set([_entry(NetworkState.WIFI), broken], read_at=NOW)
-
-    assert _set_rows(path) == []
 
 
 def test_wifi_speakers_returns_the_wifi_rows_parsed_and_skips_a_tampered_one(tmp_path: Path) -> None:
@@ -787,3 +777,25 @@ def test_the_pass_set_store_raises_the_store_error_of_a_damaged_file(tmp_path: P
         PerCallWifiSet(path).record_wifi_set([_entry(NetworkState.WIFI)], read_at=NOW)
     assert isinstance(refused.value, WifiStoreError)
     assert refused.value.fault is StoreFault.DAMAGED
+
+
+# --- the schema's outcome list and SshOutcome: one set --------------------------------------------
+
+
+def test_the_schemas_outcome_check_lists_exactly_the_ssh_outcomes() -> None:
+    # A member added to SshOutcome without a migration would fail every round's write at the CHECK.
+    listed = re.search(r"CHECK \(ssh_outcome IN \(([^)]*)\)\)", SCHEMA_V1)
+    assert listed is not None
+    assert set(re.findall(r"'([^']*)'", listed.group(1))) == {outcome.value for outcome in SshOutcome}
+
+
+def test_a_sample_of_every_outcome_is_stored(tmp_path: Path) -> None:
+    samples = [
+        _sample(device_id=f"F0F00000000{number}", ssh_outcome=outcome)
+        for number, outcome in enumerate(SshOutcome, start=1)
+    ]
+    path = _db_path(tmp_path)
+    with _open(path) as db:
+        assert db.write_round(samples) == RoundWritten(inserted=len(SshOutcome), ignored=0)
+    stored = {row[0] for row in _rows(path, "SELECT ssh_outcome FROM sample")}
+    assert stored == {outcome.value for outcome in SshOutcome}

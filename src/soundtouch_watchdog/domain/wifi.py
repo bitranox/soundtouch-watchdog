@@ -653,14 +653,37 @@ class NetworkJudgement:
 
     Attributes:
         state: How the speaker is connected.
-        interface: The Wi-Fi interface to probe, for ``WIFI`` only.
+        interface: The Wi-Fi interface to probe: set for ``WIFI``, and for ``WIFI`` only.
         refused_name_length: The length of a connected Wi-Fi interface's refused name, for the
-            warning that must not show the name itself.
+            warning that must not show the name itself; ``UNCLEAR`` only.
+
+    Raises:
+        ValueError: ``interface`` does not match ``state`` (:func:`_require_interface_matches`), or
+            ``refused_name_length`` is given with a state other than ``UNCLEAR``.
     """
 
     state: NetworkState
     interface: Interface | None = None
     refused_name_length: int | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse a judgement whose fields do not belong to its state."""
+        _require_interface_matches(self.state, self.interface)
+        if self.refused_name_length is not None and self.state is not NetworkState.UNCLEAR:
+            msg = f"a refused name length belongs to an unclear judgement only, not to {self.state.value}"
+            raise ValueError(msg)
+
+
+def _require_interface_matches(state: NetworkState, interface: Interface | None) -> None:
+    """Refuse a Wi-Fi state without an interface, and any other state with one.
+
+    Raises:
+        ValueError: The interface does not match the state.
+    """
+    if (state is NetworkState.WIFI) != (interface is not None):
+        needs = "needs an interface" if state is NetworkState.WIFI else "takes no interface"
+        msg = f"the state {state.value} {needs}"
+        raise ValueError(msg)
 
 
 def _accepted(name: str) -> Interface | None:
@@ -717,13 +740,20 @@ class WifiSetEntry:
     Attributes:
         device_id: The speaker's device id.
         name: The speaker's name.
-        ip: The speaker's address.
+        address: The speaker's address, in canonical form, so one address is one value to the set.
         state: How the speaker is connected.
-        interface: The Wi-Fi interface to probe, for ``WIFI`` only.
+        interface: The Wi-Fi interface to probe: set for ``WIFI``, and for ``WIFI`` only.
+
+    Raises:
+        ValueError: ``interface`` does not match ``state``.
     """
 
     device_id: str
     name: str
-    ip: str
+    address: SpeakerAddress
     state: NetworkState
     interface: Interface | None
+
+    def __post_init__(self) -> None:
+        """Refuse an entry whose interface does not belong to its state."""
+        _require_interface_matches(self.state, self.interface)

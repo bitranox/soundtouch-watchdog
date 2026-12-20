@@ -59,7 +59,7 @@ import dataclasses
 import logging
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_never
 
 from ..domain.account_repair import OpenPress, OpenRepair, WedgeEntry
 from ..domain.baseline import ACCOUNT_ENDING_CHARS
@@ -166,7 +166,13 @@ class SshNeed(StrEnum):
             >>> SshNeed.CLOCK_REPAIR.state, SshNeed.WIFI_SAMPLING.state
             ('the clock repair is live', 'Wi-Fi sampling is on')
         """
-        return f"{self.value} is live" if self is SshNeed.CLOCK_REPAIR else f"{self.value} is on"
+        match self:
+            case SshNeed.CLOCK_REPAIR:
+                return f"{self.value} is live"
+            case SshNeed.WIFI_SAMPLING:
+                return f"{self.value} is on"
+            case _:
+                assert_never(self)
 
     @property
     def loss(self) -> str:
@@ -176,7 +182,13 @@ class SshNeed(StrEnum):
             >>> SshNeed.WIFI_SAMPLING.loss
             "sample the speakers' Wi-Fi"
         """
-        return "set a reset clock" if self is SshNeed.CLOCK_REPAIR else "sample the speakers' Wi-Fi"
+        match self:
+            case SshNeed.CLOCK_REPAIR:
+                return "set a reset clock"
+            case SshNeed.WIFI_SAMPLING:
+                return "sample the speakers' Wi-Fi"
+            case _:
+                assert_never(self)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

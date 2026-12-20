@@ -67,14 +67,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
-from typing import TYPE_CHECKING
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
 
 from ..domain.errors import DatabaseNewerError, SqliteTooOldError, StoreFault, WifiStoreError
 from ..domain.text import describe_exception, without_url_secrets
 from ..domain.wifi import HOUR_S, SshOutcome
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from contextlib import AbstractContextManager
     from datetime import date, tzinfo
 
@@ -86,15 +87,18 @@ __all__ = ["Sampler", "SamplerConfig", "SamplerPorts"]
 
 logger = logging.getLogger(__name__)
 
-#: What each store fault means for the sampling, as its warning says it.
-_FAULT_TEXT: dict[StoreFault, str] = {
-    StoreFault.FULL: "the disk is full; rounds are dropped until there is space again",
-    StoreFault.DAMAGED: (
-        "the database is damaged; rounds are dropped until serve restarts, when it is checked and moved aside"
-    ),
-    StoreFault.BUSY: "the database stayed locked past its busy timeout; the next round tries again",
-    StoreFault.OTHER: "the database refused; the next round tries again",
-}
+#: What each store fault means for the sampling, as its warning says it; one entry per fault, pinned
+#: by the doctest of :meth:`Sampler._warn_fault`.
+_FAULT_TEXT: Final[Mapping[StoreFault, str]] = MappingProxyType(
+    {
+        StoreFault.FULL: "the disk is full; rounds are dropped until there is space again",
+        StoreFault.DAMAGED: (
+            "the database is damaged; rounds are dropped until serve restarts, when it is checked and moved aside"
+        ),
+        StoreFault.BUSY: "the database stayed locked past its busy timeout; the next round tries again",
+        StoreFault.OTHER: "the database refused; the next round tries again",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -381,6 +385,14 @@ class Sampler:
         self._memory.retained_hour = hour
 
     def _warn_fault(self, error: WifiStoreError, ts: int, *, doing: str) -> None:
+        """Warn about a store fault, at most once per wall-clock hour per fault, naming what it means.
+
+        Every fault has its text, so no fault's warning is lost to a missing entry:
+
+        Examples:
+            >>> set(_FAULT_TEXT) == set(StoreFault)
+            True
+        """
         if self._first_this_hour(f"fault:{error.fault}", ts):
             logger.warning(
                 "Wi-Fi sampling failed %s: %s (%s); warned at most once an hour",

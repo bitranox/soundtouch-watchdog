@@ -45,7 +45,8 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Self
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, Self
 
 from ...domain.errors import (
     DatabaseMissingError,
@@ -68,7 +69,7 @@ from ...domain.wifi import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
     from pathlib import Path
     from types import TracebackType
 
@@ -159,13 +160,16 @@ _RETIRE_UNSEEN = "DELETE FROM wifi_speaker WHERE seen_at < ?"
 _SELECT_WIFI = "SELECT device_id, name, ip, interface FROM wifi_speaker WHERE wifi = 1 ORDER BY device_id"
 
 
-_FAULTS = {
-    sqlite3.SQLITE_BUSY: StoreFault.BUSY,
-    sqlite3.SQLITE_LOCKED: StoreFault.BUSY,
-    sqlite3.SQLITE_FULL: StoreFault.FULL,
-    sqlite3.SQLITE_CORRUPT: StoreFault.DAMAGED,
-    sqlite3.SQLITE_NOTADB: StoreFault.DAMAGED,
-}
+#: SQLite's primary result codes the store names a fault for; every other code is ``OTHER``.
+_FAULTS: Final[Mapping[int, StoreFault]] = MappingProxyType(
+    {
+        sqlite3.SQLITE_BUSY: StoreFault.BUSY,
+        sqlite3.SQLITE_LOCKED: StoreFault.BUSY,
+        sqlite3.SQLITE_FULL: StoreFault.FULL,
+        sqlite3.SQLITE_CORRUPT: StoreFault.DAMAGED,
+        sqlite3.SQLITE_NOTADB: StoreFault.DAMAGED,
+    }
+)
 
 
 def fault_of(error: sqlite3.Error) -> StoreFault:
@@ -444,25 +448,20 @@ def _parsed_speaker(row: tuple[object, ...]) -> WifiSpeaker | None:
         return None
 
 
-def _interface_name(entry: WifiSetEntry) -> str:
-    if entry.interface is None:
-        msg = f"the Wi-Fi set entry of {entry.device_id} is Wi-Fi but carries no interface"
-        raise ValueError(msg)
-    return entry.interface.name
-
-
 def _record_entry(connection: sqlite3.Connection, entry: WifiSetEntry, *, read_at: int) -> None:
     """Write one speaker's line of the set, as its state says."""
+    address = entry.address.text
     match entry.state:
-        case NetworkState.WIFI:
+        case NetworkState.WIFI | NetworkState.WIRED:
+            # The entry carries an interface exactly when it is Wi-Fi (WifiSetEntry refuses the rest).
+            interface = None if entry.interface is None else entry.interface.name
+            wifi = int(entry.state is NetworkState.WIFI)
             connection.execute(
-                _UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, _interface_name(entry), 1, read_at, read_at)
+                _UPSERT_SPEAKER, (entry.device_id, entry.name, address, interface, wifi, read_at, read_at)
             )
-        case NetworkState.WIRED:
-            connection.execute(_UPSERT_SPEAKER, (entry.device_id, entry.name, entry.ip, None, 0, read_at, read_at))
         case NetworkState.UNANSWERED:
             # Keeps the Wi-Fi status and its read time from the last good read; refreshes a row only.
-            connection.execute(_REFRESH_ADDRESS, (entry.name, entry.ip, entry.device_id))
+            connection.execute(_REFRESH_ADDRESS, (entry.name, address, entry.device_id))
         case NetworkState.UNCLEAR:
             pass
 
@@ -476,7 +475,7 @@ def _retire(connection: sqlite3.Connection, entries: Sequence[WifiSetEntry], *, 
     """
     connection.executemany(_MARK_SEEN, ((read_at, entry.device_id) for entry in entries))
     answered = (entry for entry in entries if entry.state in {NetworkState.WIFI, NetworkState.WIRED})
-    connection.executemany(_RETIRE_AT_ADDRESS, ((entry.ip, read_at) for entry in answered))
+    connection.executemany(_RETIRE_AT_ADDRESS, ((entry.address.text, read_at) for entry in answered))
     connection.execute(_RETIRE_UNSEEN, (read_at - SET_RETIRE_AFTER_S,))
 
 
@@ -633,7 +632,6 @@ class WatchdogDb:
             read_at: The pass's time, epoch seconds.
 
         Raises:
-            ValueError: A ``WIFI`` entry carries no interface; nothing of the set is written.
             WifiStoreError: The write was refused; nothing of the set is written.
         """
         with _translated(), _immediate(self._connection):
@@ -678,7 +676,6 @@ class PerCallWifiSet:
         """Write a pass's view of the set, as :meth:`WatchdogDb.record_wifi_set`; nothing once refused.
 
         Raises:
-            ValueError: A ``WIFI`` entry carries no interface; nothing of the set is written.
             WifiStoreError: The open or the write was refused; nothing of the set is written.
         """
         with self._opened() as db:

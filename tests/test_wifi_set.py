@@ -37,6 +37,7 @@ from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, ru
 from soundtouch_watchdog.application.wifi_set import record_wifi_set, wifi_set_entries
 from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
 from soundtouch_watchdog.domain.readings import DeviceRef, SpeakerInfo, SpeakerReading
+from soundtouch_watchdog.domain.shell import SpeakerAddress
 from soundtouch_watchdog.domain.wifi import (
     SET_RETIRE_AFTER_S,
     Interface,
@@ -97,7 +98,7 @@ def test_a_wifi_speaker_gives_a_wifi_entry_with_its_interface() -> None:
     assert entry == WifiSetEntry(
         device_id="F0F000000001",
         name="Speaker 1",
-        ip="192.0.2.11",
+        address=SpeakerAddress("192.0.2.11"),
         state=NetworkState.WIFI,
         interface=Interface("wlan0"),
     )
@@ -121,7 +122,7 @@ def test_an_unreachable_speaker_is_unanswered_whatever_its_reading_carries() -> 
 def test_a_reachable_speaker_whose_sixth_get_failed_is_unanswered() -> None:
     (entry,) = wifi_set_entries([_read(ONE, None)], listed=LISTED, exclude=())
     assert entry.state is NetworkState.UNANSWERED
-    assert (entry.device_id, entry.name, entry.ip) == ("F0F000000001", "Speaker 1", "192.0.2.11")
+    assert (entry.device_id, entry.name, entry.address.text) == ("F0F000000001", "Speaker 1", "192.0.2.11")
 
 
 def test_an_answer_that_is_neither_gives_an_unclear_entry_that_changes_no_row() -> None:
@@ -150,7 +151,7 @@ def test_the_entry_carries_the_id_and_name_the_speaker_resolved_to() -> None:
     (entry,) = wifi_set_entries(
         [SpeakerReading(listed, reachable=True, info=info, network=WIFI)], listed=LISTED, exclude=()
     )
-    assert (entry.device_id, entry.name, entry.ip) == ("F0F000000001", "Speaker 1", "192.0.2.11")
+    assert (entry.device_id, entry.name, entry.address.text) == ("F0F000000001", "Speaker 1", "192.0.2.11")
 
 
 def test_a_refused_interface_name_gives_no_entry_and_one_warning_with_its_length_only(
@@ -222,13 +223,17 @@ def test_a_refused_write_is_logged_and_never_raised(caplog: pytest.LogCaptureFix
 # --- retiring rows: the real store and the test double alike ------------------------------------
 
 A_WIFI = WifiSetEntry(
-    device_id="F0F000000001", name="Speaker 1", ip="192.0.2.11", state=NetworkState.WIFI, interface=Interface("wlan0")
+    device_id="F0F000000001",
+    name="Speaker 1",
+    address=SpeakerAddress("192.0.2.11"),
+    state=NetworkState.WIFI,
+    interface=Interface("wlan0"),
 )
 
 
 def _at(entry: WifiSetEntry, *, state: NetworkState, device_id: str = "F0F000000002") -> WifiSetEntry:
     interface = Interface("wlan1") if state is NetworkState.WIFI else None
-    return WifiSetEntry(device_id=device_id, name="Speaker 2", ip=entry.ip, state=state, interface=interface)
+    return WifiSetEntry(device_id=device_id, name="Speaker 2", address=entry.address, state=state, interface=interface)
 
 
 def _wifi_ids(store: WifiSetStore) -> list[str]:

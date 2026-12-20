@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from ipaddress import IPv6Address, ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address
 
 __all__ = ["SSH_FAILED", "RunEnd", "SpeakerAddress"]
 
@@ -78,17 +78,54 @@ class SpeakerAddress:
 
     text: str
 
+    @classmethod
+    def canonical(cls, text: str) -> SpeakerAddress:
+        """Parse an address given in any spelling ``ipaddress`` accepts, and keep its canonical form.
+
+        For an address another system hands over (the service's device list keys a speaker by its
+        address text), so one address is one value however it was written.
+
+        Args:
+            text: The address, e.g. an IPv6 address in upper case.
+
+        Returns:
+            The address in canonical form.
+
+        Raises:
+            ValueError: ``text`` is no IP address, or carries an IPv6 scope id; the message shows the
+                value only as its ``repr``.
+
+        Examples:
+            >>> SpeakerAddress.canonical("2001:DB8::5").text
+            '2001:db8::5'
+            >>> SpeakerAddress.canonical("fe80::1%eth0")
+            Traceback (most recent call last):
+            ...
+            ValueError: an IPv6 scope id is not taken: 'fe80::1%eth0'
+        """
+        return cls(str(_unscoped(text)))
+
     def __post_init__(self) -> None:
         """Refuse any text ssh must not be given as a speaker's address."""
-        try:
-            parsed = ip_address(self.text)
-        except ValueError:
-            # ipaddress's own message repeats the value with str(), not repr(): a newline would show.
-            msg = f"not an IP address: {self.text!r}"
-            raise ValueError(msg) from None
-        if isinstance(parsed, IPv6Address) and parsed.scope_id is not None:
-            msg = f"an IPv6 scope id is not taken: {self.text!r}"
-            raise ValueError(msg)
+        parsed = _unscoped(self.text)
         if str(parsed) != self.text:
             msg = f"not an IP address in canonical form: {self.text!r}"
             raise ValueError(msg)
+
+
+def _unscoped(text: str) -> IPv4Address | IPv6Address:
+    """Parse ``text`` as an IP address without an IPv6 scope id.
+
+    Raises:
+        ValueError: It is no IP address or carries a scope id; the message shows it only as its ``repr``.
+    """
+    try:
+        parsed = ip_address(text)
+    except ValueError:
+        # ipaddress's own message repeats the value with str(), not repr(): a newline would show.
+        msg = f"not an IP address: {text!r}"
+        raise ValueError(msg) from None
+    if isinstance(parsed, IPv6Address) and parsed.scope_id is not None:
+        msg = f"an IPv6 scope id is not taken: {text!r}"
+        raise ValueError(msg)
+    return parsed

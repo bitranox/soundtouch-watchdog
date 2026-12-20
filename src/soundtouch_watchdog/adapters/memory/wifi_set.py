@@ -15,7 +15,6 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from ...domain.errors import StoreFault, WifiStoreError
-from ...domain.shell import SpeakerAddress
 from ...domain.wifi import SET_RETIRE_AFTER_S, NetworkState, StoredWifiSet, WifiSetEntry, WifiSpeaker
 
 if TYPE_CHECKING:
@@ -59,7 +58,7 @@ class RecordingWifiSet:
             del self._seen[device_id]
 
     def wifi_speakers(self) -> StoredWifiSet:
-        """The rows marked Wi-Fi whose address parses, by device id, as the real store reads them."""
+        """The rows marked Wi-Fi, by device id, as the real store reads them (no row fails to parse here)."""
         self._refuse()
         wifi = [row for _, row in sorted(self._rows.items()) if row.state is NetworkState.WIFI]
         speakers = tuple(speaker for speaker in map(_speaker, wifi) if speaker is not None)
@@ -71,13 +70,13 @@ class RecordingWifiSet:
 
     def _retired(self, entries: Sequence[WifiSetEntry], *, read_at: int) -> list[str]:
         answered = [entry for entry in entries if entry.state in {NetworkState.WIFI, NetworkState.WIRED}]
-        taken = {entry.ip for entry in answered}
+        taken = {entry.address for entry in answered}
         owners = {entry.device_id for entry in answered}
         cutoff = read_at - SET_RETIRE_AFTER_S
         return [
             device_id
             for device_id, row in self._rows.items()
-            if (row.ip in taken and device_id not in owners) or self._seen[device_id] < cutoff
+            if (row.address in taken and device_id not in owners) or self._seen[device_id] < cutoff
         ]
 
     def _apply(self, entry: WifiSetEntry) -> None:
@@ -86,16 +85,13 @@ class RecordingWifiSet:
             case NetworkState.WIFI | NetworkState.WIRED:
                 self._rows[entry.device_id] = entry
             case NetworkState.UNANSWERED if held is not None:
-                self._rows[entry.device_id] = replace(held, name=entry.name, ip=entry.ip)
+                self._rows[entry.device_id] = replace(held, name=entry.name, address=entry.address)
             case _:
                 pass
 
 
 def _speaker(row: WifiSetEntry) -> WifiSpeaker | None:
+    # A Wi-Fi row always carries its interface (WifiSetEntry refuses one without); the check narrows the type.
     if row.interface is None:
         return None
-    try:
-        address = SpeakerAddress(row.ip)
-    except ValueError:
-        return None
-    return WifiSpeaker(device_id=row.device_id, name=row.name, address=address, interface=row.interface)
+    return WifiSpeaker(device_id=row.device_id, name=row.name, address=row.address, interface=row.interface)

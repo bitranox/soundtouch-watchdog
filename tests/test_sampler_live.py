@@ -28,6 +28,7 @@ from soundtouch_watchdog.adapters.speaker.ssh import SpeakerShell
 from soundtouch_watchdog.adapters.speaker.wifi_probe import WifiProbe
 from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
 from soundtouch_watchdog.application.sampler import Sampler, SamplerConfig, SamplerPorts
+from soundtouch_watchdog.domain.shell import SpeakerAddress
 from soundtouch_watchdog.domain.wifi import STATION_MARKER, Interface, NetworkState, WifiSetEntry
 
 if TYPE_CHECKING:
@@ -76,7 +77,7 @@ def _speakers(count: int) -> list[WifiSetEntry]:
         WifiSetEntry(
             device_id=f"F0F00000000{number}",
             name=f"Speaker {number}",
-            ip="127.0.0.1",
+            address=SpeakerAddress("127.0.0.1"),
             state=NetworkState.WIFI,
             interface=Interface("wlan0"),
         )

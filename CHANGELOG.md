@@ -82,7 +82,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   what its last good answer recorded. A refused write of the set is a warning, never a failed pass.
   A speaker the service no longer lists and that has not answered for an hour leaves the set, so
   the sampler stops probing a speaker that left the site; a speaker answering at an address takes
-  it over at once, and the speaker the set held there before leaves the set.
+  it over at once, and the speaker the set held there before leaves the set. An address is kept in
+  its canonical form, so an IPv6 address the service lists in upper case is the same address as
+  its lower-case spelling; a speaker listed at an address with an IPv6 zone (`%`) is left out of
+  the set with a warning naming the speaker.
 - **Wi-Fi sampling runs in `serve`** while `[watchdog.wifi] enabled = true`: right after the start
   message, a thread of its own probes every Wi-Fi speaker of the set once per `sample_interval_s`,
   on the wall-clock grid, and writes each round into `watchdog.sqlite` in the state directory

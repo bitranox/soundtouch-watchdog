@@ -21,10 +21,12 @@ from soundtouch_watchdog.domain.wifi import (
     IwLink,
     NetworkInfo,
     NetworkInterface,
+    NetworkJudgement,
     NetworkState,
     ProbeResult,
     SshOutcome,
     StationDump,
+    WifiSetEntry,
     WifiSpeaker,
     build_sample,
     classify,
@@ -359,3 +361,43 @@ def test_a_connected_ethernet_interface_is_wired() -> None:
 def test_an_answer_with_nothing_connected_is_unclear(interfaces: tuple[NetworkInterface, ...]) -> None:
     judgement = judge_network(NetworkInfo(interfaces=interfaces))
     assert (judgement.state, judgement.interface, judgement.refused_name_length) == (NetworkState.UNCLEAR, None, None)
+
+
+# --- a state and its interface: only the pairs that mean something can be built -----------------
+
+#: Every state with the interface it may not carry: Wi-Fi without one, any other state with one.
+_MISMATCHED = [
+    pytest.param(NetworkState.WIFI, None, id="wifi-without-an-interface"),
+    pytest.param(NetworkState.WIRED, Interface("wlan0"), id="wired-with-an-interface"),
+    pytest.param(NetworkState.UNANSWERED, Interface("wlan0"), id="unanswered-with-an-interface"),
+    pytest.param(NetworkState.UNCLEAR, Interface("wlan0"), id="unclear-with-an-interface"),
+]
+
+
+@pytest.mark.parametrize(("state", "interface"), _MISMATCHED)
+def test_a_set_entry_refuses_an_interface_its_state_does_not_match(
+    state: NetworkState, interface: Interface | None
+) -> None:
+    with pytest.raises(ValueError, match="interface"):
+        WifiSetEntry(
+            device_id="F0F000000001",
+            name="Speaker 1",
+            address=SpeakerAddress("192.0.2.11"),
+            state=state,
+            interface=interface,
+        )
+
+
+@pytest.mark.parametrize(("state", "interface"), _MISMATCHED)
+def test_a_judgement_refuses_an_interface_its_state_does_not_match(
+    state: NetworkState, interface: Interface | None
+) -> None:
+    with pytest.raises(ValueError, match="interface"):
+        NetworkJudgement(state=state, interface=interface)
+
+
+@pytest.mark.parametrize("state", [NetworkState.WIFI, NetworkState.WIRED, NetworkState.UNANSWERED])
+def test_a_judgement_refuses_a_refused_name_length_unless_unclear(state: NetworkState) -> None:
+    interface = Interface("wlan0") if state is NetworkState.WIFI else None
+    with pytest.raises(ValueError, match="refused name"):
+        NetworkJudgement(state=state, interface=interface, refused_name_length=12)

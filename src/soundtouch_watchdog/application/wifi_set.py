@@ -27,6 +27,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from ..domain.errors import WifiStoreError
+from ..domain.shell import SpeakerAddress
 from ..domain.wifi import WifiSetEntry, judge_network
 
 if TYPE_CHECKING:
@@ -53,11 +54,13 @@ def wifi_set_entries(
             gives no entry.
 
     Returns:
-        One entry per seen speaker that is not excluded, in the readings' order, keyed by the id,
-        name and address the reading resolved to.
+        One entry per seen speaker that is not excluded and whose address ssh may be given, in the
+        readings' order, keyed by the id, name and address the reading resolved to (the address in
+        canonical form).
     """
     resolved = (reading.resolved() for reading in readings)
-    return tuple(_entry(reading) for reading in resolved if _seen(reading, listed) and not _excluded(reading, exclude))
+    kept = (reading for reading in resolved if _seen(reading, listed) and not _excluded(reading, exclude))
+    return tuple(entry for entry in map(_entry, kept) if entry is not None)
 
 
 def record_wifi_set(
@@ -99,14 +102,36 @@ def _excluded(reading: SpeakerReading, exclude: Collection[str]) -> bool:
     return device.device_id in exclude or device.name in exclude
 
 
-def _entry(reading: SpeakerReading) -> WifiSetEntry:
+def _entry(reading: SpeakerReading) -> WifiSetEntry | None:
+    device = reading.device
+    try:
+        # Parsed once, here: the set and every rule on its addresses see one spelling per address.
+        address = SpeakerAddress.canonical(device.ip)
+    except ValueError:
+        _warn_unusable_address(reading)
+        return None
     # An unreachable reading says nothing about the link, whatever it carries: UNANSWERED keeps the row.
     judgement = judge_network(reading.network if reading.reachable else None)
-    device = reading.device
     if judgement.refused_name_length is not None:
         _warn_refused(reading, judgement.refused_name_length)
     return WifiSetEntry(
-        device_id=device.device_id, name=device.name, ip=device.ip, state=judgement.state, interface=judgement.interface
+        device_id=device.device_id,
+        name=device.name,
+        address=address,
+        state=judgement.state,
+        interface=judgement.interface,
+    )
+
+
+def _warn_unusable_address(reading: SpeakerReading) -> None:
+    # The address is not shown: the text after an IPv6 scope's '%' is free text from the service.
+    device = reading.device
+    logger.warning(
+        "Wi-Fi set: %s (%s) is listed at an address ssh cannot be given (an IPv6 scope id, or no IP "
+        "address); it is left out of the set",
+        device.name,
+        device.device_id,
+        extra={"device_id": device.device_id},
     )
 
 
