@@ -266,7 +266,9 @@ class SpeakerShell:
             # The fix rides apart from what failed, so whoever shows the call can keep it whole.
             # Quoted for this platform's shell, so the command pasted forgets the key in the file ssh
             # keeps it in.
-            forget = pasteable_command(["ssh-keygen", "-R", ip, "-f", str(self._known_hosts)])
+            # The ssh-keygen this shell itself runs, beside the configured ssh: the one on PATH may
+            # be another installation's, or none.
+            forget = pasteable_command([self._keygen, "-R", ip, "-f", str(self._known_hosts)])
             host_key = HostKeyChanged(fix=f"the speaker's ssh host key changed; if it was reset, run: {forget}")
             # Once the owner forgets the key, the next contact is a first contact again.
             with _KNOWN_GUARD:

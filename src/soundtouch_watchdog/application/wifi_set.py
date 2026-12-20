@@ -16,19 +16,24 @@ row but marks the speaker seen. A connected Wi-Fi interface whose name
 naming the speaker and the refused value's length, never the value: it would reach a root shell on
 the speaker (plan decision D-4).
 
-The set is advisory to the sampler, so a refused write is a warning and the pass goes on.
+The set is advisory to the sampler, so a refused write is a warning and the pass goes on. A
+:class:`WifiSetRecorder` lives as long as ``serve`` and warns about each store fault at most once a
+wall-clock hour, as the sampler warns about its own (design 12): a locked or full database meets
+every pass, and a warning each time would bury the log.
 
-Memory: one entry per reading given, held for the one write; nothing is kept between passes.
+Memory: one entry per reading given, held for the one write; between passes only the hour of the
+last warning per store fault, so at most one entry per fault.
 """
 
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ..domain.errors import WifiStoreError
 from ..domain.shell import SpeakerAddress
-from ..domain.wifi import WifiSetEntry, judge_network
+from ..domain.wifi import HOUR_S, WifiSetEntry, excludes, judge_network
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -36,7 +41,7 @@ if TYPE_CHECKING:
     from ..domain.readings import SpeakerReading
     from .ports import WifiSetStore
 
-__all__ = ["record_wifi_set", "wifi_set_entries"]
+__all__ = ["HourlyCap", "WifiSetRecorder", "wifi_set_entries"]
 
 logger = logging.getLogger(__name__)
 
@@ -63,34 +68,60 @@ def wifi_set_entries(
     return tuple(entry for entry in map(_entry, kept) if entry is not None)
 
 
-def record_wifi_set(
-    store: WifiSetStore,
-    readings: Sequence[SpeakerReading],
-    *,
-    listed: Collection[str],
-    exclude: Collection[str],
-    read_at: int,
-) -> None:
-    """Write the pass's view of the Wi-Fi set; a refused write is logged and swallowed.
+@dataclass(slots=True)
+class HourlyCap:
+    """Lets one warning per key through per wall-clock hour.
 
-    Args:
-        store: Where the set is kept.
-        readings: The pass's speaker readings.
-        listed: The device ids the service's device list named in this pass.
-        exclude: Speaker names and device ids never in the set.
-        read_at: The pass's time, epoch seconds.
+    Examples:
+        >>> cap = HourlyCap()
+        >>> [cap.first_this_hour("busy", ts) for ts in (0, 3599, 3600)]
+        [True, False, True]
     """
-    entries = wifi_set_entries(readings, listed=listed, exclude=exclude)
-    try:
-        store.record_wifi_set(entries, read_at=read_at)
-    except WifiStoreError as exc:
-        # The sampler keeps probing the set it has; the next pass writes it again.
-        logger.warning(
-            "Wi-Fi set not recorded (%s): %s; the sampler keeps the set it has",
-            exc.fault.value,
-            exc.detail,
-            extra={"wifi_store_fault": exc.fault.value},
-        )
+
+    _hours: dict[str, int] = field(default_factory=dict[str, int])
+
+    def first_this_hour(self, key: str, ts: int) -> bool:
+        """Whether ``key`` was not yet let through in the wall-clock hour of ``ts``; marks it so."""
+        hour = ts // HOUR_S
+        if self._hours.get(key) == hour:
+            return False
+        self._hours[key] = hour
+        return True
+
+
+class WifiSetRecorder:
+    """Writes each regular pass's view of the Wi-Fi set to one store, for as long as ``serve`` runs."""
+
+    def __init__(self, store: WifiSetStore) -> None:
+        """Keep the store; no store fault has been warned about yet."""
+        self._store = store
+        self._warned = HourlyCap()
+
+    def record(
+        self, readings: Sequence[SpeakerReading], *, listed: Collection[str], exclude: Collection[str], read_at: int
+    ) -> None:
+        """Write the pass's view of the Wi-Fi set; a refused write is logged and swallowed.
+
+        A refused write is warned about at most once a wall-clock hour per store fault.
+
+        Args:
+            readings: The pass's speaker readings.
+            listed: The device ids the service's device list named in this pass.
+            exclude: Speaker names and device ids never in the set.
+            read_at: The pass's time, epoch seconds.
+        """
+        entries = wifi_set_entries(readings, listed=listed, exclude=exclude)
+        try:
+            self._store.record_wifi_set(entries, read_at=read_at)
+        except WifiStoreError as exc:
+            # The sampler keeps probing the set it has; the next pass writes it again.
+            if self._warned.first_this_hour(exc.fault.value, read_at):
+                logger.warning(
+                    "Wi-Fi set not recorded (%s): %s; the sampler keeps the set it has (warned at most once an hour)",
+                    exc.fault.value,
+                    exc.detail,
+                    extra={"wifi_store_fault": exc.fault.value},
+                )
 
 
 def _seen(reading: SpeakerReading, listed: Collection[str]) -> bool:
@@ -98,8 +129,7 @@ def _seen(reading: SpeakerReading, listed: Collection[str]) -> bool:
 
 
 def _excluded(reading: SpeakerReading, exclude: Collection[str]) -> bool:
-    device = reading.device
-    return device.device_id in exclude or device.name in exclude
+    return excludes(exclude, device_id=reading.device.device_id, name=reading.device.name)
 
 
 def _entry(reading: SpeakerReading) -> WifiSetEntry | None:

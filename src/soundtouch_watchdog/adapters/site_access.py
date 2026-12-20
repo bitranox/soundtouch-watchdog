@@ -54,8 +54,19 @@ def site_opener(
     @contextmanager
     def open_site(settings: WatchdogSettings) -> Generator[SiteAccess]:
         limits = settings.timeouts
+
         # The sixth GET, /networkInfo, only while Wi-Fi sampling is on: it feeds nothing else.
-        reader = NetworkSpeakerReader if settings.wifi.enabled else HttpSpeakerReader
+        def reader(client: httpx2.Client) -> HttpSpeakerReader:
+            if settings.wifi.enabled:
+                return NetworkSpeakerReader(
+                    client,
+                    budget_s=limits.speaker_budget_s,
+                    clock=monotonic,
+                    now=real_clock.now,
+                    exclude=frozenset(settings.wifi.exclude),
+                )
+            return HttpSpeakerReader(client, budget_s=limits.speaker_budget_s, clock=monotonic, now=real_clock.now)
+
         with (
             httpx2.Client(timeout=limits.service_s, transport=transport or DeadlineTransport()) as service_http,
             httpx2.Client(timeout=limits.speaker_s, transport=transport or DeadlineTransport()) as speaker_http,
@@ -71,7 +82,7 @@ def site_opener(
                     ),
                     clock=monotonic,
                 ),
-                speakers=reader(speaker_http, budget_s=limits.speaker_budget_s, clock=monotonic, now=real_clock.now),
+                speakers=reader(speaker_http),
                 prober=HttpStreamProber(
                     stream_http,
                     max_bytes=limits.stream_max_bytes,

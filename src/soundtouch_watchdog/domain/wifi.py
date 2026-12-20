@@ -17,10 +17,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from .shell import SSH_FAILED, RunEnd, SpeakerAddress
 
+if TYPE_CHECKING:
+    from collections.abc import Collection
+
 __all__ = [
+    "ERROR_CHARS",
     "HOUR_S",
     "SET_RETIRE_AFTER_S",
     "STATION_MARKER",
@@ -40,6 +45,7 @@ __all__ = [
     "WifiSpeaker",
     "build_sample",
     "classify",
+    "excludes",
     "got_in",
     "judge_network",
     "link_key",
@@ -61,6 +67,10 @@ SET_RETIRE_AFTER_S = 3600
 #: sampler's hourly retention and warning caps. ``sample_interval_s`` must divide it, so the
 #: sampling grid and the hourly cells line up.
 HOUR_S = 3600
+
+#: The longest a sample's ``error`` is, in characters, a wait note before ssh's text included. Only
+#: a changed host key's fix sentence may be longer: it is kept whole, as a cut command would not paste.
+ERROR_CHARS = 200
 
 #: The line the probe echoes between the two ``iw`` calls. Only a session that got in prints it.
 STATION_MARKER = "===STATION==="
@@ -450,8 +460,10 @@ class ProbeResult:
         reachable: Whether port 8090 took a TCP connect within the bound.
         outcome: How the ssh call ended (:func:`classify`).
         stdout: The ssh call's stdout (holds the SSID and the BSSID).
-        stderr_tail: One line of ssh's stderr, or for a changed host key the shell's fix sentence;
-            the only text a sample's ``error`` is taken from.
+        stderr_tail: The text a sample's ``error`` is taken from: the end of ssh's stderr as one
+            line, after a note naming this host's wait for another speaker's first contact when
+            the call waited, at most :data:`ERROR_CHARS` in all; for a changed host key the
+            shell's fix sentence instead, kept whole.
         took_ms: The probe's wall time.
     """
 
@@ -489,8 +501,10 @@ class Sample:
         tx_packets: Packets sent since association.
         rx_packets: Packets received since association.
         inactive_ms: Milliseconds since the station was last active.
-        error: One line of ssh's stderr when the outcome is not ``ok``; for ``hostkey`` the fix
-            sentence naming the pasteable ``ssh-keygen -R``.
+        error: When the outcome is not ``ok``, the end of ssh's stderr as one line, after a note
+            naming this host's wait for another speaker's first contact when the call waited, at
+            most :data:`ERROR_CHARS` in all; for ``hostkey`` the fix sentence naming the pasteable
+            ``ssh-keygen -R`` instead, kept whole.
         took_ms: The probe's wall time.
     """
 
@@ -757,3 +771,27 @@ class WifiSetEntry:
     def __post_init__(self) -> None:
         """Refuse an entry whose interface does not belong to its state."""
         _require_interface_matches(self.state, self.interface)
+
+
+def excludes(exclude: Collection[str], *, device_id: str, name: str) -> bool:
+    """Whether ``[watchdog.wifi] exclude`` names a speaker: its name exactly, its device id in any case.
+
+    A device id is hex, typed by the owner in either case, and the repair command takes it so too;
+    a name is the owner's own text, matched as written.
+
+    Args:
+        exclude: The exclude list, speaker names and device ids.
+        device_id: The speaker's device id.
+        name: The speaker's name.
+
+    Returns:
+        Whether the speaker is excluded from the Wi-Fi set and from sampling.
+
+    Examples:
+        >>> excludes(["f0f000000001"], device_id="F0F000000001", name="Kitchen")
+        True
+        >>> excludes(["kitchen", "F0F00000000"], device_id="F0F000000001", name="Kitchen")
+        False
+    """
+    folded = device_id.casefold()
+    return name in exclude or any(entry.casefold() == folded for entry in exclude)

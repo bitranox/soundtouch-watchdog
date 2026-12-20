@@ -76,6 +76,7 @@ if TYPE_CHECKING:
     from ...domain.wifi import WifiSetEntry
 
 __all__ = [
+    "BUSY_TIMEOUT_MS",
     "DB_FILE_NAME",
     "MIGRATIONS",
     "SCHEMA_V1",
@@ -132,11 +133,15 @@ _INCREMENTAL = 2
 #: The size a writer cuts the ``-wal`` back to when it restarts it after a checkpoint: one default
 #: autocheckpoint, 1000 pages of 4 KiB.
 WAL_SIZE_LIMIT = 4 * 1024 * 1024
+#: How long a connection waits for a lock another connection holds, in milliseconds (design 7.1).
+BUSY_TIMEOUT_MS = 5000
+#: Every connection's page cache: 2000 KiB, so ``serve``'s two connections hold about 4 MiB at most.
+_CACHE_SIZE = "PRAGMA cache_size=-2000"
 _WRITER_PRAGMAS = (
     "PRAGMA journal_mode=WAL",
     "PRAGMA synchronous=NORMAL",
     "PRAGMA foreign_keys=ON",
-    "PRAGMA cache_size=-2000",
+    _CACHE_SIZE,
     # serve keeps the sampler's connection open for weeks, and without a limit the -wal stays at
     # its high-water mark (a long reader holding back the checkpoint, the first prune after a gap)
     # for as long as that connection lives. Set per connection, never stored in the file.
@@ -209,7 +214,7 @@ def _translated() -> Generator[None]:
         raise WifiStoreError(exception_text(error), fault=fault_of(error)) from error
 
 
-def set_aside_if_damaged(path: Path, *, now: int, busy_timeout_ms: int = 5000) -> Path | None:
+def set_aside_if_damaged(path: Path, *, now: int, busy_timeout_ms: int = BUSY_TIMEOUT_MS) -> Path | None:
     """Move the database aside, with its ``-wal`` and ``-shm``, when SQLite's ``quick_check`` finds it damaged.
 
     The check opens the file that is there and never creates one. Damage is a first ``quick_check``
@@ -403,7 +408,7 @@ def _prepare_writer(connection: sqlite3.Connection, path: Path, *, now: Callable
 
 def _prepare_reader(connection: sqlite3.Connection, path: Path) -> None:
     """Cap the page cache and refuse any schema version but the newest known."""
-    connection.execute("PRAGMA cache_size=-2000")
+    connection.execute(_CACHE_SIZE)
     stored = _stored_version(connection)
     if stored == _NEWEST:
         return
@@ -497,7 +502,7 @@ class WatchdogDb:
         path: Path,
         *,
         read_only: bool = False,
-        busy_timeout_ms: int = 5000,
+        busy_timeout_ms: int = BUSY_TIMEOUT_MS,
         now: Callable[[], int] = _epoch_now,
     ) -> Self:
         """Open the database, creating and migrating it unless ``read_only``.
@@ -657,7 +662,7 @@ class PerCallWifiSet:
 
     __slots__ = ("_busy_timeout_ms", "_path", "_refused")
 
-    def __init__(self, path: Path, *, busy_timeout_ms: int = 5000) -> None:
+    def __init__(self, path: Path, *, busy_timeout_ms: int = BUSY_TIMEOUT_MS) -> None:
         """Keep the path; nothing is opened until a call."""
         self._path = path
         self._busy_timeout_ms = busy_timeout_ms

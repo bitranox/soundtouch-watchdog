@@ -86,7 +86,6 @@ from .account_repair import AccountRepairRun, repair_first_account
 from .clock_repair import ClockRepairRun, repair_clocks
 from .site import read_site
 from .wedge_repair import WedgePorts, WedgeRepairRun, run_press
-from .wifi_set import record_wifi_set
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -106,9 +105,10 @@ if TYPE_CHECKING:
     from .account_repair import AccountRepairPorts, AccountRepairResult
     from .clock_repair import ClockRepairPorts
     from .pass_guard import PassGuard
-    from .ports import StateStore, WifiSetStore
+    from .ports import StateStore
     from .site import SiteAccess
     from .state import FirstPassSummary, StoredState
+    from .wifi_set import WifiSetRecorder
 
 __all__ = [
     "NO_WEDGE_REPAIR",
@@ -299,7 +299,7 @@ def run_pass(
     clock_repair: ClockRepairPorts | None = None,
     account_repair: AccountRepairPorts | None = None,
     wedge_repair: WedgePorts | None = None,
-    wifi_set: WifiSetStore | None = None,
+    wifi_set: WifiSetRecorder | None = None,
 ) -> PassOutcome:
     """Run one watched pass under the state lock and save its state.
 
@@ -335,7 +335,7 @@ def run_pass(
             speaker's button through, with the settle's wait; ``None`` runs dry runs only.
         wedge_repair: The presser ``serve`` presses POWER through, with the settle's wait (a dry
             run waits its settle too); ``None`` runs dry runs only, waiting with ``time.sleep``.
-        wifi_set: The store the set of Wi-Fi speakers is written to; ``None`` while sampling is off.
+        wifi_set: What writes the set of Wi-Fi speakers; ``None`` while sampling is off.
 
     Returns:
         What the pass read, found and made due, and the state it saved. Nothing is delivered and
@@ -409,14 +409,14 @@ def run_pass(
     )
 
 
-def _record_wifi_set(store: WifiSetStore | None, site: SiteReading, this: _Pass) -> None:
+def _record_wifi_set(recorder: WifiSetRecorder | None, site: SiteReading, this: _Pass) -> None:
     # Every kind reads every speaker, but a station pass stands in for its tick's site pass (the
     # first pass after a start is one), while a recheck only confirms held alerts and moves nothing
     # else (PassKind): the set follows the regular cadence.
-    if store is None or this.kind is PassKind.RECHECK:
+    if recorder is None or this.kind is PassKind.RECHECK:
         return
     listed = frozenset(device.device_id for device in site.listed)
-    record_wifi_set(store, site.speakers, listed=listed, exclude=this.config.wifi_exclude, read_at=this.now)
+    recorder.record(site.speakers, listed=listed, exclude=this.config.wifi_exclude, read_at=this.now)
 
 
 def _clock_repair_run(

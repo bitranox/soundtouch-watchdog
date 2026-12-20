@@ -34,7 +34,7 @@ from soundtouch_watchdog.adapters.store.sqlite import WatchdogDb
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
 from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
-from soundtouch_watchdog.application.wifi_set import record_wifi_set, wifi_set_entries
+from soundtouch_watchdog.application.wifi_set import WifiSetRecorder, wifi_set_entries
 from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
 from soundtouch_watchdog.domain.readings import DeviceRef, SpeakerInfo, SpeakerReading
 from soundtouch_watchdog.domain.shell import SpeakerAddress
@@ -138,6 +138,12 @@ def test_an_excluded_speaker_gives_no_entry(excluded: str) -> None:
     assert _states(entries) == {"F0F000000002": NetworkState.WIFI}
 
 
+def test_an_excluded_device_id_matches_in_any_case() -> None:
+    # As the repair command takes a device id: an id is hex, and the owner types it in either case.
+    entries = wifi_set_entries([_read(ONE, WIFI), _read(TWO, WIFI)], listed=LISTED, exclude=frozenset({"f0f000000001"}))
+    assert _states(entries) == {"F0F000000002": NetworkState.WIFI}
+
+
 def test_exclusion_is_an_exact_match() -> None:
     entries = wifi_set_entries(
         [_read(ONE, WIFI)], listed=LISTED, exclude=frozenset({"Speaker", "speaker 1", "F0F00000000"})
@@ -198,9 +204,23 @@ def test_an_unlisted_speaker_that_answered_is_seen() -> None:
 # --- recording the set --------------------------------------------------------------------------
 
 
+def test_each_store_fault_is_warned_about_once_an_hour_on_its_own(caplog: pytest.LogCaptureFixture) -> None:
+    store = RecordingWifiSet(refuse=StoreFault.BUSY)
+    recorder = WifiSetRecorder(store)
+    hour = NOW - NOW % 3600
+    with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
+        recorder.record([_read(ONE, WIFI)], listed=LISTED, exclude=(), read_at=hour)
+        recorder.record([_read(ONE, WIFI)], listed=LISTED, exclude=(), read_at=hour + 3599)
+        store.refuse = StoreFault.FULL
+        recorder.record([_read(ONE, WIFI)], listed=LISTED, exclude=(), read_at=hour + 3599)
+        recorder.record([_read(ONE, WIFI)], listed=LISTED, exclude=(), read_at=hour + 3600)
+    faults = [record.getMessage().split("(")[1].split(")")[0] for record in caplog.records if record.name == SET_LOGGER]
+    assert faults == ["busy", "full", "full"]
+
+
 def test_the_set_is_recorded_with_the_pass_s_time() -> None:
     store = RecordingWifiSet()
-    record_wifi_set(store, [_read(ONE, WIFI), _read(TWO, WIRED)], listed=LISTED, exclude=(), read_at=NOW)
+    WifiSetRecorder(store).record([_read(ONE, WIFI), _read(TWO, WIRED)], listed=LISTED, exclude=(), read_at=NOW)
     (recorded,) = store.recorded
     assert recorded.read_at == NOW
     assert _states(recorded.entries) == {"F0F000000001": NetworkState.WIFI, "F0F000000002": NetworkState.WIRED}
@@ -211,7 +231,7 @@ def test_a_refused_write_is_logged_and_never_raised(caplog: pytest.LogCaptureFix
     raised: WifiStoreError | None = None
     with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
         try:
-            record_wifi_set(store, [_read(ONE, WIFI)], listed=LISTED, exclude=(), read_at=NOW)
+            WifiSetRecorder(store).record([_read(ONE, WIFI)], listed=LISTED, exclude=(), read_at=NOW)
         except WifiStoreError as exc:
             raised = exc
     assert raised is None
@@ -347,7 +367,8 @@ def _pass(
     opener = site_opener(transport=site.transport(), clock=FixedClock(now))
     with opener(settings) as access:
         config = pass_config(settings, notifiers=())
-        return run_pass(access, store, kind=kind, config=config, wifi_set=wifi_set)
+        recorder = None if wifi_set is None else WifiSetRecorder(wifi_set)
+        return run_pass(access, store, kind=kind, config=config, wifi_set=recorder)
 
 
 @pytest.mark.parametrize("kind", [PassKind.SITE, PassKind.STATION], ids=["site", "station"])
@@ -422,6 +443,31 @@ def test_the_serve_loop_hands_its_wifi_set_to_every_regular_pass(home_site: Fake
     loop.run(ClockedStop(clock, waits=1))
     # The first pass is a station pass, the second a site pass; both recorded the set.
     assert [recorded.read_at - NOW for recorded in store.recorded] == [0, SITE_S]
+
+
+def test_a_refused_set_write_is_warned_about_once_a_wall_clock_hour_however_many_passes_meet_it(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Design 12, as the sampler's store faults: five passes 600 s apart from NOW (12:25:20 UTC) meet a
+    # locked database; the first four fall in one wall-clock hour, the fifth in the next.
+    settings = _settings(tmp_path)
+    clock = FakeClock(NOW)
+    store = RecordingWifiSet(refuse=StoreFault.BUSY)
+    opener = site_opener(transport=_on_wifi_and_wired(home_site).transport(), clock=clock)
+    ports = ServePorts(
+        open_site=lambda: opener(settings),
+        store=FileStateStore(state_file(settings.state), clock=clock, create=True),
+        notifiers=(SpyNotifier("ntfy"),),
+        clock=clock,
+        wifi_set=store,
+    )
+    deadline = ProcessDeadline(timers=RecordingTimers(), exit_process=lambda _code: None, monotonic=ManualMonotonic())
+    loop = ServeLoop(ports, serve_config(settings, notifiers=["ntfy"]), seams=ServeSeams(deadline=deadline))
+    with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
+        loop.run(ClockedStop(clock, waits=4))
+    warnings = [record for record in caplog.records if record.name == SET_LOGGER]
+    assert NOW // 3600 == (NOW + 3 * SITE_S) // 3600 != (NOW + 4 * SITE_S) // 3600
+    assert len(warnings) == 2
 
 
 def test_a_speaker_the_device_list_dropped_leaves_the_set_after_an_hour(home_site: FakeSite, tmp_path: Path) -> None:

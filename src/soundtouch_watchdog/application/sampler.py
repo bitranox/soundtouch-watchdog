@@ -72,7 +72,8 @@ from typing import TYPE_CHECKING, Final
 
 from ..domain.errors import DatabaseNewerError, SqliteTooOldError, StoreFault, WifiStoreError
 from ..domain.text import describe_exception, without_url_secrets
-from ..domain.wifi import HOUR_S, SshOutcome
+from ..domain.wifi import HOUR_S, SshOutcome, excludes
+from .wifi_set import HourlyCap
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -141,7 +142,7 @@ class SamplerPorts:
 class _Memory:
     """What the sampler keeps between rounds, only to cap its warnings and to run retention hourly."""
 
-    hour_warned: dict[str, int] = field(default_factory=dict[str, int])
+    hour_warned: HourlyCap = field(default_factory=HourlyCap)
     skipped_warned: bool = False
     overrun_skipped: int | None = None
     colliding: bool = False
@@ -316,7 +317,9 @@ class Sampler:
             )
         exclude = self._config.exclude
         return tuple(
-            speaker for speaker in stored.speakers if speaker.device_id not in exclude and speaker.name not in exclude
+            speaker
+            for speaker in stored.speakers
+            if not excludes(exclude, device_id=speaker.device_id, name=speaker.name)
         )
 
     def _probe(self, speakers: Sequence[WifiSpeaker], *, ts: int, stop: StopSignal) -> list[Sample]:
@@ -403,11 +406,7 @@ class Sampler:
 
     def _first_this_hour(self, key: str, ts: int) -> bool:
         """Whether ``key`` was not yet warned about in the wall-clock hour of ``ts``; marks it warned."""
-        hour = ts // HOUR_S
-        if self._memory.hour_warned.get(key) == hour:
-            return False
-        self._memory.hour_warned[key] = hour
-        return True
+        return self._memory.hour_warned.first_this_hour(key, ts)
 
     def _minute(self, ts: int) -> str:
         return datetime.fromtimestamp(ts, self._config.tz).isoformat(timespec="minutes")

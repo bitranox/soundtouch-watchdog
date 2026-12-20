@@ -47,7 +47,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   or not sampling is on, and refused (exit 78): a `sample_interval_s` that does not divide 3600;
   `tcp_timeout_s` plus `ssh_timeout_s` not shorter than `sample_interval_s`; while sampling is on,
   that sum above `[watchdog.intervals] pass_deadline_s`; and an `exclude` entry that is blank or
-  holds a control character, named by its position.
+  holds a control character or an invisible formatting character, named by its position. An
+  `exclude` entry names a speaker by its name, as written, or by its device id, in either case.
 - While sampling is on, `self-check` looks up the ssh program as it does while the clock repair is
   live, and its `ssh-missing` problem names what needs ssh: the clock repair, Wi-Fi sampling, or
   both. Its JSON is unchanged. A state directory ssh would misread is refused while sampling is
@@ -79,7 +80,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   speaker's read budget, and records which speakers are on Wi-Fi and by which interface (`wlan0`
   to `wlan9` only; another name is left out with a warning giving its length, never the name). A
   failed `/networkInfo` never makes a speaker unreachable or changes an alert; the speaker keeps
-  what its last good answer recorded. A refused write of the set is a warning, never a failed pass.
+  what its last good answer recorded. A speaker `exclude` names is not asked for `/networkInfo`.
+  A refused write of the set is a warning, never a failed pass, given at most once a wall-clock
+  hour per kind of refusal.
   A speaker the service no longer lists and that has not answered for an hour leaves the set, so
   the sampler stops probing a speaker that left the site; a speaker answering at an address takes
   it over at once, and the speaker the set held there before leaves the set. An address is kept in
@@ -134,6 +137,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   its canonical form with no IPv6 zone; any other value fails the attempt without starting ssh.
 
 ### Fixed
+- When the speaker's ssh host key changed, the clock repair's `Fix:` line names the `ssh-keygen`
+  the watchdog itself runs: the one beside `[watchdog.ssh] binary` when that is a path. It named
+  `ssh-keygen` from `PATH`, which may be another installation's or missing.
 - A 401 on a request the watchdog sends without credentials (the device list, the BMX registry)
   is reported as `HTTP 401, refused to a request sent without credentials`. It said the admin area
   needs credentials (`watchdog.admin`), but those requests never carry them, so setting it changed

@@ -184,6 +184,7 @@ from .site import speaker_waves
 from .state import CorruptNotice, CorruptNotices, FailingPasses
 from .watch_pass import PassKind, fallback_devices, log_pass, run_pass
 from .wedge_repair import WedgePorts
+from .wifi_set import WifiSetRecorder
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -675,6 +676,8 @@ class ServeLoop:
         # state read at start holds): every lock wait covers the scaled deadline of a holder
         # reading that site.
         self._site = SiteWaves()
+        # One recorder for the whole run: it remembers which store faults it warned about this hour.
+        self._wifi_set = None if ports.wifi_set is None else WifiSetRecorder(ports.wifi_set)
 
     @property
     def ports(self) -> ServePorts:
@@ -1029,7 +1032,7 @@ class ServeLoop:
                 clock_repair=clocks,
                 account_repair=accounts,
                 wedge_repair=presses,
-                wifi_set=self._ports.wifi_set,
+                wifi_set=self._wifi_set,
             )
 
     def _deliver(self, outcome: PassOutcome, guard: PassGuard) -> None:

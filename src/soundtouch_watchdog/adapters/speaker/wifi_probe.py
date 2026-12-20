@@ -16,7 +16,8 @@ A sample's ``error`` is taken from ssh's stderr tail only, never from stdout or 
 key it is the shell's fix instead: the sentence with the pasteable ``ssh-keygen -R`` naming the
 address and the ``known_hosts`` path, kept whole (a cut command would not paste), which the
 sampler's daily warning shows. When the call waited for another speaker's first contact and ssh
-then ran, the error names that wait first.
+then ran, the error names that wait first, and the end of ssh's line is cut so the whole stays within
+:data:`~soundtouch_watchdog.domain.wifi.ERROR_CHARS`.
 
 Memory: one probe holds at most the shell's output caps (64 KiB of stdout, 16 KiB of stderr) and
 the one sample built from them; nothing grows with the number of probes.
@@ -29,7 +30,14 @@ import time
 from typing import TYPE_CHECKING
 
 from soundtouch_watchdog.domain.shell import RunEnd
-from soundtouch_watchdog.domain.wifi import ProbeResult, build_sample, classify, got_in, probe_command
+from soundtouch_watchdog.domain.wifi import (
+    ERROR_CHARS,
+    ProbeResult,
+    build_sample,
+    classify,
+    got_in,
+    probe_command,
+)
 
 from .reader import SPEAKER_PORT
 
@@ -119,5 +127,14 @@ def _error_line(result: ShellResult) -> str:
     # A NOT_STARTED line already says why ssh never ran; any other end of a call that waited names
     # the wait first, as what follows (a timeout above all) came after this host cut its time short.
     if result.waited_for_first_contact and result.end is not RunEnd.NOT_STARTED:
-        return f"{_WAITED_NOTE}{result.stderr_tail}"
+        return _noted(result.stderr_tail)
     return result.stderr_tail
+
+
+def _noted(tail: str) -> str:
+    # The note goes first and stays whole; the cut takes the START of ssh's line, as the shell's own
+    # tail does, since ssh and the remote command put the reason at its end.
+    line = f"{_WAITED_NOTE}{tail}"
+    if len(line) <= ERROR_CHARS:
+        return line
+    return f"{_WAITED_NOTE}...{tail[-(ERROR_CHARS - len(_WAITED_NOTE) - 3) :]}"

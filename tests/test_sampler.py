@@ -156,6 +156,15 @@ def test_excluded_speakers_by_name_or_device_id_are_not_probed() -> None:
     assert [[sample.device_id for sample in samples] for samples in store.rounds] == [[S1.device_id]]
 
 
+def test_an_excluded_device_id_is_not_probed_in_any_case() -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1, S2])
+    prober = ScriptedProber()
+    sampler = _sampler(store, prober, clock, exclude=frozenset({S2.device_id.lower()}))
+    sampler.run(ClockedStop(clock, waits=1))
+    assert prober.started == [S1.device_id]
+
+
 def test_a_refused_set_read_skips_its_round_with_one_warning(caplog: pytest.LogCaptureFixture) -> None:
     clock = FakeClock(NOON + 20)
     store = MemoryWifiStore([S1])

@@ -170,7 +170,8 @@ def test_a_changed_host_key_is_hostkey_and_the_port_is_still_measured(
     sample = _probe(tmp_path, ssh, port=listening if port_open else closed)
     assert (sample.ssh_outcome, sample.reachable) == (SshOutcome.HOSTKEY, port_open)
     # The error is the shell's fix, the pasteable command that forgets the old key, not ssh's banner.
-    forget = shlex.join(["ssh-keygen", "-R", "127.0.0.1", "-f", str(tmp_path / "known_hosts")])
+    # It names the ssh-keygen the shell runs, the one beside the configured ssh.
+    forget = shlex.join([str(tmp_path / "ssh-keygen"), "-R", "127.0.0.1", "-f", str(tmp_path / "known_hosts")])
     assert sample.error == f"the speaker's ssh host key changed; if it was reset, run: {forget}"
 
 
@@ -256,6 +257,38 @@ def test_a_probe_left_too_little_time_by_another_speaker_s_first_contact_is_unus
     assert 3.0 <= elapsed < 1.0 + 3.0 + 0.5
     assert (a.ip, a.ssh_outcome, a.connected, a.ssid) == ("127.0.0.1", SshOutcome.OK, True, "Example-SSID")
     assert lines == ["start 127.0.0.1", "end 127.0.0.1", "start 127.0.0.2"]
+
+
+def test_the_error_of_a_call_that_waited_keeps_the_wait_first_and_stays_within_200_characters(
+    tmp_path: Path, listening: int
+) -> None:
+    # A holds the first-contact lock 2 s; B waits for it, then its ssh fails at once with a long
+    # stderr. The stored error names the wait first and keeps the end of ssh's line, 200 at most.
+    log = tmp_path / "ssh.log"
+    reason = "x" * 300 + " the end of ssh's own line"
+    (tmp_path / "stderr.txt").write_text(reason, encoding="utf-8")
+    write_program(
+        tmp_path / "ssh",
+        'for word in "$@"; do target=$last; last=$word; done\n'
+        f'echo "start ${{target#*@}}" >> {log}\n'
+        f'case "$target" in *@{LOOPBACK.text}) sleep 2; exit 0;; esac\n'
+        f"cat {shlex.quote(str(tmp_path / 'stderr.txt'))} >&2\n"
+        "exit 255",
+    )
+    write_program(tmp_path / "ssh-keygen", "exit 1")
+    shell = SpeakerShell(SshSettings(binary=str(tmp_path / "ssh")), state_dir=tmp_path)
+    first = WifiProbe(shell, tcp_timeout_s=1.0, ssh_timeout_s=10.0, port=listening)
+    second = WifiProbe(shell, tcp_timeout_s=1.0, ssh_timeout_s=10.0, port=listening)
+    holder = threading.Thread(target=lambda: first.probe(_speaker(), ts=TS))
+    holder.start()
+    _started(log, "start 127.0.0.1")
+    waited = second.probe(_speaker(LOOPBACK_2), ts=TS)
+    holder.join(timeout=30)
+    assert waited.ssh_outcome is SshOutcome.LOST
+    assert waited.error is not None
+    assert waited.error.startswith("after waiting for another speaker's first ssh contact: ")
+    assert waited.error.endswith(" the end of ssh's own line")
+    assert len(waited.error) <= 200
 
 
 def test_the_connect_is_bounded_by_tcp_timeout_s(tmp_path: Path) -> None:

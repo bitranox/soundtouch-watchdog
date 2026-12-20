@@ -207,3 +207,44 @@ def test_the_site_reads_network_info_only_while_sampling_is_on() -> None:
 
     assert "/networkInfo" not in run(enabled=False)
     assert "/networkInfo" in run(enabled=True)
+
+
+#: The speaker the fixture's ``/info`` names, listed under its own id and name.
+SPEAKER_2 = DeviceRef(ip="192.0.2.11", device_id="F0F000000003", name="Speaker 2")
+#: The same speaker as the service lists one it holds no info for: by its address alone.
+BY_ADDRESS = DeviceRef(ip="192.0.2.11", device_id="192.0.2.11", name="192.0.2.11")
+
+
+def _asked_by_site(device: DeviceRef, *, exclude: tuple[str, ...]) -> list[str]:
+    asked: list[str] = []
+    opener = site_opener(transport=httpx2.MockTransport(_serving(asked)), clock=FixedClock(WALL))
+    settings = WatchdogSettings(service_url="http://192.0.2.10:8000", wifi=WifiSettings(enabled=True, exclude=exclude))
+    with opener(settings) as access:
+        assert access.speakers.read(device).reachable
+    return asked
+
+
+@pytest.mark.parametrize(
+    ("device", "excluded"),
+    [
+        (SPEAKER_2, "Speaker 2"),
+        (SPEAKER_2, "F0F000000003"),
+        (SPEAKER_2, "f0f000000003"),
+        (BY_ADDRESS, "Speaker 2"),
+    ],
+    ids=["by-name", "by-device-id", "by-device-id-in-lower-case", "listed-by-address-named-by-its-info"],
+)
+def test_an_excluded_speaker_is_not_asked_for_network_info(device: DeviceRef, excluded: str) -> None:
+    # Design 6: the sixth GET skips the speakers on the exclude list, judged on the identity the
+    # reading resolves to after /info, by the rule the set itself excludes by.
+    assert _asked_by_site(device, exclude=(excluded,)) == [
+        "/info",
+        "/presets",
+        "/sources",
+        "/now_playing",
+        "/clockTime",
+    ]
+
+
+def test_a_speaker_the_exclude_list_does_not_name_is_asked_for_network_info() -> None:
+    assert _asked_by_site(SPEAKER_2, exclude=("Speaker 1", "F0F000000001"))[-1] == "/networkInfo"

@@ -94,7 +94,8 @@ def test_a_changed_host_key_is_named_with_the_command_that_forgets_the_old_one(t
     (tmp_path / "key-changed").write_text(KEY_CHANGED, encoding="utf-8")
     result = _run(tmp_path, f"cat {tmp_path / 'key-changed'} >&2; exit 255")
     assert (result.returncode, result.host_key_changed, result.detail) == (255, True, "ssh host key changed")
-    forget = f"ssh-keygen -R 192.0.2.11 -f {tmp_path / 'known_hosts'}"
+    # The ssh-keygen the shell itself runs, beside the configured ssh, not the one on PATH.
+    forget = f"{tmp_path / 'ssh-keygen'} -R 192.0.2.11 -f {tmp_path / 'known_hosts'}"
     assert result.host_key == HostKeyChanged(fix=f"the speaker's ssh host key changed; if it was reset, run: {forget}")
     assert (result.end, result.stdout) == (RunEnd.EXITED, "")
     assert result.stderr_tail.endswith("@ Host key verification failed.")

@@ -2545,7 +2545,8 @@ there with every arm killed by an assertion. The blocks below are generated from
 "Create" blocks are whole files, "Patch" blocks are `git diff` output to apply with `git apply`
 (new files that are not Python, such as fixtures, come as Patch blocks too, so their bytes survive
 exactly). Replaying the blocks onto `c5ed4c1` reproduces each task's tree byte for byte (see "Build
-and replay record"). The "Produces" lines are read off each commit's `__all__` with `ast`.
+and replay record"), as each task was built; what the reviews after that changed is in the decisions
+(D-10, D-30) and in the notes under Tasks 6 and 12, not in the blocks. The "Produces" lines are read off each commit's `__all__` with `ast`.
 
 Tasks 4 and 5 finish the speaker shell M2 needs (typed ends, one injected shell, the first-contact
 lock); Tasks 6 to 9 add the settings, the pure rules, the store and the probe, none of them reached
@@ -5373,6 +5374,23 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
 `git -C "$WT" status --short` shows only this task's files).
 
 ### Task 6: M2 [watchdog.wifi] settings, their load refusals, and the ssh lookup while sampling is on
+
+> **As the code now stands (D-30, `f0116a8`; the dedicated review):** the blocks below are Task 6
+> as first built. Since D-30 a missing `ssh-keygen` is an `ssh-missing` problem only while sampling
+> is on; with sampling off it is a warning in the log. `_ssh_problems` checks `which(ssh.binary)`
+> as below and then hands a found ssh to `_keygen_problem(ssh, *, which)`, which returns no problem
+> when `which(ssh.keygen) is not None`, logs the warning when `SshNeed.WIFI_SAMPLING not in
+> ssh.needed_by`, and otherwise returns one problem: `{SshNeed.WIFI_SAMPLING.state}, but this user
+> finds no ssh-keygen program '<keygen>', the one that goes with ssh '<binary>': without it every ssh
+> call is a first contact and runs alone under the process-wide lock, so the sampler reaches the
+> speakers one at a time (install the ssh-keygen of that ssh client)`. `SshNeed.state` and `.loss`
+> are exhaustive matches. The test `test_a_found_ssh_whose_ssh_keygen_is_not_found_is_a_problem_naming_ssh_keygen`
+> became `..._is_a_problem_while_sampling_is_on` (sampling alone and with the clock repair) and
+> `..._is_only_a_warning_while_sampling_is_off`. The battery arm `keygen-not-looked-up` reads today:
+> `"old": "    if which(ssh.keygen) is not None:\n"`, `"new": "    if which(ssh.binary) is not None:\n"`
+> (KILLED by the sampling-on test, run in the dedicated review). `[watchdog.wifi] exclude` matches a
+> name as written and a device id in any case (`domain.wifi.excludes`), and its refusal names an
+> invisible formatting character too.
 
 **Files:**
 - Modify: `CHANGELOG.md`
@@ -14853,6 +14871,12 @@ then in its own call: `git -C "$WT" add -A && git -C "$WT" commit -F "$SCR/msg-t
 
 ### Task 12: M2 the sampler: rounds on the wall-clock grid, probes in waves, warnings capped, retention hourly
 
+> **As the code now stands (`f0116a8`; the dedicated review):** the round error line passes through
+> `without_url_secrets(describe_exception(error))`, not `type(error).__name__` and the bare error.
+> `_FAULT_TEXT` is a read-only mapping pinned
+> to `StoreFault` by a doctest; the hourly cap is `HourlyCap` in `application/wifi_set.py`, shared
+> with the set writer; the exclude list is matched by `domain.wifi.excludes`.
+
 **Files:**
 - Create: `src/soundtouch_watchdog/adapters/memory/wifi.py`
 - Modify: `src/soundtouch_watchdog/adapters/speaker/wifi_probe.py`
@@ -18436,8 +18460,14 @@ if __name__ == "__main__":
   retention.
 - **D-21 (Task 11):** site and station passes record the set (both read every speaker), rechecks do
   not. The sixth GET comes from `NetworkSpeakerReader`, a subclass built while sampling is on, not a
-  flag argument (`FBT`, `PLR0913`); excluded speakers are read too and left out of the set. The set
-  is written inside the pass's state lock, bounded by the store's 5 s busy timeout.
+  flag argument (`FBT`, `PLR0913`). The set is written inside the pass's state lock, bounded by the
+  store's 5 s busy timeout. Amended in the dedicated review (m-2): as design 6 says, a speaker on the
+  exclude list is not asked for `/networkInfo`. The reader is given the exclude list and judges it
+  after `/info`, on the identity the reading resolves to (`SpeakerReading.resolved`), the one the set
+  judges it on, so a speaker the service lists by its address alone is matched by its own name and
+  id; the rule is the set's own (`domain.wifi.excludes`: a name as written, a device id in any case,
+  as the repair command takes an id). A refused set write is warned about once a wall-clock hour per
+  store fault (design 12), by a `WifiSetRecorder` that lives as long as `serve`.
 - **D-22 (Task 12):** a `hostkey` sample's error is the shell's whole fix sentence (`ssh-keygen -R
   <address> -f <known_hosts>`), not cut at the 200 characters of ssh's stderr tail: it is our own
   text, bounded by the state directory's path, and a cut command cannot be pasted.
@@ -18457,7 +18487,9 @@ if __name__ == "__main__":
   `TIMED_OUT` without getting in, classify reads `unusable`, since this host cut its time short and
   the timeout says nothing about the link. A waiting call that got a quick answer from ssh (255, any
   exit) keeps its normal reading: that end came from the speaker. The probe's error names the wait
-  first. Without this, a speaker that waited for another's stalled first contact and got a few
+  first, and the whole stays within design 4.3's 200 characters (`ERROR_CHARS`): the note stays whole
+  and the start of ssh's line is cut, as the shell's own tail cuts it. Only a `hostkey` fix sentence
+  may be longer (D-22). Without this, a speaker that waited for another's stalled first contact and got a few
   seconds of ssh was still `lost`, the second half of the reviewed scenario.
 - **D-26 (Task 11, lens review I-2):** the set retires a departed speaker. Seen by a pass is a
   speaker the service's device list names, or one that answered a read; a speaker read only at its
@@ -18472,7 +18504,7 @@ if __name__ == "__main__":
   stamps `seen_at` (else a listed speaker that answers with an unreadable `/networkInfo` would retire
   after an hour), and rows answered in the same record spare each other (the live test puts eight
   speakers on 127.0.0.1). A retired speaker's samples stay until retention ages them out.
-- **D-27 (Task 6, lens review M-3):** self-check looks up the `ssh-keygen` the shell will run
+- **D-27 (Task 6, lens review M-3; amended by D-30):** self-check looks up the `ssh-keygen` the shell will run
   (`keygen_beside`) wherever it looks up ssh; ssh found without it is `ssh-missing` naming
   `ssh-keygen`, since without it every call is a first contact and all of them run one at a time
   under the process-wide lock, which also feeds D-24 and D-25.
@@ -18503,7 +18535,11 @@ if __name__ == "__main__":
   `ssh_timeout_s`; the only cost is one failed start of the missing `ssh-keygen` per call. Pinned
   by `test_without_ssh_keygen_the_clock_repair_alone_runs_each_ssh_with_its_whole_timeout`. The
   `ssh-missing` message names Wi-Fi sampling only, since only the sampler's probes, which run side
-  by side, pay for the serialised calls.
+  by side, pay for the serialised calls. Task 6's blocks above still show the self-check as first
+  built, a missing `ssh-keygen` a problem whatever needs ssh; the note under Task 6's heading gives
+  the text as it stands. Replaying Task 6 from this plan must take `self_check.py`, its test and the
+  battery arm from `f0116a8`, and Task 12's round error line from `f0116a8` too (its M-2: the line
+  passes through `without_url_secrets(describe_exception(...))`), not from the blocks.
 
 ## Self-review record
 

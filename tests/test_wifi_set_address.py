@@ -16,7 +16,7 @@ import pytest
 
 from soundtouch_watchdog.adapters.memory.wifi_set import RecordingWifiSet
 from soundtouch_watchdog.adapters.store.sqlite import WatchdogDb
-from soundtouch_watchdog.application.wifi_set import record_wifi_set, wifi_set_entries
+from soundtouch_watchdog.application.wifi_set import WifiSetRecorder, wifi_set_entries
 from soundtouch_watchdog.domain.readings import DeviceRef, SpeakerReading
 from soundtouch_watchdog.domain.shell import SpeakerAddress
 from soundtouch_watchdog.domain.wifi import NetworkInfo, NetworkInterface
@@ -42,7 +42,7 @@ def _answered(device: DeviceRef) -> SpeakerReading:
 
 
 def _record(store: WifiSetStore, device: DeviceRef, *, read_at: int) -> None:
-    record_wifi_set(store, [_answered(device)], listed=frozenset(), exclude=(), read_at=read_at)
+    WifiSetRecorder(store).record([_answered(device)], listed=frozenset(), exclude=(), read_at=read_at)
 
 
 @pytest.fixture(params=["sqlite", "memory"])

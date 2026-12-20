@@ -12,6 +12,7 @@ from soundtouch_watchdog.adapters.http_body import UNENCODED, BodyRefusedError, 
 from soundtouch_watchdog.domain.clock_repair import ClockReading
 from soundtouch_watchdog.domain.readings import DeviceRef, SpeakerReading
 from soundtouch_watchdog.domain.text import describe_exception, exception_text
+from soundtouch_watchdog.domain.wifi import excludes
 
 from .parse import (
     MAX_BODY_BYTES,
@@ -26,8 +27,9 @@ from .parse import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
 
+    from soundtouch_watchdog.domain.readings import SpeakerInfo
     from soundtouch_watchdog.domain.wifi import NetworkInfo
 
 __all__ = ["SPEAKER_PORT", "HttpSpeakerReader", "NetworkSpeakerReader"]
@@ -85,7 +87,7 @@ class HttpSpeakerReader:
             playing = parse_now_playing(now_playing)
             wedged = wedged_by(playing)
             clock_epoch, clock_read_at = self._clock(device, deadline)
-            network = self._network_info(device, deadline)
+            network = self._network_info(device, info, deadline)
         except (httpx2.HTTPError, httpx2.InvalidURL, SpeakerBodyError) as exc:
             # httpx2.InvalidURL is NOT a subclass of HTTPError; the URL is built from the device's
             # IP (validated at the AfterTouch client boundary), but catching it here too means a
@@ -127,7 +129,7 @@ class HttpSpeakerReader:
             return None, None
         return epoch, (None if epoch is None else self._now())
 
-    def _network_info(self, device: DeviceRef, deadline: Deadline) -> NetworkInfo | None:
+    def _network_info(self, device: DeviceRef, info: SpeakerInfo, deadline: Deadline) -> NetworkInfo | None:
         """The sixth read, which only :class:`NetworkSpeakerReader` makes: none here."""
         return None
 
@@ -153,11 +155,35 @@ class NetworkSpeakerReader(HttpSpeakerReader):
     """Reads a speaker as :class:`HttpSpeakerReader` does, then ``/networkInfo`` for the Wi-Fi set.
 
     Used only while Wi-Fi sampling is on. The sixth GET is advisory: whatever happens to it, the
-    reading is the one the five reads made, with ``network=None``.
+    reading is the one the five reads made, with ``network=None``. A speaker ``[watchdog.wifi]
+    exclude`` names is never asked: the set never holds it, so its answer would be read for nothing.
     """
 
-    def _network_info(self, device: DeviceRef, deadline: Deadline) -> NetworkInfo | None:
-        """Read ``/networkInfo`` under the speaker's deadline; any failure is only ``None``."""
+    def __init__(
+        self,
+        client: httpx2.Client,
+        *,
+        budget_s: float,
+        clock: Callable[[], float] = time.monotonic,
+        now: Callable[[], int] = _wall_seconds,
+        exclude: Collection[str] = (),
+    ) -> None:
+        """Keep what :class:`HttpSpeakerReader` keeps, on the speakers' own port, and the speakers
+        never asked for ``/networkInfo``.
+        """
+        super().__init__(client, budget_s=budget_s, clock=clock, now=now)
+        self._exclude = exclude
+
+    def _network_info(self, device: DeviceRef, info: SpeakerInfo, deadline: Deadline) -> NetworkInfo | None:
+        """Read ``/networkInfo`` under the speaker's deadline; any failure is only ``None``.
+
+        The exclude list is judged on the identity the reading resolves to after ``/info``, the one
+        the Wi-Fi set judges it on: a speaker listed by its address alone is excluded by the name
+        or id its ``/info`` gives.
+        """
+        named = SpeakerReading(device=device, reachable=True, info=info).resolved().device
+        if excludes(self._exclude, device_id=named.device_id, name=named.name):
+            return None
         # Every failure ends here, inside read()'s try: one that escaped would make a speaker that
         # answered all five reads unreachable over a read only the Wi-Fi set needs (plan M2).
         try:

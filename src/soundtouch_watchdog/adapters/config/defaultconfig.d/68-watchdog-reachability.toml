@@ -33,8 +33,8 @@ binary = "ssh"
 # Type: boolean
 enabled = false
 
-# Purpose: Speakers never sampled, each by its name or its device id
-# Type: list of strings, each non-blank and free of control characters
+# Purpose: Speakers never sampled, each by its name (as written) or its device id (in any case)
+# Type: list of strings, each non-blank and free of control and invisible formatting characters
 exclude = []
 
 # Purpose: Seconds between two samples of a speaker, on the wall-clock grid
