@@ -77,8 +77,10 @@ _KNOWN_GUARD = threading.Lock()
 _HOST_KEY_CHANGED = "REMOTE HOST IDENTIFICATION HAS CHANGED"
 _KEY_CHANGED = "ssh host key changed"
 # The lines this host's ssh client prints when the speaker refused the connection or the login
-# (OpenSSH 10.2 measured), each matched as a whole line: the words alone can come from the remote
-# command's stderr, which never prints ssh's own line as one of its lines.
+# (OpenSSH 10.2 measured), each matched as a whole line, so the words inside a longer line of the
+# remote command's stderr do not match. A remote line that is exactly ssh's line still matches; what
+# keeps it from counting is classify in domain/wifi.py: only ssh's exit 255 with no marker line in
+# stdout reads a match as a refusal, and the probe command prints the marker once it got in.
 _LOGIN_REFUSED = re.compile(
     r"^(?:ssh: connect to host \S+ port [0-9]+: Connection refused"
     r"|[^\s@]+@\S+: Permission denied \([^()\s]*\)\.)\r?$",

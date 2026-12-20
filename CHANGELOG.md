@@ -78,17 +78,18 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   written only while a notice waits and is removed once a message delivered it.
 - While sampling is on, each site pass reads `/networkInfo` from every speaker, inside that
   speaker's read budget, and records which speakers are on Wi-Fi and by which interface (`wlan0`
-  to `wlan9` only; another name is left out with a warning giving its length, never the name). A
-  failed `/networkInfo` never makes a speaker unreachable or changes an alert; the speaker keeps
-  what its last good answer recorded. A speaker `exclude` names is not asked for `/networkInfo`.
-  A refused write of the set is a warning, never a failed pass, given at most once a wall-clock
-  hour per kind of refusal.
-  A speaker the service no longer lists and that has not answered for an hour leaves the set, so
-  the sampler stops probing a speaker that left the site; a speaker answering at an address takes
-  it over at once, and the speaker the set held there before leaves the set. An address is kept in
-  its canonical form, so an IPv6 address the service lists in upper case is the same address as
-  its lower-case spelling; a speaker listed at an address with an IPv6 zone (`%`) is left out of
-  the set with a warning naming the speaker.
+  to `wlan9` only; another name is left out with a warning giving its length, never the name, once
+  a day per speaker). A failed `/networkInfo` never makes a speaker unreachable or changes an alert;
+  the speaker keeps what its last good answer recorded. A speaker `exclude` names is not asked for
+  `/networkInfo`. A refused write of the set is a warning, never a failed pass, given at most once
+  a wall-clock hour per kind of refusal.
+  A speaker the service no longer lists, that has not answered for over an hour and that two
+  passes in a row missed, leaves the set, so the sampler stops probing a speaker that left the
+  site (after about an hour, or two site passes when `site_pass_s` is longer); a speaker answering
+  at an address takes it over at once, and the speaker the set held there before leaves the set.
+  An address is kept in its canonical form, so an IPv6 address the service lists in upper case is
+  the same address as its lower-case spelling; a speaker listed at an address with an IPv6 zone
+  (`%`) is left out of the set with a warning naming the speaker, once a day per speaker.
 - **Wi-Fi sampling runs in `serve`** while `[watchdog.wifi] enabled = true`: right after the start
   message, a thread of its own probes every Wi-Fi speaker of the set once per `sample_interval_s`,
   on the wall-clock grid, and writes each round into `watchdog.sqlite` in the state directory
@@ -100,6 +101,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   both schema versions, and the passes run on. A sampler thread that ends any other way is logged as
   an error and started again at the next site pass. With `enabled = false` nothing samples, and
   `watchdog.sqlite` is neither created nor read.
+- A speaker that refuses the sampler's ssh, its connection (no ssh server listening) or its login
+  (a key it does not take), is recorded as no login (`refused`), never as a lost minute, and the
+  log warns about it once a day per speaker: "ssh refused: enable ssh on it or add it to
+  [watchdog.wifi] exclude". A connection that times out, or a speaker that does not answer, is a
+  lost minute.
+- A whole-number reading of a probe past what `watchdog.sqlite` can hold (a signed 64-bit integer)
+  is stored absent; the rest of that sample and the round's other samples are stored as read, and
+  the log warns once a day per speaker and reading.
 
 ### Changed
 - A speaker's first ssh contact runs alone, so no two logins append to `known_hosts` at once. The

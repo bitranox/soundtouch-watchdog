@@ -228,16 +228,18 @@ Ranked by what they could cost.
 ### M2: sampling (built; signatures as committed in Tasks 4 to 13)
 
 Detailed after CP-1 and built before its text was written, like M1. Where this section departs from
-what it said before CP-1, the departure is a false premise or a decision below (D-11 to D-31); the
+what it said before CP-1, the departure is a false premise or a decision below (D-11 to D-34); the
 lens review of the detailed tasks changed Tasks 5 to 9 and 11 (D-24 to D-29), the final review
-Task 6's self-check (D-30).
+Task 6's self-check (D-30), the failure-modes review Tasks 5, 8, 11 and 12 (D-32 to D-34).
 
 - **Typed speaker calls** (Task 4) `domain/shell.py`: `RunEnd` (`EXITED`, `TIMED_OUT`, `OVER_CAP`,
   `NOT_STARTABLE`, `NOT_FOUND`; Task 5 adds `NOT_STARTED`) says how a local call ended, beside the
   unchanged int sentinels 124 to 127, so a remote 124, 126 or 127 after ssh got in is no longer read as a local failure
   (D-12); `SpeakerAddress(text)` accepts only an IP address in canonical form without a scope id.
-  `ShellResult(end, returncode, stdout, stderr_tail, detail, host_key)` with `ok` and
-  `host_key_changed`; `HostKeyChanged(fix)`. `SpeakerShell.run(address: SpeakerAddress, command, *,
+  `ShellResult(end, returncode, stdout, stderr_tail, detail, host_key, login_refused,
+  waited_for_first_contact)` with `ok`, `host_key_changed` and `refusal` (`SshRefusal.HOST_KEY`,
+  `SshRefusal.LOGIN` or `None`; `login_refused` is ssh's own refused-connection or refused-login
+  line, matched whole in stderr, D-34); `HostKeyChanged(fix)`. `SpeakerShell.run(address: SpeakerAddress, command, *,
   timeout_s)`; a state directory it cannot use is a `NOT_STARTABLE` result of that call, not a
   constructor error. One `SpeakerShell` per loop is injected into the clock setter
   (`speaker_shell=`), the seam Task 13 shares with the probe.
@@ -263,31 +265,35 @@ Task 6's self-check (D-30).
   without the `ssh-keygen` that goes with it (`keygen_beside`) is `ssh-missing` too, naming
   `ssh-keygen` (D-27); with sampling off that is a logged warning, never a problem (D-30).
   `ssh-missing` keeps failing an install (D-11).
-- **Domain** (Task 7) `domain/wifi.py`: `SshOutcome` (`ok`, `lost`, `hostkey`, `unusable`) and
-  `classify(end, returncode, *, host_key_changed, got_in, waited_for_first_contact=False)`: a
-  changed key is `hostkey`; got in (`STATION_MARKER` in stdout): exit 0 `ok`, anything else
-  `unusable` (D-5); not got in: ssh's 255 and a local timeout `lost`, except a timeout of a call
-  that waited for another speaker's first contact, which is `unusable` like every other end,
-  `NOT_STARTED` included (D-24, D-25). `Interface(name)` only for
+- **Domain** (Task 7) `domain/wifi.py`: `SshOutcome` (`ok`, `lost`, `hostkey`, `refused`,
+  `unusable`) and `classify(end, returncode, *, got_in, refusal: SshRefusal | None = None,
+  waited_for_first_contact=False)`: a host-key refusal is `hostkey`; got in (`STATION_MARKER` in
+  stdout): exit 0 `ok`, anything else `unusable` (D-5); not got in: ssh's 255 with a refused login
+  or connection `refused` (D-34), ssh's 255 without one and a local timeout `lost`, except a
+  timeout of a call that waited for another speaker's first contact, which is `unusable` like every
+  other end, `NOT_STARTED` included (D-24, D-25). `Interface(name)` only for
   `re.fullmatch(r"wlan[0-9]", name, re.ASCII)` (D-4); `probe_command(interface)`;
   `parse_iw_link`, `parse_station_dump`, `split_probe_output`, `link_key`; `WifiSpeaker`,
   `ProbeResult`, `Sample`, `build_sample(speaker, *, ts, probe)` (a sample's `error` is ssh's
   stderr tail, never stdout); `NetworkInterface`, `NetworkInfo`, `judge_network(info) ->
   NetworkJudgement(state, interface, refused_name_length)` with `NetworkState` (`wifi`, `wired`,
-  `unanswered`, `unclear`); `WifiSetEntry`; `SET_RETIRE_AFTER_S = 3600` (Task 11, D-26). The redaction gate learns `ssid` attributes and text
+  `unanswered`, `unclear`); `WifiSetEntry`; `SET_RETIRE_AFTER_S = 3600` (Task 11, D-26) and
+  `SET_RETIRE_AFTER_PASSES = 2` (D-33); `RoundWritten`, `UnstoredReading`. The redaction gate learns `ssid` attributes and text
   fixtures before the `iw` fixtures land.
 - **Store** (Task 8) `adapters/store/sqlite.py`: `WatchdogDb.open(path, *, read_only, busy_timeout_ms,
   now)` refuses an SQLite older than 3.30 (`SqliteTooOldError`) and a newer schema, left untouched
   (`DatabaseNewerError`); creates the file 0600 before SQLite opens it (so `-wal` and `-shm` are
   0600); `autocommit=True` on every connection; WAL with `journal_size_limit` at
   `WAL_SIZE_LIMIT` (4 MiB, D-28); `auto_vacuum = INCREMENTAL`; `MIGRATIONS`
-  each in its own `BEGIN IMMEDIATE`, re-reading the version inside it. `write_round(samples) ->
-  RoundWritten(inserted, ignored)` (one transaction, `INSERT OR IGNORE`); `prune(device_id, *,
+  each in its own `BEGIN IMMEDIATE`, re-reading the version inside it; a writer's switch to WAL
+  asked again while SQLite answers it busy, up to the busy timeout (D-32). `write_round(samples) ->
+  RoundWritten(inserted, ignored, unstored)` (one transaction, `INSERT OR IGNORE`; a whole-number
+  reading past SQLite's INTEGER is stored NULL and named in `unstored`, D-32); `prune(device_id, *,
   before)`; `vacuum()` (incremental to the end); `device_ids()`; `wifi_speakers() ->
   StoredWifiSet(speakers, skipped)`; `record_wifi_set(entries, *, read_at)` (an unanswered speaker
   keeps its status and `read_at`, takes its new name and address; Task 11 adds the `seen_at`
-  column and the retirement, D-26). Every method serve calls, and the
-  open, raise the domain's `WifiStoreError(fault=StoreFault.BUSY | FULL | DAMAGED | OTHER)` with
+  column and the retirement, D-26, and the `unseen_passes` column, D-33). Every method serve
+  calls, and the open, raise the domain's `WifiStoreError(fault=StoreFault.BUSY | FULL | DAMAGED | OTHER)` with
   SQLite's error as its cause (D-16); a connection misused (closed, another thread) stays
   `sqlite3.ProgrammingError`. Ports `SampleSink` and `WifiSetStore` in `application/ports.py`.
 - **Probe** (Task 9) `adapters/speaker/wifi_probe.py`: `WifiProbe(speaker_shell, *, tcp_timeout_s,
@@ -309,29 +315,36 @@ Task 6's self-check (D-30).
 - **`/networkInfo` and the set** (Task 11): `parse_network_info(body)`; `NetworkSpeakerReader` (a
   subclass of `HttpSpeakerReader`, built while sampling is on) makes a sixth GET inside the same
   deadline; any failure of it leaves the reading as the five reads made it, with `network=None`.
-  `application/wifi_set.py`: `wifi_set_entries(readings, *, listed, exclude)` and
-  `record_wifi_set(store, readings, *, listed, exclude, read_at)`, `listed` being the device ids of
-  the service's list (`SiteReading.listed`); a refused interface name is left out with one warning
-  naming its length, never its value (D-4); a listed speaker that did not answer, or whose sixth
-  GET failed, is `unanswered`; a speaker the list does not name and that did not answer gives no
-  entry; a `WifiStoreError` is a warning, never a failed pass. The set retires its departed
-  speakers (D-26): every entry stamps its row's `seen_at`; a row not seen for
-  `SET_RETIRE_AFTER_S` is deleted at the next record, and a speaker that answered at an address
-  retires at once every other speaker's row at that address; a retired speaker's samples stay for
-  retention. Site and station passes record
+  `application/wifi_set.py`: `wifi_set_entries(readings, *, listed, exclude) -> JudgedSet(entries,
+  notes)`, logging nothing, and `WifiSetRecorder(store, *, tz).record(readings, *, listed, exclude,
+  read_at)`, `listed` being the device ids of the service's list (`SiteReading.listed`); a refused
+  interface name (`RefusedInterface`, naming its length, never its value, D-4) and an address ssh
+  cannot be given (`UnusableAddress`) are notes, warned about once per speaker and local day
+  (`DailyCap`, D-33); a listed speaker that did not answer, or whose sixth GET failed, is
+  `unanswered`; a speaker the list does not name and that did not answer gives no entry; a
+  `WifiStoreError` is a warning at most once a wall-clock hour per fault, never a failed pass. The
+  set retires its departed speakers (D-26, D-33): every record counts one missed pass on every row
+  and stamps each entry's row `seen_at` with the count back at 0; a row unseen for over
+  `SET_RETIRE_AFTER_S` that `SET_RETIRE_AFTER_PASSES` records in a row missed is deleted, and a
+  speaker that answered at an address retires at once every other speaker's row at that address; a
+  retired speaker's samples stay for retention. Site and station passes record
   the set, rechecks do not (D-21); `run_pass(..., wifi_set=)`, `PassConfig.wifi_exclude`.
 - **Sampler** (Task 12, wired in Task 13) `application/sampler.py`: `Sampler(SamplerConfig(interval_s,
-  exclude, max_parallel, retention_s, tz), SamplerPorts(open_store, prober, clock))` with `start(stop)`
-  (a daemon thread named `wifi-sampler`), `alive`, `refused`, `ended_by`, `join(timeout_s)`. The
+  exclude, max_parallel, retention_s, tz), SamplerPorts(open_store, prober, clock, monotonic))` with
+  `start(stop)` (a daemon thread named `wifi-sampler`), `alive`, `refused`, `ended_by`, `join(timeout_s)`. The
   round's `ts` is the next grid minute strictly after the wall clock, waited for with
   `stop.wait` (monotonic); a clock stepped back waits again, one stepped forward runs the current
   minute and leaves the skipped ones as gaps. Probes run on one pool of `max_parallel` workers, each
   probe checking the stop before it starts, so a stop waits for the running probes only (D-20,
   amended by D-31); the samples gathered,
-  a partial round included, go out in one `write_round`. Warnings: an overrun episode one at its
-  start and one naming the minutes skipped at its end (D-9 c); a collision run (`ignored > 0`) one;
-  each `WifiStoreError` fault one per wall-clock hour (a `DAMAGED` file drops rounds until the next
-  start checks it, D-29); a `hostkey` one per speaker and local day, naming the fix. Retention in the
+  a partial round included, go out in one `write_round`. Whether a round overran is read from its
+  duration on `monotonic`, so a wall-clock step forward leaves its minutes as gaps, not as an
+  overrun (D-33). Warnings: an overrun episode one at its start and one naming the minutes skipped
+  at its end (D-9 c); a collision run (`ignored > 0`) one; each `WifiStoreError` fault one per
+  wall-clock hour (a `DAMAGED` file drops rounds until the next start checks it, D-29); a
+  `hostkey` one per speaker and local day, naming the fix; a `refused` one per speaker and local
+  day, "ssh refused: enable ssh on it or add it to [watchdog.wifi] exclude" (D-34); an unstored
+  reading one per speaker, reading and local day (D-32). Retention in the
   first round of each wall-clock hour: `prune` per device id, then `vacuum`. Any other exception is
   logged and the next round runs. The sampler opens its own store on its own thread (a connection
   serves one thread); a newer schema or an old SQLite ends it on purpose (`refused`), with one
@@ -18591,7 +18604,8 @@ if __name__ == "__main__":
   time alone, a wall clock stepped forward past the hour between two passes retired every speaker
   that one pass missed, D-26's "several passes" margin gone. Time AND passes rather than passes
   alone: the store does not know `site_pass_s`, and at its default the hour already spans six
-  passes, so the count binds only after such a step. The test of D-26's three cases now records two
+  passes, so there the count decides only after such a step; at a `site_pass_s` over an hour two
+  passes last longer than the hour, and the count decides every retirement. The test of D-26's three cases now records two
   unseen passes before the hour (`test_a_row_two_passes_and_over_an_hour_did_not_see_is_retired`),
   since one record after 3601 s is exactly the case this rule keeps. The same review's m-4: the
   set's refused-interface and unusable-address warnings come once per speaker and local day

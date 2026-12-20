@@ -588,7 +588,8 @@ class WifiSetStore(Protocol):
     """The set of Wi-Fi speakers: written by a site pass, read by the sampler every round.
 
     A write marks every entry's speaker seen; a speaker that answered takes its address from every
-    other row there, and a row no write saw for ``SET_RETIRE_AFTER_S`` is retired.
+    other row there, and a row is retired once no write saw it for over ``SET_RETIRE_AFTER_S`` and
+    the last ``SET_RETIRE_AFTER_PASSES`` writes in a row missed it.
     A refused read or write raises :class:`~soundtouch_watchdog.domain.errors.WifiStoreError`
     naming its fault (busy, full, damaged, other); a refused write leaves the set as it was.
     """

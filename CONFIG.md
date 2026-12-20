@@ -1265,13 +1265,15 @@ pass does not ask it for `/networkInfo`. An entry names a speaker by its name, a
 its device id, in either case; a speaker the service lists by its address alone is matched by the
 name and id its own `/info` gives.
 
-A speaker leaves the set once no pass has seen it for an hour and two passes in a row missed it: a
-pass sees the speakers the service's device list names and every speaker that answers. One the list
-no longer names, read at its last address without an answer, is not seen, so a sold or replaced
-speaker is probed for about an hour. The two passes matter only when the host's clock jumps forward
-past the hour between two passes: the one pass after the jump retires no speaker on its own. A speaker that answers at an address takes it over at once: the speaker the set held at
-that address before leaves the set, so the sampler never logs in there expecting the old one. A
-speaker that left the set joins it again on the first pass that finds it on Wi-Fi.
+A speaker leaves the set once no pass has seen it for over an hour and two passes in a row missed
+it: a pass sees the speakers the service's device list names and every speaker that answers. One the
+list no longer names, read at its last address without an answer, is not seen, so a sold or replaced
+speaker is probed for about an hour, or for two site passes when `site_pass_s` is over an hour. The
+two passes decide in that case, and when the host's clock jumps forward past the hour between two
+passes: the one pass after the jump retires no speaker on its own. A speaker that answers at an
+address takes it over at once: the speaker the set held at that address before leaves the set, so
+the sampler never logs in there expecting the old one. A speaker that left the set joins it again
+on the first pass that finds it on Wi-Fi.
 
 A speaker that refuses the probe's ssh, its connection (no ssh server listening) or its login (a
 key it does not take), is recorded as not logged in, never as a lost minute: the link answered,

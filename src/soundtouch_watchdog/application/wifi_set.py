@@ -2,9 +2,11 @@
 
 A pass sees a speaker the service's device list names, and one that answered. A speaker read at its
 last-known address because the list no longer names it, and that did not answer there, is not seen
-and gives no entry: the store retires a row no pass saw for
-:data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_S`, so a speaker that left the site leaves
-the set within that hour.
+and gives no entry: the store retires a row no pass saw for over
+:data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_S` once
+:data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_PASSES` passes in a row missed it, so a
+speaker that left the site leaves the set after about that hour, or after those passes when they
+last longer.
 
 Each reading of a seen speaker is judged by its ``/networkInfo`` answer
 (:func:`~soundtouch_watchdog.domain.wifi.judge_network`): ``WIFI`` with the interface the sampler

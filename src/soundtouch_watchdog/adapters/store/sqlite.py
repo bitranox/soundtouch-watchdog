@@ -608,12 +608,12 @@ class WatchdogDb:
     def write_round(self, samples: Sequence[Sample]) -> RoundWritten:
         """Store one round in one transaction; a minute already stored keeps its first row.
 
-        Args:
-            samples: The round's samples.
-
         A whole-number reading past SQLite's INTEGER (a speaker printing a counter no driver keeps)
         is stored absent, and named in the answer; the sample's other fields and the round's other
         samples are stored as given.
+
+        Args:
+            samples: The round's samples.
 
         Returns:
             How many were stored, how many collided with a stored speaker and minute, and the

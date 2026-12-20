@@ -60,16 +60,18 @@ __all__ = [
 #: How long a row of the Wi-Fi set outlives the last pass that saw its speaker, in seconds. A pass
 #: sees a speaker the service's device list names, and one that answered; neither for an hour means
 #: a speaker that left the site (sold, replaced, a new device id), or one switched off through a
-#: service outage, which the first pass it answers in, or is listed again in, adds back. An hour
-#: bounds the minutes the sampler probes a departed speaker to 60, and spans several site passes,
-#: so a list missing a speaker for one pass never drops a speaker that answers.
+#: service outage, which the first pass it answers in, or is listed again in, adds back. At the
+#: default ``site_pass_s`` an hour keeps the sampler probing a departed speaker for about an hour
+#: and spans several site passes, so a list missing a speaker for one pass never drops a speaker
+#: that answers.
 SET_RETIRE_AFTER_S = 3600
 
 #: How many passes in a row must miss a speaker, beside :data:`SET_RETIRE_AFTER_S`, before its row
-#: of the set is retired. The hour is wall-clock time, and a wall clock stepped forward past it
-#: between two passes (an NTP step, a resumed host) would otherwise retire every speaker that one
-#: pass missed. At the default ``site_pass_s`` the hour spans six passes, so two binds only after
-#: such a step.
+#: of the set is retired: whichever of the two ends later decides. The hour is wall-clock time, and
+#: a wall clock stepped forward past it between two passes (an NTP step, a resumed host) would
+#: otherwise retire every speaker that the one pass after the step missed. The count also decides
+#: whenever ``site_pass_s`` is over an hour, as two passes then last longer than the hour; at the
+#: default ``site_pass_s`` the hour spans six passes, and the count decides only after such a step.
 SET_RETIRE_AFTER_PASSES = 2
 
 #: The wall-clock hour Wi-Fi sampling counts in, in seconds: the report's hourly cells and the
