@@ -17,7 +17,7 @@ from soundtouch_watchdog.adapters.config.watchdog import SshSettings
 from soundtouch_watchdog.adapters.memory.clock import RecordingCommands
 from soundtouch_watchdog.adapters.process import OVER_CAP, TIMED_OUT
 from soundtouch_watchdog.adapters.speaker.ssh import CANNOT_EXECUTE, HostKeyChanged, ShellResult, SpeakerShell
-from soundtouch_watchdog.domain.shell import RunEnd, SpeakerAddress
+from soundtouch_watchdog.domain.shell import RunEnd, SpeakerAddress, SshRefusal
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -88,6 +88,41 @@ def test_a_refused_login_is_exit_255_with_the_end_of_stderr_and_no_fix(tmp_path:
     assert result.detail == "ssh: connect to host 192.0.2.11 port 22: Connection refused"
     assert result.stderr_tail == "ssh: connect to host 192.0.2.11 port 22: Connection refused"
     assert not result.ok
+
+
+@pytest.mark.parametrize(
+    ("stderr", "refusal"),
+    [
+        # ssh's own lines, as OpenSSH prints them, with or without a carriage return.
+        ("ssh: connect to host 192.0.2.11 port 22: Connection refused", SshRefusal.LOGIN),
+        ("root@192.0.2.11: Permission denied (publickey).", SshRefusal.LOGIN),
+        ("root@192.0.2.11: Permission denied (publickey,password).\r", SshRefusal.LOGIN),
+        ("Warning: something first\nroot@192.0.2.11: Permission denied (publickey).", SshRefusal.LOGIN),
+        # The link's own failures: no refusal.
+        ("ssh: connect to host 192.0.2.11 port 22: Connection timed out", None),
+        ("ssh: connect to host 192.0.2.11 port 22: No route to host", None),
+        ("kex_exchange_identification: read: Connection reset by peer", None),
+        # The words, but not ssh's line: a remote command's stderr, or text around ssh's line.
+        ("sh: /usr/sbin/iw: Permission denied", None),
+        ("iw: Connection refused", None),
+        ("note: ssh: connect to host 192.0.2.11 port 22: Connection refused", None),
+        ("root@192.0.2.11: Permission denied (publickey). retrying", None),
+    ],
+)
+def test_only_ssh_s_own_whole_line_reads_as_a_refused_connection_or_login(
+    tmp_path: Path, stderr: str, refusal: SshRefusal | None
+) -> None:
+    (tmp_path / "stderr.txt").write_text(f"{stderr}\n", encoding="utf-8")
+    result = _run(tmp_path, f"cat {tmp_path / 'stderr.txt'} >&2; exit 255")
+    assert (result.returncode, result.refusal, result.host_key) == (255, refusal, None)
+
+
+def test_a_changed_host_key_is_the_refusal_even_beside_a_refused_login_line(tmp_path: Path) -> None:
+    (tmp_path / "stderr.txt").write_text(
+        f"{KEY_CHANGED}root@192.0.2.11: Permission denied (publickey).\n", encoding="utf-8"
+    )
+    result = _run(tmp_path, f"cat {tmp_path / 'stderr.txt'} >&2; exit 255")
+    assert result.refusal is SshRefusal.HOST_KEY
 
 
 def test_a_changed_host_key_is_named_with_the_command_that_forgets_the_old_one(tmp_path: Path) -> None:

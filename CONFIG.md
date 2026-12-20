@@ -1273,6 +1273,12 @@ past the hour between two passes: the one pass after the jump retires no speaker
 that address before leaves the set, so the sampler never logs in there expecting the old one. A
 speaker that left the set joins it again on the first pass that finds it on Wi-Fi.
 
+A speaker that refuses the probe's ssh, its connection (no ssh server listening) or its login (a
+key it does not take), is recorded as not logged in, never as a lost minute: the link answered,
+but nothing could be asked of it. The log warns about it once a day per speaker, naming it: "ssh
+refused: enable ssh on it or add it to [watchdog.wifi] exclude". A connection that times out, or
+a speaker that does not answer, is a lost minute.
+
 Every value is checked whether or not sampling is on, so switching it on never meets a refusal the
 shipped file hid. Besides each key's range, these are refused (exit 78):
 

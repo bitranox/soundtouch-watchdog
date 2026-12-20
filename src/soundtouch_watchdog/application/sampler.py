@@ -32,7 +32,9 @@ stamped with the round's grid minute. On the grid a minute without a row is a ga
   runs. Minutes stored already (a clock stepped back): one warning per run of such rounds, the
   rows measured first kept. Rows of the set that do not parse: one warning per process. A changed
   host key: one warning per speaker and local day (``tz``), naming the speaker, its address and
-  the sample's error, which is the shell's fix with the pasteable ``ssh-keygen -R``. A reading the
+  the sample's error, which is the shell's fix with the pasteable ``ssh-keygen -R``. A speaker that
+  refused ssh's connection or login: one warning per speaker and local day, naming it and asking
+  for ssh on it or an ``[watchdog.wifi] exclude`` entry (D-34). A reading the
   store could not hold (a number past SQLite's integer range, stored absent while the rest of the
   round is written): one warning per speaker, reading and local day.
 * Retention runs in the first round of each wall-clock hour (the hour of the round's grid minute,
@@ -61,7 +63,7 @@ probes, each bounded by the speaker shell's output caps (64 KiB of stdout, 16 Ki
 write holds that one round. The store is one connection for the whole run, its SQLite page cache
 capped at 2 MB. Between rounds the sampler keeps its warning memory only: the hour each
 store fault and each exception type was last warned in (one entry per fault and type seen), the
-speakers warned about a changed host key and the readings warned about as not stored on the
+speakers warned about a changed host key or a refused ssh and the readings warned about as not stored on the
 current local day (cleared when the day changes), three flags and counters, and the two texts
 :attr:`Sampler.refused` and :attr:`Sampler.ended_by`.
 Nothing grows with the rounds run or with time.
@@ -99,6 +101,8 @@ logger = logging.getLogger(__name__)
 #: How far a round's end on the wall clock may lie past its start plus its monotonic duration before
 #: the difference is a wall-clock step: both wall readings drop the fraction of their second.
 _READING_SLACK_S = 2
+#: The outcomes of a speaker that would not let ssh in, warned once a day per speaker and outcome.
+_REFUSALS = frozenset({SshOutcome.HOSTKEY, SshOutcome.REFUSED})
 
 #: What each store fault means for the sampling, as its warning says it; one entry per fault, pinned
 #: by the doctest of :meth:`Sampler._warn_fault`.
@@ -123,8 +127,8 @@ class SamplerConfig:
         exclude: Speakers never probed, by name or device id.
         max_parallel: The most probes running at once, the size of the round's pool.
         retention_s: How long a sample is kept, seconds.
-        tz: The zone whose local day a changed host key is warned about once in; ``None`` for the
-            host's own.
+        tz: The zone whose local day a changed host key, a refused ssh and a reading not stored
+            are warned about once in; ``None`` for the host's own.
     """
 
     interval_s: int
@@ -317,7 +321,7 @@ class Sampler:
             return
         samples = self._probe(speakers, ts=ts, stop=stop)
         self._write(store, samples, ts)
-        self._warn_host_keys(samples, ts)
+        self._warn_refusals(samples, ts)
         if stop.is_set():
             # The stop waits for the running probes and their write only; retention is the next run's.
             return
@@ -395,14 +399,23 @@ class Sampler:
                 reading.column,
             )
 
-    def _warn_host_keys(self, samples: Sequence[Sample], ts: int) -> None:
+    def _warn_refusals(self, samples: Sequence[Sample], ts: int) -> None:
         for sample in samples:
-            if sample.ssh_outcome is not SshOutcome.HOSTKEY:
+            if sample.ssh_outcome not in _REFUSALS:
                 continue
-            if not self._memory.day_warned.first_today(f"hostkey:{sample.device_id}", ts):
+            if not self._memory.day_warned.first_today(f"{sample.ssh_outcome}:{sample.device_id}", ts):
+                continue
+            if sample.ssh_outcome is SshOutcome.HOSTKEY:
+                logger.warning(
+                    "the Wi-Fi probe of %s at %s was refused: %s (warned once a day per speaker)",
+                    sample.name,
+                    sample.ip,
+                    sample.error,
+                )
                 continue
             logger.warning(
-                "the Wi-Fi probe of %s at %s was refused: %s (warned once a day per speaker)",
+                "the Wi-Fi probe of %s at %s: ssh refused: enable ssh on it or add it to [watchdog.wifi] "
+                "exclude (ssh said: %s; warned once a day per speaker)",
                 sample.name,
                 sample.ip,
                 sample.error,

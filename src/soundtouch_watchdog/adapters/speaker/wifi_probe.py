@@ -98,8 +98,8 @@ class WifiProbe:
         outcome = classify(
             result.end,
             result.returncode,
-            host_key_changed=result.host_key_changed,
             got_in=got_in(result.stdout),
+            refusal=result.refusal,
             waited_for_first_contact=result.waited_for_first_contact,
         )
         found = ProbeResult(

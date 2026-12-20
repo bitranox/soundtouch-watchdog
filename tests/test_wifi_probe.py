@@ -11,7 +11,9 @@ probe's wall time is exact rather than measured.
 from __future__ import annotations
 
 import shlex
+import shutil
 import socket
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -147,10 +149,105 @@ def test_ssh_still_runs_when_the_port_is_closed_and_the_minute_is_slow(tmp_path:
 def test_exit_255_is_lost_only_when_ssh_never_got_in(
     tmp_path: Path, listening: int, stdout: str, outcome: SshOutcome
 ) -> None:
-    refused = "ssh: connect to host 127.0.0.1 port 22: Connection refused"
-    sample = _probe(tmp_path, _prints(tmp_path, stdout, code=255, stderr=f"{refused}\n"), port=listening)
-    assert (sample.ssh_outcome, sample.error, sample.reachable) == (outcome, refused, True)
+    timed_out = "ssh: connect to host 127.0.0.1 port 22: Connection timed out"
+    sample = _probe(tmp_path, _prints(tmp_path, stdout, code=255, stderr=f"{timed_out}\n"), port=listening)
+    assert (sample.ssh_outcome, sample.error, sample.reachable) == (outcome, timed_out, True)
     assert (sample.connected, sample.bssid, sample.tx_failed) == (None, None, None)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ssh: connect to host 127.0.0.1 port 22: Connection refused",
+        "root@127.0.0.1: Permission denied (publickey).",
+    ],
+)
+def test_a_refused_connection_or_login_is_refused_never_lost(tmp_path: Path, listening: int, line: str) -> None:
+    sample = _probe(tmp_path, _prints(tmp_path, "", code=255, stderr=f"{line}\n"), port=listening)
+    assert (sample.ssh_outcome, sample.error, sample.reachable) == (SshOutcome.REFUSED, line, True)
+    assert (sample.connected, sample.bssid, sample.tx_failed) == (None, None, None)
+
+
+def _real_ssh(tmp_path: Path, *options: str) -> SshSettings:
+    # This host's OpenSSH client, given the extra options first (ssh keeps the first value it reads
+    # for an option, so these win over the shell's own), and the keygen stand-in: no first contact.
+    ssh = shutil.which("ssh")
+    if ssh is None:
+        pytest.skip("no ssh client on this host")
+    words = " ".join(shlex.quote(word) for word in options)
+    return _ssh(tmp_path, f'exec {shlex.quote(ssh)} {words} "$@"')
+
+
+@pytest.fixture
+def refusing_sshd(tmp_path: Path) -> Iterator[int]:
+    """A real sshd on 127.0.0.1, run as this user, that takes no login: every key is refused."""
+    sshd, keygen = Path("/usr/sbin/sshd"), shutil.which("ssh-keygen")
+    if not sshd.exists() or keygen is None:
+        pytest.skip("no OpenSSH server or ssh-keygen on this host")
+    home = tmp_path / "sshd"
+    home.mkdir()
+    subprocess.run(  # noqa: S603 - fixed argv: ssh-keygen, a temp path, no shell
+        [keygen, "-q", "-t", "ed25519", "-N", "", "-f", str(home / "host_key")], check=True, timeout=30
+    )
+    config = home / "sshd_config"
+    config.write_text(
+        f"ListenAddress 127.0.0.1\nHostKey {home / 'host_key'}\nPidFile none\nUsePAM no\n"
+        "AuthorizedKeysFile none\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n",
+        encoding="utf-8",
+    )
+    port = _free_port()
+    server = subprocess.Popen(  # noqa: S603 - fixed argv: sshd, a temp config, no shell
+        [str(sshd), "-D", "-e", "-f", str(config), "-p", str(port)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        _wait_for_banner(port)
+        yield port
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+def _wait_for_banner(port: int) -> None:
+    # Up when it answers with its version line; a bound socket alone could still be starting.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1) as client:
+                if client.recv(4).startswith(b"SSH-"):
+                    return
+        except OSError:
+            pass
+        time.sleep(0.05)
+    pytest.fail("the test sshd did not answer within 10 s")
+
+
+def test_real_ssh_to_a_closed_port_is_refused(tmp_path: Path, listening: int, closed: int) -> None:
+    sample = _probe(tmp_path, _real_ssh(tmp_path, "-p", str(closed)), port=listening)
+    assert (sample.ssh_outcome, sample.reachable) == (SshOutcome.REFUSED, True)
+    assert sample.error == f"ssh: connect to host 127.0.0.1 port {closed}: Connection refused"
+
+
+def test_real_ssh_whose_login_a_real_sshd_refuses_is_refused(
+    tmp_path: Path, listening: int, refusing_sshd: int
+) -> None:
+    sample = _probe(tmp_path, _real_ssh(tmp_path, "-p", str(refusing_sshd)), port=listening)
+    assert (sample.ssh_outcome, sample.reachable) == (SshOutcome.REFUSED, True)
+    assert (sample.error or "").endswith(": Permission denied (publickey).")
+
+
+def test_real_ssh_to_a_host_that_does_not_answer_stays_lost(tmp_path: Path) -> None:
+    # TEST-NET-1: ssh's own connect timeout (or an unreachable network at once), exit 255: the link.
+    ssh = _real_ssh(tmp_path, "-o", "ConnectTimeout=1")
+    sample = _probe(tmp_path, ssh, port=8090, speaker=_speaker(NOWHERE), tcp_timeout_s=0.5)
+    assert (sample.ssh_outcome, sample.reachable) == (SshOutcome.LOST, False)
 
 
 def test_the_stored_error_never_holds_what_the_speaker_printed_on_stdout(tmp_path: Path, listening: int) -> None:

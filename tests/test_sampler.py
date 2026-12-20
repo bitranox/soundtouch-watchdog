@@ -310,6 +310,31 @@ def test_a_changed_host_key_warns_once_per_speaker_and_local_day_naming_the_fix(
         assert all(speaker.name in message and speaker.address.text in message for message in named)
 
 
+def test_a_refused_ssh_warns_once_per_speaker_and_local_day_naming_the_speaker_and_the_remedy(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    said = {
+        S1.device_id: f"ssh: connect to host {S1.address.text} port 22: Connection refused",
+        S2.device_id: f"root@{S2.address.text}: Permission denied (publickey).",
+    }
+    scripts = {device_id: ProbeScript(outcome=SshOutcome.REFUSED, error=line) for device_id, line in said.items()}
+    # UTC+5 as above: four hourly rounds over two local days.
+    zone = timezone(timedelta(hours=5))
+    clock = FakeClock(NOON + 4 * HOUR + 30 * MINUTE + 20)
+    store = MemoryWifiStore([S1, S2])
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        sampler = _sampler(store, ScriptedProber(scripts=scripts), clock, interval_s=HOUR, tz=zone)
+        sampler.run(ClockedStop(clock, waits=4))
+    assert _round_times(store) == [NOON + hours * HOUR for hours in (5, 6, 7, 8)]
+    warnings = _warnings(caplog)
+    assert len(warnings) == 4
+    for speaker in (S1, S2):
+        named = [message for message in warnings if said[speaker.device_id] in message]
+        assert len(named) == 2
+        assert all(f"{speaker.name} at {speaker.address.text}" in message for message in named)
+        assert all("ssh refused: enable ssh on it or add it to [watchdog.wifi] exclude" in message for message in named)
+
+
 def test_a_round_that_raises_is_logged_and_the_next_round_runs(caplog: pytest.LogCaptureFixture) -> None:
     clock = FakeClock(NOON + 20)
     store = MemoryWifiStore([S1])

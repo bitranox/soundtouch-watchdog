@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from .shell import SSH_FAILED, RunEnd, SpeakerAddress
+from .shell import SSH_FAILED, RunEnd, SpeakerAddress, SshRefusal
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -115,6 +115,8 @@ class SshOutcome(StrEnum):
         OK: ssh got in and ``iw`` exited 0: the output describes the link.
         LOST: ssh could not get in or ran out of time: the link is in doubt.
         HOSTKEY: ssh refused because the speaker's host key changed; says nothing about the link.
+        REFUSED: the speaker refused ssh's connection (no ssh server listening) or its login (a key
+            it does not take); says nothing about the link, as nothing was asked of it.
         UNUSABLE: anything else (no ssh program, output over the cap, a remote ``iw`` that failed);
             says nothing about the link.
     """
@@ -122,6 +124,7 @@ class SshOutcome(StrEnum):
     OK = "ok"
     LOST = "lost"
     HOSTKEY = "hostkey"
+    REFUSED = "refused"
     UNUSABLE = "unusable"
 
 
@@ -153,7 +156,12 @@ def got_in(stdout: str) -> bool:
 
 
 def classify(
-    end: RunEnd, returncode: int, *, host_key_changed: bool, got_in: bool, waited_for_first_contact: bool = False
+    end: RunEnd,
+    returncode: int,
+    *,
+    got_in: bool,
+    refusal: SshRefusal | None = None,
+    waited_for_first_contact: bool = False,
 ) -> SshOutcome:
     """Judge one probe's ssh call.
 
@@ -164,26 +172,30 @@ def classify(
     says nothing about this speaker, so it is ``unusable`` whatever the status beside it. Nor does
     a timeout of a call that first waited for another speaker's first contact: this host cut its
     time short, not the speaker, so it is ``unusable`` too; a quick answer after such a wait (ssh's
-    255, any other exit) came from the speaker and keeps its reading.
+    255, any other exit) came from the speaker and keeps its reading. A speaker that refused ssh's
+    connection or login answered, so its link carried the answer, but nothing was asked of it: that
+    is ``refused``, never ``lost``, so a speaker without ssh does not read as a lost link every minute.
 
-    ================  =======  ===============================================  ==========
-    host key changed  got in   end and status                                   outcome
-    ================  =======  ===============================================  ==========
-    yes               any      any                                              hostkey
-    no                yes      EXITED 0                                         ok
-    no                yes      anything else                                    unusable
-    no                no       TIMED_OUT without a wait for another speaker's   lost
-                               first contact, or EXITED 255
-    no                no       anything else (TIMED_OUT after such a wait,      unusable
-                               OVER_CAP, NOT_STARTABLE, NOT_FOUND,
-                               NOT_STARTED, EXITED with another status, 0 too)
-    ================  =======  ===============================================  ==========
+    ========  =======  ===============================================  ==========
+    refusal   got in   end and status                                   outcome
+    ========  =======  ===============================================  ==========
+    HOST_KEY  any      any                                              hostkey
+    other     yes      EXITED 0                                         ok
+    other     yes      anything else                                    unusable
+    LOGIN     no       EXITED 255                                       refused
+    none      no       EXITED 255                                       lost
+    other     no       TIMED_OUT without a wait for another speaker's   lost
+                       first contact
+    other     no       anything else (TIMED_OUT after such a wait,      unusable
+                       OVER_CAP, NOT_STARTABLE, NOT_FOUND,
+                       NOT_STARTED, EXITED with another status, 0 too)
+    ========  =======  ===============================================  ==========
 
     Args:
         end: How the runner saw the call end.
         returncode: The call's exit status.
-        host_key_changed: Whether ssh refused over a changed host key.
         got_in: Whether stdout holds the marker line (:func:`got_in`).
+        refusal: What ssh's own words say the speaker refused; ``None`` when they say neither.
         waited_for_first_contact: Whether the call waited for another speaker's first ssh contact
             before its ssh started, so ssh had less than the call's timeout.
 
@@ -191,29 +203,31 @@ def classify(
         The outcome.
 
     Examples:
-        >>> classify(RunEnd.EXITED, 0, host_key_changed=False, got_in=True)
+        >>> classify(RunEnd.EXITED, 0, got_in=True)
         <SshOutcome.OK: 'ok'>
-        >>> classify(RunEnd.EXITED, 255, host_key_changed=False, got_in=True)
+        >>> classify(RunEnd.EXITED, 255, got_in=True)
         <SshOutcome.UNUSABLE: 'unusable'>
-        >>> classify(RunEnd.EXITED, 255, host_key_changed=False, got_in=False)
+        >>> classify(RunEnd.EXITED, 255, got_in=False)
         <SshOutcome.LOST: 'lost'>
-        >>> classify(RunEnd.TIMED_OUT, 124, host_key_changed=False, got_in=False)
+        >>> classify(RunEnd.TIMED_OUT, 124, got_in=False)
         <SshOutcome.LOST: 'lost'>
-        >>> classify(RunEnd.TIMED_OUT, 124, host_key_changed=False, got_in=False, waited_for_first_contact=True)
+        >>> classify(RunEnd.TIMED_OUT, 124, got_in=False, waited_for_first_contact=True)
         <SshOutcome.UNUSABLE: 'unusable'>
-        >>> classify(RunEnd.NOT_FOUND, 127, host_key_changed=False, got_in=False)
+        >>> classify(RunEnd.NOT_FOUND, 127, got_in=False)
         <SshOutcome.UNUSABLE: 'unusable'>
-        >>> classify(RunEnd.NOT_STARTED, 124, host_key_changed=False, got_in=False)
+        >>> classify(RunEnd.NOT_STARTED, 124, got_in=False)
         <SshOutcome.UNUSABLE: 'unusable'>
-        >>> classify(RunEnd.EXITED, 255, host_key_changed=True, got_in=False)
+        >>> classify(RunEnd.EXITED, 255, got_in=False, refusal=SshRefusal.HOST_KEY)
         <SshOutcome.HOSTKEY: 'hostkey'>
+        >>> classify(RunEnd.EXITED, 255, got_in=False, refusal=SshRefusal.LOGIN)
+        <SshOutcome.REFUSED: 'refused'>
     """
-    if host_key_changed:
+    if refusal is SshRefusal.HOST_KEY:
         return SshOutcome.HOSTKEY
     if got_in:
         return SshOutcome.OK if end is RunEnd.EXITED and returncode == 0 else SshOutcome.UNUSABLE
     if end is RunEnd.EXITED and returncode == SSH_FAILED:
-        return SshOutcome.LOST
+        return SshOutcome.REFUSED if refusal is SshRefusal.LOGIN else SshOutcome.LOST
     if end is RunEnd.TIMED_OUT and not waited_for_first_contact:
         return SshOutcome.LOST
     return SshOutcome.UNUSABLE

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from soundtouch_watchdog.domain.shell import RunEnd, SpeakerAddress
+from soundtouch_watchdog.domain.shell import RunEnd, SpeakerAddress, SshRefusal
 from soundtouch_watchdog.domain.wifi import (
     STATION_MARKER,
     Interface,
@@ -73,7 +73,7 @@ _OTHER_LOCAL_ENDS = [
     ],
 )
 def test_classify_after_getting_in(end: RunEnd, returncode: int, expected: SshOutcome) -> None:
-    assert classify(end, returncode, host_key_changed=False, got_in=True) is expected
+    assert classify(end, returncode, got_in=True) is expected
 
 
 @pytest.mark.parametrize(
@@ -89,14 +89,14 @@ def test_classify_after_getting_in(end: RunEnd, returncode: int, expected: SshOu
     ],
 )
 def test_classify_without_getting_in(end: RunEnd, returncode: int, expected: SshOutcome) -> None:
-    assert classify(end, returncode, host_key_changed=False, got_in=False) is expected
+    assert classify(end, returncode, got_in=False) is expected
 
 
 @pytest.mark.parametrize("returncode", [0, 124, 255])
 def test_a_call_whose_ssh_never_started_is_unusable_never_lost(returncode: int) -> None:
     # Its time went waiting for another speaker's first contact: nothing reached this speaker, so
     # nothing is known about its link (lost must mean the link).
-    assert classify(RunEnd.NOT_STARTED, returncode, host_key_changed=False, got_in=False) is SshOutcome.UNUSABLE
+    assert classify(RunEnd.NOT_STARTED, returncode, got_in=False) is SshOutcome.UNUSABLE
 
 
 @pytest.mark.parametrize(
@@ -115,7 +115,7 @@ def test_a_call_whose_ssh_never_started_is_unusable_never_lost(returncode: int) 
 def test_a_call_that_waited_for_another_speaker_s_first_contact(
     end: RunEnd, returncode: int, was_in: bool, waited: bool, expected: SshOutcome
 ) -> None:
-    outcome = classify(end, returncode, host_key_changed=False, got_in=was_in, waited_for_first_contact=waited)
+    outcome = classify(end, returncode, got_in=was_in, waited_for_first_contact=waited)
     assert outcome is expected
 
 
@@ -123,16 +123,39 @@ def test_a_call_that_waited_for_another_speaker_s_first_contact(
 @pytest.mark.parametrize("returncode", [0, 255])
 @pytest.mark.parametrize("was_in", [True, False])
 def test_a_changed_host_key_wins_over_everything(end: RunEnd, returncode: int, was_in: bool) -> None:
-    assert classify(end, returncode, host_key_changed=True, got_in=was_in) is SshOutcome.HOSTKEY
+    assert classify(end, returncode, got_in=was_in, refusal=SshRefusal.HOST_KEY) is SshOutcome.HOSTKEY
 
 
 def test_a_remote_255_after_the_marker_is_unusable_not_lost() -> None:
     stdout = f"{NOT_CONNECTED}{STATION_MARKER}\n"
-    assert classify(RunEnd.EXITED, 255, host_key_changed=False, got_in=got_in(stdout)) is SshOutcome.UNUSABLE
+    assert classify(RunEnd.EXITED, 255, got_in=got_in(stdout)) is SshOutcome.UNUSABLE
 
 
 def test_ssh_s_own_255_without_the_marker_is_lost() -> None:
-    assert classify(RunEnd.EXITED, 255, host_key_changed=False, got_in=got_in("")) is SshOutcome.LOST
+    assert classify(RunEnd.EXITED, 255, got_in=got_in("")) is SshOutcome.LOST
+
+
+@pytest.mark.parametrize(
+    ("end", "returncode", "was_in", "waited", "expected"),
+    [
+        # ssh's own 255 with its refusal line: the speaker answered and would not let ssh in.
+        (RunEnd.EXITED, 255, False, False, SshOutcome.REFUSED),
+        (RunEnd.EXITED, 255, False, True, SshOutcome.REFUSED),
+        # In, the line came from the remote command: what got in decides.
+        (RunEnd.EXITED, 255, True, False, SshOutcome.UNUSABLE),
+        (RunEnd.EXITED, 0, True, False, SshOutcome.OK),
+        # Not ssh's own number: the line cannot be ssh's verdict.
+        (RunEnd.EXITED, 1, False, False, SshOutcome.UNUSABLE),
+        # A timeout stays the link's, whatever was printed before it.
+        (RunEnd.TIMED_OUT, 124, False, False, SshOutcome.LOST),
+        (RunEnd.NOT_FOUND, 127, False, False, SshOutcome.UNUSABLE),
+    ],
+)
+def test_a_refused_connection_or_login_is_refused_only_as_ssh_s_own_255(
+    end: RunEnd, returncode: int, was_in: bool, waited: bool, expected: SshOutcome
+) -> None:
+    outcome = classify(end, returncode, got_in=was_in, refusal=SshRefusal.LOGIN, waited_for_first_contact=waited)
+    assert outcome is expected
 
 
 # ------------------------------------------------------------------------------------------------ got_in

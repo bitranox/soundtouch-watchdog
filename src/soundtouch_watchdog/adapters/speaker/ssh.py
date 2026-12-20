@@ -32,13 +32,14 @@ timeout that follows is no statement about the speaker.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from soundtouch_watchdog.adapters.process import TIMED_OUT, TimedCommandRunner, pasteable_command, run_bounded
-from soundtouch_watchdog.domain.shell import RunEnd
+from soundtouch_watchdog.domain.shell import RunEnd, SshRefusal
 from soundtouch_watchdog.domain.text import strip_control_characters
 
 if TYPE_CHECKING:
@@ -75,6 +76,14 @@ _KNOWN: set[tuple[str, str]] = set()
 _KNOWN_GUARD = threading.Lock()
 _HOST_KEY_CHANGED = "REMOTE HOST IDENTIFICATION HAS CHANGED"
 _KEY_CHANGED = "ssh host key changed"
+# The lines this host's ssh client prints when the speaker refused the connection or the login
+# (OpenSSH 10.2 measured), each matched as a whole line: the words alone can come from the remote
+# command's stderr, which never prints ssh's own line as one of its lines.
+_LOGIN_REFUSED = re.compile(
+    r"^(?:ssh: connect to host \S+ port [0-9]+: Connection refused"
+    r"|[^\s@]+@\S+: Permission denied \([^()\s]*\)\.)\r?$",
+    re.MULTILINE | re.ASCII,
+)
 _DETAIL_LIMIT = 200
 #: What ssh reads in a double-quoted option value as something other than the path (OpenSSH 10.2
 #: measured): a quote ends the value, ``%`` starts a token, ``${`` an environment variable, and a
@@ -129,6 +138,8 @@ class ShellResult:
         detail: One line of what went wrong, at most 200 characters: the end of stderr (or of
             stdout when stderr is empty); for a changed host key, that it changed.
         host_key: Set when ssh refused because the speaker's host key changed; ``None`` otherwise.
+        login_refused: True when stderr holds ssh's own line saying the speaker refused the
+            connection (``Connection refused``) or the login (``Permission denied``).
         waited_for_first_contact: True when the call waited for another call's first contact
             before ssh started, so ssh had less than the call's timeout (or none: ``NOT_STARTED``).
             False for a call that took the first-contact lock at once and for every call to an
@@ -141,6 +152,7 @@ class ShellResult:
     stderr_tail: str = ""
     detail: str = ""
     host_key: HostKeyChanged | None = None
+    login_refused: bool = False
     waited_for_first_contact: bool = False
 
     @property
@@ -152,6 +164,13 @@ class ShellResult:
     def host_key_changed(self) -> bool:
         """ssh refused because the speaker's host key is not the one it learnt."""
         return self.host_key is not None
+
+    @property
+    def refusal(self) -> SshRefusal | None:
+        """What ssh's own words say the speaker refused; ``None`` when they say neither."""
+        if self.host_key is not None:
+            return SshRefusal.HOST_KEY
+        return SshRefusal.LOGIN if self.login_refused else None
 
 
 class SpeakerShell:
@@ -286,6 +305,7 @@ class SpeakerShell:
             stdout=result.stdout,
             stderr_tail=_tail(result.stderr),
             detail=_tail(result.stderr or result.stdout),
+            login_refused=_LOGIN_REFUSED.search(result.stderr) is not None,
         )
 
 

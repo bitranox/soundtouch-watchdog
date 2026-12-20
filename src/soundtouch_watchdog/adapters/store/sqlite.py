@@ -108,7 +108,7 @@ CREATE TABLE sample (
     device_id TEXT NOT NULL, ts INTEGER NOT NULL,
     name TEXT NOT NULL, ip TEXT NOT NULL,
     reachable INTEGER NOT NULL,
-    ssh_outcome TEXT NOT NULL CHECK (ssh_outcome IN ('ok', 'lost', 'hostkey', 'unusable')),
+    ssh_outcome TEXT NOT NULL CHECK (ssh_outcome IN ('ok', 'lost', 'hostkey', 'refused', 'unusable')),
     connected INTEGER, bssid TEXT, ssid TEXT, freq_mhz INTEGER,
     signal_dbm INTEGER, signal_avg_dbm INTEGER,
     tx_bitrate_mbit REAL, rx_bitrate_mbit REAL,

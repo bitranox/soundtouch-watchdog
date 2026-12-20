@@ -18108,8 +18108,8 @@ scratch tool, never committed.
    the site's container runs Python 3.14.4, which reads the script's PEP 758 `except` clause, 3.14
    or newer, and `sqlite3`'s `autocommit=`, 3.12 or newer, so no other interpreter is needed). It keys both sides by (address, wall-clock minute) and reports per
    address the minutes each side holds and lost and slow found by both, by one side only, or (a
-   minute the old sampler calls lost and the new one "no login": a changed host key or a local
-   failure) reclassified. The rule, fixed before the run (D-23; Q8 asks the owner, before the run,
+   minute the old sampler calls lost and the new one "no login": a changed host key, a refused
+   connection or login (D-34), or a local failure) reclassified. The rule, fixed before the run (D-23; Q8 asks the owner, before the run,
    whether it stays as it is): an address is alike when lost and
    slow each disagree on at most 2 plus 5 % of the minutes either side found. Every address alike:
    M3 starts. Any address not alike: M3 waits, the minutes that disagree are read from both sides
@@ -18134,8 +18134,9 @@ Run on the sampling site as the watchdog's service user, after both samplers ran
 The old log is read line by line (its rotations ``.N`` and ``.N.gz`` may be named too); the
 database is opened read-only. Both are keyed by (address, wall-clock minute). The old sampler
 counted a minute lost whenever ssh did not exit 0; the new one says lost only when ssh did not get
-in (255) or ran out of time, and "no login" for a changed host key or a local failure, so a minute
-the old log calls lost and the new one calls "no login" is counted apart, not as a disagreement.
+in (255) or ran out of time, and "no login" for a changed host key, a refused connection or login
+(D-34) or a local failure, so a minute the old log calls lost and the new one calls "no login" is
+counted apart, not as a disagreement.
 
 Memory: the old log's minutes inside the window, one small tuple per (address, minute); the
 database rows are streamed. Two days of three speakers are about 8640 entries.
@@ -18202,7 +18203,7 @@ def new_minutes(db: Path, *, since: int, until: int) -> Iterator[tuple[tuple[str
             minute = Minute(
                 lost=outcome == "lost",
                 slow=outcome == "ok" and not reachable,
-                no_login=outcome in ("hostkey", "unusable"),
+                no_login=outcome in ("hostkey", "refused", "unusable"),
             )
             yield (ip, ts), minute
     finally:
@@ -18596,6 +18597,25 @@ if __name__ == "__main__":
   set's refused-interface and unusable-address warnings come once per speaker and local day
   (`DailyCap`, the sampler's host-key cap made one type, now shared by both), so
   `wifi_set_entries` returns its notes beside the entries (`JudgedSet`) and logs nothing itself.
+- **D-34 (Task 5, failure-modes review I-1, amends design 4.4; decided by the owner):** a probe
+  whose ssh exits 255 with ssh's own refusal line, "ssh: connect to host <address> port <n>:
+  Connection refused" or "<user>@<address>: Permission denied (<methods>).", is stored as
+  `ssh_outcome = refused`, a "no login" outcome like `hostkey`: not link-informative, so a gap for
+  the `wifi-link` rule, never lost. Owner decision "No login, warn daily" (EXECUTION-USER-REVIEW.md,
+  2026-12-20 04:27): design 4.4 pinned every ssh 255 without getting in as lost, so a speaker with
+  ssh disabled, or refusing the login, read as a lost link every minute (`reachable = 1`, no
+  warning) and would raise a false `wifi-link` alert in M4. The sampler warns once per speaker and
+  local day, naming it: "ssh refused: enable ssh on it or add it to [watchdog.wifi] exclude". The
+  speaker shell matches the two lines whole (anchored, multi-line) in all of stderr, as the host-key
+  refusal is read from stderr there (`ShellResult.login_refused`, `ShellResult.refusal`); the words
+  alone can come from a remote command's stderr, and only ssh's own 255 without the marker counts.
+  A connection timeout, an unreachable network, a reset and a host that does not answer stay lost
+  (`test_real_ssh_to_a_host_that_does_not_answer_stays_lost`). `classify` takes one
+  `SshRefusal | None` (`HOST_KEY`, `LOGIN`) in place of `host_key_changed`, so a host-key refusal
+  beside a refused-login line cannot read as both. The schema v1 CHECK list gains 'refused' in
+  place (unreleased, no migration), still pinned to `SshOutcome`. Consequence the owner accepted:
+  a speaker whose sshd briefly refuses (a restart) shows a gap instead of a lost minute, so CP-2's
+  lost counts can come out slightly lower than the old sampler's.
 
 ## Self-review record
 

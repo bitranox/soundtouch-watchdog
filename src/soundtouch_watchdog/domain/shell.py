@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from ipaddress import IPv4Address, IPv6Address, ip_address
 
-__all__ = ["SSH_FAILED", "RunEnd", "SpeakerAddress"]
+__all__ = ["SSH_FAILED", "RunEnd", "SpeakerAddress", "SshRefusal"]
 
 #: ssh's own exit status when it could not connect or log in. A remote command's own 255 reads the
 #: same, since ssh passes the remote status through: a caller that must tell them apart needs a
@@ -43,6 +43,18 @@ class RunEnd(StrEnum):
     NOT_STARTABLE = "not-startable"
     NOT_FOUND = "not-found"
     NOT_STARTED = "not-started"
+
+
+class SshRefusal(StrEnum):
+    """Why the speaker would not let ssh in, as ssh's own words say; the speaker shell reads them.
+
+    Attributes:
+        HOST_KEY: the speaker's host key is not the one ssh learnt.
+        LOGIN: the speaker refused the connection (no ssh server listening) or the login.
+    """
+
+    HOST_KEY = "host_key"
+    LOGIN = "login"
 
 
 @dataclass(frozen=True, slots=True)
