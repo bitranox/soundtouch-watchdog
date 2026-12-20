@@ -16,8 +16,7 @@ from typing import TYPE_CHECKING
 
 from ...domain.errors import StoreFault, WifiStoreError
 from ...domain.shell import SpeakerAddress
-from ...domain.wifi import SET_RETIRE_AFTER_S, NetworkState, WifiSetEntry, WifiSpeaker
-from ..store.sqlite import StoredWifiSet
+from ...domain.wifi import SET_RETIRE_AFTER_S, NetworkState, StoredWifiSet, WifiSetEntry, WifiSpeaker
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

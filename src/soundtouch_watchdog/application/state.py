@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from ..domain.digest import VersionChange
     from ..domain.floor import MessageFloor
 
-__all__ = ["CorruptNotice", "FailingPasses", "FirstPassSummary", "StoredState"]
+__all__ = ["CorruptNotice", "CorruptNotices", "FailingPasses", "FirstPassSummary", "StoredState"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +40,31 @@ class CorruptNotice:
 
     moved_to: Path
     found_at: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CorruptNotices:
+    """The corrupt notices one message carries, the state file's and the database's, as one value.
+
+    One switch carries both, so whatever reads, reports or clears them takes this whole value:
+    a caller cannot hand on one notice and forget the other (:meth:`StoredState.notices_delivered`).
+
+    Attributes:
+        state_file: The corrupt state file's notice; ``None`` when there is none.
+        database: The damaged Wi-Fi sample database's notice; ``None`` when there is none.
+
+    Examples:
+        >>> CorruptNotices().any
+        False
+    """
+
+    state_file: CorruptNotice | None = None
+    database: CorruptNotice | None = None
+
+    @property
+    def any(self) -> bool:
+        """It holds a notice, the state file's or the database's."""
+        return self.state_file is not None or self.database is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,9 +215,8 @@ class StoredState:
         failing_passes: The streak of passes that raised, and which streak's report was delivered
             with its recovery still owed. ``serve`` alone writes it, whole, from what it counts.
         corrupt_notice: A corrupt state file the next delivered message must report; the caller
-            clears it with :meth:`corrupt_notice_delivered`, naming the notice, once a message
-            carrying it was delivered, and saves. Until then every load, by any process, still
-            returns it.
+            clears it with :meth:`notices_delivered`, naming the notices the message carried, once
+            it was delivered, and saves. Until then every load, by any process, still returns it.
         first_pass_summary: Whether the first-pass summary is owed; the caller clears it with
             :meth:`first_pass_summary_delivered` once a message carrying it was delivered.
         notifier_health: Each notifier's failed deliveries in a row. A pass reads it for its
@@ -207,8 +231,8 @@ class StoredState:
         account_repairs: Each account's last account repair, the account views and the site latch.
             Only a holder of the state lock turns a record left ``in-progress`` into ``interrupted``.
         db_corrupt_notice: A damaged Wi-Fi sample database ``serve``'s start moved aside, which
-            the next delivered message must report; cleared like ``corrupt_notice``, with
-            :meth:`db_corrupt_notice_delivered`.
+            the next delivered message must report; cleared like ``corrupt_notice``, by the same
+            :meth:`notices_delivered`.
     """
 
     watch: WatchState
@@ -250,57 +274,46 @@ class StoredState:
             db_corrupt_notice=None,
         )
 
-    def corrupt_notice_delivered(self, notice: CorruptNotice) -> StoredState:
-        """This state without its corrupt notice, if it is the one a delivered message reported.
+    @property
+    def pending_notices(self) -> CorruptNotices:
+        """The corrupt notices no delivered message has reported yet, the two slots as one value."""
+        return CorruptNotices(state_file=self.corrupt_notice, database=self.db_corrupt_notice)
 
-        Compare and clear: ``notice`` is what the delivered message carried, and only the same
-        stored notice (the same file moved aside at the same moment) is cleared. A newer one,
-        found between the delivery and its record (a second corrupt file, moved aside under its
-        own name, even within the same second), stays until a message reports it too.
+    def notices_delivered(self, delivered: CorruptNotices) -> StoredState:
+        """This state without the corrupt notices a delivered message reported.
+
+        Compare and clear, slot by slot: each notice ``delivered`` holds clears only the same stored
+        notice (the same file moved aside at the same moment). A newer one, found between the
+        delivery and its record (a second corrupt file or database moved aside under its own
+        name, even within the same second), stays until a message reports it too; a slot
+        ``delivered`` leaves empty is not touched.
 
         Args:
-            notice: The notice the delivered message reported.
+            delivered: The notices the delivered message reported.
 
         Returns:
-            The state without its notice, or this state unchanged.
+            The state without the notices it reported, or this state unchanged.
 
         Examples:
             >>> from pathlib import Path
             >>> notice = CorruptNotice(moved_to=Path("state.json.corrupt-60"), found_at=60)
-            >>> StoredState.fresh(corrupt_notice=notice).corrupt_notice_delivered(notice).corrupt_notice is None
+            >>> waiting = StoredState.fresh(corrupt_notice=notice)
+            >>> waiting.notices_delivered(CorruptNotices(state_file=notice)).corrupt_notice is None
             True
             >>> newer = StoredState.fresh(corrupt_notice=CorruptNotice(moved_to=Path("x"), found_at=90))
-            >>> newer.corrupt_notice_delivered(notice) == newer
+            >>> newer.notices_delivered(CorruptNotices(state_file=notice)) == newer
+            True
+            >>> db = CorruptNotice(moved_to=Path("watchdog.sqlite.corrupt-60"), found_at=60)
+            >>> both = dataclasses.replace(waiting, db_corrupt_notice=db)
+            >>> both.notices_delivered(CorruptNotices(database=db)).corrupt_notice == notice
             True
         """
-        if self.corrupt_notice != notice:
-            return self
-        return dataclasses.replace(self, corrupt_notice=None)
-
-    def db_corrupt_notice_delivered(self, notice: CorruptNotice) -> StoredState:
-        """This state without its database notice, if it is the one a delivered message reported.
-
-        Compare and clear, as :meth:`corrupt_notice_delivered`: a newer notice, a database moved
-        aside again between the delivery and its record, stays until a message reports it too.
-
-        Args:
-            notice: The database notice the delivered message reported.
-
-        Returns:
-            The state without its database notice, or this state unchanged.
-
-        Examples:
-            >>> from pathlib import Path
-            >>> notice = CorruptNotice(moved_to=Path("watchdog.sqlite.corrupt-60"), found_at=60)
-            >>> waiting = dataclasses.replace(StoredState.fresh(), db_corrupt_notice=notice)
-            >>> waiting.db_corrupt_notice_delivered(notice).db_corrupt_notice is None
-            True
-            >>> waiting.db_corrupt_notice_delivered(CorruptNotice(moved_to=Path("x"), found_at=90)) == waiting
-            True
-        """
-        if self.db_corrupt_notice != notice:
-            return self
-        return dataclasses.replace(self, db_corrupt_notice=None)
+        state = self
+        if delivered.state_file is not None and state.corrupt_notice == delivered.state_file:
+            state = dataclasses.replace(state, corrupt_notice=None)
+        if delivered.database is not None and state.db_corrupt_notice == delivered.database:
+            state = dataclasses.replace(state, db_corrupt_notice=None)
+        return state
 
     def first_pass_summary_delivered(self, *, due_since: int) -> StoredState:
         """This state with the first-pass summary settled, if it is the one a message delivered.

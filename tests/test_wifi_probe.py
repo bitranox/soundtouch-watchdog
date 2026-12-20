@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from ssh_stand_in import KEY_CHANGED, write_program
 
 from soundtouch_watchdog.adapters.config.watchdog import SshSettings
 from soundtouch_watchdog.adapters.memory.serve import SteppedMonotonic
@@ -39,13 +40,6 @@ pytestmark = pytest.mark.os_linux
 FIXTURES = Path(__file__).parent / "fixtures" / "wifi"
 LINK = (FIXTURES / "iw_link_connected.txt").read_text(encoding="utf-8").rstrip("\n") + "\n"
 STATION = (FIXTURES / "iw_station_dump.txt").read_text(encoding="utf-8")
-#: The host-key-changed stderr, as OpenSSH prints it.
-KEY_CHANGED = (
-    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-    "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n"
-    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-    "Host key verification failed.\n"
-)
 LOOPBACK = SpeakerAddress("127.0.0.1")
 #: A TEST-NET-1 address: no host answers there, so a connect waits out its bound (or fails at once).
 NOWHERE = SpeakerAddress("192.0.2.1")
@@ -73,15 +67,10 @@ def closed() -> int:
         return int(probe.getsockname()[1])
 
 
-def _program(path: Path, body: str) -> None:
-    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
-    path.chmod(0o755)
-
-
 def _ssh(tmp_path: Path, body: str) -> SshSettings:
     # The keygen beside the ssh says every address is in known_hosts: no first-contact lock.
-    _program(tmp_path / "ssh", body)
-    _program(tmp_path / "ssh-keygen", "exit 0")
+    write_program(tmp_path / "ssh", body)
+    write_program(tmp_path / "ssh-keygen", "exit 0")
     return SshSettings(binary=str(tmp_path / "ssh"))
 
 
@@ -214,7 +203,7 @@ def _second_while_first_holds(
     # the ONE shell both probes share. A's login stalls 2 s, then prints a link; B's never answers.
     log = tmp_path / "ssh.log"
     (tmp_path / "stdout.txt").write_text(f"{LINK}{STATION_MARKER}\n{STATION}", encoding="utf-8")
-    _program(
+    write_program(
         tmp_path / "ssh",
         'for word in "$@"; do target=$last; last=$word; done\n'
         f'echo "start ${{target#*@}}" >> {log}\n'
@@ -222,7 +211,7 @@ def _second_while_first_holds(
         f"cat {shlex.quote(str(tmp_path / 'stdout.txt'))}\n"
         f'echo "end ${{target#*@}}" >> {log}',
     )
-    _program(tmp_path / "ssh-keygen", "exit 1")
+    write_program(tmp_path / "ssh-keygen", "exit 1")
     shell = SpeakerShell(SshSettings(binary=str(tmp_path / "ssh")), state_dir=tmp_path)
     first = WifiProbe(shell, tcp_timeout_s=1.0, ssh_timeout_s=10.0, port=listening)
     second = WifiProbe(shell, tcp_timeout_s=1.0, ssh_timeout_s=second_timeout_s, port=listening)

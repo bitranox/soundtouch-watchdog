@@ -24,7 +24,6 @@ from soundtouch_watchdog.adapters.store.sqlite import (
     SCHEMA_V1,
     SQLITE_FLOOR,
     PerCallWifiSet,
-    RoundWritten,
     WatchdogDb,
     fault_of,
     require_sqlite,
@@ -41,6 +40,7 @@ from soundtouch_watchdog.domain.shell import SpeakerAddress
 from soundtouch_watchdog.domain.wifi import (
     Interface,
     NetworkState,
+    RoundWritten,
     Sample,
     SshOutcome,
     WifiSetEntry,

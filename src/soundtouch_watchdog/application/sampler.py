@@ -71,7 +71,7 @@ from typing import TYPE_CHECKING
 
 from ..domain.errors import DatabaseNewerError, SqliteTooOldError, StoreFault, WifiStoreError
 from ..domain.text import describe_exception, without_url_secrets
-from ..domain.wifi import SshOutcome
+from ..domain.wifi import HOUR_S, SshOutcome
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -85,8 +85,6 @@ if TYPE_CHECKING:
 __all__ = ["Sampler", "SamplerConfig", "SamplerPorts"]
 
 logger = logging.getLogger(__name__)
-
-_HOUR_S = 3600
 
 #: What each store fault means for the sampling, as its warning says it.
 _FAULT_TEXT: dict[StoreFault, str] = {
@@ -369,7 +367,7 @@ class Sampler:
             )
 
     def _retain(self, store: SamplerStore, ts: int) -> None:
-        hour = ts // _HOUR_S
+        hour = ts // HOUR_S
         if self._memory.retained_hour == hour:
             return
         before = ts - self._config.retention_s
@@ -393,7 +391,7 @@ class Sampler:
 
     def _first_this_hour(self, key: str, ts: int) -> bool:
         """Whether ``key`` was not yet warned about in the wall-clock hour of ``ts``; marks it warned."""
-        hour = ts // _HOUR_S
+        hour = ts // HOUR_S
         if self._memory.hour_warned.get(key) == hour:
             return False
         self._memory.hour_warned[key] = hour

@@ -40,7 +40,13 @@ from soundtouch_watchdog.adapters.state import (
     serve_instance_lock,
     state_store_opener,
 )
-from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses, FirstPassSummary, StoredState
+from soundtouch_watchdog.application.state import (
+    CorruptNotice,
+    CorruptNotices,
+    FailingPasses,
+    FirstPassSummary,
+    StoredState,
+)
 from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.account_repair import (
     AccountRepairRecord,
@@ -901,7 +907,7 @@ def test_a_corrupt_notice_outlives_the_store_that_found_it_until_it_is_cleared(t
     with accepting.lock():
         assert accepting.load().corrupt_notice == notice
     with restarted.lock():
-        restarted.save(restarted.load().corrupt_notice_delivered(notice))
+        restarted.save(restarted.load().notices_delivered(CorruptNotices(state_file=notice)))
     with accepting.lock():
         assert accepting.load().corrupt_notice is None
 
@@ -909,7 +915,7 @@ def test_a_corrupt_notice_outlives_the_store_that_found_it_until_it_is_cleared(t
 def test_clearing_the_notice_keeps_everything_else() -> None:
     rich = _rich_state()
     assert rich.corrupt_notice is not None
-    cleared = rich.corrupt_notice_delivered(rich.corrupt_notice)
+    cleared = rich.notices_delivered(CorruptNotices(state_file=rich.corrupt_notice))
     assert cleared.corrupt_notice is None
     assert cleared.watch == rich.watch
     assert cleared.failing_passes == rich.failing_passes
@@ -922,9 +928,9 @@ def test_only_the_notice_a_message_delivered_is_cleared() -> None:
     delivered = CorruptNotice(moved_to=Path("/state/state.json.corrupt-1600"), found_at=1600)
     assert rich.corrupt_notice is not None
     assert rich.corrupt_notice.found_at != delivered.found_at
-    assert rich.corrupt_notice_delivered(delivered) == rich
+    assert rich.notices_delivered(CorruptNotices(state_file=delivered)) == rich
     fresh = StoredState.fresh()
-    assert fresh.corrupt_notice_delivered(delivered) == fresh
+    assert fresh.notices_delivered(CorruptNotices(state_file=delivered)) == fresh
 
 
 def test_a_second_corruption_in_the_same_second_is_not_cleared_by_the_first_ones_delivery() -> None:
@@ -933,8 +939,8 @@ def test_a_second_corruption_in_the_same_second_is_not_cleared_by_the_first_ones
     first = CorruptNotice(moved_to=Path("/state/state.json.corrupt-1600"), found_at=1600)
     second = CorruptNotice(moved_to=Path("/state/state.json.corrupt-1600-1"), found_at=1600)
     stored = StoredState.fresh(corrupt_notice=second)
-    assert stored.corrupt_notice_delivered(first) == stored
-    assert stored.corrupt_notice_delivered(second).corrupt_notice is None
+    assert stored.notices_delivered(CorruptNotices(state_file=first)) == stored
+    assert stored.notices_delivered(CorruptNotices(state_file=second)).corrupt_notice is None
 
 
 # --- the first-pass summary: due until delivered, cleared only by the delivery of THAT summary --

@@ -464,6 +464,11 @@ def _ssh_problems(ssh: SshUse | None, *, which: Which) -> tuple[Problem, ...]:
             "(install an ssh client, or name the one to run in [watchdog.ssh] binary)"
         )
         return (Problem(ProblemKind.SSH_MISSING, message),)
+    return _keygen_problem(ssh, which=which)
+
+
+def _keygen_problem(ssh: SshUse, *, which: Which) -> tuple[Problem, ...]:
+    """The ssh is found: its ``ssh-keygen`` missing is a problem while sampling, else a warning."""
     if which(ssh.keygen) is not None:
         return ()
     # serve still runs: the shell cannot tell a speaker it knows, so the first-contact lock takes
@@ -473,7 +478,7 @@ def _ssh_problems(ssh: SshUse | None, *, which: Which) -> tuple[Problem, ...]:
         logger.warning(
             "%s, and %s: no problem while Wi-Fi sampling is off, as the clock repair runs one ssh call at a "
             "time; with sampling on it is an ssh-missing problem (install the ssh-keygen of that ssh client)",
-            SshNeed.CLOCK_REPAIR.state,
+            " and ".join(need.state for need in ssh.needed_by),
             keygen,
         )
         return ()

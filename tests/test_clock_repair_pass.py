@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import httpx2
 import pytest
+from ssh_stand_in import KEY_CHANGED, write_program
 from test_serve_loop import SimulatedKill
 
 from soundtouch_watchdog.adapters.config.watchdog import (
@@ -696,8 +697,7 @@ def test_serve_builds_one_shell_with_the_configured_ssh_login_and_the_clock_sett
     # A real stand-in ssh writes down the words it was started with: the login is read where ssh gets it.
     words = tmp_path / "words"
     stand_in = tmp_path / "ssh"
-    stand_in.write_text(f'#!/bin/sh\necho "$@" > {words}\n', encoding="utf-8")
-    stand_in.chmod(0o755)
+    write_program(stand_in, f'echo "$@" > {words}')
     settings = _settings(tmp_path).model_copy(update={"ssh": SshSettings(user="admin", binary=str(stand_in))})
     recording = RecordingClockSetter()
     build_testing(site=home_site, now=NOW, doubles=ServeDoubles(clock_setter=recording)).serve_loop(
@@ -892,15 +892,6 @@ def test_every_source_s_exit_status_survives_in_the_report(home_site: FakeSite, 
         assert report.count(f"{source} rc {returncode}") == 2, (source, report)
 
 
-#: What ssh prints when the speaker's host key differs from the one learnt (an excerpt).
-_HOST_KEY_STDERR = (
-    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-    "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n"
-    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-    "Host key verification failed.\n"
-)
-
-
 @dataclass
 class HostKeyChangedSetter(TimedClockSetter):
     """A timed setter whose failed calls run through the real ssh setter, whose ssh says the host key changed.
@@ -922,7 +913,7 @@ class HostKeyChangedSetter(TimedClockSetter):
 def test_a_changed_host_key_keeps_its_fix_whole_in_the_report(home_site: FakeSite, tmp_path: Path) -> None:
     rig = _rig(home_site, _settings(tmp_path))
     state_dir = tmp_path / "state"
-    ssh = RecordingCommands(answers={"ssh": CommandResult(returncode=255, stderr=_HOST_KEY_STDERR)})
+    ssh = RecordingCommands(answers={"ssh": CommandResult(returncode=255, stderr=KEY_CHANGED)})
     sources = ("192.0.2.1", "198.51.100.7", "pool.ntp.org")
     setter = HostKeyChangedSetter(
         source_list=sources,
@@ -1006,7 +997,7 @@ def test_a_changed_host_key_s_fix_is_whole_in_the_report_at_eleven_long_sources(
     state_dir = tmp_path / "state"
     sources = tuple(f"t{n:02d}.example.net" for n in range(1, 13 if budget_stop else 12))
     timeouts = frozenset(sources[1::2] if alternating else ())
-    ssh = RecordingCommands(answers={"ssh": CommandResult(returncode=255, stderr=_HOST_KEY_STDERR)})
+    ssh = RecordingCommands(answers={"ssh": CommandResult(returncode=255, stderr=KEY_CHANGED)})
     setter = MixedFailureSetter(
         source_list=sources,
         returncodes=dict.fromkeys(sources, 255),

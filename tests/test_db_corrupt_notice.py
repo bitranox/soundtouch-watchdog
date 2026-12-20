@@ -14,7 +14,7 @@ import pytest
 
 from soundtouch_watchdog.adapters.memory.site import FixedClock
 from soundtouch_watchdog.adapters.state import FileStateStore
-from soundtouch_watchdog.application.state import CorruptNotice, StoredState
+from soundtouch_watchdog.application.state import CorruptNotice, CorruptNotices, StoredState
 
 pytestmark = pytest.mark.os_agnostic
 
@@ -52,7 +52,7 @@ def test_a_waiting_notice_is_written_under_its_own_key_and_loads_back(tmp_path: 
 
 def test_a_delivered_notice_is_cleared_and_its_key_leaves_the_file(tmp_path: Path) -> None:
     waiting = dataclasses.replace(StoredState.fresh(), db_corrupt_notice=NOTICE)
-    delivered = waiting.db_corrupt_notice_delivered(NOTICE)
+    delivered = waiting.notices_delivered(CorruptNotices(database=NOTICE))
     assert delivered.db_corrupt_notice is None
     assert "db_corrupt_notice" not in _saved(tmp_path, delivered)
 
@@ -60,10 +60,10 @@ def test_a_delivered_notice_is_cleared_and_its_key_leaves_the_file(tmp_path: Pat
 def test_only_the_notice_that_was_delivered_is_cleared() -> None:
     newer = dataclasses.replace(NOTICE, found_at=EPOCH + 1)
     waiting = dataclasses.replace(StoredState.fresh(), db_corrupt_notice=newer)
-    assert waiting.db_corrupt_notice_delivered(NOTICE) == waiting
+    assert waiting.notices_delivered(CorruptNotices(database=NOTICE)) == waiting
 
 
 def test_the_state_files_own_notice_is_not_cleared_by_the_databases() -> None:
     both = dataclasses.replace(StoredState.fresh(), corrupt_notice=NOTICE, db_corrupt_notice=NOTICE)
-    assert both.db_corrupt_notice_delivered(NOTICE).corrupt_notice == NOTICE
-    assert both.corrupt_notice_delivered(NOTICE).db_corrupt_notice == NOTICE
+    assert both.notices_delivered(CorruptNotices(database=NOTICE)).corrupt_notice == NOTICE
+    assert both.notices_delivered(CorruptNotices(state_file=NOTICE)).db_corrupt_notice == NOTICE

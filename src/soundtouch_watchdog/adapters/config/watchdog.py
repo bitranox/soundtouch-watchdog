@@ -60,6 +60,7 @@ from soundtouch_watchdog.domain.repair_types import RepairMode, RepairPlanSettin
 from soundtouch_watchdog.domain.routing import MessageRouting, NotifierSwitches
 from soundtouch_watchdog.domain.text import exception_text, is_control_character, strip_control_characters
 from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
+from soundtouch_watchdog.domain.wifi import HOUR_S
 
 from .text_fields import text_only
 
@@ -563,10 +564,6 @@ class SshSettings(BaseModel, frozen=True, extra="forbid"):
         return value
 
 
-#: The sample interval must divide this, so the sampling grid and the hourly cells of the report line up.
-_HOUR_S = 3600
-
-
 class WifiSettings(BaseModel, frozen=True, extra="forbid"):
     """Whether ``serve`` samples the Wi-Fi speakers' link, and how: ``[watchdog.wifi]``.
 
@@ -590,7 +587,7 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
 
     enabled: bool = False
     exclude: tuple[str, ...] = ()
-    sample_interval_s: int = Field(default=60, ge=30, le=_HOUR_S)
+    sample_interval_s: int = Field(default=60, ge=30, le=HOUR_S)
     tcp_timeout_s: float = Field(default=3.0, gt=0, le=30)
     ssh_timeout_s: int = Field(default=30, ge=5, le=120)
     max_parallel: int = Field(default=8, ge=1, le=64)
@@ -611,8 +608,8 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
     @field_validator("sample_interval_s")
     @classmethod
     def _divides_the_hour(cls, value: int) -> int:
-        if _HOUR_S % value:
-            raise ValueError(f"must divide {_HOUR_S}, so the sampling grid and the hourly cells line up")
+        if HOUR_S % value:
+            raise ValueError(f"must divide {HOUR_S}, so the sampling grid and the hourly cells line up")
         return value
 
     @model_validator(mode="after")

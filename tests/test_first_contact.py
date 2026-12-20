@@ -15,6 +15,7 @@ import time
 from typing import TYPE_CHECKING
 
 import pytest
+from ssh_stand_in import KEY_CHANGED, write_program
 
 from soundtouch_watchdog.adapters.config.watchdog import ClockRepairSettings, SshSettings
 from soundtouch_watchdog.adapters.memory.clock import RecordingCommands
@@ -33,23 +34,11 @@ pytestmark = pytest.mark.os_linux
 
 FIRST = SpeakerAddress("192.0.2.11")
 SECOND = SpeakerAddress("192.0.2.12")
-#: The host-key-changed stderr, as OpenSSH prints it.
-KEY_CHANGED = (
-    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-    "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n"
-    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-    "Host key verification failed.\n"
-)
-
-
-def _program(path: Path, body: str) -> None:
-    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
-    path.chmod(0o755)
 
 
 def _ssh(tmp_path: Path, *, sleep_s: int = 1) -> None:
     # The address is the word before the command: "<user>@<address>".
-    _program(
+    write_program(
         tmp_path / "ssh",
         'for word in "$@"; do target=$last; last=$word; done\n'
         f'echo "start ${{target#*@}}" >> {tmp_path / "ssh.log"}\n'
@@ -60,7 +49,7 @@ def _ssh(tmp_path: Path, *, sleep_s: int = 1) -> None:
 
 def _keygen(tmp_path: Path, *, code: int, body: str = "") -> None:
     # ssh-keygen -F <address> -f <known_hosts>: the address is the second word.
-    _program(tmp_path / "ssh-keygen", f'echo "keygen $2" >> {tmp_path / "keygen.log"}\n{body}\nexit {code}')
+    write_program(tmp_path / "ssh-keygen", f'echo "keygen $2" >> {tmp_path / "keygen.log"}\n{body}\nexit {code}')
 
 
 def _shell(tmp_path: Path) -> SpeakerShell:
@@ -122,7 +111,7 @@ def test_speakers_in_known_hosts_run_at_once_and_are_looked_up_once(tmp_path: Pa
 
 def test_a_changed_host_key_sends_the_speaker_back_under_the_lock(tmp_path: Path) -> None:
     (tmp_path / "key-changed").write_text(KEY_CHANGED, encoding="utf-8")
-    _program(tmp_path / "ssh", f"cat {tmp_path / 'key-changed'} >&2; exit 255")
+    write_program(tmp_path / "ssh", f"cat {tmp_path / 'key-changed'} >&2; exit 255")
     _keygen(tmp_path, code=0)
     shell = _shell(tmp_path)
     assert _probe(shell, FIRST)().host_key is not None
@@ -184,7 +173,7 @@ def test_the_known_hosts_lookup_counts_against_the_call_s_timeout(tmp_path: Path
 def _stalls(tmp_path: Path, *, first_s: int, second_s: int) -> None:
     # A stand-in ssh that stalls first_s for FIRST and second_s for SECOND, logging each start
     # and each end it reaches; a call cut off at its bound logs no end.
-    _program(
+    write_program(
         tmp_path / "ssh",
         'for word in "$@"; do target=$last; last=$word; done\n'
         f'echo "start ${{target#*@}}" >> {tmp_path / "ssh.log"}\n'

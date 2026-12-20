@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import httpx2
 import pytest
+from ssh_stand_in import KEY_CHANGED, write_program
 
 from soundtouch_watchdog.adapters.config.watchdog import ClockRepairSettings, SshSettings, Timeouts
 from soundtouch_watchdog.adapters.memory.clock import RecordingClockSetter, RecordingCommands
@@ -150,13 +151,7 @@ def test_a_timeout_is_exit_code_124(tmp_path: Path) -> None:
 
 
 def test_a_changed_host_key_names_the_command_that_forgets_the_old_one(tmp_path: Path) -> None:
-    stderr = (
-        "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-        "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n"
-        "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-        "Host key verification failed.\n"
-    )
-    commands = RecordingCommands(answers={"ssh": CommandResult(returncode=255, stderr=stderr)})
+    commands = RecordingCommands(answers={"ssh": CommandResult(returncode=255, stderr=KEY_CHANGED)})
     attempt = _setter(tmp_path, commands).set_from("192.0.2.11", "192.0.2.1")
     assert attempt.returncode == 255
     # The fix rides apart from what failed, so a report can show it whole however many sources failed.
@@ -164,15 +159,6 @@ def test_a_changed_host_key_names_the_command_that_forgets_the_old_one(tmp_path:
     # tmp_path holds no character either platform's shell needs quoted, so the path stands bare.
     forget = f"ssh-keygen -R 192.0.2.11 -f {tmp_path / 'known_hosts'}"
     assert attempt.fix == f"the speaker's ssh host key changed; if it was reset, run: {forget}"
-
-
-#: The host-key-changed stderr, as OpenSSH prints it.
-KEY_CHANGED = (
-    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-    "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n"
-    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-    "Host key verification failed.\n"
-)
 
 
 def test_a_state_directory_with_a_space_reaches_ssh_as_one_quoted_known_hosts_path(tmp_path: Path) -> None:
@@ -281,8 +267,7 @@ def test_the_setter_runs_ssh_through_the_shell_it_is_given(tmp_path: Path) -> No
     # The shell's own login and known_hosts: the setter builds no shell of its own.
     words = tmp_path / "words"
     stand_in = tmp_path / "given-ssh"
-    stand_in.write_text(f'#!/bin/sh\necho "$@" > {words}\n', encoding="utf-8")
-    stand_in.chmod(0o755)
+    write_program(stand_in, f'echo "$@" > {words}')
     shell = SpeakerShell(SshSettings(user="admin", binary=str(stand_in)), state_dir=tmp_path / "given")
     attempt = SshClockSetter(ClockRepairSettings(), speaker_shell=shell, run=RecordingCommands()).set_from(
         "192.0.2.11", "192.0.2.1"
@@ -296,8 +281,7 @@ def test_the_setter_runs_ssh_through_the_shell_it_is_given(tmp_path: Path) -> No
 def test_a_stalled_ssh_is_cut_off_by_the_timeout(tmp_path: Path) -> None:
     # A speaker on flaky Wi-Fi once held ssh past ConnectTimeout; only the subprocess timeout ends it.
     stand_in = tmp_path / "ssh"
-    stand_in.write_text("#!/bin/sh\nexec sleep 60\n", encoding="utf-8")
-    stand_in.chmod(0o755)
+    write_program(stand_in, "exec sleep 60")
     settings = ClockRepairSettings.model_construct(ssh_timeout_s=1)
     started = time.monotonic()
     ssh = SshSettings(binary=str(stand_in))
@@ -309,8 +293,7 @@ def test_a_stalled_ssh_is_cut_off_by_the_timeout(tmp_path: Path) -> None:
 def test_an_ssh_that_floods_its_output_is_a_failed_attempt_stopped_at_the_cap(tmp_path: Path) -> None:
     # 16 MiB, far past the cap: finite, so a setter running ssh uncapped would see exit 0.
     stand_in = tmp_path / "ssh"
-    stand_in.write_text("#!/bin/sh\nhead -c 16777216 /dev/zero\n", encoding="utf-8")
-    stand_in.chmod(0o755)
+    write_program(stand_in, "head -c 16777216 /dev/zero")
     ssh = SshSettings(binary=str(stand_in))
     attempt = _real(ClockRepairSettings(), ssh=ssh, state_dir=tmp_path).set_from("192.0.2.11", "192.0.2.1")
     assert (attempt.end, attempt.returncode, attempt.ok) == (RunEnd.OVER_CAP, OVER_CAP, False)

@@ -13,7 +13,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 from ipaddress import IPv6Address, ip_address
 
-__all__ = ["RunEnd", "SpeakerAddress"]
+__all__ = ["SSH_FAILED", "RunEnd", "SpeakerAddress"]
+
+#: ssh's own exit status when it could not connect or log in. A remote command's own 255 reads the
+#: same, since ssh passes the remote status through: a caller that must tell them apart needs a
+#: sign that the session got in (the Wi-Fi probe's marker line).
+SSH_FAILED = 255
 
 
 class RunEnd(StrEnum):

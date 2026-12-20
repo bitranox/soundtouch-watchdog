@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from ssh_stand_in import write_program
 
 from soundtouch_watchdog.adapters.config.watchdog import SshSettings
 from soundtouch_watchdog.adapters.memory.serve import ClockedStop
@@ -55,14 +56,9 @@ def listening() -> Iterator[int]:
         yield int(server.getsockname()[1])
 
 
-def _program(path: Path, body: str) -> None:
-    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
-    path.chmod(0o755)
-
-
 def _shell(tmp_path: Path, body: str) -> SpeakerShell:
-    _program(tmp_path / "ssh", body)
-    _program(tmp_path / "ssh-keygen", "exit 0")
+    write_program(tmp_path / "ssh", body)
+    write_program(tmp_path / "ssh-keygen", "exit 0")
     return SpeakerShell(SshSettings(binary=str(tmp_path / "ssh")), state_dir=tmp_path)
 
 

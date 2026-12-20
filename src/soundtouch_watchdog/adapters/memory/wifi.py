@@ -36,9 +36,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
-from soundtouch_watchdog.domain.wifi import ProbeResult, SshOutcome, build_sample
+from soundtouch_watchdog.domain.wifi import ProbeResult, RoundWritten, SshOutcome, StoredWifiSet, build_sample
 
-from ..store.sqlite import RoundWritten, StoredWifiSet
 from .serve import ClockedStop
 
 if TYPE_CHECKING:

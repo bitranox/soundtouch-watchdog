@@ -45,7 +45,6 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self
 
 from ...domain.errors import (
@@ -58,7 +57,15 @@ from ...domain.errors import (
 )
 from ...domain.shell import SpeakerAddress
 from ...domain.text import exception_text
-from ...domain.wifi import SET_RETIRE_AFTER_S, Interface, NetworkState, Sample, WifiSpeaker
+from ...domain.wifi import (
+    SET_RETIRE_AFTER_S,
+    Interface,
+    NetworkState,
+    RoundWritten,
+    Sample,
+    StoredWifiSet,
+    WifiSpeaker,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -74,8 +81,6 @@ __all__ = [
     "SQLITE_FLOOR",
     "WAL_SIZE_LIMIT",
     "PerCallWifiSet",
-    "RoundWritten",
-    "StoredWifiSet",
     "WatchdogDb",
     "fault_of",
     "require_sqlite",
@@ -299,34 +304,6 @@ def require_sqlite(version_info: tuple[int, int, int]) -> None:
     """
     if version_info < SQLITE_FLOOR:
         raise SqliteTooOldError(version_info, floor=SQLITE_FLOOR)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class RoundWritten:
-    """What one round's write stored.
-
-    Attributes:
-        inserted: The samples stored.
-        ignored: The samples whose speaker and minute were stored already (a clock stepped back):
-            the row measured first is kept.
-    """
-
-    inserted: int
-    ignored: int
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class StoredWifiSet:
-    """The Wi-Fi speakers the set holds, as the sampler probes them.
-
-    Attributes:
-        speakers: The rows marked Wi-Fi whose address and interface parse, by device id.
-        skipped: The rows marked Wi-Fi that do not parse (a file changed by hand); the caller
-            warns about them, at the rate it chooses.
-    """
-
-    speakers: tuple[WifiSpeaker, ...]
-    skipped: int
 
 
 def _epoch_now() -> int:

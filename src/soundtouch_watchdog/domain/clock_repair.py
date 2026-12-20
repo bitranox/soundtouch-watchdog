@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from .findings import FindingKind
 from .repair_types import Refusal, RefusalReason
-from .shell import RunEnd
+from .shell import SSH_FAILED, RunEnd
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -44,8 +44,6 @@ __all__ = [
     "starts_window",
 ]
 
-#: ssh's own exit status when it could not connect or authenticate.
-_SSH_FAILED = 255
 #: The ends of a call this host cut short before ssh could have got in, so ntpd never ran on the
 #: speaker: out of time, no ssh that could be started, or ssh never started because the call's time
 #: went waiting for another speaker's first contact. A call stopped for printing past its cap
@@ -364,7 +362,7 @@ def _attempt_never_got_in(attempt: ClockSetAttempt) -> bool:
     # ssh ran to its end: only its own 255 says it never got in. A remote command's 124 or 127
     # came from a session that got in. A remote 255 reads the same as ssh's own, a rare case
     # counted as never got in.
-    return attempt.returncode == _SSH_FAILED
+    return attempt.returncode == SSH_FAILED
 
 
 def _judge_verify(verify: ClockReading, tolerance_s: int) -> ClockRepairResult:

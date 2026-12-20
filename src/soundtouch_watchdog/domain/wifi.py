@@ -5,7 +5,8 @@ A probe is one ssh login running :func:`probe_command`: ``iw dev <if> link``, a 
 (:func:`parse_iw_link`, :func:`parse_station_dump`) and builds the stored row (:func:`build_sample`).
 It also holds the types the Wi-Fi set is made of: the interface name (:class:`Interface`), one probed
 speaker (:class:`WifiSpeaker`) and the judgement of a speaker's ``/networkInfo`` answer
-(:func:`judge_network`).
+(:func:`judge_network`). The two answers a store of samples and of the set gives
+(:class:`RoundWritten`, :class:`StoredWifiSet`) are here too, shared by every store and its fakes.
 
 Pure: no I/O, no logging. Every function holds at most one probe's output and copies of it (the
 speaker shell caps stdout at 64 KiB), so its memory is bounded by that cap, not by the caller.
@@ -17,9 +18,10 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .shell import RunEnd, SpeakerAddress
+from .shell import SSH_FAILED, RunEnd, SpeakerAddress
 
 __all__ = [
+    "HOUR_S",
     "SET_RETIRE_AFTER_S",
     "STATION_MARKER",
     "Interface",
@@ -29,9 +31,11 @@ __all__ = [
     "NetworkJudgement",
     "NetworkState",
     "ProbeResult",
+    "RoundWritten",
     "Sample",
     "SshOutcome",
     "StationDump",
+    "StoredWifiSet",
     "WifiSetEntry",
     "WifiSpeaker",
     "build_sample",
@@ -53,11 +57,13 @@ __all__ = [
 #: so a list missing a speaker for one pass never drops a speaker that answers.
 SET_RETIRE_AFTER_S = 3600
 
+#: The wall-clock hour Wi-Fi sampling counts in, in seconds: the report's hourly cells and the
+#: sampler's hourly retention and warning caps. ``sample_interval_s`` must divide it, so the
+#: sampling grid and the hourly cells line up.
+HOUR_S = 3600
+
 #: The line the probe echoes between the two ``iw`` calls. Only a session that got in prints it.
 STATION_MARKER = "===STATION==="
-
-#: ssh's own exit status when it could not connect or log in.
-_SSH_FAILED = 255
 
 #: The one accepted shape of an interface name. ``fullmatch``: ``match`` would accept
 #: ``wlan0;reboot``, and a ``$`` anchor ``wlan0\n``. ``re.ASCII`` keeps any later ``\d`` ASCII too.
@@ -187,7 +193,7 @@ def classify(
         return SshOutcome.HOSTKEY
     if got_in:
         return SshOutcome.OK if end is RunEnd.EXITED and returncode == 0 else SshOutcome.UNUSABLE
-    if end is RunEnd.EXITED and returncode == _SSH_FAILED:
+    if end is RunEnd.EXITED and returncode == SSH_FAILED:
         return SshOutcome.LOST
     if end is RunEnd.TIMED_OUT and not waited_for_first_contact:
         return SshOutcome.LOST
@@ -509,6 +515,34 @@ class Sample:
     inactive_ms: int | None
     error: str | None
     took_ms: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RoundWritten:
+    """What one round's write stored.
+
+    Attributes:
+        inserted: The samples stored.
+        ignored: The samples whose speaker and minute were stored already (a clock stepped back):
+            the row measured first is kept.
+    """
+
+    inserted: int
+    ignored: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StoredWifiSet:
+    """The Wi-Fi speakers the set holds, as the sampler probes them.
+
+    Attributes:
+        speakers: The rows marked Wi-Fi whose address and interface parse, by device id.
+        skipped: The rows marked Wi-Fi that do not parse (a file changed by hand); the caller
+            warns about them, at the rate it chooses.
+    """
+
+    speakers: tuple[WifiSpeaker, ...]
+    skipped: int
 
 
 def _prefer[T](first: T | None, fallback: T | None) -> T | None:

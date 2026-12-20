@@ -11,6 +11,7 @@ import time
 from typing import TYPE_CHECKING
 
 import pytest
+from ssh_stand_in import KEY_CHANGED, write_program
 
 from soundtouch_watchdog.adapters.config.watchdog import SshSettings
 from soundtouch_watchdog.adapters.memory.clock import RecordingCommands
@@ -23,23 +24,12 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.os_linux
 
-#: The host-key-changed stderr, as OpenSSH prints it.
-KEY_CHANGED = (
-    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-    "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n"
-    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n"
-    "Host key verification failed.\n"
-)
-
 
 SPEAKER = SpeakerAddress("192.0.2.11")
 
 
 def _stand_in(tmp_path: Path, body: str) -> SshSettings:
-    program = tmp_path / "ssh"
-    program.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
-    program.chmod(0o755)
-    return SshSettings(binary=str(program))
+    return SshSettings(binary=str(write_program(tmp_path / "ssh", body)))
 
 
 def _run(tmp_path: Path, body: str, *, timeout_s: float = 10) -> ShellResult:

@@ -181,7 +181,7 @@ from .delivery import deliver_each
 from .floor_gate import FloorPolicy, floors_after, gate
 from .pass_guard import LOCK_WAIT_SLICE_S, PassGuard, ProcessDeadline, SiteWaves
 from .site import speaker_waves
-from .state import CorruptNotice, FailingPasses
+from .state import CorruptNotice, CorruptNotices, FailingPasses
 from .watch_pass import PassKind, fallback_devices, log_pass, run_pass
 from .wedge_repair import WedgePorts
 
@@ -374,20 +374,17 @@ class Carried:
     """What a pass's message carried about the watchdog itself, beside the pass's digest.
 
     Attributes:
-        notice: The corrupt state file's notice it reported; ``None`` when it reported none.
+        notices: The corrupt notices it reported, the state file's and the database's.
         recovery: It said that passes complete again, after a reported failing streak.
-        db_notice: The damaged Wi-Fi sample database's notice it reported; ``None`` when it
-            reported none.
     """
 
-    notice: CorruptNotice | None = None
+    notices: CorruptNotices = field(default_factory=CorruptNotices)
     recovery: bool = False
-    db_notice: CorruptNotice | None = None
 
     @property
     def corrupt(self) -> bool:
         """It reported a corrupt notice, the state file's or the database's."""
-        return self.notice is not None or self.db_notice is not None
+        return self.notices.any
 
 
 def _taken(delivery: Delivery | None) -> frozenset[str]:
@@ -458,9 +455,8 @@ def recorded_state(
     configured: Collection[str],
     at: int,
     failing: FailingPasses,
-    notice: CorruptNotice | None = None,
+    notices: CorruptNotices,
     floors: Mapping[str, MessageFloor] | None = None,
-    db_notice: CorruptNotice | None = None,
 ) -> StoredState:
     """The state as loaded for the record, with this pass's delivery recorded over it.
 
@@ -485,10 +481,9 @@ def recorded_state(
         configured: The name of every configured notifier.
         at: The Clock's reading once the message was delivered.
         failing: The failing passes as the loop knows them once this pass completed.
-        notice: The corrupt state file's notice the message carried; ``None`` when it carried none.
+        notices: The corrupt notices the message carried, the state file's and the database's.
         floors: Each notifier's floor as the loop knows it after this send; ``None`` keeps the
             loaded ones.
-        db_notice: The damaged database's notice the message carried; ``None`` when it carried none.
 
     Returns:
         The state to save.
@@ -507,7 +502,8 @@ def recorded_state(
     if settled.first_pass and outcome.first_pass_summary_since is not None:
         state = state.first_pass_summary_delivered(due_since=outcome.first_pass_summary_since)
     if settled.corrupt:
-        state = _corrupt_delivered(state, notice=notice, db_notice=db_notice)
+        # One switch carries both notices, so one settlement clears both, each only if it is the one sent.
+        state = state.notices_delivered(notices)
     if settled.clock_repairs:
         state = dataclasses.replace(state, clock_repairs=mark_reported(state.clock_repairs, settled.clock_repairs))
     if settled.account_repairs:
@@ -525,9 +521,8 @@ def started_state(
     *,
     settled: Settled,
     configured: Collection[str],
-    notice: CorruptNotice | None = None,
+    notices: CorruptNotices,
     floors: Mapping[str, MessageFloor] | None = None,
-    db_notice: CorruptNotice | None = None,
 ) -> StoredState:
     """The state as loaded for the start's record, with the start message's delivery recorded over it.
 
@@ -542,10 +537,9 @@ def started_state(
         delivery: What the notifiers did with their start messages; ``None`` when none was sent.
         settled: What the delivery settled: whether the corrupt notice is.
         configured: The name of every configured notifier.
-        notice: The corrupt state file's notice the start was to report; ``None`` when there was none.
+        notices: The corrupt notices the start was to report, the state file's and the database's.
         floors: Each notifier's floor as the loop knows it after the start; ``None`` keeps the
             loaded ones.
-        db_notice: The damaged database's notice the start was to report; ``None`` when there was none.
 
     Returns:
         The state to save.
@@ -554,18 +548,7 @@ def started_state(
     if floors is not None:
         state = dataclasses.replace(state, message_floors=floors)
     if settled.corrupt:
-        state = _corrupt_delivered(state, notice=notice, db_notice=db_notice)
-    return state
-
-
-def _corrupt_delivered(
-    state: StoredState, *, notice: CorruptNotice | None, db_notice: CorruptNotice | None
-) -> StoredState:
-    # One switch carries both notices, so one settlement clears both, each only if it is the one sent.
-    if notice is not None:
-        state = state.corrupt_notice_delivered(notice)
-    if db_notice is not None:
-        state = state.db_corrupt_notice_delivered(db_notice)
+        state = state.notices_delivered(notices)
     return state
 
 
@@ -633,13 +616,12 @@ class _Opening:
     # repair latch.
     read: bool
     last_pass_at: int | None = None
-    notice: CorruptNotice | None = None
+    notices: CorruptNotices = field(default_factory=CorruptNotices)
     latch: RepairLatch | None = None
-    db_notice: CorruptNotice | None = None
 
     @property
     def carried(self) -> Carried:
-        return Carried(notice=self.notice, db_notice=self.db_notice)
+        return Carried(notices=self.notices)
 
 
 def _require_routed_like_ported(ports: ServePorts, config: ServeConfig) -> None:
@@ -849,9 +831,8 @@ class ServeLoop:
         return _Opening(
             read=True,
             last_pass_at=loaded.watch.last_pass_at,
-            notice=loaded.corrupt_notice,
+            notices=CorruptNotices(state_file=loaded.corrupt_notice, database=opened.db_corrupt_notice),
             latch=loaded.account_repairs.latch,
-            db_notice=opened.db_corrupt_notice,
         )
 
     def _db_checked(self, loaded: StoredState) -> StoredState:
@@ -897,8 +878,8 @@ class ServeLoop:
             started_at=self._ports.clock.now(),
             last_pass_at=opening.last_pass_at,
             state_read=opening.read,
-            corrupt=_report(opening.notice),
-            db_corrupt=_report(opening.db_notice),
+            corrupt=_report(opening.notices.state_file),
+            db_corrupt=_report(opening.notices.database),
             repair_latch=""
             if opening.latch is None
             else latch_line(opening.latch, tz=passes.tz, words=passes.latch_words),
@@ -928,8 +909,8 @@ class ServeLoop:
         if self._config.passes.routing.carriers(MessagePart.CORRUPT_STATE):
             return
         for notice, lost, extra_key in (
-            (carried.notice, "the state file", "corrupt_moved_to"),
-            (carried.db_notice, "the Wi-Fi sample database", "db_corrupt_moved_to"),
+            (carried.notices.state_file, "the state file", "corrupt_moved_to"),
+            (carried.notices.database, "the Wi-Fi sample database", "db_corrupt_moved_to"),
         ):
             if notice is None:
                 continue
@@ -965,9 +946,8 @@ class ServeLoop:
                 delivery,
                 settled=settled,
                 configured=configured,
-                notice=carried.notice,
+                notices=carried.notices,
                 floors=floors,
-                db_notice=carried.db_notice,
             ),
             guard,
         )
@@ -1143,19 +1123,15 @@ class ServeLoop:
         # Memory decides whether a recovery is owed, never the state's copy: that copy may still
         # hold a mark a delivered recovery settled while the lock was busy.
         state = outcome.state
-        return Carried(
-            notice=state.corrupt_notice,
-            recovery=self._failing.reported is not None,
-            db_notice=state.db_corrupt_notice,
-        )
+        return Carried(notices=state.pending_notices, recovery=self._failing.reported is not None)
 
     def _with_notes(self, routed: Mapping[str, Routed], carried: Carried) -> Mapping[str, Routed]:
         streak = self._failing.consecutive
         notes = SelfNotes(
-            corrupt=_report(carried.notice),
+            corrupt=_report(carried.notices.state_file),
             recovered=carried.recovery,
             failed_in_a_row=streak,
-            db_corrupt=_report(carried.db_notice),
+            db_corrupt=_report(carried.notices.database),
         )
         passes = self._config.passes
         switches = passes.routing.by_notifier
@@ -1190,9 +1166,8 @@ class ServeLoop:
                         configured=self._configured,
                         at=at,
                         failing=failing,
-                        notice=carried.notice,
+                        notices=carried.notices,
                         floors=self._floors,
-                        db_notice=carried.db_notice,
                     )
                 )
         except StateLockBusyError:
