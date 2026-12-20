@@ -497,19 +497,30 @@ from pathlib import Path
 from soundtouch_watchdog.adapters.store.sqlite import PerCallWifiSet, WatchdogDb
 
 role = sys.argv[1]
+busy_timeout_ms = int(sys.argv[2])
 for line in sys.stdin:
     path = Path(line.rstrip("\\n"))
     try:
         if role == "sampler":
-            WatchdogDb.open(path).close()
+            WatchdogDb.open(path, busy_timeout_ms=busy_timeout_ms).close()
         else:
-            PerCallWifiSet(path).record_wifi_set((), read_at=100)
+            PerCallWifiSet(path, busy_timeout_ms=busy_timeout_ms).record_wifi_set((), read_at=100)
         print("ok", flush=True)
     except Exception as error:
         print(f"{role}: {type(error).__name__}: {error}", flush=True)
 """
-#: SQLite refused about one first open in a hundred before the fix: a thousand trials meet it.
+#: Without the fix SQLite refused one first open in 40 to 80 when the two children's statements
+#: drifted apart by a millisecond or two; started in lockstep on an idle host, none in 3000.
 _FIRST_OPEN_TRIALS = 1000
+#: The race this test guards is SQLite answering busy sooner than the busy timeout, which fails
+#: as fast with a long timeout as with serve's 5 s. A loaded host can block file creation for
+#: seconds (measured: 2-5 s, up to 9 s), and a child holding the lock inside such a stall made the
+#: other wait out serve's 5 s: an environment stall, not the race. A minute keeps it from reading
+#: as one. A trial costs about 10 ms; one whose child waits the whole minute costs about a minute.
+_FIRST_OPEN_BUSY_TIMEOUT_MS = 60_000
+#: The test stops after this many failed trials: the assertion shows no more, and a store that
+#: waits out the minute in every trial would otherwise hold the run for hours, not 3 minutes.
+_FIRST_OPEN_FAILURES_SHOWN = 3
 
 
 def _removed(path: Path) -> None:
@@ -522,7 +533,7 @@ def test_two_processes_creating_one_new_file_at_once_both_open_it(tmp_path: Path
     # and the first pass's set write race on the creation (journal mode, vacuum mode, migration).
     children = [
         subprocess.Popen(  # noqa: S603 - fixed argv: this interpreter running the module's own child program
-            [sys.executable, "-c", _FIRST_OPEN_CHILD, role],
+            [sys.executable, "-c", _FIRST_OPEN_CHILD, role, str(_FIRST_OPEN_BUSY_TIMEOUT_MS)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
@@ -547,6 +558,8 @@ def test_two_processes_creating_one_new_file_at_once_both_open_it(tmp_path: Path
                     failures.append(f"trial {trial}: {answer or 'the child ended'}")
             ran += 1
             _removed(path)
+            if len(failures) >= _FIRST_OPEN_FAILURES_SHOWN:
+                break
     finally:
         for child in children:
             assert child.stdin is not None
