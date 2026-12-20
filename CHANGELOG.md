@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-21
+
 ### Fixed
 - An alert that falls due within an hour of a restart is mailed at once. The start message has an
   hourly limit of its own per notifier (`[watchdog.alerts] min_interval_s`), apart from the limit

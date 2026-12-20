@@ -12,7 +12,7 @@ services:
     # Replaces compose.yaml's command. The wheel's file name carries the version, so this pins it
     # as exactly as `==` does; the dependencies still come from PyPI, bounded by the
     # `exclude-newer` key in compose.yaml's `uv_resolution` config.
-    command: ["uvx", "--from", "/wheels/soundtouch_watchdog-0.4.0-py3-none-any.whl", "soundtouch-watchdog", "serve"]
+    command: ["uvx", "--from", "/wheels/soundtouch_watchdog-0.4.1-py3-none-any.whl", "soundtouch-watchdog", "serve"]
     volumes:
       # Added to compose.yaml's volumes: the wheels/ directory beside this file, read-only.
       - ./wheels:/wheels:ro

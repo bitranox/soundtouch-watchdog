@@ -1,6 +1,6 @@
 [project]
 name = "soundtouch-watchdog"
-version = "0.4.0"
+version = "0.4.1"
 description = "Watches Bose SoundTouch speakers on a self-hosted AfterTouch service and alerts when presets, stations, clocks or the migration break"
 readme = "README.md"
 requires-python = ">=3.15"
