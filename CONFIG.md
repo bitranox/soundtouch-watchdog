@@ -701,12 +701,23 @@ muted_kinds = ["unreachable"]
 ## The hourly floor: at most one message an hour per notifier
 
 `[watchdog.alerts] min_interval_s` (default `3600`, `0..86400`, in `63-watchdog-alerting.toml`) is the least
-time between two messages to one notifier, whatever is due. The cooldown bounds each fault on its
-own; the floor bounds their sum, so a speaker that drops off and comes back every pass, passes that
-fail and complete in turn, or a service manager restarting serve every minute reach each notifier
-at most once per interval. `0` sends every message at once.
+time between two messages of one kind to one notifier, whatever is due. Each notifier keeps two
+floors of that interval:
 
-A message the floor holds back is not lost:
+- The message floor holds every message but the start message: pass messages (alerts,
+  recoveries, the summary, notes, repair reports) and the failing-passes report. The cooldown
+  bounds each fault on its own; this floor bounds their sum, so a speaker that drops off and comes
+  back every pass, or passes that fail and complete in turn, reach each notifier at most once per
+  interval.
+- The start floor holds the start message only, whatever it carries (the time serve was not
+  running, a corrupt notice, or both). A service manager restarting serve every minute sends each
+  notifier at most one start message per interval.
+
+A message counts against its own floor only: a restart (a deploy, `install-service`) does not
+delay an alert that falls due right after it, and an alert does not delay a start message. `0`
+switches both floors off and sends every message at once.
+
+A message a floor holds back is not lost:
 
 - What a pass's message carried stays owed in the state, and the notifier's next message carries
   whatever of it is still true. An alert that fell due stays owed even when its fault clears before
@@ -714,13 +725,16 @@ A message the floor holds back is not lost:
   recovery whose fault came back before it went out is not sent, as without the floor: the owner
   still holds the alert.
 - A held start message or failing-passes report is named (its subject and time) at the top of the
-  notifier's next message. When nothing else is due once the floor opens, that note goes out on its
-  own, with the subject `[<site>] soundtouch-watchdog: <n> message(s) held back`.
+  notifier's next message of either kind. When nothing else has named it once its own floor opens,
+  that note goes out on its own, with the subject `[<site>] soundtouch-watchdog: <n> message(s) held
+  back`, and counts against that floor.
+- A start message that carries a corrupt notice is gated by the start floor too. When it is held,
+  the notice stays owed and rides the first pass's message, which the message floor gates.
 - A held message does not stop the dead-man heartbeat: nothing that was sent went missing.
-- The floor is kept in the state file, so a restart does not reopen it; a notifier that failed to
-  take a message keeps its floor as it was, so the next message may go at once.
-- A start message the floor holds back is not checked for delivery: serve exits 75 only when a start
-  message it sent was taken by no notifier.
+- Both floors are kept in the state file, so a restart does not reopen them; a notifier that
+  failed to take a message keeps its floors as they were, so the next message may go at once.
+- A start message the start floor holds back is not checked for delivery: serve exits 75 only when
+  a start message it sent was taken by no notifier.
 
 ---
 

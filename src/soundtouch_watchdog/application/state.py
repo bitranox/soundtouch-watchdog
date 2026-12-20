@@ -224,10 +224,12 @@ class StoredState:
             it, applying ``NotifierHealth.after`` to the health as loaded under the lock.
         clock_repairs: Each speaker's last clock repair, by device id; a speaker never repaired is
             absent. The state keeps its own read-only copy.
-        message_floors: Each notifier's hourly floor (:mod:`~..domain.floor`), by notifier name: when
-            it last took a message and what was held back since; a notifier never sent anything is
-            absent. ``serve`` alone writes it, whole, from what it decides. The state keeps its own
-            read-only copy.
+        message_floors: Each notifier's hourly floor for every message but the start message
+            (:mod:`~..domain.floor`), by notifier name: when it last took one and what was held back
+            since; a notifier never sent one is absent. ``serve`` alone writes it, whole, from what
+            it decides. The state keeps its own read-only copy.
+        start_floors: Each notifier's hourly floor for the start message, kept like
+            ``message_floors``: a start moves only this floor, every other message only that one.
         account_repairs: Each account's last account repair, the account views and the site latch.
             Only a holder of the state lock turns a record left ``in-progress`` into ``interrupted``.
         db_corrupt_notice: A damaged Wi-Fi sample database ``serve``'s start moved aside, which
@@ -244,6 +246,7 @@ class StoredState:
     notifier_health: NotifierHealth
     clock_repairs: Mapping[str, ClockRepairRecord]
     message_floors: Mapping[str, MessageFloor]
+    start_floors: Mapping[str, MessageFloor]
     account_repairs: AccountRepairs
     db_corrupt_notice: CorruptNotice | None
 
@@ -251,6 +254,7 @@ class StoredState:
         """Freeze the mappings: a caller editing its dict afterwards must not change the state."""
         object.__setattr__(self, "clock_repairs", MappingProxyType(dict(sorted(self.clock_repairs.items()))))
         object.__setattr__(self, "message_floors", MappingProxyType(dict(sorted(self.message_floors.items()))))
+        object.__setattr__(self, "start_floors", MappingProxyType(dict(sorted(self.start_floors.items()))))
 
     @classmethod
     def fresh(cls, *, corrupt_notice: CorruptNotice | None = None) -> StoredState:
@@ -270,6 +274,7 @@ class StoredState:
             notifier_health=NotifierHealth.empty(),
             clock_repairs={},
             message_floors={},
+            start_floors={},
             account_repairs=AccountRepairs.empty(),
             db_corrupt_notice=None,
         )

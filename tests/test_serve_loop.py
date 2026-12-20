@@ -2673,7 +2673,10 @@ def test_a_start_the_floor_held_is_named_in_the_next_message(home_site: FakeSite
     assert note.subject == "[home] soundtouch-watchdog: 1 message held back"
     assert "started" in note.body
     assert "None of it is still open." in note.body
-    assert rig.state().message_floors["email"] == MessageFloor(last_sent_at=NOW + HOUR_S)
+    # The note went out on its own once the start floor opened: it counts against that floor only.
+    state = rig.state()
+    assert "email" not in state.message_floors
+    assert state.start_floors["email"] == MessageFloor(last_sent_at=NOW + HOUR_S)
 
 
 def test_a_held_message_does_not_stop_the_heartbeat(home_site: FakeSite, tmp_path: Path) -> None:
@@ -2684,6 +2687,106 @@ def test_a_held_message_does_not_stop_the_heartbeat(home_site: FakeSite, tmp_pat
     rig.loop(SpyNotifier("email"), heartbeat=heartbeat).run(ClockedStop(rig.clock, waits=2))
     # Held, not failed: every pass completed and nothing that was sent went missing.
     assert heartbeat.beats == 3
+
+
+# --- the start message keeps a floor of its own ---------------------------------------------------
+
+_WITH_START = {"start": True, **NO_SUMMARY}
+
+
+def _service_down(site: FakeSite) -> None:
+    site.service_up = False
+
+
+def test_an_alert_due_ten_minutes_after_a_start_is_mailed_at_once(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path, floor_s=None, service_down=1, messages=_messages(_WITH_START))
+    email, times = _timed("email", rig)
+    # Up for the first pass, down from the second: the alert falls due ten minutes after the start.
+    stop = _FlipOnEveryWait(ClockedStop(rig.clock, waits=1), lambda: _service_down(home_site))
+    rig.loop(email).run(stop)
+    assert times == [0, SITE_S]
+    start, alert = email.sent
+    assert start.subject == "[home] soundtouch-watchdog: started"
+    assert "service-down" in alert.body
+    state = rig.state()
+    assert state.start_floors["email"] == MessageFloor(last_sent_at=NOW)
+    assert state.message_floors["email"] == MessageFloor(last_sent_at=NOW + SITE_S)
+
+
+def test_a_second_start_within_the_hour_is_held_and_named_in_the_next_alert(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path, floor_s=None, service_down=1, messages=_messages(_WITH_START))
+    email, times = _timed("email", rig)
+    rig.loop(email).run(ClockedStop(rig.clock, waits=0))
+    rig.clock.advance(HOUR_S // 2)
+    # Restarted half an hour later: that start is held; the alert ten minutes on goes out with its name.
+    stop = _FlipOnEveryWait(ClockedStop(rig.clock, waits=1), lambda: _service_down(home_site))
+    rig.loop(email).run(stop)
+    assert times == [0, HOUR_S // 2 + SITE_S]
+    alert = email.sent[1]
+    assert alert.subject.endswith("; 1 message held back")
+    assert "service-down" in alert.body
+    assert "  started" in alert.body
+    # Named, so no longer held; the start floor still runs from the first start.
+    state = rig.state()
+    assert state.start_floors["email"] == MessageFloor(last_sent_at=NOW)
+    assert state.message_floors["email"] == MessageFloor(last_sent_at=NOW + HOUR_S // 2 + SITE_S)
+
+
+def test_a_serve_restarted_every_minute_for_an_hour_mails_one_start(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path, floor_s=None, messages=_messages(_WITH_START))
+    email, times = _timed("email", rig)
+    for _restart in range(HOUR_S // 60):
+        rig.loop(email).run(ClockedStop(rig.clock, waits=0))
+        rig.clock.advance(60)
+    assert times == [0]
+    assert email.sent[0].subject == "[home] soundtouch-watchdog: started"
+    held = rig.state().start_floors["email"]
+    assert (held.last_sent_at, held.held_count) == (NOW, HOUR_S // 60 - 1)
+
+
+def _corrupt(rig: Rig) -> CorruptNotice:
+    return CorruptNotice(moved_to=rig.store.path.with_name("state.json.corrupt-100"), found_at=100)
+
+
+def test_a_corrupt_notice_alone_at_start_goes_out_at_once_after_an_alert_minutes_before(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    # Start off, corrupt_state on: the start path carries the corrupt notice alone.
+    rig = _rig(home_site, tmp_path, floor_s=None, messages=_messages(NO_SUMMARY))
+    notice = _corrupt(rig)
+    floors = {"email": MessageFloor(last_sent_at=NOW - SITE_S)}
+    rig.save(lambda s: replace(s, corrupt_notice=notice, message_floors=floors))
+    email, times = _timed("email", rig)
+    rig.loop(email).run(ClockedStop(rig.clock, waits=0))
+    assert times == [0]
+    assert email.sent[0].subject == "[home] soundtouch-watchdog: the state file was corrupt"
+    state = rig.state()
+    assert state.corrupt_notice is None
+    # A start-path message: it moved the start floor, and the alert's floor runs on untouched.
+    assert state.message_floors["email"] == MessageFloor(last_sent_at=NOW - SITE_S)
+    assert state.start_floors["email"] == MessageFloor(last_sent_at=NOW)
+
+
+def test_a_corrupt_notice_the_start_floor_holds_rides_on_the_first_pass_message(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path, floor_s=None, messages=_messages(NO_SUMMARY))
+    notice = _corrupt(rig)
+    floors = {"email": MessageFloor(last_sent_at=NOW - SITE_S)}
+    rig.save(lambda s: replace(s, corrupt_notice=notice, start_floors=floors))
+    email, times = _timed("email", rig)
+    rig.loop(email).run(ClockedStop(rig.clock, waits=0))
+    # The start floor held the start's notice; it stayed owed, and the first pass carried it at once.
+    assert times == [0]
+    told = email.sent[0]
+    assert "state.json.corrupt-100" in told.body
+    assert told.subject.endswith("; 1 message held back")
+    state = rig.state()
+    assert state.corrupt_notice is None
+    assert state.start_floors["email"] == MessageFloor(last_sent_at=NOW - SITE_S)
+    assert state.message_floors["email"] == MessageFloor(last_sent_at=NOW)
 
 
 def test_serve_started_warns_of_a_budget_a_clock_pass_leaves_short_for_the_dry_run(

@@ -6,6 +6,24 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+- An alert that falls due within an hour of a restart is mailed at once. The start message has an
+  hourly limit of its own per notifier (`[watchdog.alerts] min_interval_s`), apart from the limit
+  every other message shares, so a deploy or `install-service` no longer holds back the next
+  alert. A service manager restarting serve every minute still sends at most one start message an
+  hour; a start message held back is named in the notifier's next message, or in a note of its own
+  once the start limit allows one. A start message carrying only a corrupt notice counts against
+  the start limit too. The state file keeps the start limit under `start_floors`, written only
+  while a notifier has one. See CONFIG.md, "The hourly floor".
+
+### Rollback
+- A state file holding a `start_floors` key is read by 0.4.0 and earlier as corrupt (copied to
+  `<state file>.corrupt-<epoch>` and replaced with a fresh state, with the losses the 0.3.0
+  rollback note lists). The key is written from the first start message a notifier is sent or
+  held and then stays, so a state file this release has started on holds it, also after an
+  `install-service` whose start ran before its check failed. Before rolling back, stop serve and
+  remove the `start_floors` key from the state file.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

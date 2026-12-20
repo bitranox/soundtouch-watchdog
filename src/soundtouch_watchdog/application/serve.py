@@ -116,13 +116,16 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
   undelivered message or a delivery not recorded: a watchdog that cannot alert stops pinging.
   A failed ping is a warning, never a failing pass; the next pass pings again.
 
-Every message above goes through the hourly floor first (owner rule 2026-12-04, :mod:`.floor_gate`,
-:mod:`~..domain.floor`): a notifier that took a message less than ``min_interval_s`` ago is sent
-nothing, whatever loops. A held pass message keeps its parts owed (:func:`~..domain.routing.settle`
-with ``held``), so the next message carries what is still true; a held start message or failing
-report is named in the notifier's next message, or in a note of its own once the floor opens. A
-held message neither ends serve (a start nobody was sent cannot be undelivered) nor stops the
-heartbeat (nothing sent went missing). The floors are decided in memory, loaded at start and
+Every message above goes through an hourly floor first (owner rule 2026-12-04, :mod:`.floor_gate`,
+:mod:`~..domain.floor`). Each notifier has two: the start message (whatever it carries, the gap,
+a corrupt notice, or both) is gated by and moves only the start floor, every other message only
+the message floor. A notifier that took a message of a kind less than ``min_interval_s`` ago is
+sent nothing more of that kind, whatever loops, and a start never delays an alert. A held pass
+message keeps its parts owed (:func:`~..domain.routing.settle` with ``held``), so the next message
+carries what is still true; a held start message or failing report is named in the notifier's next
+message of either kind, or in a note of its own once its floor opens, which counts against that
+floor. A held message neither ends serve (a start nobody was sent cannot be undelivered) nor stops
+the heartbeat (nothing sent went missing). The floors are decided in memory, loaded at start and
 written whole by every save of the state, as the failing passes are.
 
 A stop (SIGTERM, SIGINT: the ``serve`` command's ``SignalStop``, which its signal handlers set) is
@@ -179,7 +182,7 @@ from ..domain.wedge_report import mark_wedge_reported
 from .account_repair import AccountRepairPorts
 from .clock_repair import ClockRepairPorts
 from .delivery import deliver_each
-from .floor_gate import FloorPolicy, floors_after, gate
+from .floor_gate import FloorKind, FloorPolicy, Floors, floors_after, gate
 from .pass_guard import LOCK_WAIT_SLICE_S, PassGuard, ProcessDeadline, SiteWaves
 from .site import speaker_waves
 from .state import CorruptNotice, CorruptNotices, FailingPasses
@@ -195,7 +198,6 @@ if TYPE_CHECKING:
     from ..domain.account_repair import RepairLatch
     from ..domain.digest import Message
     from ..domain.findings import FindingKind
-    from ..domain.floor import MessageFloor
     from ..domain.repair_types import RepairMode
     from ..domain.routing import Settled
     from .delivery import Delivery
@@ -279,8 +281,9 @@ class ServeConfig:
             Once the start read the state, every wait adds the budget of each further wave of the speakers it holds,
             and once a pass read the site, of each further wave that read took; so it covers the
             scaled deadline of any holder reading that site (an ``accept`` included).
-        min_interval_s: The least time between two messages to one notifier (the hourly floor,
-            :mod:`~..domain.floor`); 0 sends every message at once.
+        min_interval_s: The least time between two messages of one kind to one notifier (the
+            hourly floors, :mod:`~..domain.floor`: the start message, and every other message);
+            0 sends every message at once.
         failing_passes_reported_at: Passes in a row that raise before ONE message names the latest
             error (``alerts.failing_passes_reported_at``).
         repair_modes: Each kind repair acts on with its effective mode, logged at start; empty while
@@ -458,7 +461,7 @@ def recorded_state(
     at: int,
     failing: FailingPasses,
     notices: CorruptNotices,
-    floors: Mapping[str, MessageFloor] | None = None,
+    floors: Floors | None = None,
 ) -> StoredState:
     """The state as loaded for the record, with this pass's delivery recorded over it.
 
@@ -484,15 +487,13 @@ def recorded_state(
         at: The Clock's reading once the message was delivered.
         failing: The failing passes as the loop knows them once this pass completed.
         notices: The corrupt notices the message carried, the state file's and the database's.
-        floors: Each notifier's floor as the loop knows it after this send; ``None`` keeps the
+        floors: Each notifier's floors as the loop knows them after this send; ``None`` keeps the
             loaded ones.
 
     Returns:
         The state to save.
     """
-    state = dataclasses.replace(loaded, failing_passes=failing)
-    if floors is not None:
-        state = dataclasses.replace(state, message_floors=floors)
+    state = _with_floors(dataclasses.replace(loaded, failing_passes=failing), floors)
     if settled is None:
         return state
     keys = record_delivery(
@@ -524,7 +525,7 @@ def started_state(
     settled: Settled,
     configured: Collection[str],
     notices: CorruptNotices,
-    floors: Mapping[str, MessageFloor] | None = None,
+    floors: Floors | None = None,
 ) -> StoredState:
     """The state as loaded for the start's record, with the start message's delivery recorded over it.
 
@@ -540,18 +541,23 @@ def started_state(
         settled: What the delivery settled: whether the corrupt notice is.
         configured: The name of every configured notifier.
         notices: The corrupt notices the start was to report, the state file's and the database's.
-        floors: Each notifier's floor as the loop knows it after the start; ``None`` keeps the
+        floors: Each notifier's floors as the loop knows them after the start; ``None`` keeps the
             loaded ones.
 
     Returns:
         The state to save.
     """
-    state = loaded if delivery is None else _learnt(loaded, delivery, configured=configured)
-    if floors is not None:
-        state = dataclasses.replace(state, message_floors=floors)
+    state = _with_floors(loaded if delivery is None else _learnt(loaded, delivery, configured=configured), floors)
     if settled.corrupt:
         state = state.notices_delivered(notices)
     return state
+
+
+def _with_floors(state: StoredState, floors: Floors | None) -> StoredState:
+    # Memory decides both floors; a save writes them whole.
+    if floors is None:
+        return state
+    return dataclasses.replace(state, message_floors=floors.messages, start_floors=floors.starts)
 
 
 def _learnt(state: StoredState, delivery: Delivery, *, configured: Collection[str]) -> StoredState:
@@ -664,9 +670,9 @@ class ServeLoop:
         self._delivery_s = sum(notifier.budget_s for notifier in ports.notifiers)
         self._schedule = _Schedule(site_pass_s=config.site_pass_s, station_pass_s=config.station_pass_s)
         self._failing = FailingPasses()
-        # Each notifier's hourly floor: loaded at start, then decided here and written whole by
-        # every save, as the failing passes are.
-        self._floors: dict[str, MessageFloor] = {}
+        # Each notifier's two hourly floors: loaded at start, then decided here and written whole
+        # by every save, as the failing passes are.
+        self._floors = Floors(messages={}, starts={})
         # True while the stored streak is unknown (the start could not read the state): the first
         # read of it joins this process's count and mark to it (FailingPasses.then).
         self._streak_unknown = False
@@ -818,7 +824,7 @@ class ServeLoop:
                 if opened != loaded:
                     store.save(opened)
                 self._failing = loaded.failing_passes.live(last_pass_at=loaded.watch.last_pass_at)
-                self._floors = dict(loaded.message_floors)
+                self._floors = Floors(messages=loaded.message_floors, starts=loaded.start_floors)
                 self._site = self._known_site(loaded)
         except StateLockWaitStoppedError:
             # Asked to stop: the loop ends before any pass, so there is nothing to warn about.
@@ -894,7 +900,7 @@ class ServeLoop:
             name: route_start(switches, start=start, site=passes.site, tz=passes.tz)
             for name, switches in passes.routing.by_notifier.items()
         }
-        gated = self._gate(routed)
+        gated = self._gate(routed, kind=FloorKind.START)
         messages = gated.messages
         carried = opening.carried
         due = DueParts(corrupt=carried.corrupt)
@@ -904,7 +910,7 @@ class ServeLoop:
             self._for_delivery(guard)
             delivery = self._delivered_or_end(messages)
         settled = settle(gated.routed, taken=_taken(delivery), due=due, held=gated.held)
-        self._sent(gated, delivery, where="serve start", named=True)
+        self._sent(gated, delivery, where="serve start", kind=FloorKind.START, named=True)
         if delivery is not None or settled.anything or gated.held:
             self._record_start(delivery, settled, carried, guard)
 
@@ -944,7 +950,7 @@ class ServeLoop:
         # The start message's outcomes teach the notifier health as a pass's do: the first start
         # after a notifier was fixed ends its streak even when the first pass has nothing to send.
         configured = self._configured
-        floors = dict(self._floors)
+        floors = self._floors
         unrecorded = self._update(
             lambda state: started_state(
                 state,
@@ -1043,7 +1049,7 @@ class ServeLoop:
         routed = self._with_notes(outcome.routed, carried)
         self._log_uncarried_corrupt(carried, where="pass")
         self._log_uncarried_repairs(outcome)
-        gated = self._gate(routed)
+        gated = self._gate(routed, kind=FloorKind.MESSAGE)
         messages = gated.messages
         delivery = None
         if messages:
@@ -1051,7 +1057,7 @@ class ServeLoop:
             self._for_delivery(guard)
             delivery = deliver_each(messages, self._ports.notifiers)
         settled = settle(gated.routed, taken=_taken(delivery), due=_due(outcome, carried), held=gated.held)
-        self._sent(gated, delivery, where="pass", named=False)
+        self._sent(gated, delivery, where="pass", kind=FloorKind.MESSAGE, named=False)
         if carried.recovery and settled.recovered:
             # The owner was told passes complete again (or no notifier is to say it): every streak
             # so far is settled, whether the record below is saved or not (the state's copy then
@@ -1061,16 +1067,17 @@ class ServeLoop:
             outcome, delivery=delivery, settled=settled, guard=guard, carried=carried, held=bool(gated.held)
         )
 
-    def _gate(self, routed: Mapping[str, Routed]) -> Gated:
-        # The hourly floor, decided on the clock as the messages would go out.
+    def _gate(self, routed: Mapping[str, Routed], *, kind: FloorKind) -> Gated:
+        # The hourly floor of kind, decided on the clock as the messages would go out.
         passes = self._config.passes
         policy = FloorPolicy(interval_s=self._config.min_interval_s, site=passes.site, tz=passes.tz)
-        return gate(routed, self._floors, now=self._ports.clock.now(), policy=policy)
+        return gate(routed, self._floors, kind=kind, now=self._ports.clock.now(), policy=policy)
 
-    def _sent(self, gated: Gated, delivery: Delivery | None, *, where: str, named: bool) -> None:
+    def _sent(self, gated: Gated, delivery: Delivery | None, *, where: str, kind: FloorKind, named: bool) -> None:
         # Memory decides the floors; every save writes them whole.
         at = self._ports.clock.now()
-        self._floors = floors_after(self._floors, gated, taken=_taken(delivery), at=at, named=named)
+        taken = _taken(delivery)
+        self._floors = floors_after(self._floors, gated, kind=kind, taken=taken, at=at, named=named)
         if gated.held:
             logger.info(
                 "%s: message held back by the floor of one message every %d s for: %s",
@@ -1237,30 +1244,38 @@ class ServeLoop:
         message = compose_failing(
             site=self._config.passes.site, consecutive=self._failing.consecutive, error=_describe(exc)
         )
-        gated = self._gate({name: Routed(message=message) for name in carriers})
-        if not gated.messages:
+        gated = self._gate({name: Routed(message=message) for name in carriers}, kind=FloorKind.MESSAGE)
+        delivery = None
+        if gated.messages:
+            try:
+                self._for_delivery(guard)
+                delivery = deliver_each(gated.messages, self._ports.notifiers)
+            except Exception as report_exc:
+                # The report must not end the loop: the pass is already counted as failing.
+                logger.error("the failing-pass report could not be sent: %s", _describe(report_exc))
+                return
+        self._sent(gated, delivery, where="failing-pass report", kind=FloorKind.MESSAGE, named=True)
+        if not gated.own:
             # Every carrier's floor is shut: the report stays due, the next failing pass after the
-            # floor opens sends it, and a pass completing first sends the note that names it.
-            self._sent(gated, None, where="failing-pass report", named=True)
-            unrecorded = self._save_failing(guard) if persist else "the state lock was busy"
-            if unrecorded is not None:
-                logger.warning("the held failing-pass report was not recorded in the state: %s", unrecorded)
+            # floor opens sends it, and a pass completing first sends the note that names it. What
+            # went out is a held start's note alone, once the start floor opened.
+            self._save_report(
+                guard, persist=persist, unsaved="the held failing-pass report was not recorded in the state"
+            )
             return
-        try:
-            self._for_delivery(guard)
-            delivery = deliver_each(gated.messages, self._ports.notifiers)
-        except Exception as report_exc:
-            # The report must not end the loop: the pass is already counted as failing.
-            logger.error("the failing-pass report could not be sent: %s", _describe(report_exc))
-            return
-        self._sent(gated, delivery, where="failing-pass report", named=True)
-        if not delivery.delivered:
+        if not _taken(delivery) & gated.own.keys():
             logger.warning("the failing-pass report was delivered by no notifier; the next failing pass sends it again")
             return
         self._failing = self._failing.marked()
+        self._save_report(
+            guard, persist=persist, unsaved="the failing-pass report was delivered but not marked in the state"
+        )
+
+    def _save_report(self, guard: PassGuard, *, persist: bool, unsaved: str) -> None:
+        # The failing passes and the floors, written whole; a busy lock is not waited for again.
         unrecorded = self._save_failing(guard) if persist else "the state lock was busy"
         if unrecorded is not None:
-            logger.warning("the failing-pass report was delivered but not marked in the state: %s", unrecorded)
+            logger.warning("%s: %s", unsaved, unrecorded)
 
     def _update(self, change: Callable[[StoredState], StoredState], guard: PassGuard) -> str | None:
         # One change under the lock, over the state as it loads then; None once saved, else why not.
@@ -1286,7 +1301,7 @@ class ServeLoop:
                 failing = self._failing
                 if self._streak_unknown:
                     failing = loaded.failing_passes.live(last_pass_at=loaded.watch.last_pass_at).then(failing)
-                store.save(dataclasses.replace(loaded, failing_passes=failing, message_floors=self._floors))
+                store.save(_with_floors(dataclasses.replace(loaded, failing_passes=failing), self._floors))
                 self._failing = failing
                 self._streak_unknown = False
         except Exception as exc:

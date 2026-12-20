@@ -205,6 +205,7 @@ def _rich_state() -> StoredState:
             "email": MessageFloor(last_sent_at=1600).holding("[home] soundtouch-watchdog: started", at=1700),
             "ntfy": MessageFloor(last_sent_at=1900),
         },
+        start_floors={"email": MessageFloor(last_sent_at=1650).holding("[home] soundtouch-watchdog: started", at=1710)},
         account_repairs=ACCOUNT_REPAIRS,
     )
 
@@ -529,7 +530,10 @@ _PREVIOUS_BUILD_KEYS = frozenset(
 @pytest.mark.parametrize(
     "state",
     # No damaged database waits either: its key is written only while one does.
-    [StoredState.fresh(), replace(_rich_state(), account_repairs=AccountRepairs.empty(), db_corrupt_notice=None)],
+    [
+        StoredState.fresh(),
+        replace(_rich_state(), account_repairs=AccountRepairs.empty(), db_corrupt_notice=None, start_floors={}),
+    ],
     ids=["fresh", "every-other-shape"],
 )
 def test_a_state_without_account_repairs_saves_only_the_keys_the_previous_build_reads(
@@ -2174,6 +2178,30 @@ def test_a_file_written_before_the_floor_existed_loads_with_every_floor_open(tmp
     assert dict(loaded.message_floors) == {}
 
 
+def test_start_floors_are_saved_under_their_own_key_and_read_back(tmp_path: Path) -> None:
+    store = _created(tmp_path)
+    floors = {"email": MessageFloor(last_sent_at=1600).holding("[home] soundtouch-watchdog: started", at=1700)}
+    with store.lock():
+        store.save(replace(StoredState.fresh(), start_floors=floors))
+    assert set(pydantic_core.from_json(store.path.read_bytes())) == _PREVIOUS_BUILD_KEYS | {"start_floors"}
+    with store.lock():
+        assert dict(store.load().start_floors) == floors
+
+
+def test_a_file_without_start_floors_loads_with_every_start_floor_open_and_saves_back_without_the_key(
+    tmp_path: Path,
+) -> None:
+    store = _created(tmp_path)
+    store.path.write_bytes(pydantic_core.to_json(_valid_document()))
+    with store.lock():
+        loaded = store.load()
+        store.save(loaded)
+    assert _moved_aside(store) == []
+    assert dict(loaded.start_floors) == {}
+    assert "start_floors" not in pydantic_core.from_json(store.path.read_bytes())
+
+
+@pytest.mark.parametrize("key", ["message_floors", "start_floors"])
 @pytest.mark.parametrize(
     "floor",
     [
@@ -2183,11 +2211,11 @@ def test_a_file_written_before_the_floor_existed_loads_with_every_floor_open(tmp
         {"held_count": -1},
     ],
 )
-def test_a_message_floor_whose_count_disagrees_with_its_names_is_corrupt(
-    tmp_path: Path, floor: dict[str, object]
+def test_a_floor_whose_count_disagrees_with_its_names_is_corrupt(
+    tmp_path: Path, floor: dict[str, object], key: str
 ) -> None:
     store = _created(tmp_path)
-    store.path.write_bytes(pydantic_core.to_json({**_valid_document(), "message_floors": {"email": floor}}))
+    store.path.write_bytes(pydantic_core.to_json({**_valid_document(), key: {"email": floor}}))
     with store.lock():
         loaded = store.load()
     assert loaded.corrupt_notice is not None

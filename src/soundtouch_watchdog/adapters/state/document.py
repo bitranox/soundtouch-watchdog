@@ -178,7 +178,7 @@ class MessageFloorDoc(_Stored, frozen=True, extra="forbid"):
     @model_validator(mode="after")
     def _a_count_covers_its_names(self) -> MessageFloorDoc:
         if self.held_count < len(self.held) or (self.held_count == 0) != (self.last_held_at is None):
-            raise ValueError("message_floors: held_count, held and last_held_at disagree")
+            raise ValueError("a floor's held_count, held and last_held_at disagree")
         return self
 
 
@@ -361,15 +361,18 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
     account_repairs: AccountRepairsDoc = _NO_ACCOUNT_REPAIRS
     # A file saved before the Wi-Fi sample database was checked has none: none was moved aside.
     db_corrupt_notice: CorruptNoticeDoc | None = None
+    # A file saved before the start message had a floor of its own has none: every start floor is open.
+    start_floors: dict[str, MessageFloorDoc] = Field(default_factory=lambda: {})
 
     def saved_form(self) -> dict[str, Any]:
         """The JSON object the state file holds for this document.
 
         ``db_corrupt_notice`` is left out while no damaged database waits to be reported,
+        ``start_floors`` while no notifier was sent or held a start message,
         ``account_repairs`` while it holds nothing, its ``wedges`` while no speaker was pressed,
         its ``presence`` while the short repair keeps none, a record's ``kind`` while it is
         ``account-short`` and its ``not_held`` while it names no speaker. The builds before the
-        database check, account repair, the wedge repair and the short repair read the file with
+        database check, the start floor, account repair, the wedge repair and the short repair read the file with
         ``extra="forbid"``, so a file carrying such a key, even empty, would be set aside as
         corrupt after a rollback to them; loading supplies the default again. The keys are excluded
         by name: ``exclude_defaults`` would also drop the defaulted fields those builds always
@@ -380,12 +383,14 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
 
         Examples:
             >>> saved = document_of(StoredState.fresh()).saved_form()
-            >>> "account_repairs" in saved, "db_corrupt_notice" in saved
-            (False, False)
+            >>> "account_repairs" in saved, "db_corrupt_notice" in saved, "start_floors" in saved
+            (False, False, False)
             >>> sorted(saved)[:3]
             ['baselines', 'clock_repairs', 'corrupt_notice']
         """
         left_out: dict[str, Any] = {"db_corrupt_notice": True} if self.db_corrupt_notice is None else {}
+        if not self.start_floors:
+            left_out["start_floors"] = True
         left_out["account_repairs"] = _repairs_left_out(self.account_repairs)
         return self.model_dump(mode="json", exclude=left_out)
 
@@ -454,6 +459,7 @@ def document_of(state: StoredState) -> StateDocument:
         message_floors={name: _floor_doc(state.message_floors[name]) for name in sorted(state.message_floors)},
         account_repairs=_account_repairs_doc(state.account_repairs),
         db_corrupt_notice=_notice_doc(state.db_corrupt_notice),
+        start_floors={name: _floor_doc(state.start_floors[name]) for name in sorted(state.start_floors)},
     )
 
 
@@ -488,6 +494,7 @@ def state_of(document: StateDocument) -> StoredState:
         ),
         clock_repairs={device_id: _clock_repair(doc) for device_id, doc in document.clock_repairs.items()},
         message_floors={name: _floor(doc) for name, doc in document.message_floors.items()},
+        start_floors={name: _floor(doc) for name, doc in document.start_floors.items()},
         account_repairs=_account_repairs(document.account_repairs),
         db_corrupt_notice=_notice(document.db_corrupt_notice),
     )

@@ -2,20 +2,25 @@
 
 A fault that loops (a speaker that drops off and comes back every pass, passes that fail and
 complete in turn, a service manager restarting serve every minute) must not turn into a message
-every pass. Each notifier therefore keeps a :class:`MessageFloor`: once it took a message, it is
-sent nothing more until ``min_interval_s`` has passed. The floor is a whole-source total, on top of
-the per-key cooldown of the alert policy, which bounds each fault on its own but not their sum.
+every pass. Each notifier therefore keeps two :class:`MessageFloor` s: once it took a message, it is
+sent nothing more of that kind until ``min_interval_s`` has passed. The start message has a floor of
+its own, every other message shares the message floor, and a message moves only its own floor: a
+restart's start message never delays an alert that falls due after it, and a serve restarted every
+minute still sends at most one start message an hour. The message floor is a whole-source total, on
+top of the per-key cooldown of the alert policy, which bounds each fault on its own but not their
+sum.
 
-A message the floor holds back is not lost:
+A message a floor holds back is not lost:
 
 * what a pass's message carried stays owed in the state (an alert even once its fault cleared,
   :attr:`.KeyState.due_at`; a recovery, the summary, a note, a repair report), and the next message
   that notifier is sent carries whatever of it is still true;
-* a start message or a failing report owes nothing once held, so the floor names it (its subject
-  and time) and the next message names it ahead of its own text (:func:`with_held_note`); when
-  nothing else is due once the floor opens, that note goes out on its own.
+* a start message or a failing report owes nothing once held, so its floor names it (its subject
+  and time) and the notifier's next message, of either kind, names it ahead of its own text
+  (:func:`with_held_note`, over both floors joined: :meth:`MessageFloor.joined`); when nothing
+  else names it once its floor opens, that note goes out on its own and counts against that floor.
 
-The floor is decided on the time a message would go out; a floor set by a clock that ran more than
+A floor is decided on the time a message would go out; a floor set by a clock that ran more than
 one interval ahead is treated as open, as the cooldown treats such an alert, or a corrected clock
 would hold every message until that moment came round.
 """
@@ -114,6 +119,38 @@ class MessageFloor:
             MessageFloor(last_sent_at=3600, held_count=0, held=(), last_held_at=None)
         """
         return MessageFloor(last_sent_at=at)
+
+    def named(self) -> MessageFloor:
+        """The notifier took a message of the other floor that named what this one held: nothing is held.
+
+        The floor does not start again: that message counted against the other floor.
+
+        Examples:
+            >>> MessageFloor(last_sent_at=0).holding("started", at=60).named()
+            MessageFloor(last_sent_at=0, held_count=0, held=(), last_held_at=None)
+        """
+        return MessageFloor(last_sent_at=self.last_sent_at)
+
+    def joined(self, other: MessageFloor) -> MessageFloor:
+        """This floor holding what ``other`` holds too, oldest first: what one note names of both.
+
+        Each floor names its oldest held messages, so the oldest :data:`HELD_SHOWN` of the two
+        named lists are the oldest of all; the count covers the rest.
+
+        Examples:
+            >>> starts = MessageFloor(last_sent_at=0).holding("started", at=600)
+            >>> reports = MessageFloor(last_sent_at=0).holding("3 passes failed", at=300)
+            >>> both = starts.joined(reports)
+            >>> both.held_count, [h.subject for h in both.held], both.last_held_at
+            (2, ['3 passes failed', 'started'], 600)
+        """
+        if other.held_count == 0:
+            return self
+        if self.held_count == 0:
+            return replace(other, last_sent_at=self.last_sent_at)
+        oldest = sorted((*self.held, *other.held), key=lambda h: h.at)[:HELD_SHOWN]
+        last = max(at for at in (self.last_held_at, other.last_held_at) if at is not None)
+        return replace(self, held_count=self.held_count + other.held_count, held=tuple(oldest), last_held_at=last)
 
 
 def with_held_note(
