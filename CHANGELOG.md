@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
 ### Added
 - Two findings about the service's BMX registry, the base URLs a speaker fetches internet radio
   and TuneIn from. Each is its own kind, with its own key, threshold and fix, beside
