@@ -12,7 +12,10 @@ stamped with the round's grid minute. On the grid a minute without a row is a ga
   minute now current, and the minutes jumped over stay gaps, never catch-up rows.
 * A round that ends at or after the next grid minute skips the minutes it ran into. An overrun
   episode logs one warning when it starts and one, naming the minutes skipped, when a round fits
-  again (not one per minute: a site always over its minute would log 1440 a day).
+  again (not one per minute: a site always over its minute would log 1440 a day). Whether a round
+  overran is read from its duration on the monotonic clock: a wall clock stepped forward while the
+  round ran leaves the minutes it jumped over as gaps, silently, as a step during the wait does,
+  and is no overrun (plan decision D-33).
 * Speakers are probed on a pool of ``max_parallel`` workers, each taking the next speaker as soon
   as its probe ends (D-31), so a stalled speaker holds one worker and no other speaker. Every probe
   checks the stop signal before it starts, so a stop waits for the probes already running only
@@ -29,7 +32,9 @@ stamped with the round's grid minute. On the grid a minute without a row is a ga
   runs. Minutes stored already (a clock stepped back): one warning per run of such rounds, the
   rows measured first kept. Rows of the set that do not parse: one warning per process. A changed
   host key: one warning per speaker and local day (``tz``), naming the speaker, its address and
-  the sample's error, which is the shell's fix with the pasteable ``ssh-keygen -R``.
+  the sample's error, which is the shell's fix with the pasteable ``ssh-keygen -R``. A reading the
+  store could not hold (a number past SQLite's integer range, stored absent while the rest of the
+  round is written): one warning per speaker, reading and local day.
 * Retention runs in the first round of each wall-clock hour (the hour of the round's grid minute,
   not a monotonic hour): every stored device id is pruned of the rows older than
   ``retention_s`` before the round's minute, then the file is vacuumed once. A refused retention
@@ -56,8 +61,9 @@ probes, each bounded by the speaker shell's output caps (64 KiB of stdout, 16 Ki
 write holds that one round. The store is one connection for the whole run, its SQLite page cache
 capped at 2 MB. Between rounds the sampler keeps its warning memory only: the hour each
 store fault and each exception type was last warned in (one entry per fault and type seen), the
-speakers warned about a changed host key on the current local day (cleared when the day changes),
-three flags and counters, and the two texts :attr:`Sampler.refused` and :attr:`Sampler.ended_by`.
+speakers warned about a changed host key and the readings warned about as not stored on the
+current local day (cleared when the day changes), three flags and counters, and the two texts
+:attr:`Sampler.refused` and :attr:`Sampler.ended_by`.
 Nothing grows with the rounds run or with time.
 """
 
@@ -75,20 +81,24 @@ from typing import TYPE_CHECKING, Final
 from ..domain.errors import DatabaseNewerError, SqliteTooOldError, StoreFault, WifiStoreError
 from ..domain.text import describe_exception, without_url_secrets
 from ..domain.wifi import HOUR_S, SshOutcome, excludes
-from .wifi_set import HourlyCap
+from .wifi_set import DailyCap, HourlyCap
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from contextlib import AbstractContextManager
-    from datetime import date, tzinfo
+    from datetime import tzinfo
 
-    from ..domain.wifi import Sample, WifiSpeaker
+    from ..domain.wifi import Sample, UnstoredReading, WifiSpeaker
     from .ports import Clock, SamplerStore, WifiProber
     from .serve import StopSignal
 
 __all__ = ["Sampler", "SamplerConfig", "SamplerPorts"]
 
 logger = logging.getLogger(__name__)
+
+#: How far a round's end on the wall clock may lie past its start plus its monotonic duration before
+#: the difference is a wall-clock step: both wall readings drop the fraction of their second.
+_READING_SLACK_S = 2
 
 #: What each store fault means for the sampling, as its warning says it; one entry per fault, pinned
 #: by the doctest of :meth:`Sampler._warn_fault`.
@@ -133,23 +143,25 @@ class SamplerPorts:
             Wi-Fi set from, on the thread it runs on; closed when it ends.
         prober: Probes one speaker.
         clock: The wall clock the grid is read on.
+        monotonic: The clock a round's duration is measured on (``time.monotonic``), which no
+            wall-clock step moves.
     """
 
     open_store: Callable[[], AbstractContextManager[SamplerStore]]
     prober: WifiProber
     clock: Clock
+    monotonic: Callable[[], float]
 
 
 @dataclass(slots=True)
 class _Memory:
     """What the sampler keeps between rounds, only to cap its warnings and to run retention hourly."""
 
+    day_warned: DailyCap
     hour_warned: HourlyCap = field(default_factory=HourlyCap)
     skipped_warned: bool = False
     overrun_skipped: int | None = None
     colliding: bool = False
-    hostkey_day: date | None = None
-    hostkey_warned: set[str] = field(default_factory=set[str])
     retained_hour: int | None = None
 
 
@@ -165,7 +177,7 @@ class Sampler:
         """Keep the configuration and the ports; no thread yet."""
         self._config = config
         self._ports = ports
-        self._memory = _Memory()
+        self._memory = _Memory(day_warned=DailyCap(config.tz))
         self._thread: threading.Thread | None = None
         self._refused: str | None = None
         self._ended_by: str | None = None
@@ -234,8 +246,10 @@ class Sampler:
     def _sample(self, store: SamplerStore, stop: StopSignal) -> None:
         due = self._next_grid(self._ports.clock.now())
         while (ts := self._await(due, stop)) is not None:
+            began_at = self._ports.clock.now()
+            began = self._ports.monotonic()
             self._guarded_round(store, ts=ts, stop=stop)
-            due = self._after_round(ts)
+            due = self._after_round(ts, ran_to=began_at + self._ports.monotonic() - began)
 
     def _next_grid(self, now: int) -> int:
         """The grid minute strictly after ``now``."""
@@ -255,11 +269,17 @@ class Sampler:
                 return None
         return None
 
-    def _after_round(self, ts: int) -> int:
-        """The next round's grid minute: the first after the round ended, skipping what it ran into."""
-        due = self._next_grid(self._ports.clock.now())
-        self._note_overrun(ts, skipped=max(0, (due - ts) // self._config.interval_s - 1))
-        return due
+    def _after_round(self, ts: int, *, ran_to: float) -> int:
+        """The next round's grid minute: the first after the round ended, skipping what it ran into.
+
+        ``ran_to`` is the wall-clock time the round's own duration took it to. The minutes up to the
+        wall clock beyond it were jumped over by a step, so only those up to it count as overrun.
+        """
+        now = self._ports.clock.now()
+        overran_to = min(now, int(ran_to) + _READING_SLACK_S)
+        skipped = (self._next_grid(overran_to) - ts) // self._config.interval_s - 1
+        self._note_overrun(ts, skipped=max(0, skipped))
+        return self._next_grid(now)
 
     def _note_overrun(self, ts: int, *, skipped: int) -> None:
         memory = self._memory
@@ -349,6 +369,7 @@ class Sampler:
         except WifiStoreError as error:
             self._warn_fault(error, ts, doing=f"writing the round of {self._minute(ts)}; the round is dropped")
             return
+        self._warn_unstored(written.unstored, ts)
         if not written.ignored:
             self._memory.colliding = False
             return
@@ -362,17 +383,24 @@ class Sampler:
             written.ignored,
         )
 
-    def _warn_host_keys(self, samples: Sequence[Sample], ts: int) -> None:
-        memory = self._memory
-        day = datetime.fromtimestamp(ts, self._config.tz).date()
-        if memory.hostkey_day != day:
-            # Only today's speakers are remembered: a new day warns afresh and frees the old entries.
-            memory.hostkey_day = day
-            memory.hostkey_warned.clear()
-        for sample in samples:
-            if sample.ssh_outcome is not SshOutcome.HOSTKEY or sample.device_id in memory.hostkey_warned:
+    def _warn_unstored(self, unstored: Sequence[UnstoredReading], ts: int) -> None:
+        for reading in unstored:
+            if not self._memory.day_warned.first_today(f"unstored:{reading.device_id}:{reading.column}", ts):
                 continue
-            memory.hostkey_warned.add(sample.device_id)
+            logger.warning(
+                "the Wi-Fi probe of %s at %s read a %s past what the database can hold (a signed 64-bit "
+                "integer); the sample is stored without that reading (warned once a day per speaker and reading)",
+                reading.name,
+                reading.ip,
+                reading.column,
+            )
+
+    def _warn_host_keys(self, samples: Sequence[Sample], ts: int) -> None:
+        for sample in samples:
+            if sample.ssh_outcome is not SshOutcome.HOSTKEY:
+                continue
+            if not self._memory.day_warned.first_today(f"hostkey:{sample.device_id}", ts):
+                continue
             logger.warning(
                 "the Wi-Fi probe of %s at %s was refused: %s (warned once a day per speaker)",
                 sample.name,

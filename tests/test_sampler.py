@@ -11,6 +11,7 @@ threads: the stop that arrives while a probe runs.
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 import time
 from contextlib import nullcontext
@@ -29,10 +30,18 @@ from soundtouch_watchdog.adapters.memory.wifi import (
     ScriptedProber,
     StoreOpener,
 )
+from soundtouch_watchdog.adapters.store.sqlite import WatchdogDb
 from soundtouch_watchdog.application.sampler import Sampler, SamplerConfig, SamplerPorts
 from soundtouch_watchdog.domain.errors import DatabaseNewerError, SqliteTooOldError, StoreFault
 from soundtouch_watchdog.domain.shell import SpeakerAddress
-from soundtouch_watchdog.domain.wifi import Interface, SshOutcome, WifiSpeaker
+from soundtouch_watchdog.domain.wifi import (
+    STATION_MARKER,
+    Interface,
+    NetworkState,
+    SshOutcome,
+    WifiSetEntry,
+    WifiSpeaker,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -74,7 +83,10 @@ def _sampler(
     config = SamplerConfig(
         interval_s=interval_s, exclude=exclude, max_parallel=max_parallel, retention_s=RETENTION_S, tz=tz
     )
-    return Sampler(config, SamplerPorts(open_store=lambda: nullcontext(store), prober=prober, clock=clock))
+    return Sampler(
+        config,
+        SamplerPorts(open_store=lambda: nullcontext(store), prober=prober, clock=clock, monotonic=clock.monotonic),
+    )
 
 
 def _round_times(store: MemoryWifiStore) -> list[int]:
@@ -206,6 +218,37 @@ def test_an_overrun_episode_warns_once_at_its_start_and_once_naming_the_minutes_
     assert len(warnings) == 2
     assert "ran past its minute" in warnings[0]
     assert "5 sampling times were skipped" in warnings[1]
+
+
+def test_a_forward_clock_step_during_a_round_is_no_overrun_and_leaves_its_gap_silently(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1])
+    # The second round's probe takes no time, but the wall clock steps ten minutes forward under it
+    # (an NTP step, a resumed host): no round ran past its minute.
+    prober = ScriptedProber(clock, steps_s=[0, 10 * MINUTE])
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        _sampler(store, prober, clock).run(ClockedStop(clock, waits=3))
+    # The minutes the step jumped over are gaps, as a step during the wait leaves them (design 12).
+    assert _round_times(store) == [NOON + MINUTE, NOON + 2 * MINUTE, NOON + 13 * MINUTE]
+    assert _warnings(caplog) == []
+
+
+def test_a_round_that_overran_while_the_clock_also_stepped_counts_only_the_minutes_it_ran_into(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = FakeClock(NOON + 20)
+    store = MemoryWifiStore([S1])
+    # The first round takes 70 s (it runs into 12:02) and the wall clock steps ten minutes under it.
+    prober = ScriptedProber(clock, durations_s=[70.0], steps_s=[10 * MINUTE])
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        _sampler(store, prober, clock).run(ClockedStop(clock, waits=2))
+    assert _round_times(store) == [NOON + MINUTE, NOON + 13 * MINUTE]
+    warnings = _warnings(caplog)
+    assert len(warnings) == 2
+    assert "ran past its minute" in warnings[0]
+    assert "; 1 sampling times were skipped" in warnings[1]
 
 
 def test_a_run_of_colliding_rounds_warns_once(caplog: pytest.LogCaptureFixture) -> None:
@@ -416,7 +459,10 @@ def test_retention_prunes_every_stored_speaker_once_an_hour_then_vacuums() -> No
 
 def _opened_sampler(opener: StoreOpener, clock: FakeClock, prober: ScriptedProber | None = None) -> Sampler:
     config = SamplerConfig(interval_s=MINUTE, exclude=frozenset(), max_parallel=8, retention_s=RETENTION_S, tz=UTC)
-    return Sampler(config, SamplerPorts(open_store=opener, prober=prober or ScriptedProber(), clock=clock))
+    return Sampler(
+        config,
+        SamplerPorts(open_store=opener, prober=prober or ScriptedProber(), clock=clock, monotonic=clock.monotonic),
+    )
 
 
 @pytest.mark.os_linux
@@ -491,3 +537,57 @@ def test_a_stopped_round_writes_what_it_gathered_and_leaves_retention_to_the_nex
         sampler.join(5.0)
     assert [[sample.device_id for sample in samples] for samples in store.rounds] == [[S1.device_id, S2.device_id]]
     assert (store.prunes, store.vacuums) == ([], 0)
+
+
+# --- a reading the real database cannot hold ------------------------------------------------------
+
+
+def _station_output(*, tx_packets: str) -> str:
+    link = "Connected to f0:f0:00:00:00:5f (on wlan0)\n\tSSID: Example-SSID\n\tfreq: 5300\n"
+    station = f"Station f0:f0:00:00:00:5f (on wlan0)\n\ttx packets:\t{tx_packets}\n\trx packets:\t2000\n"
+    return f"{link}{STATION_MARKER}\n{station}"
+
+
+def _set_entry(speaker: WifiSpeaker) -> WifiSetEntry:
+    return WifiSetEntry(
+        device_id=speaker.device_id,
+        name=speaker.name,
+        address=speaker.address,
+        state=NetworkState.WIFI,
+        interface=speaker.interface,
+    )
+
+
+@pytest.mark.os_linux
+def test_a_reading_the_database_cannot_hold_is_stored_absent_and_warned_once_a_day_per_speaker_and_field(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "watchdog.sqlite"
+    with WatchdogDb.open(path) as db:
+        db.record_wifi_set([_set_entry(S1), _set_entry(S2)], read_at=NOON)
+    # Speaker 2 prints a counter past SQLite's signed 64-bit INTEGER (a buggy or hostile speaker).
+    scripts = {
+        S1.device_id: ProbeScript(stdout=_station_output(tx_packets="1000")),
+        S2.device_id: ProbeScript(stdout=_station_output(tx_packets="99999999999999999999")),
+    }
+    # Hourly rounds at 23:00, 00:00 and 01:00 UTC: two local days.
+    clock = FakeClock(NOON + 10 * HOUR + 30 * MINUTE + 20)
+    config = SamplerConfig(interval_s=HOUR, exclude=frozenset(), max_parallel=8, retention_s=RETENTION_S, tz=UTC)
+    ports = SamplerPorts(
+        open_store=lambda: WatchdogDb.open(path),
+        prober=ScriptedProber(scripts=scripts),
+        clock=clock,
+        monotonic=clock.monotonic,
+    )
+    with caplog.at_level(logging.WARNING, logger=SAMPLER_LOGGER):
+        Sampler(config, ports).run(ClockedStop(clock, waits=3))
+    with sqlite3.connect(path) as connection:
+        rows = connection.execute("SELECT device_id, ts, tx_packets, rx_packets FROM sample ORDER BY ts, device_id")
+        stored = rows.fetchall()
+    connection.close()
+    minutes = [NOON + hours * HOUR for hours in (11, 12, 13)]
+    # Only the one field is absent: the speaker's other readings and the other speaker's row stay.
+    assert stored == [row for ts in minutes for row in ((S1.device_id, ts, 1000, 2000), (S2.device_id, ts, None, 2000))]
+    warnings = _warnings(caplog)
+    assert len(warnings) == 2
+    assert all(S2.name in message and S2.address.text in message and "tx_packets" in message for message in warnings)

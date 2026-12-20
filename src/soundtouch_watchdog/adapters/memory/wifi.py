@@ -138,12 +138,14 @@ class ProbeScript:
     Attributes:
         outcome: The ssh outcome every probe of the speaker reports.
         error: The sample's ``error`` for an outcome other than ``ok``.
+        stdout: What the probe printed, parsed as a real probe's output is for an ``ok`` outcome.
         hold: An event every probe of this speaker alone waits for (at most ten seconds) before it
             ends: a stalled speaker among others that answer at once.
     """
 
     outcome: SshOutcome = SshOutcome.OK
     error: str = ""
+    stdout: str = ""
     hold: threading.Event | None = None
 
 
@@ -152,14 +154,16 @@ class ScriptedProber:
 
     Each probe records its speaker in :attr:`started`, sets :attr:`entered`, waits for ``gate``
     when one is given and for its speaker's :attr:`ProbeScript.hold` (each at most ten seconds),
-    moves ``clock`` by the next of ``durations_s``, then raises the exception ``raise_on`` names for
-    its call number (from 0), or returns the sample its speaker's :class:`ProbeScript` describes,
-    and records the speaker in :attr:`ended`.
+    moves ``clock`` by the next of ``durations_s`` and steps it by the next of ``steps_s``, then
+    raises the exception ``raise_on`` names for its call number (from 0), or returns the sample its
+    speaker's :class:`ProbeScript` describes, and records the speaker in :attr:`ended`.
 
     Args:
         clock: The wall clock each probe's duration moves; ``None`` for probes that take no time.
         scripts: Per device id, how its probes end; a speaker without one is ``ok``.
         durations_s: The wall-clock seconds each probe takes, in call order; 0 once used up.
+        steps_s: The seconds the wall clock steps during each probe, in call order, while no time
+            passes (an NTP step, a resumed host); 0 once used up.
         raise_on: Per call number, the exception that call raises.
         gate: An event every probe waits for before it ends.
     """
@@ -170,6 +174,7 @@ class ScriptedProber:
         *,
         scripts: Mapping[str, ProbeScript] | None = None,
         durations_s: Sequence[float] = (),
+        steps_s: Sequence[int] = (),
         raise_on: Mapping[int, Exception] | None = None,
         gate: threading.Event | None = None,
     ) -> None:
@@ -177,6 +182,7 @@ class ScriptedProber:
         self._clock = clock
         self._scripts = dict(scripts or {})
         self._durations = deque(durations_s)
+        self._steps = deque(steps_s)
         self._raise_on = dict(raise_on or {})
         self._gate = gate
         self._calls = 0
@@ -200,7 +206,9 @@ class ScriptedProber:
         self._take_time()
         if call in self._raise_on:
             raise self._raise_on[call]
-        found = ProbeResult(reachable=True, outcome=script.outcome, stdout="", stderr_tail=script.error, took_ms=0)
+        found = ProbeResult(
+            reachable=True, outcome=script.outcome, stdout=script.stdout, stderr_tail=script.error, took_ms=0
+        )
         with self._lock:
             self.ended.append(speaker.device_id)
         return build_sample(speaker, ts=ts, probe=found)
@@ -208,8 +216,10 @@ class ScriptedProber:
     def _take_time(self) -> None:
         with self._lock:
             seconds = self._durations.popleft() if self._durations else 0.0
+            step = self._steps.popleft() if self._steps else 0
         if self._clock is not None:
             self._clock.advance(seconds)
+            self._clock.step(step)
 
 
 class JumpingStop:
@@ -249,7 +259,7 @@ class JumpingStop:
         """Wait as :class:`~.serve.ClockedStop` does, then step the clock if this wait has a jump."""
         stopped = self._stop.wait(timeout)
         if not stopped:
-            self._clock.advance(self._jumps.get(self._count, 0))
+            self._clock.step(self._jumps.get(self._count, 0))
         self._count += 1
         return stopped
 

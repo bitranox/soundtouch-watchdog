@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ERROR_CHARS",
     "HOUR_S",
+    "SET_RETIRE_AFTER_PASSES",
     "SET_RETIRE_AFTER_S",
     "STATION_MARKER",
     "Interface",
@@ -41,6 +42,7 @@ __all__ = [
     "SshOutcome",
     "StationDump",
     "StoredWifiSet",
+    "UnstoredReading",
     "WifiSetEntry",
     "WifiSpeaker",
     "build_sample",
@@ -62,6 +64,13 @@ __all__ = [
 #: bounds the minutes the sampler probes a departed speaker to 60, and spans several site passes,
 #: so a list missing a speaker for one pass never drops a speaker that answers.
 SET_RETIRE_AFTER_S = 3600
+
+#: How many passes in a row must miss a speaker, beside :data:`SET_RETIRE_AFTER_S`, before its row
+#: of the set is retired. The hour is wall-clock time, and a wall clock stepped forward past it
+#: between two passes (an NTP step, a resumed host) would otherwise retire every speaker that one
+#: pass missed. At the default ``site_pass_s`` the hour spans six passes, so two binds only after
+#: such a step.
+SET_RETIRE_AFTER_PASSES = 2
 
 #: The wall-clock hour Wi-Fi sampling counts in, in seconds: the report's hourly cells and the
 #: sampler's hourly retention and warning caps. ``sample_interval_s`` must divide it, so the
@@ -532,6 +541,23 @@ class Sample:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class UnstoredReading:
+    """One reading of a stored sample that the store could not hold, so the row has it absent.
+
+    Attributes:
+        device_id: The speaker's device id.
+        name: The speaker's name.
+        ip: The address probed.
+        column: The reading's column (its :class:`Sample` field).
+    """
+
+    device_id: str
+    name: str
+    ip: str
+    column: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class RoundWritten:
     """What one round's write stored.
 
@@ -539,10 +565,13 @@ class RoundWritten:
         inserted: The samples stored.
         ignored: The samples whose speaker and minute were stored already (a clock stepped back):
             the row measured first is kept.
+        unstored: The readings of the stored samples that are absent from their row because the
+            store cannot hold them (a number past its integer range), in the round's order.
     """
 
     inserted: int
     ignored: int
+    unstored: tuple[UnstoredReading, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

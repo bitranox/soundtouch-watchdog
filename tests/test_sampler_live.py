@@ -97,7 +97,10 @@ def _sampler(path: Path, shell: SpeakerShell, clock: FakeClock, *, port: int, ma
         interval_s=MINUTE, exclude=frozenset(), max_parallel=max_parallel, retention_s=14 * 86_400, tz=None
     )
     probe = WifiProbe(shell, tcp_timeout_s=TCP_TIMEOUT_S, ssh_timeout_s=SSH_TIMEOUT_S, port=port)
-    return Sampler(config, SamplerPorts(open_store=lambda: WatchdogDb.open(path), prober=probe, clock=clock))
+    return Sampler(
+        config,
+        SamplerPorts(open_store=lambda: WatchdogDb.open(path), prober=probe, clock=clock, monotonic=clock.monotonic),
+    )
 
 
 def _rows(path: Path) -> list[tuple[str, int, str, int, str | None]]:

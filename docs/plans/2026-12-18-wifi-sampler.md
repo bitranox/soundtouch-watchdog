@@ -18559,6 +18559,43 @@ if __name__ == "__main__":
   `device_ids` reads the speakers by a skip scan of the primary key (one index search per id)
   instead of `SELECT DISTINCT`, which walked the whole table once an hour; the answer is pinned
   equal to `DISTINCT`'s.
+- **D-32 (Task 8, failure-modes review m-2; decided by the fixer):** a writer's open asks for
+  `journal_mode=WAL` again every 10 ms while SQLite answers it busy, until the connection's own
+  busy timeout has passed since the first ask (`_enter_wal`). Two connections creating one new file
+  at once (`serve`'s first start: the sampler's open and the first site pass's set write) both
+  switch it to WAL, and SQLite answers one of them busy at once, without its busy handler, so
+  design 7.1's 5 s `busy_timeout` never applied: about one such pair in two hundred failed (measured
+  2 to 9 in 1000 two-process trials), ending the sampler thread until the next site pass or leaving
+  the set unwritten for a pass. Asked again, the loser finds the file in WAL. Chosen over
+  serialising the creation under a lock: a lock file is a second file in the state directory with
+  its own mode, and every other writer (the migration's second opener, a later import) would have
+  to take it too, while the retry keeps the bound every caller already has and touches nothing but
+  the one statement SQLite answers without waiting. Every other statement of the open still waits
+  through the busy handler, so an open that waited out the timeout is not retried. Pinned by
+  `test_two_processes_creating_one_new_file_at_once_both_open_it`: two real processes, 1000 new
+  files, 0 failures (RED on a single ask). The same review's m-1: a whole-number reading past
+  SQLite's signed 64-bit INTEGER (a speaker printing a counter no driver keeps) is stored NULL in
+  its sample, named in `RoundWritten.unstored`, and warned about once per speaker, reading and
+  local day; before, sqlite3's `OverflowError` rolled back the whole round, every speaker's rows.
+- **D-33 (Tasks 11 and 12, failure-modes review m-3; decided by the fixer):** two readings of time
+  no longer take a wall-clock step for something else. (a) Whether a round overran is read from its
+  duration on the monotonic clock (`SamplerPorts.monotonic`): the minutes up to where that duration
+  took the round count as overrun, and the minutes the wall clock jumped beyond it are a forward
+  step's gaps, left silently, as a step during the wait leaves them (design 12, "a jump forward
+  leaves a gap"). The overrun warning named a slow round for a clock step; a warning of its own for
+  the step was not added, since the step during the wait has none and two paths would then say
+  different things about one event. (b) A row of the set is retired once it is unseen for
+  `SET_RETIRE_AFTER_S` AND `SET_RETIRE_AFTER_PASSES` = 2 passes in a row missed it
+  (`wifi_speaker.unseen_passes`, a new column of the unreleased schema v1, so no migration). With
+  time alone, a wall clock stepped forward past the hour between two passes retired every speaker
+  that one pass missed, D-26's "several passes" margin gone. Time AND passes rather than passes
+  alone: the store does not know `site_pass_s`, and at its default the hour already spans six
+  passes, so the count binds only after such a step. The test of D-26's three cases now records two
+  unseen passes before the hour (`test_a_row_two_passes_and_over_an_hour_did_not_see_is_retired`),
+  since one record after 3601 s is exactly the case this rule keeps. The same review's m-4: the
+  set's refused-interface and unusable-address warnings come once per speaker and local day
+  (`DailyCap`, the sampler's host-key cap made one type, now shared by both), so
+  `wifi_set_entries` returns its notes beside the entries (`JudgedSet`) and logs nothing itself.
 
 ## Self-review record
 

@@ -106,19 +106,33 @@ class FixedClock:
 
 
 class FakeClock:
-    """A wall clock that moves only when a test (or a test double waiting on it) moves it."""
+    """A wall clock that moves only when a test (or a test double waiting on it) moves it.
+
+    It also keeps the time that passed: :meth:`advance` moves both readings, :meth:`step` the wall
+    clock alone, as an NTP step or a resumed host does.
+    """
 
     def __init__(self, now: int) -> None:
-        """Start at ``now`` epoch seconds."""
+        """Start at ``now`` epoch seconds, no time passed yet."""
         self._now = now
+        self._passed = 0
 
     def now(self) -> int:
         """The current time."""
         return self._now
 
+    def monotonic(self) -> float:
+        """The seconds that passed since the start: every :meth:`advance`, no :meth:`step`."""
+        return float(self._passed)
+
     def advance(self, seconds: float) -> None:
-        """Move the clock forward by whole seconds (a fraction is dropped, as the Clock port does)."""
+        """Let whole seconds pass (a fraction is dropped, as the Clock port does)."""
         self._now += int(seconds)
+        self._passed += int(seconds)
+
+    def step(self, seconds: int) -> None:
+        """Step the wall clock by ``seconds`` (back for a negative value) while no time passes."""
+        self._now += seconds
 
 
 class RequestClock:

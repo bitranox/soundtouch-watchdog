@@ -10,13 +10,14 @@ real database in ``tmp_path`` and the in-memory double.
 from __future__ import annotations
 
 import logging
+from datetime import UTC
 from typing import TYPE_CHECKING
 
 import pytest
 
 from soundtouch_watchdog.adapters.memory.wifi_set import RecordingWifiSet
 from soundtouch_watchdog.adapters.store.sqlite import WatchdogDb
-from soundtouch_watchdog.application.wifi_set import WifiSetRecorder, wifi_set_entries
+from soundtouch_watchdog.application.wifi_set import UnusableAddress, WifiSetRecorder, wifi_set_entries
 from soundtouch_watchdog.domain.readings import DeviceRef, SpeakerReading
 from soundtouch_watchdog.domain.shell import SpeakerAddress
 from soundtouch_watchdog.domain.wifi import NetworkInfo, NetworkInterface
@@ -42,7 +43,7 @@ def _answered(device: DeviceRef) -> SpeakerReading:
 
 
 def _record(store: WifiSetStore, device: DeviceRef, *, read_at: int) -> None:
-    WifiSetRecorder(store).record([_answered(device)], listed=frozenset(), exclude=(), read_at=read_at)
+    WifiSetRecorder(store, tz=UTC).record([_answered(device)], listed=frozenset(), exclude=(), read_at=read_at)
 
 
 @pytest.fixture(params=["sqlite", "memory"])
@@ -69,11 +70,17 @@ def test_one_address_in_two_spellings_is_one_address_to_the_retire_rule(set_stor
     assert [speaker.device_id for speaker in set_store.wifi_speakers().speakers] == ["F0F0000000B0"]
 
 
-def test_a_scoped_address_gives_no_entry_and_a_warning_naming_the_speaker(caplog: pytest.LogCaptureFixture) -> None:
+def test_a_scoped_address_gives_no_entry_and_a_note_naming_the_speaker() -> None:
+    scoped = DeviceRef(ip="fe80::1%eth0", device_id="F0F0000000C0", name="Speaker 9")
+    judged = wifi_set_entries([_answered(scoped)], listed=frozenset(), exclude=())
+    assert judged.entries == ()
+    assert judged.notes == (UnusableAddress(device_id="F0F0000000C0", name="Speaker 9"),)
+
+
+def test_a_scoped_address_is_warned_about_naming_the_speaker(caplog: pytest.LogCaptureFixture) -> None:
     scoped = DeviceRef(ip="fe80::1%eth0", device_id="F0F0000000C0", name="Speaker 9")
     with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
-        entries = wifi_set_entries([_answered(scoped)], listed=frozenset(), exclude=())
-    assert entries == ()
+        _record(RecordingWifiSet(), scoped, read_at=NOW)
     warned = [record.getMessage() for record in caplog.records if record.name == SET_LOGGER]
     assert len(warned) == 1
     assert "Speaker 9 (F0F0000000C0)" in warned[0]

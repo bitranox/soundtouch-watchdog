@@ -121,7 +121,11 @@ def _rig(site: FakeSite, tmp_path: Path) -> Rig:
 def _sampler(open_store: Callable[[], AbstractContextManager[SamplerStore]]) -> Sampler:
     # Its own clock, 40 s before a grid minute: its thread waits on the real event until serve stops.
     config = SamplerConfig(interval_s=60, exclude=frozenset(), max_parallel=8, retention_s=14 * 86_400, tz=None)
-    return Sampler(config, SamplerPorts(open_store=open_store, prober=ScriptedProber(), clock=FakeClock(NOW + 20)))
+    clock = FakeClock(NOW + 20)
+    return Sampler(
+        config,
+        SamplerPorts(open_store=open_store, prober=ScriptedProber(), clock=clock, monotonic=clock.monotonic),
+    )
 
 
 def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:

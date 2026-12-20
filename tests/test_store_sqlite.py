@@ -13,6 +13,8 @@ import os
 import re
 import sqlite3
 import stat
+import subprocess
+import sys
 import threading
 import time
 from typing import TYPE_CHECKING, Any
@@ -44,6 +46,7 @@ from soundtouch_watchdog.domain.wifi import (
     RoundWritten,
     Sample,
     SshOutcome,
+    UnstoredReading,
     WifiSetEntry,
     WifiSpeaker,
 )
@@ -334,6 +337,57 @@ def test_write_round_counts_inserted_and_ignored_and_keeps_the_row_stored_first(
     assert kept == [(-61, 120)]
 
 
+_SAMPLE_COLUMNS = tuple(field.name for field in dataclasses.fields(Sample))
+#: The sample's readings a speaker prints as a whole number: SQLite INTEGER columns that may be NULL.
+_INTEGER_READINGS = (
+    "freq_mhz",
+    "signal_dbm",
+    "signal_avg_dbm",
+    "tx_retries",
+    "tx_failed",
+    "tx_packets",
+    "rx_packets",
+    "inactive_ms",
+)
+
+
+def test_the_integer_readings_are_every_nullable_integer_column_a_speaker_prints(tmp_path: Path) -> None:
+    path = _db_path(tmp_path)
+    with _open(path):
+        pass
+    columns = _rows(path, "PRAGMA table_info(sample)")
+    nullable = {str(row[1]) for row in columns if row[2] == "INTEGER" and row[3] == 0}
+    # connected is a flag the parser sets, took_ms the probe's own wall time: neither is printed.
+    assert nullable - {"connected", "took_ms"} == set(_INTEGER_READINGS)
+
+
+@pytest.mark.parametrize("value", [2**63, -(2**63) - 1], ids=["above", "below"])
+@pytest.mark.parametrize("column", _INTEGER_READINGS)
+def test_a_reading_past_sqlites_integer_is_stored_absent_and_the_rounds_other_rows_are_written(
+    tmp_path: Path, column: str, value: int
+) -> None:
+    path = _db_path(tmp_path)
+    beyond = _sample(SPEAKER_2, name="Speaker 2", **{column: value})
+    with _open(path) as db:
+        written = db.write_round([_sample(), beyond])
+    unstored = UnstoredReading(device_id=SPEAKER_2, name="Speaker 2", ip="192.0.2.5", column=column)
+    assert written == RoundWritten(inserted=2, ignored=0, unstored=(unstored,))
+    stored = [
+        dict(zip(_SAMPLE_COLUMNS, row, strict=True)) for row in _rows(path, "SELECT * FROM sample ORDER BY device_id")
+    ]
+    # Only that one field is absent: the speaker's other readings and the other speaker's row stay.
+    assert stored == [dataclasses.asdict(_sample()), dataclasses.asdict(beyond) | {column: None}]
+
+
+@pytest.mark.parametrize("value", [2**63 - 1, -(2**63)], ids=["largest", "smallest"])
+def test_a_reading_at_sqlites_integer_bounds_is_stored_as_given(tmp_path: Path, value: int) -> None:
+    path = _db_path(tmp_path)
+    with _open(path) as db:
+        written = db.write_round([_sample(tx_packets=value)])
+    assert written == RoundWritten(inserted=1, ignored=0)
+    assert _rows(path, "SELECT tx_packets FROM sample") == [(value,)]
+
+
 def test_write_round_stores_every_field_as_given(tmp_path: Path) -> None:
     path = _db_path(tmp_path)
     lost = _sample(ssh_outcome=SshOutcome.LOST, connected=None, bssid=None, error="Connection timed out")
@@ -432,6 +486,74 @@ def test_a_second_first_open_finds_the_migration_done_while_it_waited(tmp_path: 
     assert failed == []
     assert opened == [True]
     assert _rows(path, "SELECT version, applied_at FROM schema_version") == [(1, NOW - 60)]
+
+
+#: The two roles that open a new file at once on serve's first start with sampling on: the
+#: sampler's own open and the first site pass's per-call set write.
+_FIRST_OPEN_CHILD = """
+import sys
+from pathlib import Path
+
+from soundtouch_watchdog.adapters.store.sqlite import PerCallWifiSet, WatchdogDb
+
+role = sys.argv[1]
+for line in sys.stdin:
+    path = Path(line.rstrip("\\n"))
+    try:
+        if role == "sampler":
+            WatchdogDb.open(path).close()
+        else:
+            PerCallWifiSet(path).record_wifi_set((), read_at=100)
+        print("ok", flush=True)
+    except Exception as error:
+        print(f"{role}: {type(error).__name__}: {error}", flush=True)
+"""
+#: SQLite refused about one first open in a hundred before the fix: a thousand trials meet it.
+_FIRST_OPEN_TRIALS = 1000
+
+
+def _removed(path: Path) -> None:
+    for name in (path.name, f"{path.name}-wal", f"{path.name}-shm"):
+        path.with_name(name).unlink(missing_ok=True)
+
+
+def test_two_processes_creating_one_new_file_at_once_both_open_it(tmp_path: Path) -> None:
+    # Two real processes, each told the same new path at once through its stdin: the sampler's open
+    # and the first pass's set write race on the creation (journal mode, vacuum mode, migration).
+    children = [
+        subprocess.Popen(  # noqa: S603 - fixed argv: this interpreter running the module's own child program
+            [sys.executable, "-c", _FIRST_OPEN_CHILD, role],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        for role in ("sampler", "pass")
+    ]
+    failures: list[str] = []
+    ran = 0
+    try:
+        for trial in range(_FIRST_OPEN_TRIALS):
+            path = tmp_path / f"first-open-{trial}.sqlite"
+            for child in children:
+                assert child.stdin is not None
+                child.stdin.write(f"{path}\n")
+            for child in children:
+                assert child.stdin is not None
+                child.stdin.flush()
+            for child in children:
+                assert child.stdout is not None
+                answer = child.stdout.readline().rstrip("\n")
+                if answer != "ok":
+                    failures.append(f"trial {trial}: {answer or 'the child ended'}")
+            ran += 1
+            _removed(path)
+    finally:
+        for child in children:
+            assert child.stdin is not None
+            child.stdin.close()
+            child.wait(timeout=30)
+    print(f"first open by two processes: {ran} trials, {len(failures)} failures")
+    assert (ran, len(failures), failures[:3]) == (_FIRST_OPEN_TRIALS, 0, [])
 
 
 # ------------------------------------------------------------------------------------------- faults

@@ -27,7 +27,8 @@ Damage: :func:`set_aside_if_damaged` runs SQLite's ``quick_check`` over the file
 start and moves a damaged file aside, with its ``-wal`` and ``-shm``, so :meth:`WatchdogDb.open`
 creates a new one. A file that is only busy is no damage: it is left for the open to report.
 
-Memory: :meth:`WatchdogDb.write_round` holds the one round it is given, :meth:`WatchdogDb.record_wifi_set`
+Memory: :meth:`WatchdogDb.write_round` holds the one round it is given and the readings of it that
+did not fit (at most one per whole-number column of each sample), :meth:`WatchdogDb.record_wifi_set`
 the one set; :meth:`WatchdogDb.wifi_speakers` and :meth:`WatchdogDb.device_ids` hold one entry per
 speaker, bounded by the speakers sampled within the retention window. Retention and vacuum run
 inside SQLite and load nothing. SQLite's page cache is capped at 2 MB per connection
@@ -46,7 +47,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final, Self, get_type_hints
 
 from ...domain.errors import (
     DatabaseMissingError,
@@ -59,17 +60,19 @@ from ...domain.errors import (
 from ...domain.shell import SpeakerAddress
 from ...domain.text import exception_text
 from ...domain.wifi import (
+    SET_RETIRE_AFTER_PASSES,
     SET_RETIRE_AFTER_S,
     Interface,
     NetworkState,
     RoundWritten,
     Sample,
     StoredWifiSet,
+    UnstoredReading,
     WifiSpeaker,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Mapping, Sequence
+    from collections.abc import Callable, Collection, Generator, Mapping, Sequence
     from pathlib import Path
     from types import TracebackType
 
@@ -116,7 +119,8 @@ CREATE TABLE sample (
 CREATE TABLE wifi_speaker (
     device_id TEXT PRIMARY KEY, name TEXT NOT NULL, ip TEXT NOT NULL,
     interface TEXT, wifi INTEGER NOT NULL, read_at INTEGER NOT NULL,
-    seen_at INTEGER NOT NULL              -- the last pass that saw the speaker, epoch seconds
+    seen_at INTEGER NOT NULL,             -- the last pass that saw the speaker, epoch seconds
+    unseen_passes INTEGER NOT NULL DEFAULT 0  -- the passes in a row since then that did not see it
 );
 CREATE TABLE import_done (
     source TEXT PRIMARY KEY, imported_at INTEGER NOT NULL,
@@ -146,8 +150,10 @@ WAL_SIZE_LIMIT = 4 * 1024 * 1024
 BUSY_TIMEOUT_MS = 5000
 #: Every connection's page cache: 2000 KiB, so ``serve``'s two connections hold about 4 MiB at most.
 _CACHE_SIZE = "PRAGMA cache_size=-2000"
+_WAL = "PRAGMA journal_mode=WAL"
+#: How long a first open waits before it asks for WAL again after SQLite answered it busy (D-32).
+_WAL_RETRY_S = 0.01
 _WRITER_PRAGMAS = (
-    "PRAGMA journal_mode=WAL",
     "PRAGMA synchronous=NORMAL",
     "PRAGMA foreign_keys=ON",
     _CACHE_SIZE,
@@ -159,6 +165,11 @@ _WRITER_PRAGMAS = (
 
 # The columns in schema order, which is the order of Sample's fields (a test pins the two together).
 _SAMPLE_FIELDS = tuple(field.name for field in dataclasses.fields(Sample))
+#: SQLite's INTEGER, a signed 64-bit integer: Python's int has no bound, and sqlite3 refuses a
+#: larger one with an ``OverflowError`` that would roll back the whole round.
+_SQLITE_INTEGER = range(-(2**63), 2**63)
+#: The sample's whole-number readings, the numbers a speaker prints: a row may hold any of them absent.
+_INTEGER_READINGS = frozenset(name for name, hint in get_type_hints(Sample).items() if hint == int | None)
 _INSERT_SAMPLE = "INSERT OR IGNORE INTO sample VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 # seen_at is set on insert only because the column is NOT NULL; _MARK_SEEN stamps every entry's row.
 _UPSERT_SPEAKER = (
@@ -167,10 +178,11 @@ _UPSERT_SPEAKER = (
     "interface = excluded.interface, wifi = excluded.wifi, read_at = excluded.read_at"
 )
 _REFRESH_ADDRESS = "UPDATE wifi_speaker SET name = ?, ip = ? WHERE device_id = ?"
-_MARK_SEEN = "UPDATE wifi_speaker SET seen_at = ? WHERE device_id = ?"
+_COUNT_MISSED = "UPDATE wifi_speaker SET unseen_passes = unseen_passes + 1"
+_MARK_SEEN = "UPDATE wifi_speaker SET seen_at = ?, unseen_passes = 0 WHERE device_id = ?"
 # A row an answer of this set wrote carries this set's read_at; every other row at that address is stale.
 _RETIRE_AT_ADDRESS = "DELETE FROM wifi_speaker WHERE ip = ? AND read_at <> ?"
-_RETIRE_UNSEEN = "DELETE FROM wifi_speaker WHERE seen_at < ?"
+_RETIRE_UNSEEN = "DELETE FROM wifi_speaker WHERE seen_at < ? AND unseen_passes >= ?"
 _SELECT_WIFI = "SELECT device_id, name, ip, interface FROM wifi_speaker WHERE wifi = 1 ORDER BY device_id"
 
 
@@ -403,6 +415,27 @@ def _create_private(path: Path) -> None:
     os.close(descriptor)
 
 
+def _enter_wal(connection: sqlite3.Connection) -> None:
+    """Switch the file to WAL, asking again while SQLite answers busy, up to the connection's busy timeout.
+
+    Two connections creating one new file at once (``serve``'s first start: the sampler's open and
+    the first pass's set write) both ask for WAL, and SQLite answers one of them busy at once,
+    without waiting for its busy handler (about one open in a hundred of such a pair). Asked again,
+    it finds the file in WAL. An open that waited out the busy timeout is not asked again.
+    """
+    timeout_ms = int(connection.execute("PRAGMA busy_timeout").fetchone()[0])
+    deadline = time.monotonic() + timeout_ms / 1000
+    while True:
+        try:
+            connection.execute(_WAL)
+        except sqlite3.OperationalError as error:
+            if fault_of(error) is not StoreFault.BUSY or time.monotonic() >= deadline:
+                raise
+        else:
+            return
+        time.sleep(_WAL_RETRY_S)
+
+
 def _prepare_writer(connection: sqlite3.Connection, path: Path, *, now: Callable[[], int]) -> None:
     """Refuse a newer file before writing anything, then set the pragmas and migrate."""
     stored = _stored_version(connection)
@@ -410,6 +443,7 @@ def _prepare_writer(connection: sqlite3.Connection, path: Path, *, now: Callable
         raise DatabaseNewerError(path, stored=stored, known=_NEWEST)
     if stored == 0:
         _make_incremental(connection)
+    _enter_wal(connection)
     for pragma in _WRITER_PRAGMAS:
         connection.execute(pragma)
     _migrate(connection, stored=stored, now=now)
@@ -445,8 +479,19 @@ def _connect(path: Path, *, read_only: bool, timeout_s: float) -> sqlite3.Connec
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", timeout=timeout_s, uri=True, autocommit=True)
 
 
-def _row(sample: Sample) -> tuple[object, ...]:
-    return tuple(getattr(sample, name) for name in _SAMPLE_FIELDS)
+def _unstorable(sample: Sample) -> tuple[str, ...]:
+    """The whole-number readings of ``sample`` past SQLite's INTEGER, in column order."""
+    readings = ((name, getattr(sample, name)) for name in _SAMPLE_FIELDS if name in _INTEGER_READINGS)
+    return tuple(name for name, value in readings if value is not None and value not in _SQLITE_INTEGER)
+
+
+def _row(sample: Sample, *, absent: Collection[str]) -> tuple[object, ...]:
+    """The sample's row, the columns ``absent`` names stored as NULL."""
+    return tuple(None if name in absent else getattr(sample, name) for name in _SAMPLE_FIELDS)
+
+
+def _unstored_reading(sample: Sample, column: str) -> UnstoredReading:
+    return UnstoredReading(device_id=sample.device_id, name=sample.name, ip=sample.ip, column=column)
 
 
 def _parsed_speaker(row: tuple[object, ...]) -> WifiSpeaker | None:
@@ -481,16 +526,19 @@ def _record_entry(connection: sqlite3.Connection, entry: WifiSetEntry, *, read_a
 
 
 def _retire(connection: sqlite3.Connection, entries: Sequence[WifiSetEntry], *, read_at: int) -> None:
-    """Mark every entry's speaker seen, then delete the rows the set no longer holds.
+    """Count the pass as missed by every row, mark every entry's speaker seen, then retire rows.
 
     A speaker that answered (``WIFI`` or ``WIRED``) takes its address from every row of another
     speaker there: the sampler would log in at that address and read another box. A row no pass saw
-    for :data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_S` goes: its speaker left the site.
+    for :data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_S` and that
+    :data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_PASSES` passes in a row missed goes:
+    its speaker left the site.
     """
+    connection.execute(_COUNT_MISSED)
     connection.executemany(_MARK_SEEN, ((read_at, entry.device_id) for entry in entries))
     answered = (entry for entry in entries if entry.state in {NetworkState.WIFI, NetworkState.WIRED})
     connection.executemany(_RETIRE_AT_ADDRESS, ((entry.address.text, read_at) for entry in answered))
-    connection.execute(_RETIRE_UNSEEN, (read_at - SET_RETIRE_AFTER_S,))
+    connection.execute(_RETIRE_UNSEEN, (read_at - SET_RETIRE_AFTER_S, SET_RETIRE_AFTER_PASSES))
 
 
 class WatchdogDb:
@@ -563,18 +611,28 @@ class WatchdogDb:
         Args:
             samples: The round's samples.
 
+        A whole-number reading past SQLite's INTEGER (a speaker printing a counter no driver keeps)
+        is stored absent, and named in the answer; the sample's other fields and the round's other
+        samples are stored as given.
+
         Returns:
-            How many were stored and how many collided with a stored speaker and minute.
+            How many were stored, how many collided with a stored speaker and minute, and the
+            readings of the stored samples stored absent.
 
         Raises:
             WifiStoreError: The write was refused (busy past the timeout, a full disk, damage);
                 nothing of the round is stored.
         """
         inserted = 0
+        unstored: list[UnstoredReading] = []
         with _translated(), _immediate(self._connection):
             for sample in samples:
-                inserted += self._connection.execute(_INSERT_SAMPLE, _row(sample)).rowcount
-        return RoundWritten(inserted=inserted, ignored=len(samples) - inserted)
+                absent = _unstorable(sample)
+                stored = self._connection.execute(_INSERT_SAMPLE, _row(sample, absent=absent)).rowcount
+                inserted += stored
+                if stored:
+                    unstored.extend(_unstored_reading(sample, column) for column in absent)
+        return RoundWritten(inserted=inserted, ignored=len(samples) - inserted, unstored=tuple(unstored))
 
     def prune(self, device_id: str, *, before: int) -> int:
         """Delete one speaker's samples older than ``before`` (served by the primary key).
@@ -639,11 +697,13 @@ class WatchdogDb:
 
         ``WIFI`` stores the speaker as Wi-Fi with its interface, ``WIRED`` as not Wi-Fi; both stamp
         ``read_at``. ``UNANSWERED`` refreshes the name and address of a speaker the set holds and
-        keeps the rest; ``UNCLEAR`` changes nothing. Every entry stamps its row's ``seen_at``. Then
-        an answer (``WIFI``, ``WIRED``) retires every row of another speaker at its address, and
-        every row whose ``seen_at`` is older than ``read_at`` less
-        :data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_S` is retired; its samples stay
-        for retention to age out.
+        keeps the rest; ``UNCLEAR`` changes nothing. Every entry stamps its row's ``seen_at`` and
+        clears its count of missed passes; every other row counts this pass as missed. Then an
+        answer (``WIFI``, ``WIRED``) retires every row of another speaker at its address, and every
+        row whose ``seen_at`` is older than ``read_at`` less
+        :data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_S` and that
+        :data:`~soundtouch_watchdog.domain.wifi.SET_RETIRE_AFTER_PASSES` passes in a row missed is
+        retired; its samples stay for retention to age out.
 
         Args:
             entries: One entry per speaker the pass saw.

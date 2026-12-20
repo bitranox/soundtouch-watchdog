@@ -391,7 +391,12 @@ def sampler_for(settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell, d
     prober = WifiProbe(speaker_shell, tcp_timeout_s=wifi.tcp_timeout_s, ssh_timeout_s=wifi.ssh_timeout_s)
     return Sampler(
         config,
-        SamplerPorts(open_store=lambda: WatchdogDb.open(db_path, now=clock.now), prober=prober, clock=clock),
+        SamplerPorts(
+            open_store=lambda: WatchdogDb.open(db_path, now=clock.now),
+            prober=prober,
+            clock=clock,
+            monotonic=time.monotonic,
+        ),
     )
 
 

@@ -677,8 +677,9 @@ class ServeLoop:
         # state read at start holds): every lock wait covers the scaled deadline of a holder
         # reading that site.
         self._site = SiteWaves()
-        # One recorder for the whole run: it remembers which store faults it warned about this hour.
-        self._wifi_set = None if ports.wifi_set is None else WifiSetRecorder(ports.wifi_set)
+        # One recorder for the whole run: it remembers which store faults it warned about this hour,
+        # and which speakers' notes today.
+        self._wifi_set = None if ports.wifi_set is None else WifiSetRecorder(ports.wifi_set, tz=config.passes.tz)
 
     @property
     def ports(self) -> ServePorts:

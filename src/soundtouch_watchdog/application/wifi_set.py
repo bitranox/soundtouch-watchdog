@@ -12,23 +12,28 @@ probes, ``WIRED``, or ``UNANSWERED`` when the speaker did not answer or its ``/n
 failed, which keeps the stored row as the last good read left it and only refreshes its name and
 address (design 6, owner decision Q4). An answer that is neither is ``UNCLEAR``, which changes no
 row but marks the speaker seen. A connected Wi-Fi interface whose name
-:class:`~soundtouch_watchdog.domain.wifi.Interface` refuses is ``UNCLEAR`` too, with one warning
-naming the speaker and the refused value's length, never the value: it would reach a root shell on
-the speaker (plan decision D-4).
+:class:`~soundtouch_watchdog.domain.wifi.Interface` refuses is ``UNCLEAR`` too, noted
+(:class:`RefusedInterface`) with the refused value's length, never the value: it would reach a root
+shell on the speaker (plan decision D-4). A speaker listed at an address ssh cannot be given gives
+no entry and is noted (:class:`UnusableAddress`).
 
 The set is advisory to the sampler, so a refused write is a warning and the pass goes on. A
 :class:`WifiSetRecorder` lives as long as ``serve`` and warns about each store fault at most once a
 wall-clock hour, as the sampler warns about its own (design 12): a locked or full database meets
-every pass, and a warning each time would bury the log.
+every pass, and a warning each time would bury the log. It warns about each note at most once per
+speaker and local day, as the sampler warns about a changed host key: the same speaker meets every
+pass, 144 a day at the default ``site_pass_s``.
 
-Memory: one entry per reading given, held for the one write; between passes only the hour of the
-last warning per store fault, so at most one entry per fault.
+Memory: one entry and at most one note per reading given, held for the one write; between passes
+the hour of the last warning per store fault (at most one entry per fault) and the notes warned
+about on the current local day (at most two per speaker seen that day, cleared when the day changes).
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from ..domain.errors import WifiStoreError
@@ -37,19 +42,77 @@ from ..domain.wifi import HOUR_S, WifiSetEntry, excludes, judge_network
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
+    from datetime import date, tzinfo
 
-    from ..domain.readings import SpeakerReading
+    from ..domain.readings import DeviceRef, SpeakerReading
+    from ..domain.wifi import NetworkJudgement
     from .ports import WifiSetStore
 
-__all__ = ["HourlyCap", "WifiSetRecorder", "wifi_set_entries"]
+__all__ = [
+    "DailyCap",
+    "HourlyCap",
+    "JudgedSet",
+    "RefusedInterface",
+    "SetNote",
+    "UnusableAddress",
+    "WifiSetRecorder",
+    "wifi_set_entries",
+]
 
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UnusableAddress:
+    """A seen speaker listed at an address ssh cannot be given (an IPv6 scope id, no IP address): no entry.
+
+    Attributes:
+        device_id: The speaker's device id.
+        name: The speaker's name.
+    """
+
+    device_id: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RefusedInterface:
+    """A seen speaker naming a connected Wi-Fi interface that is not ``wlan0`` to ``wlan9``: an ``UNCLEAR`` entry.
+
+    Attributes:
+        device_id: The speaker's device id.
+        name: The speaker's name.
+        length: The refused name's length in characters; the name itself is never kept.
+    """
+
+    device_id: str
+    name: str
+    length: int
+
+
+#: What judging the set notes about one speaker for the owner, apart from its entry.
+type SetNote = UnusableAddress | RefusedInterface
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class JudgedSet:
+    """A pass's view of the Wi-Fi set, and what it notes about speakers it could not use.
+
+    Attributes:
+        entries: One entry per seen speaker that is not excluded and whose address ssh may be
+            given, in the readings' order.
+        notes: One note per speaker left out for its address or given an ``UNCLEAR`` entry for its
+            interface's name, in the readings' order.
+    """
+
+    entries: tuple[WifiSetEntry, ...]
+    notes: tuple[SetNote, ...]
+
+
 def wifi_set_entries(
     readings: Sequence[SpeakerReading], *, listed: Collection[str], exclude: Collection[str]
-) -> tuple[WifiSetEntry, ...]:
-    """Judge each reading of a seen speaker for the Wi-Fi set.
+) -> JudgedSet:
+    """Judge each reading of a seen speaker for the Wi-Fi set; logs nothing.
 
     Args:
         readings: The pass's speaker readings.
@@ -59,13 +122,57 @@ def wifi_set_entries(
             gives no entry.
 
     Returns:
-        One entry per seen speaker that is not excluded and whose address ssh may be given, in the
-        readings' order, keyed by the id, name and address the reading resolved to (the address in
-        canonical form).
+        The entries, keyed by the id, name and address each reading resolved to (the address in
+        canonical form), and the notes about the speakers it could not use.
     """
     resolved = (reading.resolved() for reading in readings)
     kept = (reading for reading in resolved if _seen(reading, listed) and not _excluded(reading, exclude))
-    return tuple(entry for entry in map(_entry, kept) if entry is not None)
+    entries: list[WifiSetEntry] = []
+    notes: list[SetNote] = []
+    for reading in kept:
+        device = reading.device
+        try:
+            # Parsed once, here: the set and every rule on its addresses see one spelling per address.
+            address = SpeakerAddress.canonical(device.ip)
+        except ValueError:
+            notes.append(UnusableAddress(device_id=device.device_id, name=device.name))
+            continue
+        # An unreachable reading says nothing about the link, whatever it carries: UNANSWERED keeps the row.
+        judgement = judge_network(reading.network if reading.reachable else None)
+        entries.append(_entry(device, address, judgement))
+        if judgement.refused_name_length is not None:
+            notes.append(
+                RefusedInterface(device_id=device.device_id, name=device.name, length=judgement.refused_name_length)
+            )
+    return JudgedSet(entries=tuple(entries), notes=tuple(notes))
+
+
+@dataclass(slots=True)
+class DailyCap:
+    """Lets one warning per key through per local day of ``tz``; only the current day's keys are kept.
+
+    Examples:
+        >>> from datetime import UTC
+        >>> cap = DailyCap(UTC)
+        >>> [cap.first_today("hostkey", ts) for ts in (0, 86_399, 86_400)]
+        [True, False, True]
+    """
+
+    tz: tzinfo | None
+    _day: date | None = field(default=None, init=False)
+    _keys: set[str] = field(default_factory=set[str], init=False)
+
+    def first_today(self, key: str, ts: int) -> bool:
+        """Whether ``key`` was not yet let through on the local day of ``ts``; marks it so."""
+        day = datetime.fromtimestamp(ts, self.tz).date()
+        if self._day != day:
+            # A new day warns afresh and frees the old day's keys.
+            self._day = day
+            self._keys.clear()
+        if key in self._keys:
+            return False
+        self._keys.add(key)
+        return True
 
 
 @dataclass(slots=True)
@@ -92,17 +199,19 @@ class HourlyCap:
 class WifiSetRecorder:
     """Writes each regular pass's view of the Wi-Fi set to one store, for as long as ``serve`` runs."""
 
-    def __init__(self, store: WifiSetStore) -> None:
-        """Keep the store; no store fault has been warned about yet."""
+    def __init__(self, store: WifiSetStore, *, tz: tzinfo | None) -> None:
+        """Keep the store and the zone whose local day a note is warned about once in; nothing warned yet."""
         self._store = store
         self._warned = HourlyCap()
+        self._noted = DailyCap(tz)
 
     def record(
         self, readings: Sequence[SpeakerReading], *, listed: Collection[str], exclude: Collection[str], read_at: int
     ) -> None:
         """Write the pass's view of the Wi-Fi set; a refused write is logged and swallowed.
 
-        A refused write is warned about at most once a wall-clock hour per store fault.
+        Each note is warned about at most once per speaker and local day; a refused write at most
+        once a wall-clock hour per store fault.
 
         Args:
             readings: The pass's speaker readings.
@@ -110,9 +219,12 @@ class WifiSetRecorder:
             exclude: Speaker names and device ids never in the set.
             read_at: The pass's time, epoch seconds.
         """
-        entries = wifi_set_entries(readings, listed=listed, exclude=exclude)
+        judged = wifi_set_entries(readings, listed=listed, exclude=exclude)
+        for note in judged.notes:
+            if self._noted.first_today(f"{type(note).__name__}:{note.device_id}", read_at):
+                _warn(note)
         try:
-            self._store.record_wifi_set(entries, read_at=read_at)
+            self._store.record_wifi_set(judged.entries, read_at=read_at)
         except WifiStoreError as exc:
             # The sampler keeps probing the set it has; the next pass writes it again.
             if self._warned.first_this_hour(exc.fault.value, read_at):
@@ -132,18 +244,7 @@ def _excluded(reading: SpeakerReading, exclude: Collection[str]) -> bool:
     return excludes(exclude, device_id=reading.device.device_id, name=reading.device.name)
 
 
-def _entry(reading: SpeakerReading) -> WifiSetEntry | None:
-    device = reading.device
-    try:
-        # Parsed once, here: the set and every rule on its addresses see one spelling per address.
-        address = SpeakerAddress.canonical(device.ip)
-    except ValueError:
-        _warn_unusable_address(reading)
-        return None
-    # An unreachable reading says nothing about the link, whatever it carries: UNANSWERED keeps the row.
-    judgement = judge_network(reading.network if reading.reachable else None)
-    if judgement.refused_name_length is not None:
-        _warn_refused(reading, judgement.refused_name_length)
+def _entry(device: DeviceRef, address: SpeakerAddress, judgement: NetworkJudgement) -> WifiSetEntry:
     return WifiSetEntry(
         device_id=device.device_id,
         name=device.name,
@@ -153,25 +254,23 @@ def _entry(reading: SpeakerReading) -> WifiSetEntry | None:
     )
 
 
-def _warn_unusable_address(reading: SpeakerReading) -> None:
-    # The address is not shown: the text after an IPv6 scope's '%' is free text from the service.
-    device = reading.device
-    logger.warning(
-        "Wi-Fi set: %s (%s) is listed at an address ssh cannot be given (an IPv6 scope id, or no IP "
-        "address); it is left out of the set",
-        device.name,
-        device.device_id,
-        extra={"device_id": device.device_id},
-    )
-
-
-def _warn_refused(reading: SpeakerReading, length: int) -> None:
-    device = reading.device
-    logger.warning(
-        "Wi-Fi set: %s (%s) names a connected Wi-Fi interface that is not wlan0 to wlan9 (%d characters); "
-        "it is left out of the set",
-        device.name,
-        device.device_id,
-        length,
-        extra={"device_id": device.device_id},
-    )
+def _warn(note: SetNote) -> None:
+    match note:
+        case UnusableAddress():
+            # The address is not shown: the text after an IPv6 scope's '%' is free text from the service.
+            logger.warning(
+                "Wi-Fi set: %s (%s) is listed at an address ssh cannot be given (an IPv6 scope id, or no IP "
+                "address); it is left out of the set (warned once a day per speaker)",
+                note.name,
+                note.device_id,
+                extra={"device_id": note.device_id},
+            )
+        case RefusedInterface():
+            logger.warning(
+                "Wi-Fi set: %s (%s) names a connected Wi-Fi interface that is not wlan0 to wlan9 (%d characters); "
+                "it is left out of the set (warned once a day per speaker)",
+                note.name,
+                note.device_id,
+                note.length,
+                extra={"device_id": note.device_id},
+            )

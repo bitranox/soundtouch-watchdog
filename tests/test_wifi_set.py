@@ -9,6 +9,7 @@ writes the real SQLite database in ``tmp_path``.
 from __future__ import annotations
 
 import logging
+from datetime import UTC
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -34,11 +35,12 @@ from soundtouch_watchdog.adapters.store.sqlite import WatchdogDb
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
 from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
-from soundtouch_watchdog.application.wifi_set import WifiSetRecorder, wifi_set_entries
+from soundtouch_watchdog.application.wifi_set import RefusedInterface, WifiSetRecorder, wifi_set_entries
 from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
 from soundtouch_watchdog.domain.readings import DeviceRef, SpeakerInfo, SpeakerReading
 from soundtouch_watchdog.domain.shell import SpeakerAddress
 from soundtouch_watchdog.domain.wifi import (
+    HOUR_S,
     SET_RETIRE_AFTER_S,
     Interface,
     NetworkInfo,
@@ -94,7 +96,7 @@ def _states(entries: tuple[WifiSetEntry, ...]) -> dict[str, NetworkState]:
 
 
 def test_a_wifi_speaker_gives_a_wifi_entry_with_its_interface() -> None:
-    (entry,) = wifi_set_entries([_read(ONE, WIFI)], listed=LISTED, exclude=())
+    (entry,) = wifi_set_entries([_read(ONE, WIFI)], listed=LISTED, exclude=()).entries
     assert entry == WifiSetEntry(
         device_id="F0F000000001",
         name="Speaker 1",
@@ -105,7 +107,7 @@ def test_a_wifi_speaker_gives_a_wifi_entry_with_its_interface() -> None:
 
 
 def test_a_wired_speaker_gives_a_wired_entry_without_an_interface() -> None:
-    (entry,) = wifi_set_entries([_read(ONE, WIRED)], listed=LISTED, exclude=())
+    (entry,) = wifi_set_entries([_read(ONE, WIRED)], listed=LISTED, exclude=()).entries
     assert entry.state is NetworkState.WIRED
     assert entry.interface is None
 
@@ -114,40 +116,44 @@ def test_an_unreachable_speaker_is_unanswered_whatever_its_reading_carries() -> 
     # The reader never gives an unreachable reading a network; the rule must not depend on that.
     entries = wifi_set_entries(
         [_read(ONE, WIRED, reachable=False), _read(TWO, None, reachable=False)], listed=LISTED, exclude=()
-    )
+    ).entries
     assert _states(entries) == {"F0F000000001": NetworkState.UNANSWERED, "F0F000000002": NetworkState.UNANSWERED}
     assert all(entry.interface is None for entry in entries)
 
 
 def test_a_reachable_speaker_whose_sixth_get_failed_is_unanswered() -> None:
-    (entry,) = wifi_set_entries([_read(ONE, None)], listed=LISTED, exclude=())
+    (entry,) = wifi_set_entries([_read(ONE, None)], listed=LISTED, exclude=()).entries
     assert entry.state is NetworkState.UNANSWERED
     assert (entry.device_id, entry.name, entry.address.text) == ("F0F000000001", "Speaker 1", "192.0.2.11")
 
 
 def test_an_answer_that_is_neither_gives_an_unclear_entry_that_changes_no_row() -> None:
     # The speaker answered, so the pass saw it: the entry keeps its row from retiring, nothing else.
-    (entry,) = wifi_set_entries([_read(ONE, NEITHER)], listed=LISTED, exclude=())
+    (entry,) = wifi_set_entries([_read(ONE, NEITHER)], listed=LISTED, exclude=()).entries
     assert entry.state is NetworkState.UNCLEAR
     assert entry.interface is None
 
 
 @pytest.mark.parametrize("excluded", ["Speaker 1", "F0F000000001"], ids=["by-name", "by-device-id"])
 def test_an_excluded_speaker_gives_no_entry(excluded: str) -> None:
-    entries = wifi_set_entries([_read(ONE, WIFI), _read(TWO, WIFI)], listed=LISTED, exclude=frozenset({excluded}))
+    entries = wifi_set_entries(
+        [_read(ONE, WIFI), _read(TWO, WIFI)], listed=LISTED, exclude=frozenset({excluded})
+    ).entries
     assert _states(entries) == {"F0F000000002": NetworkState.WIFI}
 
 
 def test_an_excluded_device_id_matches_in_any_case() -> None:
     # As the repair command takes a device id: an id is hex, and the owner types it in either case.
-    entries = wifi_set_entries([_read(ONE, WIFI), _read(TWO, WIFI)], listed=LISTED, exclude=frozenset({"f0f000000001"}))
+    entries = wifi_set_entries(
+        [_read(ONE, WIFI), _read(TWO, WIFI)], listed=LISTED, exclude=frozenset({"f0f000000001"})
+    ).entries
     assert _states(entries) == {"F0F000000002": NetworkState.WIFI}
 
 
 def test_exclusion_is_an_exact_match() -> None:
     entries = wifi_set_entries(
         [_read(ONE, WIFI)], listed=LISTED, exclude=frozenset({"Speaker", "speaker 1", "F0F00000000"})
-    )
+    ).entries
     assert _states(entries) == {"F0F000000001": NetworkState.WIFI}
 
 
@@ -156,16 +162,21 @@ def test_the_entry_carries_the_id_and_name_the_speaker_resolved_to() -> None:
     info = SpeakerInfo(device_id="F0F000000001", name="Speaker 1", account="", marge_url="")
     (entry,) = wifi_set_entries(
         [SpeakerReading(listed, reachable=True, info=info, network=WIFI)], listed=LISTED, exclude=()
-    )
+    ).entries
     assert (entry.device_id, entry.name, entry.address.text) == ("F0F000000001", "Speaker 1", "192.0.2.11")
 
 
-def test_a_refused_interface_name_gives_no_entry_and_one_warning_with_its_length_only(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+def test_a_refused_interface_name_gives_an_unclear_entry_and_a_note_of_its_length_only() -> None:
+    judged = wifi_set_entries([_read(ONE, REFUSED)], listed=LISTED, exclude=())
+    assert [(entry.state, entry.interface) for entry in judged.entries] == [(NetworkState.UNCLEAR, None)]
+    assert judged.notes == (RefusedInterface(device_id="F0F000000001", name="Speaker 1", length=len(HOSTILE)),)
+
+
+def test_a_refused_interface_name_is_warned_about_with_its_length_only(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
-        entries = wifi_set_entries([_read(ONE, REFUSED)], listed=LISTED, exclude=())
-    assert [(entry.state, entry.interface) for entry in entries] == [(NetworkState.UNCLEAR, None)]
+        WifiSetRecorder(RecordingWifiSet(), tz=UTC).record(
+            [_read(ONE, REFUSED)], listed=LISTED, exclude=(), read_at=NOW
+        )
     warnings = [record for record in caplog.records if record.name == SET_LOGGER]
     assert len(warnings) == 1
     text = warnings[0].getMessage()
@@ -178,26 +189,49 @@ def test_a_refused_interface_name_gives_no_entry_and_one_warning_with_its_length
 
 def test_a_speaker_with_nothing_connected_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
-        wifi_set_entries([_read(ONE, NEITHER)], listed=LISTED, exclude=())
+        WifiSetRecorder(RecordingWifiSet(), tz=UTC).record(
+            [_read(ONE, NEITHER)], listed=LISTED, exclude=(), read_at=NOW
+        )
     assert [record for record in caplog.records if record.name == SET_LOGGER] == []
+
+
+def test_a_refused_interface_and_an_unusable_address_are_warned_about_once_a_local_day_per_speaker(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    scoped = DeviceRef(ip="fe80::1%eth0", device_id="F0F0000000C0", name="Speaker 9")
+    recorder = WifiSetRecorder(RecordingWifiSet(), tz=UTC)
+    midnight = NOW - NOW % 86_400
+    # Every pass of a day meets both speakers again; the next local day warns afresh.
+    passes = (midnight, midnight + SITE_S, midnight + 86_399, midnight + 86_400, midnight + 86_400 + SITE_S)
+    with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
+        for read_at in passes:
+            recorder.record([_read(ONE, REFUSED), _read(scoped, WIFI)], listed=LISTED, exclude=(), read_at=read_at)
+    messages = [record.getMessage() for record in caplog.records if record.name == SET_LOGGER]
+    refused = [message for message in messages if "not wlan0 to wlan9" in message and "Speaker 1" in message]
+    unusable = [message for message in messages if "ssh cannot be given" in message and "Speaker 9" in message]
+    assert (len(refused), len(unusable), len(messages)) == (2, 2, 4)
 
 
 # --- which speakers the pass saw ----------------------------------------------------------------
 
 
 def test_a_listed_speaker_that_did_not_answer_is_seen_and_unanswered() -> None:
-    entries = wifi_set_entries([_read(ONE, None, reachable=False)], listed=frozenset({ONE.device_id}), exclude=())
+    entries = wifi_set_entries(
+        [_read(ONE, None, reachable=False)], listed=frozenset({ONE.device_id}), exclude=()
+    ).entries
     assert _states(entries) == {"F0F000000001": NetworkState.UNANSWERED}
 
 
 def test_an_unlisted_speaker_that_did_not_answer_gives_no_entry() -> None:
     # A fallback read at the last-known address of a speaker the list no longer names: not seen.
-    entries = wifi_set_entries([_read(ONE, WIFI), _read(TWO, None, reachable=False)], listed=frozenset(), exclude=())
+    entries = wifi_set_entries(
+        [_read(ONE, WIFI), _read(TWO, None, reachable=False)], listed=frozenset(), exclude=()
+    ).entries
     assert _states(entries) == {"F0F000000001": NetworkState.WIFI}
 
 
 def test_an_unlisted_speaker_that_answered_is_seen() -> None:
-    entries = wifi_set_entries([_read(ONE, WIFI), _read(TWO, None)], listed=frozenset(), exclude=())
+    entries = wifi_set_entries([_read(ONE, WIFI), _read(TWO, None)], listed=frozenset(), exclude=()).entries
     assert _states(entries) == {"F0F000000001": NetworkState.WIFI, "F0F000000002": NetworkState.UNANSWERED}
 
 
@@ -206,7 +240,7 @@ def test_an_unlisted_speaker_that_answered_is_seen() -> None:
 
 def test_each_store_fault_is_warned_about_once_an_hour_on_its_own(caplog: pytest.LogCaptureFixture) -> None:
     store = RecordingWifiSet(refuse=StoreFault.BUSY)
-    recorder = WifiSetRecorder(store)
+    recorder = WifiSetRecorder(store, tz=UTC)
     hour = NOW - NOW % 3600
     with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
         recorder.record([_read(ONE, WIFI)], listed=LISTED, exclude=(), read_at=hour)
@@ -220,7 +254,7 @@ def test_each_store_fault_is_warned_about_once_an_hour_on_its_own(caplog: pytest
 
 def test_the_set_is_recorded_with_the_pass_s_time() -> None:
     store = RecordingWifiSet()
-    WifiSetRecorder(store).record([_read(ONE, WIFI), _read(TWO, WIRED)], listed=LISTED, exclude=(), read_at=NOW)
+    WifiSetRecorder(store, tz=UTC).record([_read(ONE, WIFI), _read(TWO, WIRED)], listed=LISTED, exclude=(), read_at=NOW)
     (recorded,) = store.recorded
     assert recorded.read_at == NOW
     assert _states(recorded.entries) == {"F0F000000001": NetworkState.WIFI, "F0F000000002": NetworkState.WIRED}
@@ -231,7 +265,7 @@ def test_a_refused_write_is_logged_and_never_raised(caplog: pytest.LogCaptureFix
     raised: WifiStoreError | None = None
     with caplog.at_level(logging.WARNING, logger=SET_LOGGER):
         try:
-            WifiSetRecorder(store).record([_read(ONE, WIFI)], listed=LISTED, exclude=(), read_at=NOW)
+            WifiSetRecorder(store, tz=UTC).record([_read(ONE, WIFI)], listed=LISTED, exclude=(), read_at=NOW)
         except WifiStoreError as exc:
             raised = exc
     assert raised is None
@@ -275,12 +309,32 @@ def set_store(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[WifiSe
     [(SET_RETIRE_AFTER_S - 1, True), (SET_RETIRE_AFTER_S, True), (SET_RETIRE_AFTER_S + 1, False)],
     ids=["3599s-kept", "3600s-kept", "3601s-retired"],
 )
-def test_a_row_no_pass_saw_for_over_an_hour_is_retired_at_the_next_record(
+def test_a_row_two_passes_and_over_an_hour_did_not_see_is_retired(
     set_store: WifiSetStore, unseen_s: int, kept: bool
 ) -> None:
     set_store.record_wifi_set([A_WIFI], read_at=NOW)
+    set_store.record_wifi_set([], read_at=NOW + SITE_S)
     set_store.record_wifi_set([], read_at=NOW + unseen_s)
     assert _wifi_ids(set_store) == (["F0F000000001"] if kept else [])
+
+
+def test_a_wall_clock_step_past_the_hour_retires_no_row_that_only_one_pass_missed(set_store: WifiSetStore) -> None:
+    set_store.record_wifi_set([A_WIFI], read_at=NOW)
+    # The wall clock steps two hours forward before the next pass (NTP, a resumed host), and that
+    # one pass misses the speaker: one missed pass is no departure, whatever the clock says.
+    set_store.record_wifi_set([], read_at=NOW + 2 * HOUR_S)
+    after_one = _wifi_ids(set_store)
+    set_store.record_wifi_set([], read_at=NOW + 2 * HOUR_S + SITE_S)
+    assert (after_one, _wifi_ids(set_store)) == (["F0F000000001"], [])
+
+
+def test_a_row_seen_again_counts_its_missed_passes_afresh(set_store: WifiSetStore) -> None:
+    set_store.record_wifi_set([A_WIFI], read_at=NOW)
+    set_store.record_wifi_set([], read_at=NOW + SITE_S)
+    set_store.record_wifi_set([A_WIFI], read_at=NOW + 2 * SITE_S)
+    # A step two hours forward: the row's one pass missed before it was seen again does not count.
+    set_store.record_wifi_set([], read_at=NOW + 2 * SITE_S + 2 * HOUR_S)
+    assert _wifi_ids(set_store) == ["F0F000000001"]
 
 
 @pytest.mark.parametrize("state", [NetworkState.WIFI, NetworkState.UNANSWERED, NetworkState.UNCLEAR])
@@ -335,6 +389,7 @@ def test_the_samples_of_a_retired_speaker_stay_for_retention(tmp_path: Path) -> 
     with WatchdogDb.open(tmp_path / "watchdog.sqlite") as db:
         db.record_wifi_set([A_WIFI], read_at=NOW)
         db.write_round([sample])
+        db.record_wifi_set([], read_at=NOW + SITE_S)
         db.record_wifi_set([], read_at=NOW + SET_RETIRE_AFTER_S + 1)
         assert db.wifi_speakers().speakers == ()
         assert db.device_ids() == ("F0F000000001",)
@@ -367,7 +422,7 @@ def _pass(
     opener = site_opener(transport=site.transport(), clock=FixedClock(now))
     with opener(settings) as access:
         config = pass_config(settings, notifiers=())
-        recorder = None if wifi_set is None else WifiSetRecorder(wifi_set)
+        recorder = None if wifi_set is None else WifiSetRecorder(wifi_set, tz=config.tz)
         return run_pass(access, store, kind=kind, config=config, wifi_set=recorder)
 
 

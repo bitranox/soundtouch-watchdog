@@ -1259,15 +1259,17 @@ one on its Ethernet port leaves it. A speaker that does not answer, or whose `/n
 fails, keeps what the last good answer recorded, with its name and address refreshed. A failed
 `/networkInfo` never makes a speaker unreachable or changes any alert. A connected Wi-Fi interface
 with any other name keeps the speaker out of the set and logs a warning that gives the name's
-length, never the name. `exclude` keeps a speaker out of the set and out of sampling, and the
+length, never the name, once a day per speaker; so does a speaker listed at an address ssh cannot
+be given (an IPv6 scope id). `exclude` keeps a speaker out of the set and out of sampling, and the
 pass does not ask it for `/networkInfo`. An entry names a speaker by its name, as written, or by
 its device id, in either case; a speaker the service lists by its address alone is matched by the
 name and id its own `/info` gives.
 
-A speaker leaves the set once no pass has seen it for an hour: a pass sees the speakers the
-service's device list names and every speaker that answers. One the list no longer names, read at
-its last address without an answer, is not seen, so a sold or replaced speaker is probed for at most
-an hour. A speaker that answers at an address takes it over at once: the speaker the set held at
+A speaker leaves the set once no pass has seen it for an hour and two passes in a row missed it: a
+pass sees the speakers the service's device list names and every speaker that answers. One the list
+no longer names, read at its last address without an answer, is not seen, so a sold or replaced
+speaker is probed for about an hour. The two passes matter only when the host's clock jumps forward
+past the hour between two passes: the one pass after the jump retires no speaker on its own. A speaker that answers at an address takes it over at once: the speaker the set held at
 that address before leaves the set, so the sampler never logs in there expecting the old one. A
 speaker that left the set joins it again on the first pass that finds it on Wi-Fi.
 
