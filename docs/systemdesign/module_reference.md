@@ -448,15 +448,15 @@ Use `composition.build_testing()` to wire all in-memory adapters. It wires the r
 
 ### Test Fixtures (conftest.py)
 
-| Fixture                   | Purpose                                                                                                                                                                 |
-|---------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `config_factory`          | Creates real `Config` instances from test data                                                                                                                          |
-| `inject_config`           | Injects config into CLI path                                                                                                                                            |
-| `cli_runner`              | Fresh `CliRunner` per test                                                                                                                                              |
-| `strip_ansi`              | Strips ANSI escape codes from output                                                                                                                                    |
-| `clear_config_cache`      | Clears LRU cache before tests                                                                                                                                           |
-| `managed_traceback_state` | Resets/restores traceback configuration                                                                                                                                 |
-| `isolated_logging_state`  | Autouse: after every test, shuts the lib_log_rich runtime down and restores the root logger; yields that restore step                                                   |
+| Fixture                   | Purpose                                                                                                                |
+|---------------------------|------------------------------------------------------------------------------------------------------------------------|
+| `config_factory`          | Creates real `Config` instances from test data                                                                         |
+| `inject_config`           | Injects config into CLI path                                                                                           |
+| `cli_runner`              | Fresh `CliRunner` per test                                                                                             |
+| `strip_ansi`              | Strips ANSI escape codes from output                                                                                   |
+| `clear_config_cache`      | Clears LRU cache before tests                                                                                          |
+| `managed_traceback_state` | Resets/restores traceback configuration                                                                                |
+| `isolated_logging_state`  | Autouse: after every test, shuts the lib_log_rich runtime down and restores the root logger; yields that restore step  |
 | `user_layer_in_tmp_path`  | Points the user-layer location (`HOME`, `XDG_CONFIG_HOME`) at `tmp_path` and returns it, so a real deploy writes there |
 
 ---
