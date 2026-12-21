@@ -23,6 +23,7 @@ from soundtouch_watchdog.application.pass_guard import (
     DUMP_BOUND_S,
     EXIT_PAST_DEADLINE,
     DeadlineBudget,
+    LockWait,
     PassDeadline,
     PassGuard,
     ProcessDeadline,
@@ -212,7 +213,7 @@ def _guard(
     exits: list[int] = []
     deadline = _deadline(deadline_timers, ManualMonotonic(), exits, budget_s=budget_s)
     budget = DeadlineBudget(base_s=budget_s, speaker_wave_s=60, stream_wave_s=15)
-    return PassGuard(lock=store.lock, wait_s=wait_s, deadline=deadline, budget=budget), exits
+    return PassGuard(wait=LockWait(lock=store.lock, wait_s=wait_s), deadline=deadline, budget=budget), exits
 
 
 def test_a_lock_held_past_the_bound_raises_busy_without_arming_the_deadline(tmp_path: Path) -> None:
@@ -294,7 +295,7 @@ def test_a_lock_wait_longer_than_the_deadline_never_fires_it(tmp_path: Path) -> 
         with store.lock(timeout_s=timeout_s):
             yield
 
-    guard = PassGuard(lock=slow_lock, wait_s=JOIN_S, deadline=deadline, budget=None)
+    guard = PassGuard(wait=LockWait(lock=slow_lock, wait_s=JOIN_S), deadline=deadline, budget=None)
     with guard.hold():
         assert exits == []
     clock.advance(299)
@@ -327,11 +328,9 @@ def test_a_guard_given_a_stop_gives_up_its_wait_between_two_slices(tmp_path: Pat
     timers = RecordingTimers()
     # SIGTERM arrives during the second attempt.
     guard = PassGuard(
-        lock=_refusing(store, attempts),
-        wait_s=330,
+        wait=LockWait(lock=_refusing(store, attempts), wait_s=330, stopping=lambda: len(attempts) >= 2),
         deadline=_deadline(timers, ManualMonotonic(), []),
         budget=None,
-        stopping=lambda: len(attempts) >= 2,
     )
     with pytest.raises(StateLockWaitStoppedError), guard.hold():
         pytest.fail("the guard entered a lock it never had")
@@ -344,7 +343,9 @@ def test_a_guard_given_a_stop_still_gives_up_at_its_bound(tmp_path: Path) -> Non
     attempts: list[float | None] = []
     deadline = _deadline(RecordingTimers(), ManualMonotonic(), [])
     guard = PassGuard(
-        lock=_refusing(store, attempts), wait_s=2.5, deadline=deadline, budget=None, stopping=lambda: False
+        wait=LockWait(lock=_refusing(store, attempts), wait_s=2.5, stopping=lambda: False),
+        deadline=deadline,
+        budget=None,
     )
     with pytest.raises(StateLockBusyError) as busy, guard.hold():
         pytest.fail("the guard entered a lock it never had")
@@ -358,11 +359,11 @@ def test_every_wait_covers_the_scaled_deadline_of_the_site_the_guard_knows(tmp_p
     store = _store(tmp_path)
     attempts: list[float | None] = []
     guard = PassGuard(
-        lock=_refusing(store, attempts),
-        wait_s=lock_wait_bound(300, margin_s=30),
+        wait=LockWait(
+            lock=_refusing(store, attempts), wait_s=lock_wait_bound(300, margin_s=30), stopping=lambda: False
+        ),
         deadline=_deadline(RecordingTimers(), ManualMonotonic(), []),
         budget=DeadlineBudget(base_s=300, speaker_wave_s=60, stream_wave_s=15),
-        stopping=lambda: False,
         site=SiteWaves(speakers=3, streams=2),
     )
     with pytest.raises(StateLockBusyError) as busy, guard.hold():
@@ -384,11 +385,9 @@ def test_a_guard_waits_longer_once_its_read_learned_the_site_takes_more_waves(tm
         return store.lock(timeout_s=timeout_s) if len(calls) == 1 else refusing(timeout_s=timeout_s)
 
     guard = PassGuard(
-        lock=lock,
-        wait_s=lock_wait_bound(300, margin_s=30),
+        wait=LockWait(lock=lock, wait_s=lock_wait_bound(300, margin_s=30), stopping=lambda: False),
         deadline=_deadline(RecordingTimers(), ManualMonotonic(), []),
         budget=DeadlineBudget(base_s=300, speaker_wave_s=60, stream_wave_s=15),
-        stopping=lambda: False,
     )
     assert guard.site == SiteWaves(speakers=1, streams=1)
     with guard.hold():
@@ -404,7 +403,7 @@ def test_a_guard_without_a_stop_waits_in_one_piece(tmp_path: Path) -> None:
     store = _store(tmp_path)
     attempts: list[float | None] = []
     deadline = _deadline(RecordingTimers(), ManualMonotonic(), [])
-    guard = PassGuard(lock=_refusing(store, attempts), wait_s=330, deadline=deadline, budget=None)
+    guard = PassGuard(wait=LockWait(lock=_refusing(store, attempts), wait_s=330), deadline=deadline, budget=None)
     with pytest.raises(StateLockBusyError), guard.hold():
         pytest.fail("the guard entered a lock it never had")
     assert attempts == [330]
@@ -443,7 +442,9 @@ def test_working_outside_the_lock_arms_the_deadline_a_refused_wait_left_paused(t
     attempts: list[float | None] = []
     timers = RecordingTimers()
     deadline = _deadline(timers, ManualMonotonic(), [])
-    guard = PassGuard(lock=_refusing(_store(tmp_path), attempts), wait_s=1.0, deadline=deadline, budget=None)
+    guard = PassGuard(
+        wait=LockWait(lock=_refusing(_store(tmp_path), attempts), wait_s=1.0), deadline=deadline, budget=None
+    )
     with pytest.raises(StateLockBusyError), guard.hold():
         pytest.fail("the guard entered a lock it never had")
     assert timers.running == 0
@@ -456,7 +457,7 @@ def test_working_outside_the_lock_arms_the_deadline_a_refused_wait_left_paused(t
 def test_working_after_the_deadline_closed_arms_nothing(tmp_path: Path) -> None:
     timers = RecordingTimers()
     deadline = _deadline(timers, ManualMonotonic(), [])
-    guard = PassGuard(lock=_store(tmp_path).lock, wait_s=1.0, deadline=deadline, budget=None)
+    guard = PassGuard(wait=LockWait(lock=_store(tmp_path).lock, wait_s=1.0), deadline=deadline, budget=None)
     deadline.close()
     guard.working()
     assert timers.events == []

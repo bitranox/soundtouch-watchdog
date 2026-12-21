@@ -183,7 +183,7 @@ from .account_repair import AccountRepairPorts
 from .clock_repair import ClockRepairPorts
 from .delivery import deliver_each
 from .floor_gate import FloorKind, FloorPolicy, Floors, floors_after, gate
-from .pass_guard import LOCK_WAIT_SLICE_S, PassGuard, ProcessDeadline, SiteWaves
+from .pass_guard import LOCK_WAIT_SLICE_S, LockWait, PassGuard, ProcessDeadline, SiteWaves
 from .site import speaker_waves
 from .state import CorruptNotice, CorruptNotices, FailingPasses
 from .watch_pass import PassKind, fallback_devices, log_pass, run_pass
@@ -791,14 +791,10 @@ class ServeLoop:
     def _guard(self, deadline_s: float) -> tuple[PassGuard, Callable[[], None]]:
         deadline = self._deadline.budget(deadline_s)
         stop = self._stop
-        guard = PassGuard(
-            lock=self._lock,
-            wait_s=self._config.lock_wait_s,
-            deadline=deadline,
-            budget=self._config.budget,
-            stopping=None if stop is None else stop.is_set,
-            site=self._site,
+        wait = LockWait(
+            lock=self._lock, wait_s=self._config.lock_wait_s, stopping=None if stop is None else stop.is_set
         )
+        guard = PassGuard(wait=wait, deadline=deadline, budget=self._config.budget, site=self._site)
         return guard, deadline.close
 
     def _start(self) -> None:

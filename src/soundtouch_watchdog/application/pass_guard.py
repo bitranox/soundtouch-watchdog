@@ -75,6 +75,7 @@ __all__ = [
     "LOCK_WAIT_SLICE_S",
     "DeadlineBudget",
     "DeadlineTimer",
+    "LockWait",
     "LockedCommandConfig",
     "LockedCommandRequest",
     "PassDeadline",
@@ -145,6 +146,26 @@ def lock_wait_bound(pass_deadline_s: float, *, margin_s: float) -> float:
         330
     """
     return pass_deadline_s + margin_s
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LockWait:
+    """How a guard waits for the state lock: which lock, how long on a site read in one wave, and whether to stop.
+
+    Attributes:
+        lock: The state lock.
+        wait_s: The most seconds an acquisition waits on a site read in one wave
+            (:func:`lock_wait_bound` of the configured pass deadline); the guard adds the budget of
+            every further wave of the site it knows. ``None`` waits as long as it takes (a command
+            that says it is waiting, never ``serve``).
+        stopping: Whether a stop was asked for. Given one, every acquisition waits in slices of
+            :data:`LOCK_WAIT_SLICE_S` and gives up between two once it answers ``True``;
+            without one it waits in one piece (the lock's ``on_wait`` then speaks once).
+    """
+
+    lock: StateLock
+    wait_s: float | None
+    stopping: Callable[[], bool] | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -341,38 +362,25 @@ class PassGuard:
     delivers, by what the notifiers may take.
 
     Args:
-        lock: The state lock.
-        wait_s: The most seconds an acquisition waits on a site read in one wave
-            (:func:`lock_wait_bound` of the configured pass deadline); every further wave of the
-            site the guard knows adds that wave's budget, so the wait covers the scaled deadline
-            of the longest holder. ``None`` waits as long as it takes (a command that says it is
-            waiting, never ``serve``).
+        wait: The state lock and how its acquisitions wait. Every further wave of the site the
+            guard knows adds that wave's budget to ``wait.wait_s``, so the wait covers the scaled
+            deadline of the longest holder.
         deadline: The pass's deadline.
         budget: How the deadline, and so the wait, grows with the waves; ``None`` keeps both fixed.
-        stopping: Whether a stop was asked for. Given one, every acquisition waits in slices of
-            :data:`LOCK_WAIT_SLICE_S` and gives up between two once it answers ``True``;
-            without one it waits in one piece (the lock's ``on_wait`` then speaks once).
         site: The waves the site took when last read (``serve``'s previous pass, or before its
             first the speakers its start read in the state); one of each when not known. The
             guard learns the waves its own read plans (:attr:`site`).
     """
 
     def __init__(
-        self,
-        *,
-        lock: StateLock,
-        wait_s: float | None,
-        deadline: PassDeadline,
-        budget: DeadlineBudget | None,
-        stopping: Callable[[], bool] | None = None,
-        site: SiteWaves | None = None,
+        self, *, wait: LockWait, deadline: PassDeadline, budget: DeadlineBudget | None, site: SiteWaves | None = None
     ) -> None:
         """Keep the collaborators."""
-        self._lock = lock
-        self._wait_s = wait_s
+        self._lock = wait.lock
+        self._wait_s = wait.wait_s
         self._deadline = deadline
         self._budget = budget
-        self._stopping = stopping
+        self._stopping = wait.stopping
         self._site = site if site is not None else SiteWaves()
 
     @property
@@ -539,9 +547,8 @@ def command_held(
     def lock(*, timeout_s: float | None) -> AbstractContextManager[None]:
         return store.lock(timeout_s=timeout_s, on_wait=said)
 
-    guard = PassGuard(
-        lock=lock, wait_s=config.lock_wait_s, deadline=deadline, budget=config.budget, stopping=request.stopping
-    )
+    wait = LockWait(lock=lock, wait_s=config.lock_wait_s, stopping=request.stopping)
+    guard = PassGuard(wait=wait, deadline=deadline, budget=config.budget)
     try:
         with guard.hold():
             yield guard

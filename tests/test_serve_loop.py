@@ -59,7 +59,7 @@ from soundtouch_watchdog.adapters.notifiers import EmailNotifier, NtfyNotifier
 from soundtouch_watchdog.adapters.notifiers.email import SendTiming
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state.store import FileStateStore
-from soundtouch_watchdog.application.pass_guard import PassGuard, ProcessDeadline
+from soundtouch_watchdog.application.pass_guard import LockWait, PassGuard, ProcessDeadline
 from soundtouch_watchdog.application.serve import (
     DELIVERY_NOT_RECORDED,
     DELIVERY_NOT_RECORDED_ON_STOP,
@@ -669,7 +669,7 @@ def test_a_pass_with_the_lock_held_past_its_bound_raises_busy_having_read_nothin
     with rig.store.lock():
         pass
     deadline = ProcessDeadline(timers=rig.timers, exit_process=rig.exits.append).budget(300)
-    guard = PassGuard(lock=rig.store.lock, wait_s=0.2, deadline=deadline, budget=None)
+    guard = PassGuard(wait=LockWait(lock=rig.store.lock, wait_s=0.2), deadline=deadline, budget=None)
     release, hold = _held_elsewhere(rig.store)
     hold()
     try:
