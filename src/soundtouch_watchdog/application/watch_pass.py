@@ -117,6 +117,7 @@ __all__ = [
     "PassConfig",
     "PassKind",
     "PassOutcome",
+    "PassPorts",
     "account_repair_run",
     "account_saver",
     "fallback_devices",
@@ -289,17 +290,30 @@ class _Repaired:
     released: frozenset[str] = frozenset()
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PassPorts:
+    """What ``serve`` runs a pass with beyond the site and the store; a command's pass leaves each ``None``.
+
+    Attributes:
+        guard: How ``serve`` bounds the lock wait and the pass's working time; ``None`` waits for
+            the lock as long as it takes and runs no deadline.
+        clock_repair: The clock setter ``serve`` repairs through; ``None`` runs dry runs only.
+        account_repair: The writer ``serve`` adopts presets through and the storer it stores a
+            speaker's button through, with the settle's wait; ``None`` runs dry runs only.
+        wedge_repair: The presser ``serve`` presses POWER through, with the settle's wait (a dry
+            run waits its settle too); ``None`` runs dry runs only, waiting with ``time.sleep``.
+        wifi_set: What writes the set of Wi-Fi speakers; ``None`` while sampling is off.
+    """
+
+    guard: PassGuard | None = None
+    clock_repair: ClockRepairPorts | None = None
+    account_repair: AccountRepairPorts | None = None
+    wedge_repair: WedgePorts | None = None
+    wifi_set: WifiSetRecorder | None = None
+
+
 def run_pass(
-    access: SiteAccess,
-    store: StateStore,
-    *,
-    kind: PassKind,
-    config: PassConfig,
-    guard: PassGuard | None = None,
-    clock_repair: ClockRepairPorts | None = None,
-    account_repair: AccountRepairPorts | None = None,
-    wedge_repair: WedgePorts | None = None,
-    wifi_set: WifiSetRecorder | None = None,
+    access: SiteAccess, store: StateStore, *, kind: PassKind, config: PassConfig, ports: PassPorts | None = None
 ) -> PassOutcome:
     """Run one watched pass under the state lock and save its state.
 
@@ -320,7 +334,7 @@ def run_pass(
     repairs too. The wedge step (:mod:`.wedge_repair`) runs before the account step; a pass whose
     wedge step ran repairs no account: one repair per pass, site-wide.
 
-    While Wi-Fi sampling is on (``wifi_set`` given), a site or station pass records the set of
+    While Wi-Fi sampling is on (``ports.wifi_set`` given), a site or station pass records the set of
     Wi-Fi speakers from what it read (:mod:`.wifi_set`), right after the read; a refused write is
     a warning, never a failed pass.
 
@@ -329,13 +343,8 @@ def run_pass(
         store: The state store; ``serve``'s creates the state file.
         kind: Which pass to run.
         config: Thresholds, parallelism, clock tolerance and message naming.
-        guard: How ``serve`` bounds the lock wait and the pass's working time.
-        clock_repair: The clock setter ``serve`` repairs through; ``None`` runs dry runs only.
-        account_repair: The writer ``serve`` adopts presets through and the storer it stores a
-            speaker's button through, with the settle's wait; ``None`` runs dry runs only.
-        wedge_repair: The presser ``serve`` presses POWER through, with the settle's wait (a dry
-            run waits its settle too); ``None`` runs dry runs only, waiting with ``time.sleep``.
-        wifi_set: What writes the set of Wi-Fi speakers; ``None`` while sampling is off.
+        ports: The guard and the repair and Wi-Fi ports ``serve`` runs the pass with; ``None``
+            (a command's pass) runs with none of them.
 
     Returns:
         What the pass read, found and made due, and the state it saved. Nothing is delivered and
@@ -344,6 +353,8 @@ def run_pass(
     Raises:
         StateLockBusyError: The guard's bound passed before the lock was free; nothing was read.
     """
+    ports = PassPorts() if ports is None else ports
+    guard = ports.guard
     with store.lock() if guard is None else guard.hold():
         started = time.monotonic()
         loaded = store.load()
@@ -359,22 +370,27 @@ def run_pass(
         )
         width = pass_ending_width(prior, shortest=config.account_ending_chars, site=site)
         this = _Pass(kind, now, probe_stations, config, width)
-        _record_wifi_set(wifi_set, site, this)
+        _record_wifi_set(ports.wifi_set, site, this)
         prior = _interrupted(prior, site, this)
-        run = _clock_repair_run(access, this, ports=clock_repair, save=_saver(store, prior))
+        run = _clock_repair_run(access, this, ports=ports.clock_repair, save=_saver(store, prior))
         clocked = _judged(_repaired(site, prior, this=this, run=run), this)
         findings = _findings(clocked.site, clocked.state, this)
         pressed = _wedge_step(
             clocked,
             findings,
             this=this,
-            access=access,
-            ports=WedgePorts() if wedge_repair is None else wedge_repair,
-            save=account_saver(store, clocked.state),
+            run=_wedge_run(
+                access,
+                this,
+                # The wedge step presses with what the clock step left of the budget.
+                budget_s=clocked.left_s,
+                ports=WedgePorts() if ports.wedge_repair is None else ports.wedge_repair,
+                save=account_saver(store, clocked.state),
+            ),
         )
         repaired = _account_step(
             clocked.site,
-            pressed.state,
+            pressed,
             findings,
             this=this,
             run=dataclasses.replace(
@@ -382,13 +398,12 @@ def run_pass(
                     access,
                     config=config,
                     ending_width=this.ending_width,
-                    ports=account_repair,
+                    ports=ports.account_repair,
                     save=account_saver(store, pressed.state),
                 ),
                 # The account step repairs with what the clock and wedge steps left of the budget.
                 budget_s=pressed.left_s,
             ),
-            pressed=pressed.name,
         )
         judged = _judge(repaired, findings, this)
         store.save(judged.state)
@@ -527,15 +542,26 @@ class _Pressed:
     name: str | None = None
 
 
-def _wedge_step(
-    clocked: _Clocked,
-    findings: tuple[Finding, ...],
-    *,
-    this: _Pass,
+def _wedge_run(
     access: SiteAccess,
+    this: _Pass,
+    *,
+    budget_s: float,
     ports: WedgePorts,
     save: Callable[[AccountRepairs], None],
-) -> _Pressed:
+) -> WedgeRepairRun:
+    return WedgeRepairRun(
+        policy=this.config.wedge_repair,
+        budget_s=budget_s,
+        read_budget_s=this.config.clock_read_budget_s,
+        reader=access.speakers,
+        clock=access.clock,
+        ports=ports,
+        save=save,
+    )
+
+
+def _wedge_step(clocked: _Clocked, findings: tuple[Finding, ...], *, this: _Pass, run: WedgeRepairRun) -> _Pressed:
     # Refusals are logged only: an alert's repair notes name the account repair's refusals.
     prior = clocked.state
     repairs = prior.account_repairs.with_future_times_reset(now=this.now)
@@ -546,15 +572,6 @@ def _wedge_step(
             logger.info("wedge repair refused (%s) for %s: %s", refusal.reason.value, refusal.subject, refusal.detail)
     if choice.plan is None:
         return _Pressed(prior, clocked.left_s)
-    run = WedgeRepairRun(
-        policy=this.config.wedge_repair,
-        budget_s=clocked.left_s,
-        read_budget_s=this.config.clock_read_budget_s,
-        reader=access.speakers,
-        clock=access.clock,
-        ports=ports,
-        save=save,
-    )
     result = run_press(choice.plan, repairs, run=run)
     state = dataclasses.replace(prior, account_repairs=result.repairs)
     if result.record is None:
@@ -633,23 +650,18 @@ def account_saver(store: StateStore, prior: StoredState) -> Callable[[AccountRep
 
 
 def _account_step(
-    site: SiteReading,
-    prior: StoredState,
-    findings: tuple[Finding, ...],
-    *,
-    this: _Pass,
-    run: AccountRepairRun,
-    pressed: str | None = None,
+    site: SiteReading, pressed: _Pressed, findings: tuple[Finding, ...], *, this: _Pass, run: AccountRepairRun
 ) -> _Repaired:
     # Releasing runs on every regular pass, account repair on or off: a held alert must never stay
     # held. The records come judged (:func:`_judged`); a time ahead of the clock was taken as now
     # there, and the wedge step's records carry this pass's time.
+    prior = pressed.state
     repairs = _with_presence(prior.account_repairs, site, prior.watch, this=this, policy=run.policy)
     regular = this.kind is not PassKind.RECHECK
     min_age_s = this.config.account_repair.min_age_s
     refused: tuple[Refusal, ...] = ()
-    if run.policy.enabled and pressed is not None:
-        refused = _one_per_pass(findings, pressed, policy=run.policy)
+    if run.policy.enabled and pressed.name is not None:
+        refused = _one_per_pass(findings, pressed.name, policy=run.policy)
     elif run.policy.enabled:
         inputs = RepairInputs(findings=findings, site=site, watch=prior.watch, repairs=repairs, now=this.now)
         step = repair_accounts(inputs, run=run, alerts=this.config.policy)
@@ -864,7 +876,8 @@ def _judge(repaired: _Repaired, findings: tuple[Finding, ...], this: _Pass) -> _
     )
     # Keyed by the wedged alert, never by account-short: the two sets of notes cannot collide.
     notes |= wedge_notes(state.account_repairs, now=this.now, policy=this.config.wedge_repair, tz=this.config.tz)
-    routed = _routed(site, state, folded, this=this, reports=reports, notes=notes, ending_width=width)
+    context = _digest_context(site, state, this=this, notes=notes)
+    routed = _routed(state, folded, this=this, context=context, reports=reports)
     return _Judged(findings, folded, state, routed, reports)
 
 
@@ -901,28 +914,26 @@ def _speaker_names(site: SiteReading, baselines: Mapping[str, Baseline]) -> dict
     return names
 
 
-def _routed(
-    site: SiteReading,
-    state: StoredState,
-    folded: Folded,
-    *,
-    this: _Pass,
-    reports: RepairReports,
-    notes: Mapping[AlertKey, str],
-    ending_width: int,
-) -> Mapping[str, Routed]:
-    baselines = state.watch.baselines
+def _digest_context(
+    site: SiteReading, state: StoredState, *, this: _Pass, notes: Mapping[AlertKey, str]
+) -> DigestContext:
     latch = state.account_repairs.latch
-    context = DigestContext(
+    return DigestContext(
         site=this.config.site,
-        accounts=_accounts(site, baselines),
+        accounts=_accounts(site, state.watch.baselines),
         account_ending_chars=this.config.account_ending_chars,
         tz=this.config.tz,
         version_change=state.version_change,
         repair_notes=notes,
         repair_latch="" if latch is None else latch_line(latch, tz=this.config.tz, words=this.config.latch_words),
-        ending_width=ending_width,
+        ending_width=this.ending_width,
     )
+
+
+def _routed(
+    state: StoredState, folded: Folded, *, this: _Pass, context: DigestContext, reports: RepairReports
+) -> Mapping[str, Routed]:
+    baselines = state.watch.baselines
     # While the first-pass summary is owed, every message says what is held as last-known-good
     # (decision 11), so an install that starts broken is seen even if the first message was lost.
     taken = dict(baselines) if state.first_pass_summary.due else None

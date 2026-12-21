@@ -34,7 +34,7 @@ from soundtouch_watchdog.adapters.state.store import FileStateStore
 from soundtouch_watchdog.adapters.store.sqlite import WatchdogDb
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
 from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
-from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
+from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, PassPorts, run_pass
 from soundtouch_watchdog.application.wifi_set import RefusedInterface, WifiSetRecorder, wifi_set_entries
 from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
 from soundtouch_watchdog.domain.readings import DeviceRef, SpeakerInfo, SpeakerReading
@@ -423,7 +423,7 @@ def _pass(
     with opener(settings) as access:
         config = pass_config(settings, notifiers=())
         recorder = None if wifi_set is None else WifiSetRecorder(wifi_set, tz=config.tz)
-        return run_pass(access, store, kind=kind, config=config, wifi_set=recorder)
+        return run_pass(access, store, kind=kind, config=config, ports=PassPorts(wifi_set=recorder))
 
 
 @pytest.mark.parametrize("kind", [PassKind.SITE, PassKind.STATION], ids=["site", "station"])

@@ -43,7 +43,7 @@ from soundtouch_watchdog.application.install_ports import CommandResult
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
 from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
 from soundtouch_watchdog.application.site import SiteAccess
-from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
+from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, PassPorts, run_pass
 from soundtouch_watchdog.composition import build_testing, clock_setter_for
 from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult, ClockSetAttempt
 from soundtouch_watchdog.domain.clock_report import mark_reported, with_clock_reports
@@ -174,7 +174,7 @@ class Rig:
                 self.store(),
                 kind=PassKind.SITE,
                 config=pass_config(self.settings, notifiers=("email",)),
-                clock_repair=ports,
+                ports=PassPorts(clock_repair=ports),
             )
 
     def records(self) -> dict[str, ClockRepairRecord]:

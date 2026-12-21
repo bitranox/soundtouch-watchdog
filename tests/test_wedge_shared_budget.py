@@ -31,7 +31,7 @@ from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.speaker.key_presser import HttpKeyPresser
 from soundtouch_watchdog.adapters.state import state_store_opener
 from soundtouch_watchdog.application.account_repair import AccountRepairPorts
-from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
+from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, PassPorts, run_pass
 from soundtouch_watchdog.application.wedge_repair import WedgePorts
 from soundtouch_watchdog.composition import writer_for
 from soundtouch_watchdog.domain.wedge_repair import WedgeResult
@@ -102,8 +102,7 @@ def _pass(settings: WatchdogSettings, site: FakeSite, *, at: int) -> PassOutcome
             store,
             kind=PassKind.SITE,
             config=pass_config(settings, notifiers=("email",)),
-            wedge_repair=wedge,
-            account_repair=account,
+            ports=PassPorts(account_repair=account, wedge_repair=wedge),
         )
 
 

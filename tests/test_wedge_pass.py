@@ -37,7 +37,7 @@ from soundtouch_watchdog.adapters.memory.site import FakeSite, FixedClock, Manua
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.speaker.key_presser import HttpKeyPresser
 from soundtouch_watchdog.adapters.state import state_store_opener
-from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
+from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, PassPorts, run_pass
 from soundtouch_watchdog.application.wedge_repair import WedgePorts
 from soundtouch_watchdog.domain.account_repair import AccountRepairs, LatchReason, latch_words
 from soundtouch_watchdog.domain.findings import FindingKind
@@ -81,7 +81,7 @@ class Rig:
         words = latch_words({*self.settings.repair.kinds, FindingKind.WEDGED})
         config = replace(pass_config(self.settings, notifiers=("email",)), wedge_repair=self.policy, latch_words=words)
         with opener(self.settings) as access:
-            return run_pass(access, self.store(), kind=kind, config=config, wedge_repair=ports)
+            return run_pass(access, self.store(), kind=kind, config=config, ports=PassPorts(wedge_repair=ports))
 
     def repairs(self) -> AccountRepairs:
         store = self.store()

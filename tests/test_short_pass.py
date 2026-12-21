@@ -60,7 +60,7 @@ from soundtouch_watchdog.adapters.speaker.key_presser import HttpKeyPresser
 from soundtouch_watchdog.adapters.speaker.preset_storer import HttpPresetStorer, preset_body
 from soundtouch_watchdog.adapters.state import state_store_opener
 from soundtouch_watchdog.application.account_repair import AccountRepairPorts
-from soundtouch_watchdog.application.watch_pass import PassConfig, PassKind, PassOutcome, run_pass
+from soundtouch_watchdog.application.watch_pass import PassConfig, PassKind, PassOutcome, PassPorts, run_pass
 from soundtouch_watchdog.application.wedge_repair import WedgePorts
 from soundtouch_watchdog.domain.account_repair import AccountRepairs, latch_words
 from soundtouch_watchdog.domain.account_report import mark_account_reported
@@ -141,7 +141,11 @@ class Rig:
         wedge = WedgePorts(presser=presser, wait=self.waited.append, monotonic=ManualMonotonic())
         with opener(self.settings) as access:
             return run_pass(
-                access, self.store(), kind=PassKind.SITE, config=self.config(), account_repair=ports, wedge_repair=wedge
+                access,
+                self.store(),
+                kind=PassKind.SITE,
+                config=self.config(),
+                ports=PassPorts(account_repair=ports, wedge_repair=wedge),
             )
 
     def repairs(self) -> AccountRepairs:

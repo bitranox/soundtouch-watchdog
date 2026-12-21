@@ -68,7 +68,7 @@ from soundtouch_watchdog.application.serve import (
     ServeSeams,
 )
 from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses
-from soundtouch_watchdog.application.watch_pass import PassKind, run_pass
+from soundtouch_watchdog.application.watch_pass import PassKind, PassPorts, run_pass
 from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.account_repair import LatchReason, RepairLatch
 from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
@@ -680,7 +680,7 @@ def test_a_pass_with_the_lock_held_past_its_bound_raises_busy_having_read_nothin
                 rig.store,
                 kind=PassKind.SITE,
                 config=serve_config(rig.settings, notifiers=("email", "ntfy")).passes,
-                guard=guard,
+                ports=PassPorts(guard=guard),
             )
     finally:
         release.set()

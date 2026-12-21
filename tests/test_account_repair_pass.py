@@ -48,7 +48,7 @@ from soundtouch_watchdog.adapters.memory.site import FakeSite, FixedClock, Manua
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state import state_store_opener
 from soundtouch_watchdog.application.account_repair import AccountRepairPorts
-from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
+from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, PassPorts, run_pass
 from soundtouch_watchdog.composition import writer_for
 from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, AccountRepairs, LatchReason
 from soundtouch_watchdog.domain.findings import FindingKind
@@ -116,7 +116,7 @@ class Rig:
                 self.store(),
                 kind=kind,
                 config=pass_config(self.settings, notifiers=("email",)),
-                account_repair=ports,
+                ports=PassPorts(account_repair=ports),
             )
 
     def repairs(self) -> AccountRepairs:

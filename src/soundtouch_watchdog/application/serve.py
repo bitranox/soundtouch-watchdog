@@ -186,7 +186,7 @@ from .floor_gate import FloorKind, FloorPolicy, Floors, floors_after, gate
 from .pass_guard import LOCK_WAIT_SLICE_S, LockWait, PassGuard, ProcessDeadline, SiteWaves
 from .site import speaker_waves
 from .state import CorruptNotice, CorruptNotices, FailingPasses
-from .watch_pass import PassKind, fallback_devices, log_pass, run_pass
+from .watch_pass import PassKind, PassPorts, fallback_devices, log_pass, run_pass
 from .wedge_repair import WedgePorts
 from .wifi_set import WifiSetRecorder
 
@@ -1032,11 +1032,13 @@ class ServeLoop:
                 self._ports.store,
                 kind=kind,
                 config=self._config.passes,
-                guard=guard,
-                clock_repair=clocks,
-                account_repair=accounts,
-                wedge_repair=presses,
-                wifi_set=self._wifi_set,
+                ports=PassPorts(
+                    guard=guard,
+                    clock_repair=clocks,
+                    account_repair=accounts,
+                    wedge_repair=presses,
+                    wifi_set=self._wifi_set,
+                ),
             )
 
     def _deliver(self, outcome: PassOutcome, guard: PassGuard) -> None:
