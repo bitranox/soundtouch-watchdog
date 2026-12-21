@@ -910,7 +910,7 @@ class ServeLoop:
             self._for_delivery(guard)
             delivery = self._delivered_or_end(messages)
         settled = settle(gated.routed, taken=_taken(delivery), due=due, held=gated.held)
-        self._sent(gated, delivery, where="serve start", kind=FloorKind.START, named=True)
+        self._sent(gated, delivery, where="serve start", named=True)
         if delivery is not None or settled.anything or gated.held:
             self._record_start(delivery, settled, carried, guard)
 
@@ -1057,7 +1057,7 @@ class ServeLoop:
             self._for_delivery(guard)
             delivery = deliver_each(messages, self._ports.notifiers)
         settled = settle(gated.routed, taken=_taken(delivery), due=_due(outcome, carried), held=gated.held)
-        self._sent(gated, delivery, where="pass", kind=FloorKind.MESSAGE, named=False)
+        self._sent(gated, delivery, where="pass", named=False)
         if carried.recovery and settled.recovered:
             # The owner was told passes complete again (or no notifier is to say it): every streak
             # so far is settled, whether the record below is saved or not (the state's copy then
@@ -1073,11 +1073,11 @@ class ServeLoop:
         policy = FloorPolicy(interval_s=self._config.min_interval_s, site=passes.site, tz=passes.tz)
         return gate(routed, self._floors, kind=kind, now=self._ports.clock.now(), policy=policy)
 
-    def _sent(self, gated: Gated, delivery: Delivery | None, *, where: str, kind: FloorKind, named: bool) -> None:
+    def _sent(self, gated: Gated, delivery: Delivery | None, *, where: str, named: bool) -> None:
         # Memory decides the floors; every save writes them whole.
         at = self._ports.clock.now()
         taken = _taken(delivery)
-        self._floors = floors_after(self._floors, gated, kind=kind, taken=taken, at=at, named=named)
+        self._floors = floors_after(self._floors, gated, taken=taken, at=at, named=named)
         if gated.held:
             logger.info(
                 "%s: message held back by the floor of one message every %d s for: %s",
@@ -1254,7 +1254,7 @@ class ServeLoop:
                 # The report must not end the loop: the pass is already counted as failing.
                 logger.error("the failing-pass report could not be sent: %s", _describe(report_exc))
                 return
-        self._sent(gated, delivery, where="failing-pass report", kind=FloorKind.MESSAGE, named=True)
+        self._sent(gated, delivery, where="failing-pass report", named=True)
         if not gated.own:
             # Every carrier's floor is shut: the report stays due, the next failing pass after the
             # floor opens sends it, and a pass completing first sends the note that names it. What

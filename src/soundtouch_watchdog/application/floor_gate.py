@@ -108,12 +108,14 @@ class Gated:
         routed: Every notifier's routed message: a held one as it was composed, a sent one with the
             note of what was held before it. The gate keeps its own read-only copy.
         held: The notifiers whose message is held back.
+        kind: The floor the routed messages count against; a note sent alone counts against the other.
         notes: The note of what the OTHER floor held, sent alone to a notifier that is sent no
             message of this kind (held, or none due) once that floor opened. It carries no part.
     """
 
     routed: Mapping[str, Routed]
     held: frozenset[str]
+    kind: FloorKind
     notes: Mapping[str, Message] = MappingProxyType({})
 
     def __post_init__(self) -> None:
@@ -175,16 +177,14 @@ def gate(routed: Mapping[str, Routed], floors: Floors, *, kind: FloorKind, now: 
             note = _noted(None, other.joined(own), policy=policy)
             if note is not None:
                 notes[name] = note
-    return Gated(routed=gated, held=frozenset(held), notes=notes)
+    return Gated(routed=gated, held=frozenset(held), kind=kind, notes=notes)
 
 
 def _noted(message: Message | None, floor: MessageFloor, *, policy: FloorPolicy) -> Message | None:
     return with_held_note(message, floor, site=policy.site, interval_s=policy.interval_s, tz=policy.tz)
 
 
-def floors_after(
-    floors: Floors, gated: Gated, *, kind: FloorKind, taken: Collection[str], at: int, named: bool
-) -> Floors:
+def floors_after(floors: Floors, gated: Gated, *, taken: Collection[str], at: int, named: bool) -> Floors:
     """Each notifier's floors once ``gated`` was sent: a held message named, a taken one restarting its floor.
 
     A notifier that took a message restarts the floor that message counts against, and nothing is
@@ -194,8 +194,7 @@ def floors_after(
 
     Args:
         floors: Each notifier's floors before the send.
-        gated: What the gate held back and what it let through.
-        kind: The floor the gated messages count against; a note sent alone counts against the other.
+        gated: What the gate held back and what it let through, and the floor it counts against.
         taken: The notifiers that took what they were sent.
         at: Epoch seconds of the send.
         named: A held message is named in the next one: a start or a failing report, which
@@ -208,12 +207,13 @@ def floors_after(
         >>> from soundtouch_watchdog.domain.digest import Message
         >>> from soundtouch_watchdog.domain.routing import Routed
         >>> start = Routed(message=Message(subject="started", body="b", urgent=False))
-        >>> gated = Gated(routed={"email": start}, held=frozenset())
+        >>> gated = Gated(routed={"email": start}, held=frozenset(), kind=FloorKind.START)
         >>> none = Floors(messages={}, starts={})
-        >>> after = floors_after(none, gated, kind=FloorKind.START, taken=["email"], at=9, named=True)
+        >>> after = floors_after(none, gated, taken=["email"], at=9, named=True)
         >>> dict(after.starts), dict(after.messages)
         ({'email': MessageFloor(last_sent_at=9, held_count=0, held=(), last_held_at=None)}, {})
     """
+    kind = gated.kind
     own = dict(floors.of(kind))
     other = dict(floors.of(kind.other))
     for name in taken:
