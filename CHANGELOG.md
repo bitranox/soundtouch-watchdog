@@ -6,6 +6,17 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+- The Quickstart notebook fails when one of its shell commands fails. An IPython `!` line never
+  raises, so the notebook passed whatever its commands returned; every `!` line is now followed by
+  an assert on its exit code (0, or 1 for the cells that show `fail`).
+- The Quickstart notebook no longer runs `soundtouch_watchdog hello`, a command this CLI does not
+  have.
+- The Quickstart notebook installs the checkout it runs in, so CI's notebook job tests the commit
+  under test rather than the code already on GitHub's default branch. Outside a checkout it still
+  installs from GitHub. The installs run as argument lists, so a checkout path containing a space
+  reaches uv as one argument.
+
 ## [0.4.1] - 2026-12-21
 
 ### Fixed
