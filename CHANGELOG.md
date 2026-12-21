@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-21
+
 ### Fixed
 - The Quickstart notebook fails when one of its shell commands fails. An IPython `!` line never
   raises, so the notebook passed whatever its commands returned; every `!` line is now followed by
