@@ -22,6 +22,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   notifier had taken it yet, say while mail delivery failed) says the speaker was released. It
   used to say the watchdog will not press it again and to ask for the restart and the
   `release-speaker` run already done.
+- A speaker that answers `/now_playing` without naming a source after a POWER press is read as
+  not answering, as the configuration documents ("nothing named"). It used to count as playing
+  a source of its own, which ended the press `woke`, turned the repairs off until `repair-reset`
+  and sent an urgent report.
 
 ## [0.4.1] - 2026-12-21
 

@@ -10,6 +10,7 @@ from dataclasses import replace
 
 import pytest
 
+from soundtouch_watchdog.adapters.speaker.parse import parse_now_playing
 from soundtouch_watchdog.domain.readings import RADIO_SOURCE, DeviceRef, NowPlaying, SpeakerInfo, SpeakerReading
 from soundtouch_watchdog.domain.repair_types import RefusalReason
 from soundtouch_watchdog.domain.wedge_repair import (
@@ -54,6 +55,8 @@ def _record(result: WedgeResult, *, at: int = 0, reported: bool = False) -> Wedg
         pytest.param(SpeakerReading(DEVICE, reachable=False), AfterPress.UNREAD, id="unreachable"),
         pytest.param(replace(ANSWERS, info=None), AfterPress.UNREAD, id="no-info"),
         pytest.param(replace(ANSWERS, playing=None), AfterPress.UNREAD, id="named-nothing"),
+        pytest.param(replace(ANSWERS, playing=NowPlaying("", OWN)), AfterPress.UNREAD, id="no-source"),
+        pytest.param(replace(ANSWERS, playing=NowPlaying("", MASTER)), AfterPress.UNREAD, id="no-source-other-id"),
         pytest.param(replace(ANSWERS, wedged=True, playing=None), AfterPress.STILL_WEDGED, id="event-in-wrong-state"),
         pytest.param(
             replace(ANSWERS, wedged=True, playing=NowPlaying("SETUP", OWN)), AfterPress.STILL_WEDGED, id="setup"
@@ -68,6 +71,14 @@ def _record(result: WedgeResult, *, at: int = 0, reported: bool = False) -> Wedg
 )
 def test_the_read_after_the_press_is_classified(reading: SpeakerReading | None, expected: AfterPress) -> None:
     assert after_press(reading) is expected
+
+
+def test_a_now_playing_answer_without_a_source_reads_as_naming_nothing() -> None:
+    # Through the real parse: a nowPlaying with no source attribute names nothing, so the read
+    # after the press is unread, never playback that would latch the site.
+    playing = parse_now_playing(f'<nowPlaying deviceID="{OWN}"/>'.encode())
+    assert playing is not None
+    assert after_press(replace(ANSWERS, playing=playing)) is AfterPress.UNREAD
 
 
 def test_a_box_read_under_its_address_is_judged_by_its_own_id() -> None:
@@ -330,6 +341,7 @@ def test_a_press_its_after_press_read_saw_in_standby_is_judged_by_a_later_readin
         pytest.param(replace(ANSWERS, playing=NowPlaying(RADIO_SOURCE, MASTER)), WedgeResult.WOKE, id="house-zone"),
         pytest.param(replace(ANSWERS, radio_ready=False, playing=NowPlaying("AUX", OWN)), WedgeResult.WOKE, id="aux"),
         pytest.param(ANSWERS, WedgeResult.HELD, id="held"),
+        pytest.param(replace(ANSWERS, playing=NowPlaying("", OWN)), WedgeResult.HELD, id="no-source"),
         pytest.param(replace(ANSWERS, wedged=True), WedgeResult.DID_NOT_HOLD, id="still-wedged"),
     ],
 )

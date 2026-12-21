@@ -155,7 +155,8 @@ def after_press(reading: SpeakerReading | None) -> AfterPress:
     """Classify the read made right after a press.
 
     A speaker playing internet radio under another speaker's device id plays that speaker's stream:
-    the house zone took it in on its wake. Any other source but standby is playback of its own.
+    the house zone took it in on its wake. Any other source but standby is playback of its own;
+    an answer that names no source is unread, like no answer.
 
     Args:
         reading: The read after the settle; ``None`` when none was made.
@@ -175,7 +176,8 @@ def after_press(reading: SpeakerReading | None) -> AfterPress:
     if reading.wedged:
         return AfterPress.STILL_WEDGED
     playing = reading.playing
-    if playing is None:
+    # An answer with no source (the parse keeps a missing attribute as "") names nothing either.
+    if playing is None or not playing.source:
         return AfterPress.UNREAD
     if playing.source == STANDBY_SOURCE:
         return AfterPress.STANDBY
