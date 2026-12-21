@@ -18122,17 +18122,18 @@ scratch tool, never committed.
    or newer, and `sqlite3`'s `autocommit=`, 3.12 or newer, so no other interpreter is needed). It keys both sides by (address, wall-clock minute) and reports per
    address the minutes each side holds and lost and slow found by both, by one side only, or (a
    minute the old sampler calls lost and the new one "no login": a changed host key, a refused
-   connection or login (D-34), or a local failure) reclassified. The rule, fixed before the run (D-23; Q8 asks the owner, before the run,
-   whether it stays as it is): an address is alike when lost and
-   slow each disagree on at most 2 plus 5 % of the minutes either side found. Every address alike:
+   connection or login (D-34), or a local failure) reclassified. The rule, fixed before the run (D-23 and Q8's answer): an address is alike when lost
+   and slow each disagree on at most 2 plus 5 % of the minutes either side found, the new side holds
+   at least 99 % of the minutes the old log holds, and on at least 99 % of the shared minutes
+   `reachable`, `connected`, BSSID and frequency agree and the signal agrees within 8 dB. Every address alike:
    M3 starts. Any address not alike: M3 waits, the minutes that disagree are read from both sides
    and the cause is found before the cut-over is planned.
-6. **Afterwards** sampling stays on or is switched off on the owner's word (Q7). The old sampler
-   stays until the cut-over (CP-3).
+6. **Afterwards** sampling is switched off again (Q7's answer) and comes back at the cut-over
+   (CP-3), until which the old sampler stays.
 
-The script (tested in scratch against a real schema-v1 database and a partly gzipped old log: four
-tests, and a battery of four arms - no reclassification, the margin off, minutes not floored, old-only
-minutes not counted - every one killed):
+The script (tested in scratch against a real schema-v1 database and a partly gzipped old log, with
+a battery of 22 mutation arms, every one killed, and replayed over two real days of the old log: a
+faithful copy is alike; every other minute missing, a wrong frequency and a signal 20 dB off are not):
 
 Create `$SCR/compare_wifi_samples.py`, copy it to the site and run it there:
 
@@ -18149,12 +18150,21 @@ database is opened read-only. Both are keyed by (address, wall-clock minute). Th
 counted a minute lost whenever ssh did not exit 0; the new one says lost only when ssh did not get
 in (255) or ran out of time, and "no login" for a changed host key, a refused connection or login
 (D-34) or a local failure, so a minute the old log calls lost and the new one calls "no login" is
-counted apart, not as a disagreement.
+counted apart, not as a lost or slow disagreement.
+
+An address is alike when all three checks hold (fixed before the run, owner, 2026-12-21):
+
+- lost_slow: lost and slow each disagree on at most 2 + 5 % of the minutes either side found;
+- coverage: the new side holds at least 99 % of the minutes the old side holds;
+- fields: on at least 99 % of the shared minutes reachable, connected, BSSID and frequency are equal
+  and the signal differs by at most 8 dB. A value only one side has is a difference, and sides that
+  never both hold a link compared nothing, which is not alike.
 
 Memory: the old log's minutes inside the window, one small tuple per (address, minute); the
 database rows are streamed. Two days of three speakers are about 8640 entries.
 
-Exit codes: 0 compared (the verdict is in the output), 2 an input could not be read.
+Exit codes: 0 compared (the verdict is in the output), 2 an input could not be read or the window
+holds no minute.
 """
 
 from __future__ import annotations
@@ -18178,6 +18188,25 @@ class Minute:
     lost: bool
     slow: bool
     no_login: bool
+    reachable: bool
+    connected: bool | None = None
+    bssid: str | None = None
+    freq_mhz: int | None = None
+    signal_dbm: int | None = None
+
+
+#: The largest signal difference that still agrees. On 14 days of the old log no speaker moved by more
+#: from one minute to the next on more than 0.33 % of its minutes (at 6 dB one did on 1.11 %).
+SIGNAL_TOLERANCE_DB = 8
+
+
+def _link(connected: object, bssid: object, freq_mhz: object, signal_dbm: object) -> dict[str, object]:
+    return {
+        "connected": None if connected is None else bool(connected),
+        "bssid": str(bssid).lower() if bssid else None,
+        "freq_mhz": freq_mhz,
+        "signal_dbm": signal_dbm,
+    }
 
 
 def _lines(path: Path) -> Iterator[str]:
@@ -18200,7 +18229,11 @@ def old_minutes(paths: list[Path], *, since: int, until: int) -> tuple[dict[tupl
                 continue
             if since <= ts < until:
                 ok = bool(record.get("ssh_ok"))
-                found[(ip, ts)] = Minute(lost=not ok, slow=ok and not record.get("reachable"), no_login=False)
+                reachable = bool(record.get("reachable"))
+                link = _link(*(record.get(key) for key in ("connected", "bssid", "freq_mhz", "signal_dbm")))
+                found[(ip, ts)] = Minute(
+                    lost=not ok, slow=ok and not reachable, no_login=False, reachable=reachable, **link
+                )
     return found, torn
 
 
@@ -18209,14 +18242,17 @@ def new_minutes(db: Path, *, since: int, until: int) -> Iterator[tuple[tuple[str
     connection = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, autocommit=True)
     try:
         rows = connection.execute(
-            "SELECT ip, ts, ssh_outcome, reachable FROM sample WHERE ts >= ? AND ts < ? ORDER BY ip, ts",
+            "SELECT ip, ts, ssh_outcome, reachable, connected, bssid, freq_mhz, signal_dbm FROM sample"
+            " WHERE ts >= ? AND ts < ? ORDER BY ip, ts",
             (since, until),
         )
-        for ip, ts, outcome, reachable in rows:
+        for ip, ts, outcome, reachable, *link in rows:
             minute = Minute(
                 lost=outcome == "lost",
                 slow=outcome == "ok" and not reachable,
                 no_login=outcome in ("hostkey", "refused", "unusable"),
+                reachable=bool(reachable),
+                **_link(*link),
             )
             yield (ip, ts), minute
     finally:
@@ -18241,6 +18277,7 @@ def compare(
             continue
         count["both_minutes"] += 1
         _tally(count, theirs, mine)
+        _tally_fields(count, theirs, mine)
     for key, theirs in old.items():
         count = by_ip.setdefault(key[0], Counter())
         count["old_minutes"] += 1
@@ -18264,8 +18301,36 @@ def _tally(count: Counter[str], theirs: Minute, mine: Minute) -> None:
             count[f"{name}_new_only"] += 1
 
 
+def _tally_fields(count: Counter[str], theirs: Minute, mine: Minute) -> None:
+    count["link_minutes"] += theirs.connected is not None and mine.connected is not None
+    differing = [
+        name for name in ("reachable", "connected", "bssid", "freq_mhz") if getattr(theirs, name) != getattr(mine, name)
+    ]
+    if _signals_differ(theirs.signal_dbm, mine.signal_dbm):
+        differing.append("signal_dbm")
+    for name in differing:
+        count[f"{name}_differs"] += 1
+    count["fields_differ_minutes"] += bool(differing)
+
+
+def _signals_differ(a: int | None, b: int | None) -> bool:
+    if a is None or b is None:
+        return a is not b
+    return abs(a - b) > SIGNAL_TOLERANCE_DB
+
+
+def checks(count: Counter[str]) -> dict[str, bool]:
+    """The pre-registered rule's three checks for one address."""
+    shared, old = count["both_minutes"], count["old_minutes"]
+    return {
+        "lost_slow": alike(count),
+        "coverage": old > 0 and shared * 100 >= old * 99,
+        "fields": count["link_minutes"] > 0 and count["fields_differ_minutes"] * 100 <= shared,
+    }
+
+
 def alike(count: Counter[str]) -> bool:
-    """The pre-registered rule: per address, lost and slow disagree on at most 2 + 5 % of the minutes either found."""
+    """The lost and slow check: per address, lost and slow disagree on at most 2 + 5 % of the minutes either found."""
     for name in ("lost", "slow"):
         either = count[f"{name}_both"] + count[f"{name}_old_only"] + count[f"{name}_new_only"]
         if count[f"{name}_old_only"] + count[f"{name}_new_only"] > 2 + either // 20:
@@ -18291,8 +18356,16 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, sqlite3.Error) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    data = {ip: {**dict(sorted(count.items())), "alike": alike(count)} for ip, count in sorted(by_ip.items())}
-    print(json.dumps({"ok": True, "command": "compare", "data": data, "skipped": {"torn_lines": torn}}, indent=1))
+    if not by_ip:
+        print("error: neither side holds a minute in the window", file=sys.stderr)
+        return 2
+    data = {}
+    for ip, count in sorted(by_ip.items()):
+        verdicts = checks(count)
+        data[ip] = {**dict(sorted(count.items())), "checks": verdicts, "alike": all(verdicts.values())}
+    verdict = all(entry["alike"] for entry in data.values())
+    envelope = {"ok": True, "command": "compare", "alike": verdict, "data": data, "skipped": {"torn_lines": torn}}
+    print(json.dumps(envelope, indent=1))
     return 0
 
 
@@ -18818,6 +18891,7 @@ of the main checkout records the reasons, and either is reopened on the owner's 
 - **Q7. After CP-2, does sampling stay on until the cut-over?** Upside of leaving it on: M3 is built
   against real samples, and the cut-over finds a populated database. Downside: two ssh logins a
   minute per Wi-Fi speaker continue until CP-3. Recommended: leave it on.
+  **Answered 2026-12-21: switch it off** after the two days, on again at the cut-over.
 - **Q8. Does CP-2's comparison rule (D-23) stay as it is? Asked before the CP-2 run starts.** The
   rule judges only lost and slow. The measured base rate (design section 2: 6 lost samples in 60894,
   three speakers, two weeks, about one in 10000 minutes; slow was not counted there) expects about
@@ -18844,3 +18918,6 @@ of the main checkout records the reasons, and either is reopened on the owner's 
   tests and arms before the run.
   Recommended: (c), because only fields that have a value every minute can tell a working sampler
   from a broken one in two days at this base rate; D-23's lost and slow rule stays beside it.
+  **Answered 2026-12-21: (c), with 8 dB instead of 6.** Measured on 14 days of the old log, readings
+  a minute apart differ by more than 6 dB on up to 1.11 % of a speaker's minutes and by more than
+  8 dB on up to 0.33 %; readings 1 to 40 seconds apart (45 per speaker) never differed by more than 6 dB.
