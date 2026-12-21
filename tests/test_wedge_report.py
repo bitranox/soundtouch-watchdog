@@ -11,7 +11,7 @@ from datetime import UTC
 
 import pytest
 
-from soundtouch_watchdog.application.serve import recorded_state
+from soundtouch_watchdog.application.serve import SendRecord, recorded_state
 from soundtouch_watchdog.application.state import CorruptNotices, FailingPasses, StoredState
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome
 from soundtouch_watchdog.domain.account_repair import AccountRepairs, latch_words
@@ -263,11 +263,8 @@ def test_the_delivery_record_marks_a_settled_press_reported() -> None:
     state = recorded_state(
         loaded,
         _outcome(loaded),
-        None,
-        settled=settled,
-        configured=(),
+        SendRecord(delivery=None, settled=settled, notices=CorruptNotices(), configured=()),
         at=T0 + 5,
         failing=FailingPasses(),
-        notices=CorruptNotices(),
     )
     assert state.account_repairs.wedges[SPEAKER].reported

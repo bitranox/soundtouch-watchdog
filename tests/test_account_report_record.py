@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from soundtouch_watchdog.application.serve import recorded_state
+from soundtouch_watchdog.application.serve import SendRecord, recorded_state
 from soundtouch_watchdog.application.state import CorruptNotices, FailingPasses, StoredState
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome
 from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, AccountRepairs
@@ -68,12 +68,11 @@ def test_a_report_a_carrier_took_is_marked_reported() -> None:
     state = recorded_state(
         loaded,
         _outcome(loaded),
-        None,
-        settled=_settled(AccountRepairKey(ACCOUNT, T0)),
-        configured=(),
+        SendRecord(
+            delivery=None, settled=_settled(AccountRepairKey(ACCOUNT, T0)), notices=CorruptNotices(), configured=()
+        ),
         at=T0 + 5,
         failing=FailingPasses(),
-        notices=CorruptNotices(),
     )
     assert state.account_repairs.records[ACCOUNT].reported
 
@@ -83,11 +82,10 @@ def test_a_newer_repair_made_while_the_message_was_out_stays_owed() -> None:
     state = recorded_state(
         newer,
         _outcome(_with(HELD)),
-        None,
-        settled=_settled(AccountRepairKey(ACCOUNT, T0)),
-        configured=(),
+        SendRecord(
+            delivery=None, settled=_settled(AccountRepairKey(ACCOUNT, T0)), notices=CorruptNotices(), configured=()
+        ),
         at=T0 + 700,
         failing=FailingPasses(),
-        notices=CorruptNotices(),
     )
     assert state.account_repairs.records[ACCOUNT].owes_report
