@@ -52,7 +52,7 @@ class ReleaseRequest:
     """Which speaker, who asked, and the clock that says when.
 
     Attributes:
-        device_id: The speaker to release, by its device id.
+        device_id: The speaker to release, by its device id in any case.
         by: Who ran it, as the log line and the output name them: a name the caller gives, not
             proof of who ran it.
         clock: Read once, under the lock and after the wait for it.
@@ -119,8 +119,10 @@ def run_release_speaker(store: StateStore, *, config: ReleaseConfig, request: Re
         now = request.clock()
         repairs = prior.account_repairs
         held = tuple(sorted(repairs.held_speakers(), key=lambda entry: entry.device_id))
-        released = next((entry for entry in held if entry.device_id == request.device_id), None)
-        after = repairs.hold_released(request.device_id)
+        # In any case, as repair names a speaker by its device id; released under the id the state holds.
+        named = request.device_id.casefold()
+        released = next((entry for entry in held if entry.device_id.casefold() == named), None)
+        after = repairs if released is None else repairs.hold_released(released.device_id)
         saved = after != repairs
         if saved:
             store.save(dataclasses.replace(prior, account_repairs=after))

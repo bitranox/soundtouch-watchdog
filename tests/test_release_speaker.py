@@ -154,6 +154,20 @@ def test_release_speaker_json_names_the_speaker_and_what_stays_held(cli_runner: 
     }
 
 
+def test_a_device_id_in_lower_case_releases_the_held_speaker(cli_runner: CliRunner, tmp_path: Path) -> None:
+    # The id check accepts either case, and repair names a speaker by its device id in any case;
+    # the speaker is released under the id the state holds, which the output repeats.
+    data = _data(tmp_path)
+    _saved(data, HELD)
+    result = _run(cli_runner, data, KITCHEN.lower(), as_json=True)
+    assert result.exit_code == 0, result.output
+    released = _envelope(result)["data"]["released"]
+    assert (released["device_id"], released["name"]) == (KITCHEN, "Kitchen")
+    after = _repairs(data)
+    assert after.held_speakers() == (WedgeEntry(HALL, HELD.wedges[HALL]),)
+    assert set(after.wedges) == set(HELD.wedges)
+
+
 @pytest.mark.parametrize("device_id", [PRESSING, "F0F0000000FF"], ids=["holds-nothing", "unknown"])
 def test_a_speaker_that_is_not_held_is_refused_and_the_held_ones_are_listed(
     cli_runner: CliRunner, tmp_path: Path, device_id: str

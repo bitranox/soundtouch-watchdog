@@ -16,6 +16,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   under test rather than the code already on GitHub's default branch. Outside a checkout it still
   installs from GitHub. The installs run as argument lists, so a checkout path containing a space
   reaches uv as one argument.
+- `release-speaker` accepts the device id in any case, as `repair --speaker` does: a held speaker
+  named in lower case is released. It used to answer "not held" and list the same speaker as held.
 
 ## [0.4.1] - 2026-12-21
 
