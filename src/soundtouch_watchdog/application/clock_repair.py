@@ -249,10 +249,13 @@ class _Step:
         if result is ClockRepairResult.HELD:
             self.held[device.device_id] = verify
         source = next((a.source for a in attempts if a.ok), None)
-        record = _record(
-            at, result, fresh, detail=_joined("", attempts, limit=FIELD_LIMIT), source=source, after=verify.epoch
+        record = replace(
+            _record(at, result, fresh, detail=_joined("", attempts, limit=FIELD_LIMIT)),
+            source=source,
+            clock_after=verify.epoch,
+            fix=_fix(attempts),
         )
-        self._keep_live(device, replace(record, fix=_fix(attempts)), prior=prior, said=_joined("", attempts))
+        self._keep_live(device, record, prior=prior, said=_joined("", attempts))
         return True
 
     def _keep_live(
@@ -298,21 +301,14 @@ class _Step:
         )
 
 
-def _record(
-    at: int,
-    result: ClockRepairResult,
-    fresh: ClockReading,
-    *,
-    detail: str,
-    source: str | None = None,
-    after: int | None = None,
-) -> ClockRepairRecord:
+def _record(at: int, result: ClockRepairResult, fresh: ClockReading, *, detail: str) -> ClockRepairRecord:
+    # Before a verify read nothing held and nothing was read after: the verified attempt sets both.
     return ClockRepairRecord(
         at=at,
         result=result,
         clock_before=fresh.epoch,
-        source=source,
-        clock_after=after,
+        source=None,
+        clock_after=None,
         detail=detail,
         reported=False,
     )
