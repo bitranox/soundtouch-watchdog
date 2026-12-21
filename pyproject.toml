@@ -165,8 +165,10 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel"]
 "tests/*.py" = ["T20", "S101", "S105", "S106", "S108", "FBT001", "FBT003", "PLR0913", "PLR2004", "PLC0415"]
 # CLI: Click framework injects boolean params; commands have many options
 "src/soundtouch_watchdog/adapters/cli/**/*.py" = ["FBT001", "FBT002", "PLR0913"]
-# Protocols/adapters: many-param signatures by design
-"src/soundtouch_watchdog/application/*.py" = ["PLR0913"]
+# ports.py: SendEmail and DeployConfiguration mirror send_email and deploy_configuration, a published API
+# (exported from composition, documented in README "Programmatic Email Usage"); the rest of application/ obeys PLR0913.
+"src/soundtouch_watchdog/application/ports.py" = ["PLR0913"]
+# Adapters: click callbacks take one parameter per option; several helpers here still need bundling
 "src/soundtouch_watchdog/adapters/config/*.py" = ["PLR0913"]
 "src/soundtouch_watchdog/adapters/email/*.py" = ["PLR0913"]
 "src/soundtouch_watchdog/adapters/memory/*.py" = ["PLR0913"]
