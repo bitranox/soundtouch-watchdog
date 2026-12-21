@@ -231,6 +231,20 @@ def test_a_read_that_is_not_wedged_presses_nothing(reads: list[tuple[int, bytes]
     assert (record.result, record.by_dry_run) == (WedgeResult.CLEARED, False)
 
 
+@pytest.mark.parametrize("unused", ["presets", "sources", "clock_time"])
+def test_an_endpoint_the_step_does_not_use_cannot_clear_a_wedged_read(unused: str) -> None:
+    # The step decides on /info and /now_playing alone; a failure of any other endpoint (a 404
+    # here) is no answer about the wedge, so the speaker read wedged twice is pressed.
+    step = _Step(reads=[SETUP, SETUP])
+    setattr(step.site.speakers[TARGET.ip], unused, None)
+    run, repairs = step.run()
+    result = run_press(PLAN, repairs, run=run)
+    assert step.events() == [NP, "WAIT 5", NP, "SAVE in-progress", KEY, KEY, "WAIT 5", NP]
+    assert result.repairs.wedges[TARGET.device_id].result is WedgeResult.PRESSED
+    paths = {r.rsplit("/", 1)[-1] for r in step.site.requests if r.startswith("GET http://192.0.2.11:8090/")}
+    assert paths == {"info", "now_playing"}
+
+
 DRY_STEPS = pytest.mark.parametrize(
     ("policy", "live"), [(replace(LIVE, dry_run=True), True), (LIVE, False)], ids=["dry-run", "no-presser"]
 )

@@ -148,7 +148,7 @@ def _pressed(plan: PressPlan, repairs: AccountRepairs, *, run: WedgeRepairRun) -
     for read in (1, 2):
         if read == 2:  # noqa: PLR2004 - the second of the two reads
             wait(run.policy.settle_s)
-        if not _wedged(run.reader.read(plan.device)):
+        if not _wedged(run.reader.read_now_playing(plan.device)):
             detail = f"read {read} before the press did not read wedged"
             # A dry run's cleared step must never hold back the first live press: the record says so.
             return _record(plan, at, WedgeResult.CLEARED, detail, dry_reads=presser is None)
@@ -159,7 +159,7 @@ def _pressed(plan: PressPlan, repairs: AccountRepairs, *, run: WedgeRepairRun) -
     if not attempt.may_have_pressed:
         return _record(plan, at, WedgeResult.PRESS_FAILED, attempt.detail)
     wait(run.policy.settle_s)
-    return _after(plan, at, attempt, run.reader.read(plan.device), settle_s=run.policy.settle_s)
+    return _after(plan, at, attempt, run.reader.read_now_playing(plan.device), settle_s=run.policy.settle_s)
 
 
 def _wedged(reading: SpeakerReading) -> bool:

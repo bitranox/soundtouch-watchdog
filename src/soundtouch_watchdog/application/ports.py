@@ -148,6 +148,13 @@ class SpeakerReader(Protocol):
 
     def read(self, device: DeviceRef) -> SpeakerReading: ...
 
+    def read_now_playing(self, device: DeviceRef) -> SpeakerReading:
+        """Read only the speaker's id and what it plays (``info``, ``wedged``, ``playing``): the wedge step's read.
+
+        A failure of an endpoint this read does not use cannot make the speaker unreachable here.
+        """
+        ...
+
     def read_clock(self, device: DeviceRef) -> ClockReading:
         """Read only the speaker's clock, stamped with the watchdog's wall time when the read ended."""
         ...

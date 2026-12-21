@@ -35,6 +35,11 @@ if TYPE_CHECKING:
 __all__ = ["SPEAKER_PORT", "HttpSpeakerReader", "NetworkSpeakerReader"]
 
 SPEAKER_PORT = 8090
+#: What a speaker that did not answer, or answered garbage, raises from a GET and its parse.
+#: httpx2.InvalidURL is NOT a subclass of HTTPError; the URL is built from the device's IP
+#: (validated at the AfterTouch client boundary), but catching it too means a future untrusted IP
+#: still reads as unreachable instead of aborting the whole pass.
+_UNANSWERED = (httpx2.HTTPError, httpx2.InvalidURL, SpeakerBodyError)
 
 
 def _wall_seconds() -> int:
@@ -88,10 +93,7 @@ class HttpSpeakerReader:
             wedged = wedged_by(playing)
             clock_epoch, clock_read_at = self._clock(device, deadline)
             network = self._network_info(device, info, deadline)
-        except (httpx2.HTTPError, httpx2.InvalidURL, SpeakerBodyError) as exc:
-            # httpx2.InvalidURL is NOT a subclass of HTTPError; the URL is built from the device's
-            # IP (validated at the AfterTouch client boundary), but catching it here too means a
-            # future untrusted IP still reads as unreachable instead of aborting the whole pass.
+        except _UNANSWERED as exc:
             return SpeakerReading(device=device, reachable=False, error=describe_exception(exc))
         return SpeakerReading(
             device=device,
@@ -106,6 +108,23 @@ class HttpSpeakerReader:
             network=network,
         )
 
+    def read_now_playing(self, device: DeviceRef) -> SpeakerReading:
+        """Read only ``/info`` and ``/now_playing``, under a deadline of its own: what the wedge step decides on.
+
+        The wedge repair reads a speaker twice before its POWER press and once after it, and each
+        read decides on the speaker's own id and on what it plays. A failure of an endpoint it
+        does not use (``/presets``, ``/sources``, ``/clockTime``) is no answer about the wedge, so
+        those are not read: the reading carries ``info``, ``wedged`` and ``playing`` only, and is
+        no reading a pass classifies. It is unreachable as :meth:`read` is, for these two GETs.
+        """
+        deadline = Deadline.after(self._budget_s, clock=self._monotonic)
+        try:
+            info = parse_info(self._get(device, "/info", deadline))
+            playing = parse_now_playing(self._get(device, "/now_playing", deadline, keep_error_body=True))
+        except _UNANSWERED as exc:
+            return SpeakerReading(device=device, reachable=False, error=describe_exception(exc))
+        return SpeakerReading(device=device, reachable=True, info=info, wedged=wedged_by(playing), playing=playing)
+
     def read_clock(self, device: DeviceRef) -> ClockReading:
         """Read only ``/clockTime``, under a deadline of its own, and stamp it with the wall clock.
 
@@ -115,14 +134,14 @@ class HttpSpeakerReader:
         deadline = Deadline.after(self._budget_s, clock=self._monotonic)
         try:
             epoch = parse_clock(self._get(device, "/clockTime", deadline))
-        except httpx2.HTTPError, httpx2.InvalidURL, SpeakerBodyError:
+        except _UNANSWERED:
             epoch = None
         return ClockReading(epoch=epoch, read_at=self._now())
 
     def _clock(self, device: DeviceRef, deadline: Deadline) -> tuple[int | None, int | None]:
         try:
             epoch = parse_clock(self._get(device, "/clockTime", deadline))
-        except httpx2.HTTPError, httpx2.InvalidURL, SpeakerBodyError:
+        except _UNANSWERED:
             # Whatever failed, a spent budget is the speaker's fault, not the clock's.
             if deadline.expired():
                 raise
@@ -188,5 +207,5 @@ class NetworkSpeakerReader(HttpSpeakerReader):
         # answered all five reads unreachable over a read only the Wi-Fi set needs (plan M2).
         try:
             return parse_network_info(self._get(device, "/networkInfo", deadline))
-        except httpx2.HTTPError, httpx2.InvalidURL, SpeakerBodyError:
+        except _UNANSWERED:
             return None

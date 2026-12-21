@@ -26,6 +26,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   not answering, as the configuration documents ("nothing named"). It used to count as playing
   a source of its own, which ended the press `woke`, turned the repairs off until `repair-reset`
   and sent an urgent report.
+- The POWER-press repair's reads ask a speaker only for `/info` and `/now_playing`, what they
+  decide on. A failed request for its presets, sources or clock no longer ends the repair
+  "cleared" with a note in the speaker's `wedged` alert saying it did not read wedged, which
+  also held the speaker back from a press for one `back_off_s`.
 
 ## [0.4.1] - 2026-12-21
 
