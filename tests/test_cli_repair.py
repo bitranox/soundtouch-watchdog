@@ -36,6 +36,7 @@ from soundtouch_watchdog.adapters.config.watchdog import (
     pass_budget,
     pass_config,
     state_file,
+    state_lock_wait_s,
 )
 from soundtouch_watchdog.adapters.memory.account_fixtures import (
     ACCOUNT,
@@ -53,6 +54,7 @@ from soundtouch_watchdog.adapters.memory.account_fixtures import (
 )
 from soundtouch_watchdog.adapters.memory.serve import RecordingTimers, refuse_exit
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, FixedClock, ManualMonotonic, RequestClock
+from soundtouch_watchdog.adapters.memory.state import HeldElsewhere
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state import FileStateStore
 from soundtouch_watchdog.application.account_repair import AccountRepairPorts
@@ -82,7 +84,7 @@ if TYPE_CHECKING:
 
     from click.testing import CliRunner, Result
 
-    from soundtouch_watchdog.application.ports import RepairWriter
+    from soundtouch_watchdog.application.ports import RepairWriter, StateStore
     from soundtouch_watchdog.application.state import StoredState
     from soundtouch_watchdog.domain.repair_types import AdoptAttempt, RepairWrite
 
@@ -907,20 +909,36 @@ def test_a_hung_repair_command_ends_at_the_pass_deadline(rig: Rig) -> None:
 # --- the command line -----------------------------------------------------------------------------
 
 
-def _factory(data: dict[str, Any], site: FakeSite) -> Callable[[], AppServices]:
+def _factory(
+    data: dict[str, Any], site: FakeSite, *, store: Callable[[StateStore], StateStore] | None = None
+) -> Callable[[], AppServices]:
     config = Config(data, {})
 
     def get_config(**_kwargs: Any) -> Config:
         return config
 
     def build() -> AppServices:
-        return dataclasses.replace(build_testing(site=site, now=NOW), get_config=get_config)
+        services = dataclasses.replace(build_testing(site=site, now=NOW), get_config=get_config)
+        if store is None:
+            return services
+        opened, wrap = services.open_state_store, store
+
+        def open_state_store(settings: WatchdogSettings, *, create: bool) -> StateStore:
+            return wrap(opened(settings, create=create))
+
+        return dataclasses.replace(services, open_state_store=open_state_store)
 
     return build
 
 
-def _cli(cli_runner: CliRunner, rig: Rig, data: dict[str, Any], *args: str) -> Result:
-    return cli_runner.invoke(cli_mod.cli, list(args), obj=_factory(data, rig.site))
+def _cli(
+    cli_runner: CliRunner,
+    rig: Rig,
+    data: dict[str, Any],
+    *args: str,
+    store: Callable[[StateStore], StateStore] | None = None,
+) -> Result:
+    return cli_runner.invoke(cli_mod.cli, list(args), obj=_factory(data, rig.site, store=store))
 
 
 def _envelope(result: Result) -> dict[str, Any]:
@@ -1044,6 +1062,33 @@ def test_the_command_says_it_waits_for_the_state_lock(cli_runner: CliRunner, tmp
     ) in result.stderr.splitlines()
 
 
+def test_a_lock_held_past_the_bound_exits_2_changing_nothing(cli_runner: CliRunner, tmp_path: Path) -> None:
+    # The refusal's line as run_or_refuse_state and state_error_refusal word it.
+    data = _data(tmp_path)
+    rig = _armed(tmp_path, data)
+    path = state_file(rig.settings.state)
+    before = path.read_bytes()
+    held: list[HeldElsewhere] = []
+
+    def held_elsewhere(store: StateStore) -> StateStore:
+        held.append(HeldElsewhere(store))
+        return held[-1]
+
+    try:
+        result = _cli(cli_runner, rig, data, "repair", "--speaker", TARGET.device_id, "--json", store=held_elsewhere)
+    finally:
+        for store in held:
+            store.__exit__(None, None, None)
+    assert result.exit_code == 2, result.output
+    lock = path.with_name("state.json.lock")
+    message = f"the state lock {lock} stayed held for {state_lock_wait_s(rig.settings):g} s; nothing was changed"
+    assert f"Error: {message}" in result.stderr.splitlines()
+    error = _envelope(result)["error"]
+    assert (error["kind"], error["message"]) == ("lock", message)
+    assert path.read_bytes() == before
+    assert rig.site.adopted == []
+
+
 def test_without_a_state_file_it_exits_78_naming_the_path(cli_runner: CliRunner, tmp_path: Path) -> None:
     data = _data(tmp_path)
     rig = Rig(site=account_site(), settings=load_watchdog_settings(data))
@@ -1064,6 +1109,7 @@ def test_a_corrupt_state_file_exits_2_and_is_left_for_serve(cli_runner: CliRunne
     error = _envelope(result)["error"]
     assert error["kind"] == "state"
     assert str(path) in error["message"]
+    assert f"Error: {error['message']}" in result.stderr.splitlines()
     assert path.read_bytes() == b"not json"
     assert rig.site.adopted == []
 

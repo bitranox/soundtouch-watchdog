@@ -17,8 +17,9 @@ import pytest
 from lib_layered_config import Config
 
 from soundtouch_watchdog.adapters import cli as cli_mod
-from soundtouch_watchdog.adapters.config.watchdog import load_watchdog_settings, state_file
+from soundtouch_watchdog.adapters.config.watchdog import load_watchdog_settings, state_file, state_lock_wait_s
 from soundtouch_watchdog.adapters.memory.site import FixedClock
+from soundtouch_watchdog.adapters.memory.state import HeldElsewhere
 from soundtouch_watchdog.adapters.state import FileStateStore
 from soundtouch_watchdog.composition import AppServices, build_testing
 from soundtouch_watchdog.domain.account_repair import AccountRepairs, WedgeEntry
@@ -30,6 +31,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from click.testing import CliRunner, Result
+
+    from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+    from soundtouch_watchdog.application.ports import StateStore
 
 NOW = 1_790_519_120
 KITCHEN = "F0F000000001"
@@ -82,21 +86,38 @@ def _repairs(data: dict[str, Any]) -> AccountRepairs:
         return store.load().account_repairs
 
 
-def _factory(data: dict[str, Any]) -> Callable[[], AppServices]:
+def _factory(
+    data: dict[str, Any], *, store: Callable[[StateStore], StateStore] | None = None
+) -> Callable[[], AppServices]:
     config = Config(data, {})
 
     def get_config(**_kwargs: Any) -> Config:
         return config
 
     def build() -> AppServices:
-        return dataclasses.replace(build_testing(now=NOW), get_config=get_config)
+        services = dataclasses.replace(build_testing(now=NOW), get_config=get_config)
+        if store is None:
+            return services
+        opened, wrap = services.open_state_store, store
+
+        def open_state_store(settings: WatchdogSettings, *, create: bool) -> StateStore:
+            return wrap(opened(settings, create=create))
+
+        return dataclasses.replace(services, open_state_store=open_state_store)
 
     return build
 
 
-def _run(cli_runner: CliRunner, data: dict[str, Any], device_id: str, *, as_json: bool = False) -> Result:
+def _run(
+    cli_runner: CliRunner,
+    data: dict[str, Any],
+    device_id: str,
+    *,
+    as_json: bool = False,
+    store: Callable[[StateStore], StateStore] | None = None,
+) -> Result:
     args = ["release-speaker", device_id, *(["--json"] if as_json else [])]
-    return cli_runner.invoke(cli_mod.cli, args, obj=_factory(data))
+    return cli_runner.invoke(cli_mod.cli, args, obj=_factory(data, store=store))
 
 
 def _envelope(result: Result) -> dict[str, Any]:
@@ -207,3 +228,52 @@ def test_a_malformed_device_id_is_refused_before_the_state_is_read(
     assert result.exit_code == 2, result.output
     assert "a device id is 1 to 64 letters and digits" in result.output
     assert path.read_bytes() == before
+
+
+# --- the refusals: each line as run_or_refuse_state and state_error_refusal word it --------------
+
+
+def test_a_lock_held_past_the_bound_exits_2_changing_nothing(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    path = _saved(data, HELD)
+    before = path.read_bytes()
+    held: list[HeldElsewhere] = []
+
+    def held_elsewhere(store: StateStore) -> StateStore:
+        held.append(HeldElsewhere(store))
+        return held[-1]
+
+    try:
+        result = _run(cli_runner, data, KITCHEN, as_json=True, store=held_elsewhere)
+    finally:
+        for store in held:
+            store.__exit__(None, None, None)
+    assert result.exit_code == 2, result.output
+    lock = path.with_name("state.json.lock")
+    wait_s = state_lock_wait_s(load_watchdog_settings(data))
+    message = f"the state lock {lock} stayed held for {wait_s:g} s; nothing was changed"
+    assert f"Error: {message}" in result.stderr.splitlines()
+    error = _envelope(result)["error"]
+    assert (error["kind"], error["message"]) == ("lock", message)
+    assert path.read_bytes() == before
+
+
+def test_a_corrupt_state_file_exits_2_and_is_left_for_serve(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    path = _saved(data, HELD)
+    path.write_bytes(b"not json")
+    result = _run(cli_runner, data, KITCHEN, as_json=True)
+    assert result.exit_code == 2, result.output
+    error = _envelope(result)["error"]
+    assert error["kind"] == "state"
+    assert str(path) in error["message"]
+    assert f"Error: {error['message']}" in result.stderr.splitlines()
+    assert path.read_bytes() == b"not json"
+
+
+def test_without_a_state_file_it_exits_78_naming_the_path(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    result = _run(cli_runner, data, KITCHEN, as_json=True)
+    assert result.exit_code == 78, result.output
+    assert str(state_file(load_watchdog_settings(data).state)) in result.stderr
+    assert _envelope(result)["error"]["kind"] == "config"
