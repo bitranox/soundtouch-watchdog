@@ -373,6 +373,34 @@ def test_an_attempt_that_wrote_nothing_puts_the_account_s_record_back_and_keeps_
     assert rig.waited == []
 
 
+def test_an_attempt_that_wrote_nothing_is_stamped_with_the_reading_after_its_re_read(rig: _Rig) -> None:
+    # The write-ahead started at the reading taken after the re-read; the refusal that puts it back
+    # carries that same reading, never a later one or none.
+    _no_write(rig, "refused-409")
+    clock = TickingClock(NOW)
+    rig.clock = clock
+    result = run_repair(account_plan(3, 5), rig.run(budget_s=200), AccountRepairs.empty())
+    assert result.outcome.refusal is not None
+    assert result.outcome.refusal.reason is RefusalReason.NOTHING_WRITTEN
+    assert clock.readings == [NOW]
+    assert rig.saved[0][0].records[ACCOUNT].at == NOW
+    assert result.outcome.at == NOW
+
+
+def test_an_attempt_that_wrote_nothing_hands_back_its_re_read(rig: _Rig) -> None:
+    # Nothing reached the copy, so the re-read still stands for the account's view: the step plans
+    # the rest of the pass from it.
+    _no_write(rig, "refused-409")
+    result = run_repair(account_plan(3, 5), rig.run(budget_s=200), AccountRepairs.empty())
+    assert result.outcome.refusal is not None
+    assert result.outcome.refusal.reason is RefusalReason.NOTHING_WRITTEN
+    assert result.reread is not None
+    assert {device_id: reading.device.device_id for device_id, reading in result.reread.items()} == {
+        TARGET.device_id: TARGET.device_id,
+        PEER.device_id: PEER.device_id,
+    }
+
+
 def test_an_attempt_that_wrote_nothing_logs_the_refusal_with_its_class(
     rig: _Rig, caplog: pytest.LogCaptureFixture
 ) -> None:
