@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from .readings import SpeakerReading
 
 __all__ = [
+    "PRESSABLE_AGAIN",
     "STANDBY_SOURCE",
     "AfterPress",
     "PressAttempt",
@@ -44,6 +45,9 @@ __all__ = [
     "wedge_alert_key",
     "zone_device",
 ]
+
+#: What a speaker released from its hold may again: its press's window still counts from the press.
+PRESSABLE_AGAIN: Final = "it may be pressed again once that press's window ends"
 
 #: The source a speaker that is switched off names: what a cleared wedge reads after its press.
 STANDBY_SOURCE: Final = "STANDBY"

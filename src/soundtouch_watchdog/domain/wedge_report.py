@@ -15,7 +15,8 @@ speaker whose stream a speaker in the house zone plays. A speaker that woke make
 urgent: the latched repairs, named from the configured kinds, are off until
 ``repair-reset``, and only a person can say whether the zone it joined is the house's. A press that
 did not clear its speaker says the watchdog will not press it again and names the manual next step:
-restart it, then ``release-speaker``.
+restart it, then ``release-speaker``; a report still owed once ``release-speaker`` released it says
+that instead.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from .digest import clean_field, shown_at
 from .mail_document import Note
 from .repair_message import ReportSection, with_report_section
-from .wedge_repair import WedgeResult, release_step
+from .wedge_repair import PRESSABLE_AGAIN, WedgeResult, release_step
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -174,6 +175,8 @@ _HELD = {
 }
 #: Why the watchdog leaves a held speaker to a person.
 _NOT_AGAIN = "the watchdog will not press it again (POWER is a toggle)"
+#: What a held speaker's line says in place of the manual step once release-speaker released it.
+_RELEASED = f"released since; {PRESSABLE_AGAIN}"
 
 
 def _latched(words: LatchWords) -> str:
@@ -194,5 +197,7 @@ def _line(report: WedgeReport, tz: tzinfo | None) -> str:
     if record.result in _NEXT:
         parts.append(_NEXT[record.result].format(latched=_latched(report.words)))
     if record.result in _HELD:
-        parts.extend((_HELD[record.result], _NOT_AGAIN, release_step(report.device_id)))
+        parts.append(_HELD[record.result])
+        # A report owed past release-speaker (no notifier took it yet) says the hold has ended.
+        parts.extend((_RELEASED,) if record.released else (_NOT_AGAIN, release_step(report.device_id)))
     return "; ".join(parts)

@@ -896,9 +896,11 @@ hold a POWER press that did not clear it keeps on it (see "Repair: a wedged spea
 Restart the speaker first; the device id is the one `self-check` lists on its "repair held" line
 (`held_speakers` in `--json`). It takes the state lock like `repair-reset`, keeps the press's
 record, so the speaker is not pressed again before that press's `window_s` ends, and logs and
-prints who ran it and when, named the same way. A device id is 1 to 64 letters and digits. Exit
-0 released, 1 that speaker is not held (the output lists the held ones, `held` in `--json`), 2
-could not tell (a malformed device id among it), 70 past the deadline, 78 configuration.
+prints who ran it and when, named the same way. A report of that press no notifier has taken yet
+says the speaker was released instead of naming the manual step. A device id is 1 to 64 letters
+and digits, matched in any case. Exit 0 released, 1 that speaker is not held (the output lists
+the held ones, `held` in `--json`), 2 could not tell (a malformed device id among it), 70 past
+the deadline, 78 configuration.
 
 A state file that has to be replaced (it could not be read and was moved aside) starts with
 automatic account repair latched off (`state-replaced`) while account repair is on, a dry run

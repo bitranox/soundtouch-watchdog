@@ -12,6 +12,7 @@ import rich_click as click
 from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.application.release_speaker import ReleaseRequest
 from soundtouch_watchdog.domain.digest import shown_at
+from soundtouch_watchdog.domain.wedge_repair import PRESSABLE_AGAIN
 
 from .. import safe_console
 from ..constants import CLICK_CONTEXT_SETTINGS
@@ -122,7 +123,7 @@ def _text(outcome: ReleaseOutcome, *, tz: tzinfo | None) -> str:
     lines = [f"state file: {outcome.state_path}"]
     released = outcome.released
     if released is not None:
-        lines.append(f"released: {_held(released, tz=tz)}; it may be pressed again once that press's window ends")
+        lines.append(f"released: {_held(released, tz=tz)}; {PRESSABLE_AGAIN}")
     else:
         held = "; ".join(_held(entry, tz=tz) for entry in outcome.held) or "none"
         lines.append(f"not held: {outcome.device_id} is not held by a POWER press; held now: {held}")

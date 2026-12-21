@@ -18,6 +18,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   reaches uv as one argument.
 - `release-speaker` accepts the device id in any case, as `repair --speaker` does: a held speaker
   named in lower case is released. It used to answer "not held" and list the same speaker as held.
+- A wedge repair report that goes out only after `release-speaker` released its speaker (no
+  notifier had taken it yet, say while mail delivery failed) says the speaker was released. It
+  used to say the watchdog will not press it again and to ask for the restart and the
+  `release-speaker` run already done.
 
 ## [0.4.1] - 2026-12-21
 

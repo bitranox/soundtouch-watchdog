@@ -177,6 +177,24 @@ def test_a_press_that_did_not_clear_names_the_manual_step(result: WedgeResult, h
     assert line.endswith(f"then run `soundtouch-watchdog release-speaker {SPEAKER}`") is held
 
 
+@pytest.mark.parametrize(
+    "result", [WedgeResult.DID_NOT_HOLD, WedgeResult.NOT_VERIFIED], ids=["did-not-hold", "not-verified"]
+)
+def test_a_report_still_owed_after_release_speaker_no_longer_says_the_speaker_is_held(result: WedgeResult) -> None:
+    # A report stays owed while no notifier took it (mail delivery failing); release-speaker ends
+    # the hold in between, so the report that goes out later says so instead of the manual step.
+    released = _repairs(speaker=_record(result)).hold_released(SPEAKER)
+    (report,) = owed_wedge_reports(released, names=NAMES, words=EVERY)
+    message = with_wedge_reports(None, [report], site="home", tz=None)
+    assert message is not None
+    line = message.body.strip().splitlines()[-1]
+    assert line.startswith(f"Kitchen ({SPEAKER}): POWER press at ")
+    assert f"result {result.value}" in line
+    assert "the watchdog will not press it again" not in line
+    assert "release-speaker " not in line
+    assert line.endswith("released since; it may be pressed again once that press's window ends")
+
+
 @pytest.mark.parametrize(("result", "urgent"), [(WedgeResult.WOKE, True), (WedgeResult.HELD, False)])
 def test_only_a_speaker_that_woke_makes_the_reports_urgent(result: WedgeResult, urgent: bool) -> None:
     reports = owed_wedge_reports(
