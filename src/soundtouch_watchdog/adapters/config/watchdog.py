@@ -38,7 +38,7 @@ from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError
 from soundtouch_watchdog import __init__conf__
 from soundtouch_watchdog.adapters.speaker.ssh import known_hosts_problem
 from soundtouch_watchdog.adapters.speaker.ssh_clock import GATEWAY_TIMEOUT_S
-from soundtouch_watchdog.application.account_repair import PRESET_BUTTONS, STORE_GAP_S, repair_reserve_s
+from soundtouch_watchdog.application.account_repair import PRESET_BUTTONS, STORE_GAP_S, RepairWrites, repair_reserve_s
 from soundtouch_watchdog.application.pass_guard import DeadlineBudget, SiteWaves, StopSizing, lock_wait_bound
 from soundtouch_watchdog.application.serve import ServeConfig, stop_latency_s
 from soundtouch_watchdog.application.site import (
@@ -1386,10 +1386,9 @@ def one_live_account_repair_s(timeouts: Timeouts, repair: RepairSettings) -> flo
     """
     return repair_reserve_s(
         waves=1,
-        slots=PRESET_BUTTONS,
         read_budget_s=timeouts.speaker_budget_s,
         service_budget_s=timeouts.service_call_budget_s,
-        call_budget_s=timeouts.service_call_budget_s,
+        writes=RepairWrites(slots=PRESET_BUTTONS, call_budget_s=timeouts.service_call_budget_s),
         settle_s=repair.settle_s,
     )
 
@@ -1408,12 +1407,10 @@ def one_live_short_repair_s(timeouts: Timeouts, repair: RepairSettings) -> float
     """
     return repair_reserve_s(
         waves=1,
-        slots=PRESET_BUTTONS,
         read_budget_s=timeouts.speaker_budget_s,
         service_budget_s=timeouts.service_call_budget_s,
-        call_budget_s=timeouts.speaker_budget_s,
+        writes=RepairWrites(slots=PRESET_BUTTONS, call_budget_s=timeouts.speaker_budget_s, gap_s=STORE_GAP_S),
         settle_s=repair.settle_s,
-        gap_s=STORE_GAP_S,
     )
 
 

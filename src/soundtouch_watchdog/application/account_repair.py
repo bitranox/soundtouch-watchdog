@@ -77,6 +77,7 @@ __all__ = [
     "AccountRepairPorts",
     "AccountRepairResult",
     "AccountRepairRun",
+    "RepairWrites",
     "repair_first_account",
     "repair_reserve_s",
     "run_repair",
@@ -205,6 +206,37 @@ class AccountRepairResult:
     reread: Mapping[str, SpeakerReading] | None
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RepairWrites:
+    """The writes a repair sends after its re-read, as its reserve counts them.
+
+    Attributes:
+        slots: Slots the plan writes.
+        call_budget_s: The longest one write takes.
+        gap_s: Seconds waited between two writes (``STORE_GAP_S`` for stores, none for adopts).
+    """
+
+    slots: int
+    call_budget_s: float
+    gap_s: float = 0.0
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Reread:
+    # What the re-read before a repair gave: every reading, the readings the result may hand back
+    # (``None`` unless they may stand for the account's view), and the clock read right after it.
+    readings: Mapping[str, SpeakerReading]
+    whole: Mapping[str, SpeakerReading] | None
+    at: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Unwritten:
+    # The last attempt of a repair none of whose writes may have reached the copy, and its failure.
+    last: AdoptAttempt
+    failure: AdoptFailure
+
+
 def run_repair(
     plan: RepairPlan, run: AccountRepairRun, repairs: AccountRepairs, *, budget: RepairBudget | None = None
 ) -> AccountRepairResult:
@@ -227,22 +259,23 @@ def run_repair(
     if not budget.covers(needed):
         refusal = _short_of_time(plan, run, needed=needed, left=budget.left(), dry=live is None)
         # A budget too short for this plan refuses it every pass it is due: say so where it is seen.
-        return _refused(plan, repairs, refusal, reread=None, at=run.clock.now(), level=logging.WARNING)
+        outcome = _refusal_outcome(plan, refusal, at=run.clock.now())
+        return _ended(plan, repairs, outcome, reread=None, level=logging.WARNING)
     fresh = _reread(plan, run)
     # After the re-read: the record's start is what the minimum age before judging and the hour a
     # pending speaker is waited for run from, so it must not lie before the speakers answered.
     # Read once: a refusal is stamped with the time the precondition judged at.
     at = run.clock.now()
     # Handed back, refused or not, only when it may stand for the account's view.
-    reread = fresh if read_whole(plan, fresh) else None
+    reread = _Reread(readings=fresh, whole=fresh if read_whole(plan, fresh) else None, at=at)
     refusal = precondition(plan, fresh, now=at, quiet_s=run.quiet_s)
     if refusal is not None:
-        return _refused(plan, repairs, refusal, reread=reread, at=at)
+        return _ended(plan, repairs, _refusal_outcome(plan, refusal, at=at), reread=reread.whole)
     if live is None:
         detail = f"would {_written(plan, run, plan.writes)} (the live repair's {needed:g} s fit the budget)"
-        outcome = _outcome(plan, RepairResult.DRY_RUN, sent=(), before=fresh, at=at, detail=detail)
-        return _ended(plan, repairs, outcome, reread=reread)
-    return _live(plan, run, repairs, ports=live, fresh=fresh, reread=reread, at=at)
+        outcome = _outcome(plan, RepairResult.DRY_RUN, sent=(), reread=reread, detail=detail)
+        return _ended(plan, repairs, outcome, reread=reread.whole)
+    return _live(plan, run, repairs, ports=live, reread=reread)
 
 
 def runs_live(plan: RepairPlan, run: AccountRepairRun) -> bool:
@@ -319,14 +352,7 @@ def _refused_before_writing(attempt: AccountRepairResult) -> bool:
 
 
 def repair_reserve_s(
-    *,
-    waves: int,
-    slots: int,
-    read_budget_s: float,
-    service_budget_s: float,
-    call_budget_s: float,
-    settle_s: float,
-    gap_s: float = 0.0,
+    *, waves: int, read_budget_s: float, service_budget_s: float, writes: RepairWrites, settle_s: float
 ) -> float:
     """What a live repair reserves before its write-ahead record, at worst; a dry run reserves the same.
 
@@ -337,28 +363,28 @@ def repair_reserve_s(
 
     Args:
         waves: Waves of addresses the account's speakers are re-read in.
-        slots: Slots the plan writes.
         read_budget_s: The longest one speaker read takes.
         service_budget_s: The longest one service call takes.
-        call_budget_s: The longest one write takes.
+        writes: How many writes follow, how long one takes at most, and the gap between two.
         settle_s: Seconds waited after the last write.
-        gap_s: Seconds waited between two writes (``STORE_GAP_S`` for stores, none for adopts).
 
     Returns:
         Seconds.
 
     Examples:
-        >>> repair_reserve_s(waves=1, slots=1, read_budget_s=30, service_budget_s=30, call_budget_s=30, settle_s=5)
+        >>> one = RepairWrites(slots=1, call_budget_s=30)
+        >>> repair_reserve_s(waves=1, read_budget_s=30, service_budget_s=30, writes=one, settle_s=5)
         95.0
-        >>> repair_reserve_s(waves=1, slots=6, read_budget_s=30, service_budget_s=30, call_budget_s=30, settle_s=5)
+        >>> six = RepairWrites(slots=6, call_budget_s=30)
+        >>> repair_reserve_s(waves=1, read_budget_s=30, service_budget_s=30, writes=six, settle_s=5)
         245.0
-        >>> repair_reserve_s(
-        ...     waves=1, slots=6, read_budget_s=30, service_budget_s=30, call_budget_s=30, settle_s=5, gap_s=1.5
-        ... )
+        >>> stores = RepairWrites(slots=6, call_budget_s=30, gap_s=1.5)
+        >>> repair_reserve_s(waves=1, read_budget_s=30, service_budget_s=30, writes=stores, settle_s=5)
         252.5
     """
     reread = float(waves * (read_budget_s + SERVICE_CALLS_PER_ADDRESS * service_budget_s))
-    return reread + slots * call_budget_s + max(0, slots - 1) * gap_s + settle_s
+    slots = writes.slots
+    return reread + slots * writes.call_budget_s + max(0, slots - 1) * writes.gap_s + settle_s
 
 
 def _short_of_time(plan: RepairPlan, run: AccountRepairRun, *, needed: float, left: float, dry: bool) -> Refusal:
@@ -388,12 +414,10 @@ def _needed_s(plan: RepairPlan, run: AccountRepairRun) -> float:
     call_budget_s = fallback_s if bound is None else bound
     return repair_reserve_s(
         waves=speaker_waves(plan.account_devices, max_parallel=run.max_parallel),
-        slots=len(plan.writes),
         read_budget_s=run.read_budget_s,
         service_budget_s=run.service_budget_s,
-        call_budget_s=call_budget_s,
+        writes=RepairWrites(slots=len(plan.writes), call_budget_s=call_budget_s, gap_s=STORE_GAP_S if store else 0.0),
         settle_s=run.settle_s,
-        gap_s=STORE_GAP_S if store else 0.0,
     )
 
 
@@ -410,16 +434,9 @@ def _reread(plan: RepairPlan, run: AccountRepairRun) -> dict[str, SpeakerReading
 
 
 def _live(
-    plan: RepairPlan,
-    run: AccountRepairRun,
-    repairs: AccountRepairs,
-    *,
-    ports: AccountRepairPorts,
-    fresh: Mapping[str, SpeakerReading],
-    reread: Mapping[str, SpeakerReading] | None,
-    at: int,
+    plan: RepairPlan, run: AccountRepairRun, repairs: AccountRepairs, *, ports: AccountRepairPorts, reread: _Reread
 ) -> AccountRepairResult:
-    begun = repairs.begun(plan, at=at)
+    begun = repairs.begun(plan, at=reread.at)
     run.save(begun)
     attempts: list[AdoptAttempt] = []
     for write in plan.writes:
@@ -428,9 +445,9 @@ def _live(
         attempts.append(ports.send(write))
         if not attempts[-1].ok:
             break
-    failure = _wrote_nothing(attempts)
-    if failure is not None:
-        return _put_back(plan, run, repairs, attempts[-1], failure=failure, reread=reread, at=at)
+    unwritten = _wrote_nothing(attempts)
+    if unwritten is not None:
+        return _put_back(plan, run, repairs, unwritten=unwritten, reread=reread)
     ports.wait(run.settle_s)
     done = tuple(attempt.write for attempt in attempts if attempt.ok)
     detail = _written(plan, run, done, done=True)
@@ -439,26 +456,21 @@ def _live(
     # An adopt that failed after one that may have written wrote nothing; an answer that says
     # nothing may have written.
     sent = tuple(attempt.write for attempt in attempts if attempt.may_have_written)
-    outcome = _outcome(plan, RepairResult.NOT_VERIFIED, sent=sent, before=fresh, at=at, detail=detail)
-    return _ended(plan, begun, outcome, reread=reread)
+    outcome = _outcome(plan, RepairResult.NOT_VERIFIED, sent=sent, reread=reread, detail=detail)
+    return _ended(plan, begun, outcome, reread=reread.whole)
 
 
-def _wrote_nothing(attempts: list[AdoptAttempt]) -> AdoptFailure | None:
-    # The last adopt's failure when no adopt may have reached the copy; None when one may have.
-    if any(attempt.may_have_written for attempt in attempts):
+def _wrote_nothing(attempts: list[AdoptAttempt]) -> _Unwritten | None:
+    # The last adopt and its failure when no adopt may have reached the copy; None when one may
+    # have, or the last adopt names no failure.
+    last = attempts[-1]
+    if any(attempt.may_have_written for attempt in attempts) or last.failure is None:
         return None
-    return attempts[-1].failure
+    return _Unwritten(last=last, failure=last.failure)
 
 
 def _put_back(
-    plan: RepairPlan,
-    run: AccountRepairRun,
-    prior: AccountRepairs,
-    last: AdoptAttempt,
-    *,
-    failure: AdoptFailure,
-    reread: Mapping[str, SpeakerReading] | None,
-    at: int,
+    plan: RepairPlan, run: AccountRepairRun, prior: AccountRepairs, *, unwritten: _Unwritten, reread: _Reread
 ) -> AccountRepairResult:
     # No adopt can have changed the copy: the attempt keeps nothing lasting. The record is put
     # back as it was before the write-ahead (none, when there was none), so no window starts and
@@ -467,20 +479,15 @@ def _put_back(
     where = (
         f"{plan.target.name}'s buttons" if plan.kind is FindingKind.SHORT else f"account {_ending(plan, run)}'s copy"
     )
+    failure, last = unwritten.failure, unwritten.last
     detail = f"nothing written to {where}: {failure.value} at button {last.write.slot}: {last.detail}"
     refusal = Refusal(RefusalReason.NOTHING_WRITTEN, plan.target.device_id, detail)
     level = logging.WARNING if failure in _ANSWERED_NO else logging.INFO
-    return _refused(plan, prior, refusal, reread=reread, at=at, level=level)
+    return _ended(plan, prior, _refusal_outcome(plan, refusal, at=reread.at), reread=reread.whole, level=level)
 
 
 def _outcome(
-    plan: RepairPlan,
-    result: RepairResult,
-    *,
-    sent: tuple[RepairWrite, ...],
-    before: Mapping[str, SpeakerReading],
-    at: int,
-    detail: str,
+    plan: RepairPlan, result: RepairResult, *, sent: tuple[RepairWrite, ...], reread: _Reread, detail: str
 ) -> RepairOutcome:
     # Every speaker of the account is pending, each once, when anything may have been written:
     # the next regular pass judges them all. A dry run writes nothing and leaves nothing to judge.
@@ -491,24 +498,16 @@ def _outcome(
         result=result,
         refusal=None,
         sent=sent,
-        before=before,
+        before=reread.readings,
         after={},
         unverified=unverified,
-        at=at,
+        at=reread.at,
         detail=detail,
     )
 
 
-def _refused(
-    plan: RepairPlan,
-    repairs: AccountRepairs,
-    refusal: Refusal,
-    *,
-    reread: Mapping[str, SpeakerReading] | None,
-    at: int,
-    level: int = logging.INFO,
-) -> AccountRepairResult:
-    outcome = RepairOutcome(
+def _refusal_outcome(plan: RepairPlan, refusal: Refusal, *, at: int) -> RepairOutcome:
+    return RepairOutcome(
         plan=plan,
         result=RepairResult.REFUSED,
         refusal=refusal,
@@ -519,7 +518,6 @@ def _refused(
         at=at,
         detail=f"{refusal.reason.value}: {refusal.detail}",
     )
-    return _ended(plan, repairs, outcome, reread=reread, level=level)
 
 
 def _ended(
