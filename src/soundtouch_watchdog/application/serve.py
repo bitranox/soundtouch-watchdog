@@ -456,7 +456,7 @@ def recorded_state(
     outcome: PassOutcome,
     delivery: Delivery | None,
     *,
-    settled: Settled | None,
+    settled: Settled,
     configured: Collection[str],
     at: int,
     failing: FailingPasses,
@@ -481,8 +481,7 @@ def recorded_state(
         loaded: The state loaded under the lock taken again for the record.
         outcome: The pass whose message was sent.
         delivery: What the notifiers did with their messages; ``None`` when none was sent.
-        settled: What the delivery settled, part by part; ``None`` when no delivery round ran (the
-            loop always passes one for a completed pass).
+        settled: What the delivery settled, part by part.
         configured: The name of every configured notifier.
         at: The Clock's reading once the message was delivered.
         failing: The failing passes as the loop knows them once this pass completed.
@@ -494,8 +493,6 @@ def recorded_state(
         The state to save.
     """
     state = _with_floors(dataclasses.replace(loaded, failing_passes=failing), floors)
-    if settled is None:
-        return state
     keys = record_delivery(
         loaded.watch.keys, outcome.folded, alerts=settled.alerts, recoveries=settled.recoveries, now=at
     )
