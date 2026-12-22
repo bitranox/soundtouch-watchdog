@@ -22,6 +22,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
+from .ahead_note import AheadNote, counted_from, said_since, said_when
 from .findings import FindingKind
 from .readings import RADIO_SOURCE
 from .repair_types import Refusal, RefusalReason
@@ -288,7 +289,8 @@ class WedgeRecord:
     """One speaker's last wedge repair, as the state keeps it.
 
     Attributes:
-        at: Epoch seconds the repair started.
+        at: Epoch seconds the repair started. It names the press in its report and never moves; its
+            age and its window run from :attr:`counts_from`.
         name: The speaker's name, for its report.
         account: The speaker's account; ``None`` when it reported none.
         result: How it ended, so far.
@@ -301,6 +303,8 @@ class WedgeRecord:
             clear it (``did-not-hold``, ``not-verified``) is ever released.
         dry_reads: A ``cleared`` step's reads were a dry run's; ``False`` for every other result (a
             ``dry-run`` record is a dry run's by its result). See :attr:`by_dry_run`.
+        ahead: What the passes noted that saw ``at`` lie after this host's time; ``None`` when none
+            did, or when it no longer matters (:meth:`~.account_repair.AccountRepairs.with_times_ahead_noted`).
     """
 
     at: int
@@ -313,6 +317,7 @@ class WedgeRecord:
     reported: bool = False
     released: bool = False
     dry_reads: bool = False
+    ahead: AheadNote | None = None
 
     def __post_init__(self) -> None:
         """Refuse a record no repair writes: one that cannot be told apart from another result.
@@ -335,6 +340,11 @@ class WedgeRecord:
             raise ValueError("a speaker read awake after its press is recorded woke, and only such a speaker")
         if self.playing_device and self.after is not AfterPress.ZONE:
             raise ValueError("only a speaker read in the house zone names the device it plays")
+
+    @property
+    def counts_from(self) -> int:
+        """The time this repair's age and window are counted from: the note's while there is one, else ``at``."""
+        return counted_from(self.at, self.ahead)
 
     @property
     def latches(self) -> bool:
@@ -397,13 +407,13 @@ class WedgeRecord:
             (70, None)
         """
         if self.result in _MAY_HAVE_PRESSED:
-            return self.at + policy.window_s
+            return self.counts_from + policy.window_s
         if self.by_dry_run and not policy.dry_run:
             return None
         if self.result is WedgeResult.DRY_RUN:
-            return self.at + policy.window_s
+            return self.counts_from + policy.window_s
         if self.result in _SENT_NO_KEY:
-            return self.at + policy.back_off_s
+            return self.counts_from + policy.back_off_s
         return None
 
     def kept(self, *, now: int, window_s: int) -> bool:
@@ -430,7 +440,7 @@ class WedgeRecord:
             (True, False)
         """
         needed = self.result in _NOT_ENDED or self.owes_report or self.holds_alert or self.holds_speaker
-        return needed or self.at + window_s > now
+        return needed or self.counts_from + window_s > now
 
     @property
     def holds_speaker(self) -> bool:
@@ -480,17 +490,15 @@ class WedgeRecord:
             True
         """
         if self.result in _NOT_ENDED:
-            return Refusal(
-                RefusalReason.IN_WINDOW, subject, f"the press {now - self.at} s ago {_NOT_ENDED[self.result]}"
-            )
+            detail = f"the press {said_when(self.at, now=now)} {_NOT_ENDED[self.result]}"
+            return Refusal(RefusalReason.IN_WINDOW, subject, detail)
         if self.holds_speaker:
-            detail = (
-                f"the {self.result.value} press {now - self.at} s ago did not clear it; release-speaker releases it"
-            )
+            pressed = said_when(self.at, now=now)
+            detail = f"the {self.result.value} press {pressed} did not clear it; release-speaker releases it"
             return Refusal(RefusalReason.HELD_UNTIL_RELEASED, subject, detail)
         end = self.window_end(policy)
         if end is not None and end > now:
-            detail = f"the {self.result.value} wedge repair was {now - self.at} s ago"
+            detail = f"the {self.result.value} wedge repair {said_since(self.at, now=now)}"
             return Refusal(RefusalReason.IN_WINDOW, subject, detail)
         if self.owes_report:
             detail = f"the {self.result.value} wedge repair is not reported yet"
@@ -532,7 +540,8 @@ def judge_wedge(
         >>> judge_wedge(pressed, None, now=3599, min_age_s=70, give_up_after_s=3600).result.value
         'pressed'
     """
-    if record.result is not WedgeResult.PRESSED or now - record.at < min_age_s:
+    age_s = now - record.counts_from
+    if record.result is not WedgeResult.PRESSED or age_s < min_age_s:
         return record
     if reading is not None and reading.reachable and reading.info is not None:
         if reading.wedged:
@@ -544,14 +553,14 @@ def judge_wedge(
         # the judgement.
         seen = after_press(reading)
         if record.after in _UNDECIDED_AFTER and seen.latches:
-            said = f"a regular pass {now - record.at} s after the press read the speaker {seen.said}"
+            said = f"a regular pass {age_s} s after the press read the speaker {seen.said}"
             detail = f"{record.detail}; {said}" if record.detail else said
             zone = zone_device(reading, seen)
             return replace(record, result=WedgeResult.WOKE, after=seen, playing_device=zone, detail=detail)
         if reading.radio_ready:
             detail = "the speaker answers with its radio source ready and not wedged"
             return replace(record, result=WedgeResult.HELD, detail=detail)
-    if now - record.at >= give_up_after_s:
+    if age_s >= give_up_after_s:
         detail = f"the speaker was not read well enough to judge within {give_up_after_s} s"
         return replace(record, result=WedgeResult.NOT_VERIFIED, detail=detail)
     return record

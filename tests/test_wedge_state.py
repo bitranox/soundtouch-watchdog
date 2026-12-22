@@ -29,7 +29,7 @@ from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.readings import DeviceRef, NowPlaying, SpeakerInfo, SpeakerReading
 from soundtouch_watchdog.domain.repair_types import RefusalReason, RepairResult
 from soundtouch_watchdog.domain.watch import AlertKey
-from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgePolicy, WedgeRecord, WedgeResult
+from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgePolicy, WedgeRecord, WedgeResult, judge_wedge
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -283,9 +283,80 @@ def test_a_released_speaker_s_record_is_dropped_like_any_ended_press() -> None:
     assert TARGET not in released.pruned(accounts=NONE_KNOWN, now=NOW + LIVE.window_s, window_s=LIVE.window_s).wedges
 
 
-def test_a_press_started_ahead_of_the_clock_starts_now() -> None:
-    reset = _repairs(**{TARGET: replace(PRESSED, at=NOW + 900)}).with_future_times_reset(now=NOW)
-    assert reset.wedges[TARGET].at == NOW
+def _behind(record: WedgeRecord, *, first: int, last: int) -> WedgeRecord:
+    """The press as two passes saw it whose clocks, ``first`` and ``last``, both read before its time."""
+    noted = _repairs(**{TARGET: record}).with_times_ahead_noted(now=first).with_times_ahead_noted(now=last)
+    return noted.wedges[TARGET]
+
+
+@pytest.mark.parametrize(
+    ("record", "policy", "hold_s"),
+    [
+        (PRESSED, LIVE, LIVE.window_s),
+        (replace(PRESSED, result=WedgeResult.DRY_RUN, after=None), DRY, DRY.window_s),
+        (replace(PRESSED, result=WedgeResult.PRESS_FAILED, after=None), LIVE, LIVE.back_off_s),
+    ],
+    ids=["pressed", "dry-run", "press-failed"],
+)
+def test_a_press_dated_ahead_holds_its_speaker_once_from_the_first_look(
+    record: WedgeRecord, policy: WedgePolicy, hold_s: int
+) -> None:
+    # Dated ten windows ahead, by a clock that was corrected since.
+    first = NOW - 10 * LIVE.window_s
+    noted = _behind(record, first=first, last=first + 60)
+    assert (noted.at, noted.window_end(policy)) == (NOW, first + hold_s)
+    assert noted.kept(now=first + LIVE.window_s - 1, window_s=LIVE.window_s)
+
+
+def test_an_ended_press_dated_ahead_is_dropped_one_window_after_the_first_look() -> None:
+    first = NOW - 10 * LIVE.window_s
+    ended = replace(PRESSED, result=WedgeResult.HELD, reported=True)
+    noted = _behind(ended, first=first, last=first + LIVE.window_s)
+    assert not noted.kept(now=first + LIVE.window_s, window_s=LIVE.window_s)
+
+
+@pytest.mark.parametrize(
+    ("record", "said"),
+    [
+        (IN_PROGRESS, "the press {when} has not ended"),
+        (STUCK, "the did-not-hold press {when} did not clear it; release-speaker releases it"),
+        (replace(PRESSED, result=WedgeResult.HELD), "the held wedge repair is {when}"),
+    ],
+    ids=["in-progress", "stuck", "window"],
+)
+def test_a_refusal_never_gives_a_press_a_negative_age(record: WedgeRecord, said: str) -> None:
+    now = NOW - 3600
+    refusal = _behind(record, first=now, last=now).window_problem(TARGET, now=now, policy=LIVE)
+    assert refusal is not None
+    assert refusal.detail == said.format(when="dated 3600 s after this host's time (its clock was ahead or is behind)")
+
+
+@pytest.mark.parametrize(
+    ("after_s", "result"), [(60, WedgeResult.PRESSED), (120, WedgeResult.HELD)], ids=["young", "of-age"]
+)
+def test_a_press_dated_ahead_is_judged_by_its_age_since_the_first_look(after_s: int, result: WedgeResult) -> None:
+    first = NOW - 10 * LIVE.window_s
+    noted = _behind(PRESSED, first=first, last=first + after_s)
+    judged = judge_wedge(
+        noted, _reading(wedged=False), now=first + after_s, min_age_s=120, give_up_after_s=GIVE_UP_AFTER_S
+    )
+    assert judged.result is result
+
+
+def test_a_press_dated_ahead_and_never_read_is_given_up_an_hour_after_the_first_look() -> None:
+    first = NOW - 10 * LIVE.window_s
+    for after_s, given_up in ((GIVE_UP_AFTER_S - 1, False), (GIVE_UP_AFTER_S, True)):
+        noted = _behind(PRESSED, first=first, last=first + after_s)
+        judged = judge_wedge(noted, None, now=first + after_s, min_age_s=120, give_up_after_s=GIVE_UP_AFTER_S)
+        assert (judged.result is not WedgeResult.PRESSED) is given_up
+
+
+def test_a_press_s_note_goes_once_its_own_time_is_a_window_old() -> None:
+    owed = replace(PRESSED, reported=False)
+    noted = _repairs(**{TARGET: _behind(owed, first=NOW - 3600, last=NOW - 3000)})
+    for now, kept in ((NOW + LIVE.window_s - 1, True), (NOW + LIVE.window_s, False)):
+        pruned = noted.pruned(accounts=NONE_KNOWN, now=now, window_s=LIVE.window_s).wedges[TARGET]
+        assert (pruned.ahead is not None) is kept
 
 
 # --- the state file ---------------------------------------------------------------------------------

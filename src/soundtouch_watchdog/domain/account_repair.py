@@ -20,6 +20,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from .account_view import seen_unchanged
+from .ahead_note import AheadNote, ahead_note, counted_from, note_needed, said_since
 from .baseline import shortened_account
 from .findings import FindingKind
 from .presence import Presence, without_times_ahead
@@ -252,8 +253,9 @@ class AccountRepairRecord:
     """The last preset repair of one account, an adopt or a short store: what a later pass judges and the report tells.
 
     Attributes:
-        at: Epoch seconds read once the precondition re-read had answered, before any write; the
-            window, the minimum age before a judgement and ``GIVE_UP_AFTER_S`` run from here.
+        at: Epoch seconds read once the precondition re-read had answered, before any write. It
+            names the repair in its report and never moves; the window, the minimum age before a
+            judgement and ``GIVE_UP_AFTER_S`` run from :attr:`counts_from`.
         result: How it ended (``in-progress`` while it runs).
         target: The device id of the speaker whose own presets were adopted.
         writes: The slots whose adopt may have reached the service, in order (one the service
@@ -291,6 +293,8 @@ class AccountRepairRecord:
         not_held: For a store that did not hold, each speaker judged without a written station,
             by device id, and where it lacked one; its outcome line names them from here. Empty on
             every other record, an adopt's included, and on a store judged before this was kept.
+        ahead: What the passes noted that saw ``at`` lie after this host's time; ``None`` when none
+            did, or when it no longer matters (:meth:`AccountRepairs.with_times_ahead_noted`).
     """
 
     at: int
@@ -307,6 +311,12 @@ class AccountRepairRecord:
     account_speakers: tuple[str, ...] = ()
     kind: FindingKind = FindingKind.ACCOUNT_SHORT
     not_held: Mapping[str, NotHeldIn] = field(default_factory=dict[str, NotHeldIn])
+    ahead: AheadNote | None = None
+
+    @property
+    def counts_from(self) -> int:
+        """The time this repair's age and window are counted from: the note's while there is one, else ``at``."""
+        return counted_from(self.at, self.ahead)
 
     def alert_key(self, device_id: str) -> AlertKey:
         """The alert this repair answers for one speaker of its account: the speaker's key of the repaired kind.
@@ -348,7 +358,7 @@ class AccountRepairRecord:
             >>> replace(store, kind=FindingKind.ACCOUNT_SHORT).kept(known=True, now=600, window_s=600)
             True
         """
-        if not self.reported or self.at + window_s > now:
+        if not self.reported or self.counts_from + window_s > now:
             return True
         return known and self.kind is FindingKind.ACCOUNT_SHORT
 
@@ -423,7 +433,7 @@ class AccountRepairRecord:
         """
         if not self.pending_verify:
             return False
-        return self.looked_at is None or now - self.at < GIVE_UP_AFTER_S
+        return self.looked_at is None or now - self.counts_from < GIVE_UP_AFTER_S
 
     def holds_account(self, *, now: int, window_s: int, dry_run: bool) -> AccountHold | None:
         """Why this repair holds its account back now; the one window rule the account repair and the press share.
@@ -453,7 +463,7 @@ class AccountRepairRecord:
             return None
         if self.awaits_verify(now=now):
             return AccountHold.UNVERIFIED
-        if self.result is RepairResult.IN_PROGRESS or self.at + window_s > now:
+        if self.result is RepairResult.IN_PROGRESS or self.counts_from + window_s > now:
             return AccountHold.IN_WINDOW
         return None
 
@@ -471,7 +481,7 @@ class AccountRepairRecord:
             >>> record.judgeable_at(now=669, min_age_s=70), record.judgeable_at(now=670, min_age_s=70)
             (False, True)
         """
-        return now - self.at >= min_age_s
+        return now - self.counts_from >= min_age_s
 
     @property
     def owes_report(self) -> bool:
@@ -725,51 +735,40 @@ class AccountRepairs:
             names = ", ".join(record.pending_verify)
             return Refusal(RefusalReason.IN_WINDOW, subject, f"speaker(s) {names} not verified yet")
         if hold is AccountHold.IN_WINDOW:
-            detail = f"the {record.result.value} repair was {now - record.at} s ago"
+            detail = f"the {record.result.value} repair {said_since(record.at, now=now)}"
             return Refusal(RefusalReason.IN_WINDOW, subject, detail)
         if record.owes_report:
             detail = f"the {record.result.value} repair is not reported yet"
             return Refusal(RefusalReason.REPORT_OWED, subject, detail)
         return None
 
-    def with_future_times_reset(self, *, now: int) -> AccountRepairs:
-        """These repairs with every time later than ``now`` set to ``now``.
+    def with_times_ahead_noted(self, *, now: int) -> AccountRepairs:
+        """These repairs, each time later than ``now`` with the note its waits are counted from (:mod:`.ahead_note`).
 
         A time ahead of the clock was taken while the host's clock ran ahead and was corrected
-        since; kept, it would hold a slot, the quiet period or a window for the length of the skew.
-        The fold re-arms a confirm hold armed ahead of the clock from now the same way. Covered: each
-        record's start and first look, each wedge record's start, each view's ``at``, every slot
-        time. A presence is no time to move: one holding a time ahead of the clock forgets every
-        presence (:func:`~.presence.without_times_ahead`), since moved times would lose their order.
+        since, or the clock is behind just now. So every repair and every press keeps its own time,
+        with a note beside it, and every view notes the same for its own time and its slot times
+        (:meth:`.AccountView.noted`). A record's first look is asked only whether there was one, so
+        it stays as it is. A presence is no wait to count: one holding a time ahead of the clock forgets
+        every presence (:func:`~.presence.without_times_ahead`), whose order a note would not keep.
 
         Args:
             now: Epoch seconds of this pass.
 
         Returns:
-            The repairs, with nothing later than ``now``.
+            The repairs, which the caller stores: a note taken anew on every pass would never end.
+            Noted twice at one ``now``, they stay as they are.
 
         Examples:
-            >>> repairs = AccountRepairs(records={}, views={"1000001": AccountView(at=900, speakers={})})
-            >>> repairs.with_future_times_reset(now=600).views["1000001"].at
-            600
+            >>> from soundtouch_watchdog.domain.ahead_note import NotedTime
+            >>> repairs = AccountRepairs(records={}, views={"1000001": AccountView(NotedTime(900), speakers={})})
+            >>> view = repairs.with_times_ahead_noted(now=600).views["1000001"]
+            >>> view.since.own, view.quiet_since
+            (900, 600)
         """
-        records = {
-            account: replace(r, at=min(r.at, now), looked_at=None if r.looked_at is None else min(r.looked_at, now))
-            for account, r in self.records.items()
-        }
-        views = {
-            account: AccountView(
-                at=min(view.at, now),
-                speakers={
-                    device_id: replace(
-                        speaker, slot_since={slot: min(since, now) for slot, since in speaker.slot_since.items()}
-                    )
-                    for device_id, speaker in view.speakers.items()
-                },
-            )
-            for account, view in self.views.items()
-        }
-        wedges = {device_id: replace(w, at=min(w.at, now)) for device_id, w in self.wedges.items()}
+        records = {account: replace(r, ahead=ahead_note(r.at, r.ahead, now=now)) for account, r in self.records.items()}
+        views = {account: view.noted(now=now) for account, view in self.views.items()}
+        wedges = {d: replace(w, ahead=ahead_note(w.at, w.ahead, now=now)) for d, w in self.wedges.items()}
         presence = without_times_ahead(self.presence, now=now)
         return replace(self, records=records, views=views, wedges=wedges, presence=presence)
 
@@ -799,7 +798,7 @@ class AccountRepairs:
             None if record is None else record.holds_account(now=now, window_s=policy.window_s, dry_run=policy.dry_run)
         )
         if record is not None and hold is not None:
-            detail = f"its account's {record.result.value} preset repair was {now - record.at} s ago"
+            detail = f"its account's {record.result.value} preset repair {said_since(record.at, now=now)}"
             return Refusal(RefusalReason.IN_WINDOW, subject, detail)
         wedge = self.wedges.get(subject)
         return None if wedge is None else wedge.window_problem(subject, now=now, policy=policy)
@@ -1082,7 +1081,8 @@ class AccountRepairs:
         or not it has. A wedge record goes by its own rule (:meth:`~.wedge_repair.WedgeRecord.kept`): it
         stays while its press has not ended, its report is owed, it holds the alert or the speaker,
         or its window is open, and goes once nothing needs it, whether or not the speaker's
-        account is still known.
+        account is still known. A record that stays loses its note (``ahead``) once its own time is
+        a window old: neither time can hold anything any more.
 
         Args:
             accounts: Every account a speaker is known in, read or last-known-good.
@@ -1093,11 +1093,15 @@ class AccountRepairs:
             The repairs without those records.
         """
         records = {
-            account: record
+            account: replace(record, ahead=note_needed(record.at, record.ahead, now=now, window_s=window_s))
             for account, record in self.records.items()
             if record.kept(known=account in accounts, now=now, window_s=window_s)
         }
-        wedges = {device_id: w for device_id, w in self.wedges.items() if w.kept(now=now, window_s=window_s)}
+        wedges = {
+            device_id: replace(w, ahead=note_needed(w.at, w.ahead, now=now, window_s=window_s))
+            for device_id, w in self.wedges.items()
+            if w.kept(now=now, window_s=window_s)
+        }
         return replace(self, records=records, wedges=wedges)
 
 
@@ -1237,7 +1241,8 @@ def _speaker_diverges(plan: RepairPlan, device: DeviceRef, write: RepairWrite, r
 
 
 def _quiet(plan: RepairPlan, fresh: Mapping[str, SpeakerReading], *, now: int, quiet_s: int) -> Refusal | None:
-    still = now - plan.quiet_view.at
+    # The clock may have been set since the pass noted the view: the note is brought up to the re-read.
+    still = now - plan.quiet_view.noted(now=now).quiet_since
     if still < quiet_s:
         return _refusal(plan, RefusalReason.NOT_QUIET, f"the account changed {still} s ago, under {quiet_s} s")
     for device in plan.account_devices:

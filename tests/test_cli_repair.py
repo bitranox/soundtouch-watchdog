@@ -50,6 +50,7 @@ from soundtouch_watchdog.adapters.memory.account_fixtures import (
     orion_rows,
     presets_body,
     stored_body,
+    with_slot_times,
 )
 from soundtouch_watchdog.adapters.memory.serve import RecordingTimers, SimulatedKill, refuse_exit
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, FixedClock, ManualMonotonic, RequestClock
@@ -70,6 +71,7 @@ from soundtouch_watchdog.application.repair_command import (
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
 from soundtouch_watchdog.composition import AppServices, build_testing, preset_storer_for, repair_runner, writer_for
 from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, AccountRepairs, LatchReason, RepairLatch
+from soundtouch_watchdog.domain.ahead_note import NotedTime
 from soundtouch_watchdog.domain.digest import shown_not_before
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.policy import record_delivery
@@ -338,6 +340,21 @@ def _armed_until(at: int, kind: FindingKind = FindingKind.ACCOUNT_SHORT) -> Call
     return change
 
 
+def _dated(at: int, *passes: int) -> Callable[[StoredState], StoredState]:
+    """The account's view with every time at ``at``, as passes at ``passes`` noted it."""
+
+    def change(state: StoredState) -> StoredState:
+        view = state.account_repairs.views[ACCOUNT]
+        view = with_slot_times(
+            replace(view, since=NotedTime(at)), {device.device_id: {3: at} for device in (TARGET, PEER)}
+        )
+        for now in passes:
+            view = view.noted(now=now)
+        return replace(state, account_repairs=replace(state.account_repairs, views={ACCOUNT: view}))
+
+    return change
+
+
 def test_a_confirm_hold_that_ends_after_the_quiet_period_is_waited_out(rig: Rig) -> None:
     rig.change(_armed_until(NOW + 250))
     outcome = rig.command()
@@ -352,6 +369,53 @@ def test_a_confirm_hold_armed_by_a_clock_far_ahead_is_not_waited_for(rig: Rig) -
     assert outcome.waited_s == 0
     assert set(_reasons(outcome)) == {RefusalReason.NOT_CONFIRMED}
     assert rig.site.adopted == []
+
+
+def test_a_fault_dated_ahead_of_the_clock_waits_from_the_pass_that_saw_it_so(rig: Rig) -> None:
+    # The host's clock was two hours ahead when the button went, and a pass 100 s ago, the first at
+    # the right time, noted it: the confirm hold ends one hold after that pass.
+    rig.change(_armed_until(NOW - 1))
+    rig.change(_dated(NOW + 7200, NOW - 100))
+    outcome = rig.command()
+    assert outcome.waited_s == HOLD_S - 100
+    assert rig.site.adopted == [(TARGET.ip, 3)]
+
+
+def test_a_clock_that_reaches_the_fault_s_time_during_the_wait_starts_no_second_hold(rig: Rig) -> None:
+    # Two passes saw the button's time ahead, 390 s apart, so its hold is over; the clock reaches
+    # that time while the command waits its quiet period.
+    rig.change(_armed_until(NOW - 1))
+    rig.change(_dated(NOW + 50, NOW - 400, NOW - 10))
+    outcome = rig.command()
+    assert outcome.waited_s == QUIET_S
+    assert rig.site.adopted == [(TARGET.ip, 3)]
+
+
+def test_a_button_lost_again_during_the_wait_is_not_aged_by_the_first_read_s_note(rig: Rig) -> None:
+    # The first read saw the button's time ahead, long waited for; while the command waits, a pass
+    # sees the button healthy and lost again, so its time is that pass's own.
+    rig.change(_armed_until(NOW - 1))
+    rig.change(_dated(NOW + 50, NOW - 400, NOW - 10))
+
+    def wait(seconds: float) -> None:
+        rig.change(_dated(NOW + 100))
+        rig.clock.advance(seconds)
+
+    outcome = rig.command(wait=wait)
+    assert rig.site.adopted == []
+    assert set(_reasons(outcome)) == {RefusalReason.SLOT_NOT_CONFIRMED}
+
+
+def test_the_quiet_wait_from_the_first_read_is_not_aged_by_an_older_note(rig: Rig) -> None:
+    # The account's times lie ahead and have been waited for since two hours ago. The quiet period
+    # starts at the command's own first read, and the clock steps back by a minute during the wait.
+    rig.change(_armed_until(NOW - 100))
+    rig.change(_dated(NOW + 9999, NOW - 7200))
+    # The wait comes in slices: only the first one meets the step.
+    steps = iter((-60,))
+    outcome = rig.command(wait=lambda _seconds: rig.clock.advance(next(steps, 0)))
+    assert rig.site.adopted == []
+    assert set(_reasons(outcome)) == {RefusalReason.NOT_QUIET}
 
 
 def test_a_fault_of_another_speaker_the_choice_can_confirm_keeps_the_quiet_wait(rig: Rig) -> None:

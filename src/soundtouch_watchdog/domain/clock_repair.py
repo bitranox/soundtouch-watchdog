@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from .ahead_note import AheadNote, ahead_note, counted_from, said_since
 from .findings import FindingKind
 from .repair_types import Refusal, RefusalReason
 from .shell import SSH_FAILED, RunEnd
@@ -34,7 +35,6 @@ if TYPE_CHECKING:
     from .findings import Finding
 
 __all__ = [
-    "AheadNote",
     "ClockPlan",
     "ClockReading",
     "ClockRepairPolicy",
@@ -116,23 +116,6 @@ class ClockSetAttempt:
 
 
 @dataclass(frozen=True, slots=True)
-class AheadNote:
-    """That a record's own time lay after this host's clock, and what is known of the time since.
-
-    The two moments are stored together, in every save: a pass that is killed after its first save
-    leaves a pair that still belongs together.
-
-    Attributes:
-        since: The time the record's hold is counted from.
-        seen_at: The time of the last pass that looked while the record's time lay ahead, or of the
-            one that saw the clock reach it.
-    """
-
-    since: int
-    seen_at: int
-
-
-@dataclass(frozen=True, slots=True)
 class ClockRepairRecord:
     """The last clock repair of one speaker, kept in the state.
 
@@ -177,7 +160,7 @@ class ClockRepairRecord:
     @property
     def counts_from(self) -> int | None:
         """The time the hold is counted from: the note's while there is one, else :attr:`holds_from`."""
-        return self.holds_from if self.ahead is None else self.ahead.since
+        return None if self.holds_from is None else counted_from(self.holds_from, self.ahead)
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,7 +243,7 @@ def plan_clock_repair(
     if finding.kind is not FindingKind.CLOCK_RESET or finding.kind not in policy.kinds:
         return _refuse(RefusalReason.KIND_NOT_ENABLED, finding, f"{finding.kind.value} is not repaired")
     if record is not None and starts_window(record) and _holds(record, now=now, window_s=policy.window_s):
-        return _refuse(RefusalReason.IN_WINDOW, finding, _age(record, now=now))
+        return _refuse(RefusalReason.IN_WINDOW, finding, f"the last attempt {said_since(record.at, now=now)}")
     if record is not None and report_owed(record):
         return _refuse(RefusalReason.REPORT_OWED, finding, f"the {record.result.value} attempt is not reported yet")
     return ClockPlan(finding=finding, dry_run=policy.dry_run, clock_before=reading)
@@ -355,11 +338,8 @@ def ahead_times_noted(
     just now: one reading cannot tell which. So the record keeps its own time, and its hold is counted
     from the first pass that saw that time ahead (a clock that falls back further moves this along).
 
-    When the clock has reached the record's own time, the note moves to ``now`` less the time that had
-    passed between its two moments. A clock that was behind and is right again gives the record's own
-    time exactly; one that walked there gives the first pass that saw it ahead, later by the gap
-    between two passes at most. The note stays, so that the own time starts no second hold, until
-    neither time can hold any more.
+    How the note moves once the clock reaches the record's own time is :func:`~.ahead_note.ahead_note`'s
+    rule. It stays, so that the own time starts no second hold, until neither time can hold any more.
 
     Args:
         records: The records by device id, as loaded.
@@ -464,15 +444,7 @@ def _is_over(record: ClockRepairRecord, now: int, window_s: int) -> bool:
 
 
 def _ahead_at(record: ClockRepairRecord, now: int) -> AheadNote | None:
-    own, note = record.holds_from, record.ahead
-    if own is None:
-        return None
-    if own > now:
-        return AheadNote(since=now if note is None else min(note.since, now), seen_at=now)
-    if note is None or note.seen_at >= own:
-        return note
-    # Reached since the last look: at least the time between the note's two moments has passed.
-    return AheadNote(since=min(own, now - (note.seen_at - note.since)), seen_at=now)
+    return None if record.holds_from is None else ahead_note(record.holds_from, record.ahead, now=now)
 
 
 def _holds(record: ClockRepairRecord, *, now: int, window_s: int) -> bool:
@@ -503,14 +475,6 @@ def _judge_verify(verify: ClockReading, tolerance_s: int) -> ClockRepairResult:
 
 def _within(reading: ClockReading, tolerance_s: int) -> bool:
     return reading.epoch is not None and abs(reading.epoch - reading.read_at) <= tolerance_s
-
-
-def _age(record: ClockRepairRecord, *, now: int) -> str:
-    # Said as what it is, never as a negative age.
-    if record.at > now:
-        ahead = record.at - now
-        return f"the last attempt is dated {ahead} s after this host's time (its clock was ahead or is behind)"
-    return f"the last attempt was {now - record.at} s ago"
 
 
 def _refuse(reason: RefusalReason, finding: Finding, detail: str) -> Refusal:

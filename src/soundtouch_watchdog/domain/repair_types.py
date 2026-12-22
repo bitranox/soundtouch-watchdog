@@ -12,7 +12,7 @@ import ipaddress
 import re
 import unicodedata
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum, auto
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -24,6 +24,7 @@ from .locations import comparison_key
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from .ahead_note import NotedTime
     from .findings import FindingKind
     from .readings import DeviceRef, Preset, StoredRow
 
@@ -334,14 +335,14 @@ class SpeakerView:
     Attributes:
         presets: The speaker's buttons.
         stored: The speaker's rows of the service's copy.
-        slot_since: Each repairable slot and the epoch second it was first seen faulty; kept apart
-            from the view's ``at``, so a slot that turns faulty on a speaker whose fault is already
+        slot_since: Each repairable slot and the time it was first seen faulty; kept apart from the
+            view's ``since``, so a slot that turns faulty on a speaker whose fault is already
             confirmed waits a confirm hold of its own.
     """
 
     presets: tuple[Preset, ...]
     stored: tuple[StoredRow, ...]
-    slot_since: Mapping[int, int]
+    slot_since: Mapping[int, NotedTime]
 
     def __post_init__(self) -> None:
         """Keep a read-only copy of the slot times, so a caller's dict edited later cannot change the view."""
@@ -352,27 +353,57 @@ class SpeakerView:
 class AccountView:
     """Every speaker of one account as last seen whole, which the quiet period is measured from.
 
+    Each of its times holds its own note of a clock that was wrong (:class:`.NotedTime`), so a time
+    a pass takes while another lies ahead is never counted from what was noted of the other.
+
     Attributes:
-        at: Epoch seconds since which no speaker of the account changed.
+        since: The time since which no speaker of the account changed, as the pass that saw it took it.
         speakers: Each speaker of the account, by device id.
     """
 
-    at: int
+    since: NotedTime
     speakers: Mapping[str, SpeakerView]
 
     def __post_init__(self) -> None:
         """Keep a read-only copy, so a caller's dict edited later cannot change a view the state saves."""
         object.__setattr__(self, "speakers", MappingProxyType(dict(sorted(self.speakers.items()))))
 
-    def slot_since(self, device_id: str) -> Mapping[int, int]:
-        """The slot times of ``device_id``; none for a speaker the view does not hold.
+    def noted(self, *, now: int) -> AccountView:
+        """The view with each of its times noted at ``now`` (:meth:`.NotedTime.noted`).
+
+        Args:
+            now: Epoch seconds of this pass.
+
+        Returns:
+            The view to store; noted twice at one ``now``, it stays as it is.
 
         Examples:
-            >>> AccountView(at=0, speakers={}).slot_since("F0F000000001")
+            >>> from soundtouch_watchdog.domain.ahead_note import NotedTime
+            >>> behind = AccountView(NotedTime(900), speakers={}).noted(now=600)
+            >>> behind.since.own, behind.quiet_since
+            (900, 600)
+        """
+        speakers = {
+            device_id: replace(speaker, slot_since={slot: t.noted(now=now) for slot, t in speaker.slot_since.items()})
+            for device_id, speaker in self.speakers.items()
+        }
+        return AccountView(self.since.noted(now=now), speakers)
+
+    @property
+    def quiet_since(self) -> int:
+        """The epoch second the quiet period is counted from."""
+        return self.since.counts_from
+
+    def slot_since(self, device_id: str) -> Mapping[int, int]:
+        """The epoch second each slot's confirm hold is counted from; none for a speaker the view does not hold.
+
+        Examples:
+            >>> from soundtouch_watchdog.domain.ahead_note import NotedTime
+            >>> AccountView(NotedTime(0), speakers={}).slot_since("F0F000000001")
             {}
         """
         speaker = self.speakers.get(device_id)
-        return {} if speaker is None else speaker.slot_since
+        return {} if speaker is None else {slot: t.counts_from for slot, t in speaker.slot_since.items()}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

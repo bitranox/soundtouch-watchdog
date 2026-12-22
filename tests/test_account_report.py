@@ -285,3 +285,11 @@ def test_a_report_follows_the_digest_and_keeps_its_subject() -> None:
     assert combined is not None
     assert combined.subject == "[home] soundtouch-watchdog: 1 alert; 1 preset repair"
     assert combined.urgent
+
+
+def test_the_report_of_a_repair_dated_ahead_ends_its_window_with_the_hold() -> None:
+    # Dated a day after the host's clock: the hold is counted from the pass that saw it so.
+    ahead = AccountRepairs(records={ACCOUNT: replace(ENDED["held"], at=NOW + 86_400)}, views={})
+    noted = ahead.with_times_ahead_noted(now=NOW)
+    (report,) = owed_account_reports(noted, names=NAMES, window_s=WINDOW_S, ending_chars=4)
+    assert (report.key.at, report.window_ends_at) == (NOW + 86_400, NOW + WINDOW_S)

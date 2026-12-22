@@ -139,13 +139,13 @@ def test_a_clock_stepped_back_behind_any_presence_time_forgets_every_presence() 
     behind = Presence({3: SlotHeld(START - 600, True)}, START - 1200)
     ahead = {TARGET.device_id: Presence({3: SlotHeld(START + 900, True)}, START - 1200), PEER.device_id: behind}
     repairs = AccountRepairs(records={}, views={}, presence=ahead)
-    assert repairs.with_future_times_reset(now=START).presence == {}
-    assert repairs.with_future_times_reset(now=START + 900).presence == ahead
+    assert repairs.with_times_ahead_noted(now=START).presence == {}
+    assert repairs.with_times_ahead_noted(now=START + 900).presence == ahead
 
 
 def test_a_run_started_ahead_of_the_clock_is_forgotten_too() -> None:
     ahead = {PEER.device_id: Presence({}, START + 1)}
-    assert AccountRepairs(records={}, views={}, presence=ahead).with_future_times_reset(now=START).presence == {}
+    assert AccountRepairs(records={}, views={}, presence=ahead).with_times_ahead_noted(now=START).presence == {}
 
 
 def test_a_pass_after_the_clock_stepped_back_starts_every_speaker_again() -> None:

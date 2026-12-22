@@ -6,8 +6,8 @@ from dataclasses import replace
 
 import pytest
 
+from soundtouch_watchdog.domain.ahead_note import AheadNote
 from soundtouch_watchdog.domain.clock_repair import (
-    AheadNote,
     ClockPlan,
     ClockReading,
     ClockRepairPolicy,

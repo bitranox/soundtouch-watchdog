@@ -16,7 +16,7 @@ Its order follows the rules every writer of the state file keeps:
 
 * The first read is made WITHOUT the state lock, over a lock-free snapshot of the state
   (:meth:`~.ports.StateStore.snapshot`): it finds the speaker's account and takes the account's view
-  as of that read (``at`` is the clock at the read; a slot faulty in the stored view too keeps its
+  as of that read (``since`` is the clock at the read; a slot faulty in the stored view too keeps its
   time). It then waits, still without the lock and in slices a stop ends, only when waiting can let
   the choice take a fault of the account: until the account has stood ``quiet_s`` since that read,
   every faulty button of the speaker its confirm hold and, per finding of a kind the account
@@ -68,6 +68,7 @@ from ..domain.account_view import (
     merged_view,
     observe_accounts,
 )
+from ..domain.ahead_note import NotedTime
 from ..domain.classify import classify_site
 from ..domain.findings import FindingKind
 from ..domain.policy import is_confirmed
@@ -444,7 +445,7 @@ def _first_look(
     if seen is None:
         # Not read whole: nothing to wait for, the choice refuses it under the lock.
         return _FirstLook(found=SpeakerFound.FOUND, speakers=speakers, width=width, account=account)
-    view = dataclasses.replace(seen, at=now)
+    view = dataclasses.replace(seen, since=NotedTime(now))
     end = _ready_at(view, inputs, account=account, device_id=device_id, config=config)
     wait_s = 0.0 if end is None else float(max(end - read_at, 0))
     return _FirstLook(
@@ -465,7 +466,7 @@ def _ready_at(
     alerts = config.passes.policy
     hold_s = alerts.confirm_hold_s
     since = view.slot_since(device_id).values()
-    base = max((view.at + config.passes.account_repair.quiet_s, *(at + hold_s for at in since)))
+    base = max((view.quiet_since + config.passes.account_repair.quiet_s, *(at + hold_s for at in since)))
     findings = [
         finding
         for finding in inputs.findings
@@ -634,7 +635,7 @@ class _Held:
         views = dict(state.account_repairs.views)
         if first.view is not None and first.account is not None:
             # Merged, never replaced: a pass that saw the account during the wait saved a later view.
-            views[first.account] = merged_view(first.view, views.get(first.account))
+            views[first.account] = merged_view(first.view, views.get(first.account), now=now)
         repairs = dataclasses.replace(state.account_repairs, views=views)
         inputs = _inputs(site, loaded.watch, repairs, config=self.config, now=now)
         return _UnderLock(state=state, inputs=inputs, width=width)

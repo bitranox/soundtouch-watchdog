@@ -152,7 +152,7 @@ def owed_account_reports(
             shown=shortened_account(account, width=ending_chars),
             record=record,
             names=names,
-            window_ends_at=record.at + window_s,
+            window_ends_at=record.counts_from + window_s,
             latch=repairs.latch,
         )
         for account, record in repairs.records.items()
