@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import socket
 import time
+from datetime import UTC
 from email import policy
 from email.parser import BytesParser
 from typing import IO, TYPE_CHECKING, cast
@@ -22,6 +23,8 @@ from soundtouch_watchdog.adapters.config.watchdog import NtfySettings
 from soundtouch_watchdog.adapters.email import EmailConfig
 from soundtouch_watchdog.adapters.notifiers import EmailNotifier, NtfyNotifier
 from soundtouch_watchdog.application.delivery import deliver
+from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
+from soundtouch_watchdog.domain.clock_report import owed_reports, with_clock_reports
 from soundtouch_watchdog.domain.digest import Message
 
 if TYPE_CHECKING:
@@ -169,6 +172,29 @@ def test_a_digest_over_ntfys_size_limit_is_cut_at_a_line_and_says_how_many_lines
     message, title = _text(published, "message"), _text(published, "title")
     assert len(message.encode()) + len(title.encode()) <= NTFY_LIMIT
     _assert_cut_at_a_line(lines, message)
+
+
+def test_an_overlong_fix_of_a_clock_repair_leaves_room_for_the_lines_after_it(httpserver: HTTPServer) -> None:
+    # A line that does not fit is dropped with every line after it.
+    fix = "the speaker's ssh host key changed; if it was reset, run: ssh-keygen -R 192.0.2.11 -f /" + "d" * 4000 + "/kh"
+    record = ClockRepairRecord(
+        at=1_790_519_120,
+        result=ClockRepairResult.NOT_CONNECTED,
+        clock_before=None,
+        source=None,
+        clock_after=None,
+        detail="192.0.2.1 rc 255: " + "x" * 1000,
+        reported=False,
+        fix=fix,
+    )
+    device_id = "F0F000000001"
+    owed = owed_reports({device_id: record}, names={device_id: "Kitchen"}, window_s=21_600)
+    message = with_clock_reports(None, owed, site="home", tz=UTC)
+    assert message is not None
+    shown = _text(_publish(httpserver, message), "message").split("\n")
+    [fix_line] = [line for line in shown if line.startswith("    Fix: ")]
+    assert fix_line.endswith("d...")
+    assert shown[-1] == "    Next attempt: on the next pass"
 
 
 def test_multi_byte_characters_at_the_cut_are_counted_in_bytes_and_never_split(httpserver: HTTPServer) -> None:

@@ -15,8 +15,8 @@ keeps them), what the owner can run to clear the failure when an attempt named i
 line of its own, so its own field's bound is the only one that can cut it), the source used, the
 verified clock after, the result, and when the speaker may be tried again (the domain's window
 decision, :func:`~.clock_repair.starts_window`). Every field that came from elsewhere is stripped
-of control characters and bounded: the fix at :data:`_FIX_LIMIT`, so that its command stays whole,
-every other one by :func:`~.digest.clean_field`.
+of control characters and bounded: the fix at :data:`_FIX_LIMIT`, so that its command stays whole
+with paths of up to 850 characters, every other one by :func:`~.digest.clean_field`.
 """
 
 from __future__ import annotations
@@ -41,10 +41,11 @@ __all__ = ["ClockReport", "RepairKey", "mark_reported", "owed_reports", "with_cl
 
 _NOT_READ = "not read"
 _UNITS = ((86_400, "d"), (3600, "h"), (60, "min"), (1, "s"))
-#: The bound of the ``Fix:`` line: the fix names two paths (the ``ssh-keygen`` beside the configured
-#: ssh, and ``known_hosts`` in the state directory), each up to Linux's PATH_MAX of 4096, besides
-#: its sentence and the speaker's address, which one field holds.
-_FIX_LIMIT = 2 * 4096 + FIELD_LIMIT
+#: The bound of the ``Fix:`` line: room for the two paths the fix names (the ``ssh-keygen`` beside the
+#: configured ssh, and ``known_hosts`` in the state directory) at 850 characters each, besides its
+#: sentence and the speaker's address, which one field holds. An ntfy message holds 3840 bytes and
+#: loses a line that does not fit with every line after it, so a longer line would hide the rest.
+_FIX_LIMIT = 2 * 850 + FIELD_LIMIT
 
 
 class RepairKey(NamedTuple):
