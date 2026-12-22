@@ -591,12 +591,14 @@ and no setting moves it.
 `[watchdog.admin] password`, `[watchdog.heartbeat] secret_url` and `[watchdog.ntfy] token` are
 replaced wherever their exact text occurs, percent-encoded or escaped too. So a secret that is an
 ordinary word blanks that word everywhere: with the token `kitchen`, every `kitchen` in the log
-reads `***`. No setting switches this off. `[lib_log_rich] scrub_patterns` works beside it, by
-field name.
+reads `***`. In a sentence the watchdog always writes the same way, that gap gives the word away to
+anyone who can read the log, so use a long random value for each of the four. No setting switches
+the masking off. `[lib_log_rich] scrub_patterns` works beside it, by field name.
 
 Not masked:
 
-- a secret under 4 characters, or one written in base64;
+- a secret under 4 characters, or one written in base64 or cut short;
+- the name of a log field;
 - one the configuration does not hold: `send-email --smtp-password`, or a secret only the profile
   of `config --profile <name>` sets, which is loaded after logging started;
 - a field that is neither text nor a list or table of text, a traceback logged as `exc_info`, and

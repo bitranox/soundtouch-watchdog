@@ -181,7 +181,6 @@ def test_a_secret_nested_in_any_container_is_masked() -> None:
         "set": {text},
         "frozen": frozenset({text}),
         "deep": {"a": {"b": {"c": {"d": [text]}}}},
-        f"key {_SECRET}": 1,
     }
     event = _logged("failure", **fields)
     assert _SECRET not in json.dumps(event)
@@ -192,7 +191,14 @@ def test_a_secret_nested_in_any_container_is_masked() -> None:
     assert "a *** b" in str(extra["set"])
     assert "a *** b" in str(extra["frozen"])
     assert "a *** b" in str(extra["deep"])
-    assert extra["key ***"] == 1
+
+
+def test_a_field_keeps_its_name_when_the_secret_is_a_word_in_it() -> None:
+    """The code that logs chose the name, and journal queries and scrub patterns select by it."""
+    _start_logging(value="pass")
+    event = _logged("done", pass_findings=2, pass_note="refused pass")
+    assert event["extra"]["pass_findings"] == 2
+    assert event["extra"]["pass_note"] == "refused ***"
 
 
 @pytest.mark.parametrize("value", ["", "     ", "abc", 123, None, True, ["Fake-abcd"], {"a": "Fake-abcd"}])

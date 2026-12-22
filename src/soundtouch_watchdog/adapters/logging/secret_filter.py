@@ -17,6 +17,10 @@ Limits:
     * Only a configured secret is known here. A password given as ``send-email --smtp-password`` is
       not in the configuration, and neither is a secret of a profile loaded after logging started
       (``config --profile``).
+    * A secret that is an ordinary word is masked in this program's own sentences too, and the gap
+      gives the word away. Only a secret that is no word prevents that.
+    * The name of a field is not searched: the code that logs chose it, and journal queries and the
+      operator's patterns select by it.
     * Only text is searched. A field holding another kind of object is passed on as it is, and so
       is ``exc_info``, which lib_log_rich renders itself: log a traceback as a text field.
     * Fields bound with ``lib_log_rich.runtime.bind`` are added after the filter ran.
@@ -112,7 +116,7 @@ class SecretFilter(logging.Filter):
         extras: dict[str, object] = {
             name: value for name, value in record.__dict__.items() if name not in _STANDARD_FIELDS
         }
-        masked_extras = {self._masked_text(name): self._masked_field(value) for name, value in extras.items()}
+        masked_extras = {name: self._masked_field(value) for name, value in extras.items()}
         if not changes and _same_items(extras, masked_extras):
             return record
         standard = {name: value for name, value in record.__dict__.items() if name in _STANDARD_FIELDS}
