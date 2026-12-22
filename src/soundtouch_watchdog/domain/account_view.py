@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from .account_repair import AccountRepairs
+    from .ahead_note import AheadNote
     from .findings import Finding
     from .readings import DeviceRef, Preset, RowVerdict, SiteReading, SpeakerReading, StoredRow
     from .watch import Baseline, WatchState
@@ -173,9 +174,10 @@ def observe_accounts(inputs: RepairInputs) -> AccountRepairs:
     judge shows healthy (it holds the button and the copy an OK row for it) loses its time on every
     speaker, and a judged speaker that differs from the view sets ``at`` to now.
 
-    Every time later than now is first set to now
-    (:meth:`~.account_repair.AccountRepairs.with_future_times_reset`), so a clock corrected after
-    running ahead holds nothing for the length of the skew.
+    Every time later than now is first noted
+    (:meth:`~.account_repair.AccountRepairs.with_times_ahead_noted`), so a clock corrected
+    after running ahead holds nothing for the length of the skew, and one that is behind for a
+    pass moves no time for good.
 
     Two readings differ when, per speaker and slot, a preset's decoded stream or name differs, or
     a stored row's slot, verdict, decoded stream or name does: never by the raw location, so the
@@ -193,7 +195,7 @@ def observe_accounts(inputs: RepairInputs) -> AccountRepairs:
         for finding in inputs.findings
         if finding.kind in _VIEWED and (account := account_of(finding.subject, inputs.site, inputs.watch)) is not None
     }
-    repairs = inputs.repairs.with_future_times_reset(now=inputs.now)
+    repairs = inputs.repairs.with_times_ahead_noted(now=inputs.now)
     views = dict(repairs.views)
     for account in sorted(faulty | set(views)):
         devices = account_devices(account, inputs.site, inputs.watch)
@@ -218,7 +220,8 @@ def merged_view(seen: AccountView, stored: AccountView | None) -> AccountView:
     like (the stored one when both have one time), so its ``at`` and its speakers stand: a pass
     that saw a button healthy during the wait has dropped its time, and a read that finds it faulty
     again differs from that view, which restarts the quiet period. A slot both takes hold keeps the
-    later time, so a slot that turned faulty again waits its own confirm hold.
+    later time, so a slot that turned faulty again waits its own confirm hold. Both takes come noted
+    at one time (:meth:`.AccountView.noted`), and of their two notes the later start stands.
 
     Args:
         seen: The view as the first read took it.
@@ -244,17 +247,23 @@ def merged_view(seen: AccountView, stored: AccountView | None) -> AccountView:
     if stored is None:
         return seen
     later, earlier = (stored, seen) if stored.at >= seen.at else (seen, stored)
+    known = {device_id: speaker.slot_since for device_id, speaker in earlier.speakers.items()}
+    notes = [note for note in (seen.ahead, stored.ahead) if note is not None]
     speakers = {
         device_id: replace(
             speaker,
             slot_since={
-                slot: max(since, earlier.slot_since(device_id).get(slot, since))
+                slot: max(since, known.get(device_id, {}).get(slot, since))
                 for slot, since in speaker.slot_since.items()
             },
         )
         for device_id, speaker in later.speakers.items()
     }
-    return AccountView(at=later.at, speakers=speakers)
+    return AccountView(at=later.at, speakers=speakers, ahead=max(notes, key=_since, default=None))
+
+
+def _since(note: AheadNote) -> int:
+    return note.since
 
 
 def _observed(
@@ -268,7 +277,8 @@ def _observed(
     speakers: dict[str, SpeakerView] = {}
     for d in devices:
         reading = readings[d.device_id]
-        known: Mapping[int, int] = view.slot_since(d.device_id) if view is not None else {}
+        before = None if view is None else view.speakers.get(d.device_id)
+        known: Mapping[int, int] = {} if before is None else before.slot_since
         # A slot is thin in the copy or short on the speaker, never both: one map times both.
         faulty = (*thin_in_service(reading), *short_slots(reading, baselines.get(d.device_id)))
         slot_since = {slot: known.get(slot, now) for slot in faulty}
@@ -282,7 +292,7 @@ def _observed(
         and all(seen_unchanged(view, d, readings[d]) for d in speakers)
     ):
         at = view.at
-    return AccountView(at=at, speakers=speakers)
+    return AccountView(at=at, speakers=speakers, ahead=None if view is None else view.ahead)
 
 
 def _partly_seen(
@@ -301,7 +311,7 @@ def _partly_seen(
         for device_id, speaker in view.speakers.items()
     }
     unchanged = all(seen_unchanged(view, d.device_id, readings[d.device_id]) for d in judged)
-    return AccountView(at=view.at if unchanged else now, speakers=speakers)
+    return AccountView(at=view.at if unchanged else now, speakers=speakers, ahead=view.ahead)
 
 
 @dataclass(frozen=True, slots=True)

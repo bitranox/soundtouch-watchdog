@@ -397,10 +397,10 @@ def test_a_record_the_watchdog_writes_is_built(result: RepairResult, shape: dict
     assert replace(_record(result, at=NOW), **shape).result is result
 
 
-# --- a clock that ran ahead ---------------------------------------------------------------------
+# --- a clock that is wrong for a while ------------------------------------------------------------
 
 
-def test_times_ahead_of_the_clock_are_set_to_now_and_others_kept() -> None:
+def test_times_ahead_of_the_clock_are_kept_and_counted_from_now() -> None:
     # A host clock that ran ahead and was corrected: a repair's start, a view's time and a slot time
     # in that future would hold the window, the quiet period or the slot for the length of the skew.
     ahead = NOW + 7200
@@ -412,17 +412,65 @@ def test_times_ahead_of_the_clock_are_set_to_now_and_others_kept() -> None:
         records={ACCOUNT: _record(RepairResult.HELD, at=ahead), OTHER_ACCOUNT: _record(RepairResult.HELD, at=NOW - 60)},
         views={ACCOUNT: AccountView(at=ahead, speakers=speakers), OTHER_ACCOUNT: AccountView(at=NOW - 60, speakers={})},
     )
-    reset = repairs.with_future_times_reset(now=NOW)
-    assert (reset.records[ACCOUNT].at, reset.records[OTHER_ACCOUNT].at) == (NOW, NOW - 60)
-    assert (reset.views[ACCOUNT].at, reset.views[OTHER_ACCOUNT].at) == (NOW, NOW - 60)
-    assert reset.views[ACCOUNT].slot_since(TARGET.device_id) == {3: NOW}
-    assert reset.views[ACCOUNT].slot_since(PEER.device_id) == {3: NOW - 900}
+    noted = repairs.with_times_ahead_noted(now=NOW)
+    assert (noted.records[ACCOUNT].at, noted.records[ACCOUNT].counts_from) == (ahead, NOW)
+    assert noted.records[OTHER_ACCOUNT] == repairs.records[OTHER_ACCOUNT]
+    assert (noted.views[ACCOUNT].at, noted.views[ACCOUNT].quiet_since) == (ahead, NOW)
+    assert noted.views[OTHER_ACCOUNT] == repairs.views[OTHER_ACCOUNT]
+    assert noted.views[ACCOUNT].slot_since(TARGET.device_id) == {3: NOW}
+    assert noted.views[ACCOUNT].slot_since(PEER.device_id) == {3: NOW - 900}
+    # A pass notes them again when it observes the account: at the same time, nothing changes.
+    assert noted.with_times_ahead_noted(now=NOW) == noted
 
 
-def test_a_look_ahead_of_the_clock_is_set_to_now_and_no_look_stays_none() -> None:
-    looked = replace(_record(RepairResult.HELD, at=NOW - 600), looked_at=NOW + 7200)
-    repairs = AccountRepairs(
-        records={ACCOUNT: looked, OTHER_ACCOUNT: _record(RepairResult.HELD, at=NOW - 60)}, views={}
+def _behind(record: AccountRepairRecord, *, first: int, last: int) -> AccountRepairs:
+    """The record as two passes saw it whose clocks, ``first`` and ``last``, both read before its time."""
+    repairs = AccountRepairs(records={ACCOUNT: record}, views={})
+    return repairs.with_times_ahead_noted(now=first).with_times_ahead_noted(now=last)
+
+
+@pytest.mark.parametrize(
+    ("now", "said"),
+    [
+        (NOW - 3000, "is dated 3000 s after this host's time (its clock was ahead or is behind)"),
+        (NOW + 60, "was 60 s ago"),
+    ],
+    ids=["behind", "right-again"],
+)
+def test_a_window_refusal_says_when_the_repair_was_by_a_clock_that_was_behind(now: int, said: str) -> None:
+    repairs = _behind(_record(RepairResult.HELD, at=NOW), first=NOW - 3600, last=NOW - 3000)
+    refusal = repairs.with_times_ahead_noted(now=now).window_problem(FINDING, ACCOUNT, now=now, policy=LIVE)
+    assert refusal is not None
+    assert refusal.detail == f"the held repair {said}"
+
+
+@pytest.mark.parametrize(("after_s", "refused"), [(WINDOW_S - 1, True), (WINDOW_S, False)])
+def test_a_repair_dated_ahead_holds_its_account_for_one_window_from_the_first_look(after_s: int, refused: bool) -> None:
+    # Ahead by ten windows: its own time never comes round while the hold lasts.
+    seen_at = NOW - 10 * WINDOW_S
+    repairs = _behind(_record(RepairResult.HELD, at=NOW), first=seen_at, last=seen_at + after_s)
+    refusal = repairs.window_problem(FINDING, ACCOUNT, now=seen_at + after_s, policy=LIVE)
+    assert (refusal is not None) is refused
+
+
+@pytest.mark.parametrize(("after_s", "pending"), [(GIVE_UP_AFTER_S - 1, True), (GIVE_UP_AFTER_S, False)])
+def test_a_repair_dated_ahead_waits_an_hour_for_its_speakers_from_the_first_look(after_s: int, pending: bool) -> None:
+    seen_at = NOW - 10 * WINDOW_S
+    record = replace(
+        _record(RepairResult.NOT_VERIFIED, at=NOW),
+        before={PEER.device_id: (PRESET,)},
+        pending_verify=(PEER.device_id,),
+        looked_at=NOW + 600,
     )
-    reset = repairs.with_future_times_reset(now=NOW)
-    assert (reset.records[ACCOUNT].looked_at, reset.records[OTHER_ACCOUNT].looked_at) == (NOW, None)
+    repairs = _behind(record, first=seen_at, last=seen_at + after_s)
+    assert repairs.records[ACCOUNT].awaits_verify(now=seen_at + after_s) is pending
+
+
+@pytest.mark.parametrize(("now", "noted"), [(NOW + WINDOW_S - 1, True), (NOW + WINDOW_S, False)])
+def test_a_note_goes_once_the_repair_s_own_time_is_a_window_old(now: int, noted: bool) -> None:
+    # A build before the note was kept refuses a file holding one, so it goes as soon as it may.
+    owed = replace(_record(RepairResult.HELD, at=NOW), reported=False)
+    repairs = _behind(owed, first=NOW - 3600, last=NOW - 3000)
+    kept = repairs.pruned(accounts=frozenset({ACCOUNT}), now=now, window_s=WINDOW_S).records[ACCOUNT]
+    assert (kept.ahead is not None) is noted
+    assert replace(kept, ahead=None) == owed

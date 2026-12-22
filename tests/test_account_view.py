@@ -206,11 +206,50 @@ def test_a_speaker_the_view_does_not_hold_has_no_slot_times() -> None:
     assert view.slot_since(STRANGER.device_id) == {}
 
 
-def test_a_pass_sets_every_time_ahead_of_the_clock_to_now() -> None:
+def test_a_pass_counts_every_time_ahead_of_the_clock_from_now() -> None:
     # The view's slot time and its own time, taken while the clock ran ahead, would hold the
-    # slot and the quiet period for the length of the skew.
+    # slot and the quiet period for the length of the skew. Both are kept: the clock may be behind.
     ahead = NOW + 7200
     view = with_slot_times(replace(OLD, at=ahead), {TARGET.device_id: {3: ahead}, PEER.device_id: {3: NOW - 900}})
     after = observe_accounts(_inputs(*BOTH, repairs=_with_view(view))).views[ACCOUNT]
-    assert after.at == NOW
-    assert slot_times(after) == {TARGET.device_id: {3: NOW}, PEER.device_id: {3: NOW - 900}}
+    assert (after.at, after.quiet_since) == (ahead, NOW)
+    assert after.slot_since(TARGET.device_id) == {3: NOW}
+    assert slot_times(after) == {TARGET.device_id: {3: ahead}, PEER.device_id: {3: NOW - 900}}
+
+
+def _passes(view: AccountView, *clocks: int, readings: tuple[SpeakerReading, ...] = BOTH) -> AccountView:
+    for now in clocks:
+        view = observe_accounts(_inputs(*readings, repairs=_with_view(view), now=now)).views[ACCOUNT]
+    return view
+
+
+def test_times_the_clock_was_behind_count_from_themselves_again() -> None:
+    view = _passes(OLD, NOW - 7200, NOW)
+    assert (view.at, view.quiet_since, view.ahead) == (OLD.at, OLD.at, None)
+    assert slot_times(view) == slot_times(OLD)
+
+
+def test_times_the_clock_walked_up_to_start_no_second_wait() -> None:
+    # Seen ahead at the first pass and 900 s later still; the clock then passes them.
+    first = OLD.at - 1000
+    view = _passes(OLD, first, first + 900, first + 1100)
+    assert (view.quiet_since, view.ahead) == (first + 200, None)
+    assert slot_times(view) == {TARGET.device_id: {3: first + 200}, PEER.device_id: {3: first + 200}}
+
+
+def test_a_slot_lost_while_the_clock_is_behind_waits_from_its_own_pass() -> None:
+    # Its time lies before the view's, which the clock has not reached: the note is not its.
+    first = OLD.at - 7200
+    both = (_reading(TARGET, missing=(3, 5)), _reading(PEER, missing=(3, 5)))
+    view = _passes(_passes(OLD, first), first + 600, first + 1200, readings=both)
+    assert view.slot_since(TARGET.device_id) == {3: first, 5: first + 600}
+    # Right again: button 3 has waited since its own time, button 5 since its own pass.
+    assert _passes(view, OLD.at + 3600, readings=both).slot_since(TARGET.device_id) == {3: OLD.at, 5: first + 600}
+
+
+def test_a_view_read_in_part_keeps_the_note() -> None:
+    # The peer is silent on the second pass; the third, whole again, still counts from the first.
+    first = OLD.at - 7200
+    view = _passes(_passes(OLD, first), first + 600, readings=(_reading(TARGET), SILENT_PEER))
+    assert view.quiet_since == first
+    assert _passes(view, first + 1200).quiet_since == first

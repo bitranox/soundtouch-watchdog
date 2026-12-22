@@ -368,7 +368,8 @@ def run_pass(
         clock_repairs = ahead_times_noted(
             interrupt_stale(loaded.clock_repairs), now=now, window_s=config.clock_repair.window_s
         )
-        prior = dataclasses.replace(loaded, clock_repairs=clock_repairs)
+        account_repairs = loaded.account_repairs.with_times_ahead_noted(now=now)
+        prior = dataclasses.replace(loaded, clock_repairs=clock_repairs, account_repairs=account_repairs)
         probe_stations = _probes_stations(kind, prior.watch.keys)
         site = read_site(
             access,
@@ -532,18 +533,16 @@ def _judged(clocked: _Clocked, this: _Pass) -> _Clocked:
     # Judged before either repair step chooses: a press this pass reads woken latches before the
     # wedge step could press another speaker (OQ-B: a wrong press stops further presses at once),
     # and the account step sees the same latch. Judging runs on every regular pass, repair on or
-    # off: a record left from before is still owed its verdict. A time ahead of the clock (the host
-    # clock stepped back) is taken as now first, so a hold ends on the first pass a judging age
-    # after this one, not when the clock catches up again. A recheck can run seconds after a
+    # off: a record left from before is still owed its verdict. A recheck can run seconds after a
     # repair, inside the player's cache lag: only a regular pass judges.
-    repairs = clocked.state.account_repairs.with_future_times_reset(now=this.now)
-    if this.kind is not PassKind.RECHECK:
-        repairs = repairs.judged(
-            account_readings(clocked.site),
-            now=this.now,
-            min_age_s=this.config.account_repair.min_age_s,
-            ending_chars=this.ending_width,
-        )
+    if this.kind is PassKind.RECHECK:
+        return clocked
+    repairs = clocked.state.account_repairs.judged(
+        account_readings(clocked.site),
+        now=this.now,
+        min_age_s=this.config.account_repair.min_age_s,
+        ending_chars=this.ending_width,
+    )
     state = dataclasses.replace(clocked.state, account_repairs=repairs)
     return dataclasses.replace(clocked, state=state)
 
@@ -582,7 +581,7 @@ def _wedge_run(
 def _wedge_step(clocked: _Clocked, findings: tuple[Finding, ...], *, this: _Pass, run: WedgeRepairRun) -> _Pressed:
     # Refusals are logged only: an alert's repair notes name the account repair's refusals.
     prior = clocked.state
-    repairs = prior.account_repairs.with_future_times_reset(now=this.now)
+    repairs = prior.account_repairs
     inputs = RepairInputs(findings=findings, site=clocked.site, watch=prior.watch, repairs=repairs, now=this.now)
     choice = choose_press(inputs, policy=this.config.wedge_repair, alerts=this.config.policy)
     for refusal in choice.refused:
@@ -671,8 +670,7 @@ def _account_step(
     site: SiteReading, pressed: _Pressed, findings: tuple[Finding, ...], *, this: _Pass, run: AccountRepairRun
 ) -> _Repaired:
     # Releasing runs on every regular pass, account repair on or off: a held alert must never stay
-    # held. The records come judged (:func:`_judged`); a time ahead of the clock was taken as now
-    # there, and the wedge step's records carry this pass's time.
+    # held. The records come judged (:func:`_judged`).
     prior = pressed.state
     repairs = _with_presence(prior.account_repairs, site, prior.watch, this=this, policy=run.policy)
     regular = this.kind is not PassKind.RECHECK

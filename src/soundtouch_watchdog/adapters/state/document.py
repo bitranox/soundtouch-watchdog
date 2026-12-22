@@ -221,6 +221,8 @@ class AccountViewDoc(_Stored, frozen=True, extra="forbid"):
     presets: dict[str, tuple[PresetDoc, ...]]
     stored: dict[str, tuple[StoredRowDoc, ...]]
     slot_since: tuple[SlotSinceDoc, ...]
+    # Left out of the file while None (saved_form).
+    ahead: AheadNoteDoc | None = None
 
     @model_validator(mode="after")
     def _as_written(self) -> AccountViewDoc:
@@ -271,6 +273,8 @@ class AccountRepairRecordDoc(_Stored, frozen=True, extra="forbid"):
     kind: FindingKind = FindingKind.ACCOUNT_SHORT
     # Left out of the file while empty (saved_form): only a store that did not hold names any.
     not_held: dict[str, NotHeldIn] = Field(default_factory=lambda: {})
+    # Left out of the file while None (saved_form).
+    ahead: AheadNoteDoc | None = None
 
     @model_validator(mode="after")
     def _as_recorded(self) -> AccountRepairRecordDoc:
@@ -304,6 +308,8 @@ class WedgeRecordDoc(_Stored, frozen=True, extra="forbid"):
     reported: StrictBool
     released: StrictBool
     dry_reads: StrictBool
+    # Left out of the file while None (saved_form).
+    ahead: AheadNoteDoc | None = None
 
     @model_validator(mode="after")
     def _as_recorded(self) -> WedgeRecordDoc:
@@ -381,8 +387,9 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
         ``start_floors`` while no notifier was sent or held a start message,
         ``account_repairs`` while it holds nothing, its ``wedges`` while no speaker was pressed,
         its ``presence`` while the short repair keeps none, a record's ``kind`` while it is
-        ``account-short`` and its ``not_held`` while it names no speaker, and a clock repair's
-        ``ahead`` while no pass has seen it dated after the host's clock. The builds before
+        ``account-short`` and its ``not_held`` while it names no speaker, and the ``ahead`` of a
+        clock repair, a record, a wedge or a view while no pass has seen it dated after the host's
+        clock. The builds before
         each of them read the file with ``extra="forbid"``, so a file carrying such a key, even
         empty, would be set aside as corrupt after a rollback to them; loading supplies the default
         again. The keys are excluded by name: ``exclude_defaults`` would also drop the defaulted
@@ -429,9 +436,10 @@ def _repairs_left_out(repairs: AccountRepairsDoc) -> dict[str, Any] | bool:
     left_out: dict[str, Any] = {
         key: True for key, held in (("wedges", repairs.wedges), ("presence", repairs.presence)) if not held
     }
-    records = {account: _left_out_of(record) for account, record in repairs.records.items()}
-    if any(records.values()):
-        left_out["records"] = {account: keys for account, keys in records.items() if keys}
+    left_out["records"] = {account: _left_out_of(record) for account, record in repairs.records.items()}
+    left_out["views"] = {account: {"ahead"} for account, view in repairs.views.items() if view.ahead is None}
+    if repairs.wedges:
+        left_out["wedges"] = {device_id: {"ahead"} for device_id, w in repairs.wedges.items() if w.ahead is None}
     return left_out
 
 
@@ -574,7 +582,6 @@ def _preset(doc: PresetDoc) -> Preset:
 
 
 def _clock_repair_doc(record: ClockRepairRecord) -> ClockRepairDoc:
-    note = record.ahead
     return ClockRepairDoc(
         at=record.at,
         result=record.result,
@@ -585,12 +592,11 @@ def _clock_repair_doc(record: ClockRepairRecord) -> ClockRepairDoc:
         reported=record.reported,
         fix=record.fix,
         not_connected_reported_at=record.not_connected_reported_at,
-        ahead=None if note is None else AheadNoteDoc(since=note.since, seen_at=note.seen_at),
+        ahead=_note_doc(record.ahead),
     )
 
 
 def _clock_repair(doc: ClockRepairDoc) -> ClockRepairRecord:
-    note = doc.ahead
     return ClockRepairRecord(
         at=doc.at,
         result=doc.result,
@@ -601,8 +607,16 @@ def _clock_repair(doc: ClockRepairDoc) -> ClockRepairRecord:
         reported=doc.reported,
         fix=doc.fix,
         not_connected_reported_at=doc.not_connected_reported_at,
-        ahead=None if note is None else AheadNote(since=note.since, seen_at=note.seen_at),
+        ahead=_note(doc.ahead),
     )
+
+
+def _note_doc(note: AheadNote | None) -> AheadNoteDoc | None:
+    return None if note is None else AheadNoteDoc(since=note.since, seen_at=note.seen_at)
+
+
+def _note(doc: AheadNoteDoc | None) -> AheadNote | None:
+    return None if doc is None else AheadNote(since=doc.since, seen_at=doc.seen_at)
 
 
 def _floor_doc(floor: MessageFloor) -> MessageFloorDoc:
@@ -675,6 +689,7 @@ def _wedge_doc(record: WedgeRecord) -> WedgeRecordDoc:
         reported=record.reported,
         released=record.released,
         dry_reads=record.dry_reads,
+        ahead=_note_doc(record.ahead),
     )
 
 
@@ -690,6 +705,7 @@ def _wedge(doc: WedgeRecordDoc) -> WedgeRecord:
         reported=doc.reported,
         released=doc.released,
         dry_reads=doc.dry_reads,
+        ahead=_note(doc.ahead),
     )
 
 
@@ -711,14 +727,20 @@ def _record_doc(record: AccountRepairRecord) -> AccountRepairRecordDoc:
         account_speakers=record.account_speakers,
         kind=record.kind,
         not_held=dict(record.not_held),
+        ahead=_note_doc(record.ahead),
     )
 
 
 def _left_out_of(record: AccountRepairRecordDoc) -> set[str]:
     # The keys a record leaves out of the file: those an adopt's record never wrote before the
-    # short repair, so a file holding only adopts loads in the build before it.
-    keys = {"kind"} if record.kind is FindingKind.ACCOUNT_SHORT else set[str]()
-    return keys | ({"not_held"} if not record.not_held else set[str]())
+    # short repair, so a file holding only adopts loads in the build before it, and the note no
+    # record had before it was kept.
+    left_out = {
+        "kind": record.kind is FindingKind.ACCOUNT_SHORT,
+        "not_held": not record.not_held,
+        "ahead": record.ahead is None,
+    }
+    return {key for key, empty in left_out.items() if empty}
 
 
 def _record(doc: AccountRepairRecordDoc) -> AccountRepairRecord:
@@ -739,6 +761,7 @@ def _record(doc: AccountRepairRecordDoc) -> AccountRepairRecord:
         account_speakers=doc.account_speakers,
         kind=doc.kind,
         not_held=doc.not_held,
+        ahead=_note(doc.ahead),
     )
 
 
@@ -761,6 +784,7 @@ def _view_doc(view: AccountView) -> AccountViewDoc:
             for device_id, speaker in speakers.items()
             for slot, since in speaker.slot_since.items()
         ),
+        ahead=_note_doc(view.ahead),
     )
 
 
@@ -776,7 +800,7 @@ def _view(doc: AccountViewDoc) -> AccountView:
         )
         for device_id, presets in doc.presets.items()
     }
-    return AccountView(at=doc.at, speakers=speakers)
+    return AccountView(at=doc.at, speakers=speakers, ahead=_note(doc.ahead))
 
 
 def _row_doc(row: StoredRow) -> StoredRowDoc:

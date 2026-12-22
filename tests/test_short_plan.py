@@ -336,7 +336,7 @@ def test_a_clock_stepped_back_never_lets_a_peer_that_missed_a_pass_vouch() -> No
     # clock corrected back an hour: set back to the clock, both times would read equal.
     missed = _with(PEER, Presence(PRESENT[PEER.device_id].last_held, HELD_AT + 600))
     assert _refused(_plan(presence=missed)) is RefusalReason.PEER_MISSED_PASS
-    stepped = AccountRepairs(records={}, views={}, presence=missed).with_future_times_reset(now=HELD_AT - 3600)
+    stepped = AccountRepairs(records={}, views={}, presence=missed).with_times_ahead_noted(now=HELD_AT - 3600)
     assert _refused(_plan(presence=dict(stepped.presence))) is RefusalReason.NO_SOURCE
 
 

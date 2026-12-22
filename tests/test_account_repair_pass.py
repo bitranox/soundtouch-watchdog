@@ -466,9 +466,9 @@ def test_a_clock_stepped_back_releases_the_hold_on_the_first_pass_that_can_judge
     tmp_path: Path,
 ) -> None:
     # The host clock steps back an hour after the repair, and account repair is switched off
-    # meanwhile. The repair's time, now ahead of the clock, is taken as now on the next regular
-    # pass, so the first pass at least one judging age later judges it and releases the alert; kept,
-    # the time would hold the alert until the clock caught up with it again, an hour later.
+    # meanwhile. The repair's time, now ahead of the clock, is counted from the next regular pass,
+    # so the first pass at least one judging age later judges it and releases the alert; counted
+    # from itself, it would hold the alert until the clock caught up with it again, an hour later.
     rig = _rig(tmp_path)
     rig.site.adopt(TARGET.ip)
     _confirmed_repair(rig)
@@ -476,7 +476,7 @@ def test_a_clock_stepped_back_releases_the_hold_on_the_first_pass_that_can_judge
     rig.settings = _settings(tmp_path, enabled=False)
     back = repaired_at - 3600
     stepped = rig.run(at=back)
-    assert _record(rig).at == back
+    assert (_record(rig).at, _record(rig).counts_from) == (repaired_at, back)
     assert _record(rig).holds_alert
     assert {KEY, PEER_KEY}.isdisjoint(stepped.folded.alerts)
     judged = rig.run(at=back + STEP_S)

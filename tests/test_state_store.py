@@ -73,6 +73,7 @@ from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
 from soundtouch_watchdog.domain.readings import DeviceRef, Preset, RowVerdict, StoredRow
 from soundtouch_watchdog.domain.repair_types import AccountView, RepairResult, SpeakerView, StationKey
 from soundtouch_watchdog.domain.watch import AlertKey, Baseline, KeyState, WatchState
+from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgeRecord, WedgeResult
 
 EPOCH = 1_790_519_120
 
@@ -611,6 +612,46 @@ def test_a_clock_repair_dated_ahead_keeps_its_note(tmp_path: Path) -> None:
     assert _saved_clock_repair(store, noted)["ahead"] == {"since": 1700, "seen_at": 1750}
     with store.lock():
         assert store.load().clock_repairs["F0F000000001"] == noted
+
+
+def _saved_repairs(store: FileStateStore, repairs: AccountRepairs) -> dict[str, dict[str, dict[str, object]]]:
+    with store.lock():
+        store.save(replace(StoredState.fresh(), account_repairs=repairs))
+    return pydantic_core.from_json(store.path.read_bytes())["account_repairs"]
+
+
+_PRESSED = WedgeRecord(
+    at=1700, name="Speaker 1", account="ACCOUNT-0001", result=WedgeResult.PRESSED, after=AfterPress.STANDBY
+)
+_WITH_WEDGE = replace(ACCOUNT_REPAIRS, wedges={"F0F000000001": _PRESSED})
+#: What a repair, a view and a press hold beside each other in the file.
+_NOTED_PARTS = {"records": "ACCOUNT-0001", "views": "ACCOUNT-0001", "wedges": "F0F000000001"}
+
+
+def test_repairs_not_dated_ahead_are_saved_without_the_key_the_previous_build_refuses(tmp_path: Path) -> None:
+    store = _created(tmp_path)
+    saved = _saved_repairs(store, _WITH_WEDGE)
+    assert {part for part, name in _NOTED_PARTS.items() if "ahead" in saved[part][name]} == set()
+    # Such a file, which the previous build writes too, loads with nothing noted.
+    with store.lock():
+        assert store.load().account_repairs == _WITH_WEDGE
+    assert _moved_aside(store) == []
+
+
+def test_repairs_dated_ahead_keep_their_notes(tmp_path: Path) -> None:
+    store = _created(tmp_path)
+    noted = _WITH_WEDGE.with_times_ahead_noted(now=100).with_times_ahead_noted(now=150)
+    saved = _saved_repairs(store, noted)
+    for part, name in _NOTED_PARTS.items():
+        assert saved[part][name]["ahead"] == {"since": 100, "seen_at": 150}
+    with store.lock():
+        assert store.load().account_repairs == noted
+
+
+def test_a_note_beside_one_repair_leaves_the_other_s_keys_alone(tmp_path: Path) -> None:
+    # ACCOUNT-0002's repair started at 1500, ACCOUNT-0001's at 1750: only the later lies ahead of 1600.
+    saved = _saved_repairs(_created(tmp_path), ACCOUNT_REPAIRS.with_times_ahead_noted(now=1600))
+    assert {name for name, record in saved["records"].items() if "ahead" in record} == {"ACCOUNT-0001"}
 
 
 #: Account repair states that each hold one thing, and so must be written.

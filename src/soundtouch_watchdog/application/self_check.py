@@ -622,7 +622,7 @@ def _accounts(stored: StoredState) -> dict[str, str]:
 
 
 def _short_presence(stored: StoredState) -> ShortPresence:
-    # As loaded: a time ahead of the clock is the pass's to forget (without_times_ahead), under the lock.
+    # As loaded: a presence ahead of the clock is the pass's to forget (without_times_ahead), under the lock.
     presence = stored.account_repairs.presence
     restore = restore_by_speaker(presence, _accounts(stored))
     holding = [seen for seen in presence.values() if seen.last_held]

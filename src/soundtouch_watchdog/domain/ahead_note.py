@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["AheadNote", "ahead_note", "counted_from", "said_since", "said_when"]
+__all__ = ["AheadNote", "ahead_note", "counted_from", "note_needed", "said_since", "said_when"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +76,26 @@ def counted_from(own: int, note: AheadNote | None) -> int:
         (900, 600)
     """
     return own if note is None else note.since
+
+
+def note_needed(own: int, note: AheadNote | None, *, now: int, window_s: int) -> AheadNote | None:
+    """``note``, or ``None`` once ``own`` is ``window_s`` old: neither time can hold any more.
+
+    Args:
+        own: The stored time.
+        note: The note that holds at ``now``.
+        now: Epoch seconds of this pass.
+        window_s: The longest hold counted from the time.
+
+    Returns:
+        The note to store.
+
+    Examples:
+        >>> note = AheadNote(since=600, seen_at=900)
+        >>> note_needed(900, note, now=1499, window_s=600) == note, note_needed(900, note, now=1500, window_s=600)
+        (True, None)
+    """
+    return None if own + window_s <= now else note
 
 
 def said_when(at: int, *, now: int) -> str:

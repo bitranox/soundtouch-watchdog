@@ -12,13 +12,14 @@ import ipaddress
 import re
 import unicodedata
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum, auto
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from pydantic import AnyHttpUrl, TypeAdapter, ValidationError
 
+from .ahead_note import AheadNote, ahead_note, counted_from
 from .locations import comparison_key
 
 if TYPE_CHECKING:
@@ -353,26 +354,78 @@ class AccountView:
     """Every speaker of one account as last seen whole, which the quiet period is measured from.
 
     Attributes:
-        at: Epoch seconds since which no speaker of the account changed.
+        at: Epoch seconds since which no speaker of the account changed, as the pass that saw it took it.
         speakers: Each speaker of the account, by device id.
+        ahead: What the passes noted that saw a time of the view, ``at`` or a slot time, lie after
+            this host's time: one note for all of them, since only the clock moves them there;
+            ``None`` while none lies ahead (:meth:`noted`).
     """
 
     at: int
     speakers: Mapping[str, SpeakerView]
+    ahead: AheadNote | None = None
 
     def __post_init__(self) -> None:
         """Keep a read-only copy, so a caller's dict edited later cannot change a view the state saves."""
         object.__setattr__(self, "speakers", MappingProxyType(dict(sorted(self.speakers.items()))))
 
+    def noted(self, *, now: int) -> AccountView:
+        """The view with the note that holds at ``now`` (:mod:`.ahead_note`).
+
+        A time that lies after ``now`` is kept, and counts from the note. One the clock has reached
+        since the last look is set to what the note's rule counts it from, so it starts no second wait.
+
+        Args:
+            now: Epoch seconds of this pass.
+
+        Returns:
+            The view to store; noted twice at one ``now``, it stays as it is.
+
+        Examples:
+            >>> behind = AccountView(at=900, speakers={}).noted(now=600)
+            >>> behind.at, behind.quiet_since
+            (900, 600)
+            >>> right = behind.noted(now=1000)
+            >>> right.at, right.quiet_since, right.ahead is None
+            (900, 900, True)
+        """
+        speakers = {
+            device_id: replace(
+                speaker, slot_since={slot: self._reached(t, now=now) for slot, t in speaker.slot_since.items()}
+            )
+            for device_id, speaker in self.speakers.items()
+        }
+        at = self._reached(self.at, now=now)
+        latest = max((at, *(t for speaker in speakers.values() for t in speaker.slot_since.values())))
+        return AccountView(at, speakers, ahead_note(latest, self.ahead, now=now) if latest > now else None)
+
+    def _reached(self, taken: int, *, now: int) -> int:
+        if taken > now or not self._lay_ahead(taken):
+            return taken
+        return counted_from(taken, ahead_note(taken, self.ahead, now=now))
+
+    def _lay_ahead(self, taken: int) -> bool:
+        return self.ahead is not None and taken > self.ahead.seen_at
+
+    def _counts_from(self, taken: int) -> int:
+        return counted_from(taken, self.ahead if self._lay_ahead(taken) else None)
+
+    @property
+    def quiet_since(self) -> int:
+        """The time the quiet period is counted from: ``at``, or the note's while ``at`` lies ahead."""
+        return self._counts_from(self.at)
+
     def slot_since(self, device_id: str) -> Mapping[int, int]:
-        """The slot times of ``device_id``; none for a speaker the view does not hold.
+        """The time each slot's confirm hold is counted from; none for a speaker the view does not hold.
+
+        Each slot's own time, or the note's while that lies ahead.
 
         Examples:
             >>> AccountView(at=0, speakers={}).slot_since("F0F000000001")
             {}
         """
         speaker = self.speakers.get(device_id)
-        return {} if speaker is None else speaker.slot_since
+        return {} if speaker is None else {slot: self._counts_from(t) for slot, t in speaker.slot_since.items()}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

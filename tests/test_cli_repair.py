@@ -50,6 +50,7 @@ from soundtouch_watchdog.adapters.memory.account_fixtures import (
     orion_rows,
     presets_body,
     stored_body,
+    with_slot_times,
 )
 from soundtouch_watchdog.adapters.memory.serve import RecordingTimers, SimulatedKill, refuse_exit
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, FixedClock, ManualMonotonic, RequestClock
@@ -352,6 +353,23 @@ def test_a_confirm_hold_armed_by_a_clock_far_ahead_is_not_waited_for(rig: Rig) -
     assert outcome.waited_s == 0
     assert set(_reasons(outcome)) == {RefusalReason.NOT_CONFIRMED}
     assert rig.site.adopted == []
+
+
+def test_a_fault_dated_ahead_of_the_clock_waits_from_the_pass_that_saw_it_so(rig: Rig) -> None:
+    # The host's clock was two hours ahead when the button went, and a pass 100 s ago, the first at
+    # the right time, noted it: the confirm hold ends one hold after that pass.
+    rig.change(_armed_until(NOW - 1))
+
+    def ahead(state: StoredState) -> StoredState:
+        view = state.account_repairs.views[ACCOUNT]
+        times = {device.device_id: {3: NOW + 7200} for device in (TARGET, PEER)}
+        view = with_slot_times(replace(view, at=NOW + 7200), times).noted(now=NOW - 100)
+        return replace(state, account_repairs=replace(state.account_repairs, views={ACCOUNT: view}))
+
+    rig.change(ahead)
+    outcome = rig.command()
+    assert outcome.waited_s == HOLD_S - 100
+    assert rig.site.adopted == [(TARGET.ip, 3)]
 
 
 def test_a_fault_of_another_speaker_the_choice_can_confirm_keeps_the_quiet_wait(rig: Rig) -> None:
