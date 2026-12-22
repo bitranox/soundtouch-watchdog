@@ -164,7 +164,9 @@ def cli_repair(ctx: click.Context, speaker: str, dry_run: bool, as_json: bool) -
     could not tell (the read under the state lock found no fault but did not see the account whole,
     naming the speakers it could not judge; the state file is corrupt, the state lock stayed held,
     a stop, or the command itself failed), 70 the run under the state lock ran past the
-    pass deadline (no --json envelope is printed then), 78 configuration (account repair off,
+    pass deadline (no --json envelope is printed then), 75 the resolver could not answer for
+    repair.speaker_service_url's name now and nothing it checks before it runs is wrong; it did
+    not run (try again later), 78 configuration (account repair off,
     a live repair asked for while neither preset writer is live, or while the writer of the kind
     it planned runs dry: it names that writer's switch and writes and saves nothing; no state
     file, a state file another user owns, a state directory this user may not reach).

@@ -930,7 +930,7 @@ def test_after_a_reported_not_connected_attempt_another_result_is_reported_at_on
 
 @dataclass
 class StderrClockSetter(RecordingClockSetter):
-    """A timed setter whose failed calls print a long stderr, as a chatty ssh or ntpd does."""
+    """A recording setter whose failed calls print a long stderr, as a chatty ssh or ntpd does."""
 
     def set_from(self, ip: str, source: str) -> ClockSetAttempt:
         """Answer as scripted, a failure with 1000 characters of stderr."""
@@ -951,7 +951,7 @@ def test_every_source_s_exit_status_survives_in_the_report(home_site: FakeSite, 
 
 @dataclass
 class HostKeyChangedSetter(RecordingClockSetter):
-    """A timed setter whose failed calls run through the real ssh setter, whose ssh says the host key changed.
+    """A recording setter whose failed calls run through the real ssh setter, whose ssh says the host key changed.
 
     Attributes:
         real: The ssh setter the failed calls go through, its ssh answering as a changed host key.

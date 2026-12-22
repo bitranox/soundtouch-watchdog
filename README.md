@@ -37,14 +37,16 @@ Once a day it also fetches the start of every preset's stream, from the host it 
 stations that moved or died.
 
 Out of the box it is strictly read-only: it never writes to a speaker or to the service. Every
-alert says what is wrong and what fixes it, and you make the fix. Three repairs are opt-in. With the
+alert says what is wrong and what fixes it, and you make the fix. Four repairs are opt-in. With the
 preset repair switched on, a button the service's copy of an account lost while every speaker of
 the account still holds it is copied back from the speaker, at most one account per pass, and a
 later pass checks that it held; a repair that did not hold switches the preset repair off until
-you run `repair-reset`. See CONFIG.md, "Repair: the account (presets)". With the clock repair
-switched on, a speaker whose clock a power cut reset is set right
-over ssh (by the speaker's own ntpd) and checked with a fresh read. Each speaker is tried at most
-once in six hours by default; one that ssh cannot reach at all is tried again on every pass, but
+you run `repair-reset`. See CONFIG.md, "Repair: the account (presets)". With the short repair
+switched on beside it, a button a speaker lost is stored back on the speaker itself, from the
+service's copy or, when that lost it too, from the account's other speakers; see CONFIG.md,
+"Repair: a speaker short of a button (store)". With the clock repair switched on, a speaker whose
+clock a power cut reset is set right over ssh (by the speaker's own ntpd) and checked with a fresh
+read. Each speaker is tried at most once in six hours by default; one that ssh cannot reach at all is tried again on every pass, but
 reported to you at most once in six hours. Every attempt is logged and every result reported. It
 starts as a dry run that only says what it would do; see CONFIG.md, "Repair: the speaker clock".
 With the wedge repair switched on, a speaker that answers but is stuck in setup is pressed POWER

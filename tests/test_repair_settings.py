@@ -1362,7 +1362,24 @@ _SETTINGS_COMMANDS = [
     ["self-check", "--json"],
     ["accept", "--json"],
     ["test-alert", "--json"],
+    ["repair", "--speaker", "192.0.2.11", "--dry-run", "--json"],
+    ["repair-reset", "--json"],
+    ["release-speaker", "AABBCCDDEEFF", "--json"],
 ]
+
+
+@pytest.mark.parametrize(
+    "command", [*(command[0] for command in _SETTINGS_COMMANDS), "mail-preview", "install-service"]
+)
+def test_the_help_of_every_command_that_can_exit_75_lists_it(
+    cli_runner: CliRunner, home_site: FakeSite, command: str
+) -> None:
+    # The exit itself is proven per command: below, by mail-preview's own test, and for
+    # install-service in test_cli_install_service.
+    code, stdout, stderr = _cli(home_site, cli_runner, [command, "--help"], data={}, host_addresses={})
+    assert code == 0, stdout + stderr
+    listed = " ".join(stdout.split()).split("Exit codes:", 1)[1]
+    assert re.search(r"[,;] 75 the resolver could not answer|[,;] 75 a later start may", listed), listed
 
 
 @pytest.mark.parametrize("command", _SETTINGS_COMMANDS, ids=[command[0] for command in _SETTINGS_COMMANDS])

@@ -187,7 +187,11 @@ def check_runtime_max_s(command_timeout_s: int) -> int:
 
 
 class SystemctlCommand:
-    """Runs ``systemctl`` in the C locale, the caller's environment otherwise."""
+    """Runs ``systemctl`` in the C locale, otherwise in the environment every command gets.
+
+    That is this process's without the watchdog's own settings variables
+    (:func:`~soundtouch_watchdog.adapters.process.child_environment`).
+    """
 
     def __init__(self, *, run: CommandRunner = run_command) -> None:
         """``run`` runs the command; a test passes a recorder."""

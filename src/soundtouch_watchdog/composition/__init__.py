@@ -277,7 +277,7 @@ def clock_setter_for(settings: WatchdogSettings, /, *, speaker_shell: SpeakerShe
 
     Live means enabled, not a dry run, and ``clock-reset`` in the repair kinds
     (:attr:`~..adapters.config.watchdog.RepairSettings.sets_clocks`); otherwise there is no setter,
-    and a pass runs dry runs only. ``check`` and ``accept`` never get one.
+    and an enabled clock repair runs dry. ``check`` and ``accept`` never get one.
 
     Args:
         settings: The watchdog settings: ``[watchdog.repair]``.
@@ -297,7 +297,7 @@ def writer_for(settings: WatchdogSettings, /, *, transport: httpx2.BaseTransport
 
     Live means enabled, ``account-short`` in the kinds, and neither ``dry_run`` nor
     ``account.dry_run`` set (:attr:`~..adapters.config.watchdog.RepairSettings.writes_accounts`);
-    otherwise there is no writer, and an account repair runs dry. It reaches the service at
+    otherwise there is no writer, and an enabled account repair runs dry. It reaches the service at
     ``service_url``, as this host does. ``check`` and ``accept`` never get one.
 
     Args:
@@ -321,7 +321,7 @@ def key_presser_for(
 
     Live means enabled, ``wedged`` in the kinds, and neither ``dry_run`` nor ``wedged.dry_run``
     set (:attr:`~..adapters.config.watchdog.RepairSettings.presses_power`); otherwise there is no
-    presser, and a wedge repair runs dry. The press and its release are bounded like one speaker
+    presser, and an enabled wedge repair runs dry. The press and its release are bounded like one speaker
     read (``timeouts.speaker_s`` per read, ``timeouts.speaker_budget_s`` over both).
 
     Args:
@@ -344,7 +344,7 @@ def preset_storer_for(
 
     Live means enabled, ``short`` in the kinds, and neither ``dry_run`` nor ``short.dry_run`` set
     (:attr:`~..adapters.config.watchdog.RepairSettings.stores_presets`); otherwise there is no
-    storer, and a short repair runs dry. A store is bounded like one speaker read
+    storer, and an enabled short repair runs dry. A store is bounded like one speaker read
     (``timeouts.speaker_s`` per request, ``timeouts.speaker_budget_s`` over the call), the figure
     the load sizes the repair budget by.
 

@@ -15,7 +15,8 @@ keeps them), what the owner can run to clear the failure when an attempt named i
 line of its own, so its own field's bound is the only one that can cut it), the source used, the
 verified clock after, the result, and when the speaker may be tried again (the domain's window
 decision, :func:`~.clock_repair.starts_window`). Every field that came from elsewhere is stripped
-of control characters and bounded (:func:`~.digest.clean_field`).
+of control characters and bounded: the fix at :data:`_FIX_LIMIT`, so that its command stays whole,
+every other one by :func:`~.digest.clean_field`.
 """
 
 from __future__ import annotations

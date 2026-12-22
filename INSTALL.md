@@ -461,8 +461,9 @@ stale last pass, a `self-check` too old to name the notifier, and anything on a 
 
 Once `self-check` (run through `install-service --wait`, or by hand) reports clean, confirm the
 notifiers actually deliver, and that the service account can read its configuration and its own
-state, as that account - never as `root` and never through `sudo accept` (that would leave a
-root-owned state or lock file `serve` can no longer use):
+state, as that account and never as `root`: a command that uses the state, such as `self-check` or
+`accept`, exits 78 as `root` and changes nothing, and a `serve` started by hand as `root` leaves
+root-owned files in the state directory that the service can no longer use:
 
 ```bash
 sudo -u soundtouch-watchdog soundtouch-watchdog test-alert

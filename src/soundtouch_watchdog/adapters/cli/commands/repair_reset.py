@@ -65,9 +65,10 @@ def cli_repair_reset(ctx: click.Context, as_json: bool) -> None:
     Exit codes: 0 reset, or nothing was latched off, 1 a repair found in progress latched
     account repair off again (read its report, then reset again), 2 could not tell (the state
     file is corrupt, the state lock stayed held, a stop, or the command itself failed), 70 the
-    run under the state lock ran past the pass deadline (no --json envelope is printed then), 78
-    configuration (including no state file, a state file another user owns, and a state
-    directory this user may not reach).
+    run under the state lock ran past the pass deadline (no --json envelope is printed then), 75
+    the resolver could not answer for repair.speaker_service_url's name now and nothing it checks
+    before it runs is wrong; it did not run (try again later), 78 configuration (including no
+    state file, a state file another user owns, and a state directory this user may not reach).
     """
     cli_ctx = get_cli_context(ctx)
     state = StateFileCheck(cli_ctx, command=_COMMAND)

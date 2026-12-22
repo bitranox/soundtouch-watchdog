@@ -58,7 +58,7 @@ TIMED_OUT = 124
 OVER_CAP = 125
 #: The name prefix of the watchdog's own settings variables, as the configuration loader reads them.
 SETTINGS_ENV_PREFIX = default_env_prefix(__init__conf__.LAYEREDCONF_SLUG)
-#: The ``env_overrides`` of a command that runs in this process's environment unchanged.
+#: The ``env_overrides`` of a command that sets no variable; :func:`child_environment` still drops some.
 NO_ENV_OVERRIDES: Mapping[str, str] = MappingProxyType({})
 # One read from a pipe: small against both caps, so a stream stops within one read of its cap.
 _CHUNK = 4096

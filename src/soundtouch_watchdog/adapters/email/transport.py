@@ -438,10 +438,10 @@ def send_email(
     except RuntimeError as exc:
         # btx_lib_mail's RuntimeError names only the failed recipients and the hosts tried; the
         # reason each host refused comes from the recording transport, described so that no text
-        # able to carry the credential is kept (see _describe_failure). Redacting fields that do
-        # hold a secret in a log event is the lib_log_rich scrubber's job, not this call site's.
+        # able to carry the credential is kept (see _describe_failure). Masking a configured secret
+        # in a log record is adapters/logging/secret_filter.py's job, not this call site's.
         # The traceback goes in a field, URLs cut to their host, never as exc_info: lib_log_rich
-        # renders exc_info on every sink and its scrubber does not reach that text.
+        # renders exc_info on every sink, and neither that filter nor its scrubber reaches that text.
         logger.debug("SMTP delivery failed", extra={"smtp_traceback": scrubbed_traceback(exc)})
         raise DeliveryError(recording.explain(exception_text(exc)), host_reasons=recording.host_reasons()) from exc
 

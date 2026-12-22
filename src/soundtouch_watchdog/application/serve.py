@@ -327,12 +327,13 @@ class ServePorts:
             (:meth:`ServeLoop.check_instance`); ``None`` checks nothing (a test's loop).
         clock_setter: Sets a reset speaker's clock inside every pass (:mod:`.clock_repair`) while
             the clock repair is live (enabled, not a dry run, ``clock-reset`` in its kinds);
-            ``None`` while it is not, so each pass runs it as a dry run.
+            ``None`` while it is not: a pass then runs it as a dry run if repair is enabled with
+            the kind listed, and not at all otherwise.
         repair_writer: Adopts a speaker's preset into its account's copy inside a pass
             (:mod:`.account_repair`) while the account repair is live; ``None`` while it is not,
-            so each pass runs it as a dry run.
+            with a pass as for ``clock_setter``.
         key_presser: Presses POWER on a wedged speaker inside a pass (:mod:`.wedge_repair`) while
-            the wedge repair is live; ``None`` while it is not, so each pass runs it as a dry run.
+            the wedge repair is live; ``None`` while it is not, with a pass as for ``clock_setter``.
         preset_storer: Stores a preset on a speaker's own button inside a pass (a ``short`` plan,
             :mod:`.account_repair`); ``None`` unless the short repair is live, and then each pass
             stores nothing.

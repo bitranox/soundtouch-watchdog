@@ -18,7 +18,7 @@ a word (ALERT, OK, WATCHING, DRY RUN) and a bar down the card's edge in the same
 never carries the meaning alone.
 
 Every value from a record goes through :func:`html.escape`: the records are cleaned and bounded
-text (control characters stripped, 300 characters at most), but a name may still hold ``<``, ``&``
+text (control characters stripped, each field cut to its bound), but a name may still hold ``<``, ``&``
 or quotes. The source is ASCII only; every non-ASCII glyph is written as a character reference.
 """
 

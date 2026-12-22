@@ -16,9 +16,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `[watchdog.heartbeat] secret_url`, `[watchdog.ntfy] token`) is replaced by `***` in log messages
   and their fields. Only URLs were cut to the host before, so a password a library put into its
   exception message reached the console, the journal and the ring buffer. Not masked: a secret
-  under 4 characters or in base64, one given as `send-email --smtp-password`, a field that is
-  neither text nor a list or table of text, a traceback logged as `exc_info`, and a field bound to
-  the log context.
+  under 4 characters or in base64, one given as `send-email --smtp-password`, one only the profile
+  of `config --profile` sets (it is loaded after logging started), a field that is neither text nor
+  a list or table of text, a traceback logged as `exc_info`, and a field bound to the log context.
 - A clock-only repair (`[watchdog.repair] kinds` without `account-short`) no longer resolves a
   `speaker_service_url` left set: only the account repair reads it, so a start no longer waits on
   DNS for it or exits 75 while the resolver is down.
@@ -40,6 +40,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `window_s` runs, counted from the attempt or, for `not-connected`, from the last one reported;
   the record used to stay in the state file for good.
 - A time source named twice in different case is tried once.
+- The help of `repair`, `repair-reset` and `release-speaker` lists exit 75, which they could already
+  return. INSTALL.md no longer says that `sudo accept` leaves root-owned files: it exits 78 and
+  changes nothing, while a `serve` started by hand as root does leave them.
 
 ### Changed
 - No command the watchdog starts (such as `ssh`, `ssh-keygen` or `systemctl`) sees its own

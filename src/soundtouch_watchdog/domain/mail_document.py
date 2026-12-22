@@ -4,8 +4,8 @@ A composer (:mod:`.digest`, :mod:`.self_report`, :mod:`.clock_report`, :mod:`.ac
 :mod:`.floor`) builds a :class:`Document` first; :func:`~.mail_text.render_text` turns it into the
 plain text every notifier sends, and the email notifier's HTML renderer turns the same records into
 a page. Nothing here knows HTML or any other markup: the records hold the words a person reads,
-already cleaned and bounded by the composer (:func:`~.digest.clean_field`), and times already shown
-in the configured zone.
+already cleaned and bounded by the composer (:func:`~.digest.clean_field`; a clock repair's fix has
+a longer bound of its own, :mod:`.clock_report`), and times already shown in the configured zone.
 
 A document is a title, a summary of what it holds and a sequence of blocks, in the order the plain
 text tells them. Blocks join by a blank line in the text; combining two messages (a pass's digest

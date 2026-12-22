@@ -339,6 +339,9 @@ dump_format_template = ""
 #       substring, so "password" alone does not cover this project's own field names such as
 #       smtp_password; they are listed here explicitly rather than redacted by a keyword scan at
 #       the logging call site.
+#       The configured secrets themselves (the SMTP and admin passwords, the ntfy token, the
+#       heartbeat URL) are masked as *** in messages and fields whatever this table holds; see
+#       CONFIG.md, "A configured secret is masked as ***", also for what is not masked.
 scrub_patterns = { password = ".+", secret = ".+", token = ".+", smtp_password = ".+" }
 
 # ------------------------------------------------------------------------------

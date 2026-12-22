@@ -237,8 +237,10 @@ name each kind as live or dry run.
 - Enabling repair at all, a dry run included, is refused (exit 78) until
   `[watchdog.intervals] pass_deadline_s` (default 300) is longer than one slow pass plus
   `repair_budget_s` (default 150): at least 346 at the defaults. The refusal names the figure.
-  A live account, short or wedge repair needs a bigger `repair_budget_s` and deadline again; the
-  refusal and the comments in `66-watchdog-repair.toml` give those figures too
+  A live account or short repair needs a bigger `repair_budget_s` and deadline again, and so does
+  the wedge repair, a dry run included, once `clock-reset` is listed too; the default budget covers
+  the wedge repair without it. The refusal names those figures too, and the comments in
+  `66-watchdog-repair.toml` explain the budget
   (`sudo soundtouch-watchdog config-deploy --target app` writes that file, commented out, into
   `/etc/xdg/soundtouch-watchdog/config.d/`; set your values in `config.toml`).
 - With `account-short` listed, repair also needs `[watchdog.repair] speaker_service_url` (the

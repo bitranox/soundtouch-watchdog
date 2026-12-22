@@ -566,7 +566,7 @@ variable or `--set` addresses, so a value set in `config.toml` works whichever f
 
 ---
 
-## Logging: HTTP client noise and the traceback extra cap
+## Logging: HTTP client noise, masked secrets and the traceback extra cap
 
 ### httpx/httpx2 and httpcore/httpcore2 stay at WARNING
 
@@ -584,6 +584,23 @@ whatever `console_level`/`backend_level` are set to (including `DEBUG`). This ma
 Setting `--set lib_log_rich.console_level=DEBUG` (see "Environment Variables" above) to debug a
 stuck pass does not lower this floor: it is a separate, fixed floor on those four loggers only,
 and no setting moves it.
+
+### A configured secret is masked as `***`
+
+`***` in a log message or field stands where a secret stood. The values of `[email] smtp_password`,
+`[watchdog.admin] password`, `[watchdog.heartbeat] secret_url` and `[watchdog.ntfy] token` are
+replaced wherever their exact text occurs, percent-encoded or escaped too. So a secret that is an
+ordinary word blanks that word everywhere: with the token `kitchen`, every `kitchen` in the log
+reads `***`. No setting switches this off. `[lib_log_rich] scrub_patterns` works beside it, by
+field name.
+
+Not masked:
+
+- a secret under 4 characters, or one written in base64;
+- one the configuration does not hold: `send-email --smtp-password`, or a secret only the profile
+  of `config --profile <name>` sets, which is loaded after logging started;
+- a field that is neither text nor a list or table of text, a traceback logged as `exc_info`, and
+  a field bound to the log context.
 
 ### The failing-pass traceback is capped by `extra_max_value_chars`
 
