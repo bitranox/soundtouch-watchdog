@@ -56,8 +56,8 @@ owner makes the fix. The four repairs are opt-in and each starts as a dry run (s
 
 It runs on Linux only and needs Python 3.15 (uv downloads it: every install line passes
 `--python 3.15`). There is no Windows or macOS install and no Windows service. A Windows or Mac
-owner runs it on a Linux host or in a Linux container; the container route is untested on Docker
-Desktop for Windows.
+owner runs it on a small Linux box or on a Linux Docker host. Docker Desktop for Windows is
+untested: route B may or may not work there.
 
 | The host                                            | Route                                                       |
 |-----------------------------------------------------|-------------------------------------------------------------|
@@ -89,40 +89,58 @@ the container has no ssh client and no `ip`.
 
 3. Write `/etc/xdg/soundtouch-watchdog/config.toml` (the app layer), secrets included, owned
    `root:soundtouch-watchdog`, mode `0640`. The unit reads no environment file.
-4. `sudo soundtouch-watchdog install-service --print` previews the unit and changes nothing.
-5. `sudo soundtouch-watchdog install-service` (add `--wait 900` to wait for the first pass).
+4. Refill every preset, then run `sudo -u soundtouch-watchdog soundtouch-watchdog check` until it
+   exits 0 (why: "Make the first run a good one").
+5. `sudo soundtouch-watchdog install-service --print` previews the unit and changes nothing.
+6. `sudo soundtouch-watchdog install-service` (add `--wait 900` to wait for the first pass).
    "installed, not yet run (first pass pending)" is exit 0, not a failure: run `self-check` as
    the run user a few minutes later.
-6. As the run user: `test-alert`, then `self-check` (both must exit 0).
+7. As the run user: `test-alert`, then `self-check` (both must exit 0).
 
 **Running it (route A).** `serve` reads its configuration only when it starts, so after an edit run
 `self-check` as the run user (it judges the files as they are now, not what the running `serve`
 loaded), then `sudo systemctl restart soundtouch-watchdog.service`. Run `install-service` again
 instead (it restarts the unit) when the edit changes how long a stop may take: `pass_deadline_s`, a
-timeout or `max_parallel` in `[watchdog.timeouts]`, ntfy's or the heartbeat's `timeout_s`,
-`[watchdog.service_manager]`, or more speakers or streams (`--speakers`, `--streams`). Give it the
-options of the first install: `systemctl cat soundtouch-watchdog.service` shows the run user, the
-global options such as `--profile` and the site size it was made for. What `serve` printed, a
+timeout or `max_parallel` in `[watchdog.timeouts]` (`email_budget_s`, which bounds a whole mail
+delivery, included), ntfy's or the heartbeat's `timeout_s`, `[watchdog.service_manager]`, or more
+speakers or streams (`--speakers`, `--streams`). `[email] timeout` bounds one SMTP step inside that
+budget, so it needs only the restart. Give `install-service` the options of the first install:
+`systemctl cat soundtouch-watchdog.service` shows the run user, the global options such as
+`--profile` and the site size it was made for. What `serve` printed, a
 refusal included, is in `sudo journalctl -u soundtouch-watchdog.service -n 50`. After exit 78
 systemd does not start it again: fix the cause, then restart it. After any other failure it comes
 back within about a minute.
 
-A second site on the same host needs its own `--profile` and `--unit-name`.
+A second site on the same host needs its own `--profile` and `--unit-name`. A global option such as
+`--profile` goes before the command, the command's own options after it:
+
+```bash
+sudo soundtouch-watchdog --profile site2 install-service \
+  --user soundtouch-watchdog --group soundtouch-watchdog \
+  --unit-name soundtouch-site2.service --speakers 12
+```
 
 **Route B (Compose).** Copy `docs/examples/compose.yaml` and
 `docs/examples/soundtouch-watchdog.env.example` into a deployment directory outside the checkout
 (INSTALL.md uses `/opt/soundtouch-watchdog`). Secrets go in `soundtouch-watchdog.env` (mode
 `0600`), settings without secrets in `config/config.toml` (mode `0644`, the container runs as
 UID 10001). Create the two external volumes `soundtouch-watchdog-state` and
-`soundtouch-watchdog-uv-cache` and `chown` them to `10001:10001`, as INSTALL.md shows. Then
-`sudo docker compose config -q`, `sudo docker compose up -d --force-recreate` (`compose.yaml`
-sets the restart policy, so the container comes back by itself), and run commands
-through `uvx` inside the container:
+`soundtouch-watchdog-uv-cache` and `chown` them to `10001:10001`, as INSTALL.md shows. Then,
+in this order:
+
+1. `sudo docker compose config -q` validates the files.
+2. Refill every preset, then run
+   `sudo docker compose run --rm soundtouch-watchdog uvx soundtouch-watchdog==<version> check`
+   until it exits 0, before `serve` starts.
+3. `sudo docker compose up -d --force-recreate` (`compose.yaml` sets the restart policy, so the
+   container comes back by itself).
+
+Run commands through `uvx` inside the container:
 `sudo docker compose exec soundtouch-watchdog uvx soundtouch-watchdog==<version> self-check`,
 where `<version>` is the one `compose.yaml` pins. Every other command (`test-alert`, `accept`,
 `repair-reset`) runs the same way with its name in place of `self-check`. `service_url` must be an
-address the container can reach. After an edit of either file, run the same `up -d --force-recreate`; `serve`'s output is
-in `sudo docker compose logs`.
+address the container can reach. After an edit of either file, run the same
+`up -d --force-recreate`; `serve`'s output is in `sudo docker compose logs`.
 
 ## Configure the site and the notifiers
 
@@ -186,7 +204,9 @@ invisible until it is refilled.
 
 ## Read an alert and do the named fix
 
-`check` prints the same findings once, read-only (exit 0 fine, 1 findings, 2 could not tell).
+`check` prints the same findings once, read-only. It exits 1 when any finding alerts, also when some
+speaker did not answer (that is `unreachable`), and 2 when the service gave it no speaker at all or
+the check itself failed.
 A finding alerts only after it lasted its threshold and a five-minute recheck still finds it;
 `unreachable` waits 18 passes (three hours), since a sleeping Wi-Fi speaker looks dead.
 
@@ -196,8 +216,8 @@ A finding alerts only after it lasted its threshold and a five-minute recheck st
 | `account-short`                                                        | the service's copy lost a button the speaker still holds                                                         | restore the service's copy before a sync empties the speaker; deleted on purpose: "A station deleted" below |
 | `disagrees`                                                            | the service's copy and the speaker hold different stations on a button                                           | settle each button in the player: "Keep ours" or "Take the speaker's"                                       |
 | `wedged`                                                               | the speaker answers but is stuck in setup                                                                        | press POWER once, or switch on the wedge repair                                                             |
-| `unreachable`                                                          | the speaker did not answer                                                                                       | check its power and network                                                                                 |
-| `fell-off`                                                             | it points at Bose again, its radio source is not ready, or its account changed or is gone                        | re-run the soundtouch-decloud step the alert names; `accept` a deliberate account move or retired speaker   |
+| `unreachable`                                                          | the speaker did not answer                                                                                       | check its power and network; retired: "A retired speaker" below                                             |
+| `fell-off`                                                             | it points at Bose again, its radio is not ready, its account changed, or it left the device list                 | re-run the soundtouch-decloud step it names; `accept` an account move; retired: "A retired speaker" below   |
 | `clock-reset`                                                          | the clock is far off (a power cut resets it; HTTPS stations then fail)                                           | switch on the clock repair (route A only, needs ssh to the speaker), or soundtouch-decloud's clock step     |
 | `station-dead`                                                         | a preset's stream is gone or not audio (checked daily)                                                           | find the station's current stream (soundtouch-decloud `validate`)                                           |
 | `service-down`, `no-speakers`, `registry-*`, `device-entry-unreadable` | the AfterTouch service or its configuration                                                                      | look at the AfterTouch container; check `service_url`                                                       |
@@ -218,10 +238,16 @@ that lost button 6 it reads:
 accepted      Kitchen (00005E005301): buttons 1, 2, 3, 4, 5, 6 -> 1, 2, 3, 4, 5
 ```
 
-It clears only the alerts that are a difference against the old last-known-good. It does not clear
-`account-short`, `disagrees`, `unreachable` or a clock on a speaker you keep.
+A speaker with no change reads `unchanged`. `not accepted` names why a speaker could not be read
+completely (`did not answer`, `it is wedged`): it keeps its old last-known-good and its alerts, so
+put that right and run `accept` again.
 
-**A retired speaker:** remove it from AfterTouch's device list first, then `accept`. The dry run
+It clears only the alerts that are a difference against the old last-known-good. On a speaker you
+keep, none of these four is one, so none is cleared: `account-short`, `disagrees`, `unreachable`,
+`clock-reset`.
+
+**A retired speaker:** first remove it from AfterTouch's device list (look in AfterTouch's own admin
+page, `http://<service-host>:8000/admin`), then `accept`. The dry run
 shows it as `retired ... no longer in the service's device list`; `accept` then forgets it with
 every alert about it, `unreachable` included. While AfterTouch still lists it, a speaker that is
 switched off is `not accepted` and stays `unreachable`.
@@ -230,17 +256,24 @@ switched off is `not accepted` and stays `unreachable`.
 the account: the service's copy lost the button while the speakers still hold it. That is not
 settled by `accept` and is not a setting to edit or mute. Wait until the account sync has removed
 the button from the speakers too (`check` no longer lists `account-short`). AfterTouch and the
-speakers do that sync, not the watchdog, and how long it takes is not known here. The watchdog then
+speakers do that sync, not the watchdog; soundtouch-decloud measured under 30 seconds on six
+speakers. The watchdog then
 reports a `short` "gone from the speaker and the service since last-known-good", which `accept`
 settles.
 
-**A deleted station that comes back** was put back by the live account repair. It waits `quiet_s`
-(180 s) of an unchanged account so a delete still on its way to the speakers is not reverted; a
-button every speaker of the account still holds after that is copied back. If that happened, in
-this order: set `[watchdog.repair.account] dry_run = true`, restart `serve`, delete the station
-again, wait until it is gone from every speaker, run `accept`, then switch the repair back to live
-and restart. A button removed on the speaker itself is `short`, and a live short repair can store it
-back. With both off or dry, the watchdog did not do it.
+**A deleted station that comes back** was put back by a live preset repair: the account repair
+copies back a button every speaker still holds once the account stood unchanged for `quiet_s`
+(180 s), and the short repair stores a button a speaker lost while the service's copy or the other
+speakers still hold it. Each has its own `dry_run`, so holding only one lets the other undo the
+delete. In this order:
+
+1. Set `[watchdog.repair] dry_run = true`, which holds every repair kind, and restart `serve`.
+2. With every speaker of the account switched on, delete the station again and wait until `check`
+   lists neither `account-short` nor `short` for it: it is gone from the speakers and the copy.
+3. Run `accept --dry-run`; when every speaker of the account reads `accepted`, run `accept`.
+4. Set `dry_run = false` again and restart `serve`.
+
+If neither preset repair was live, the watchdog did not put it back.
 
 ## Repairs: opt-in, and each starts as a dry run
 
@@ -261,6 +294,18 @@ kinds = ["wedged"]
 # live: dry_run = false here AND in [watchdog.repair.wedged]
 ```
 
+With the clock repair beside it, still a dry run, the budget and the deadline must be raised too:
+
+```toml
+[watchdog.intervals]
+pass_deadline_s = 356
+
+[watchdog.repair]
+enabled = true
+kinds = ["wedged", "clock-reset"]
+repair_budget_s = 160
+```
+
 | Kind            | What a repair does                                                                 | Live needs, beside `enabled = true` and the kind in `kinds`                    |
 |-----------------|------------------------------------------------------------------------------------|--------------------------------------------------------------------------------|
 | `account-short` | copies the speakers' own preset back into the account's copy, one account per pass | `dry_run = false`, `[watchdog.repair.account] dry_run = false`                 |
@@ -271,17 +316,16 @@ kinds = ["wedged"]
 - `disagrees` is never repaired: which station is right is the owner's choice.
 - Enabling repair at all, a dry run included, is refused (exit 78) until
   `[watchdog.intervals] pass_deadline_s` (default 300) is longer than one slow pass plus
-  `repair_budget_s` (default 150): at least 346 at the defaults, however many speakers there are
-  (the deadline grows by itself on a larger site).
-- Some choices need more than the default budget. At the default timeouts, `repair_budget_s` and
-  `pass_deadline_s` must be at least:
+  `[watchdog.repair] repair_budget_s` (default 150): at least 346 at the defaults,
+  however many speakers there are (the deadline grows by itself on a larger site).
+- Some choices need more than the default budget. At the default timeouts these two keys,
+  in the same tables, must be at least:
 
-  | Repair                                     | `repair_budget_s` | `pass_deadline_s` |
-  |--------------------------------------------|-------------------|-------------------|
-  | `account-short` live                       | 245               | 441               |
-  | `account-short` live, `short` listed too   | 253               | 449               |
-  | `wedged` beside `clock-reset` as a dry run | 160               | 356               |
-  | `wedged` beside `clock-reset` live         | 225               | 421               |
+  | Repair                                   | `repair_budget_s` | `pass_deadline_s` |
+  |------------------------------------------|-------------------|-------------------|
+  | `account-short` live                     | 245               | 441               |
+  | `account-short` live, `short` listed too | 253               | 449               |
+  | `wedged` beside `clock-reset` live       | 225               | 421               |
 
   Other combinations need more again. The refusal names the figures for yours, and CONFIG.md, the
   "Repair" sections, explains them.
@@ -307,7 +351,7 @@ kinds = ["wedged"]
 |------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | 0    | done, or nothing wrong: no findings (`check`), nothing to repair (`repair`), every notifier took it (`test-alert`)                                                                                                          |
 | 1    | it ran and the answer is no: findings (`check`), problems listed (`self-check`, `install-service`), a delivery failed (`test-alert`), not repaired (`repair`), latched again (`repair-reset`), not held (`release-speaker`) |
-| 2    | could not tell: a speaker or the state could not be read whole, or the command itself failed; also a mistyped option                                                                                                        |
+| 2    | could not tell: no speaker list, a corrupt or locked state file, or the command itself failed; also a mistyped option                                                                                                       |
 | 70   | a pass ran past its deadline; the service manager restarts `serve`                                                                                                                                                          |
 | 75   | try again later: the name in `repair.speaker_service_url` did not resolve now, or `serve`'s start message reached no notifier                                                                                               |
 | 78   | configuration, or run as the wrong user: no notifier, an unknown key, a state or lock file another user owns (a `serve` once run as root). Read the line it prints                                                          |
