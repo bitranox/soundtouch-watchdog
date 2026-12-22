@@ -23,6 +23,7 @@ from pydantic import BaseModel, SecretStr
 
 from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
 from soundtouch_watchdog.adapters.email.config import EmailConfig
+from soundtouch_watchdog.adapters.logging.record_text import MAX_VALUES
 from soundtouch_watchdog.adapters.logging.secret_filter import SECRET_SETTINGS, SecretFilter, secret_forms
 from soundtouch_watchdog.adapters.logging.setup import init_logging
 from soundtouch_watchdog.domain.text import describe_exception, scrubbed_traceback
@@ -142,6 +143,10 @@ def test_a_secret_lying_across_the_length_cut_leaves_no_part_of_itself() -> None
         pytest.param("Fake-p\u00e4\\ss", repr("Fake-p\u00e4\\ss")[1:-1], id="repr"),
         pytest.param("Fake-p\u00e4ssword", repr("Fake-p\u00e4ssword".encode())[2:-1], id="repr of the bytes"),
         pytest.param("Fake-p/s s&d", quote("Fake-p/s s&d", safe=""), id="percent-encoded"),
+        pytest.param("Fake-p/s s&d", "Fake-p%2fs%20s%26d", id="percent-encoded in lower case"),
+        pytest.param('Fake-"p\u00e4\\s', json.dumps('Fake-"p\u00e4\\s')[1:-1], id="JSON"),
+        pytest.param('Fake-"p\u00e4\\s', 'Fake-\\"p\u00e4\\\\s', id="JSON with its Unicode kept"),
+        pytest.param("Fake-<p&s>", r"Fake-\u003cp\u0026s\u003e", id="JSON as Go writes it"),
         pytest.param(90817263, "90817263", id="a number"),
     ],
 )
@@ -169,6 +174,50 @@ def test_a_secret_that_starts_another_does_not_leave_the_rest_of_the_longer_one(
     settings = {"email": {"smtp_password": "Fake-abc"}, "watchdog": {"admin": {"password": "Fake-abc-longer"}}}
     init_logging(Config(settings, {}))
     assert _logged("refused Fake-abc-longer and Fake-abc")["message"] == "refused *** and ***"
+
+
+def test_a_filter_given_its_texts_in_any_order_masks_the_longest_first() -> None:
+    record = logging.makeLogRecord({"msg": "refused Fake-abc-longer"})
+    assert SecretFilter(["Fake-abc", "Fake-abc-longer"]).filter(record).getMessage() == "refused ***"
+
+
+@pytest.mark.parametrize(
+    "echoed",
+    [f"{_SECRET[:9]}\x00{_SECRET[9:]}", f"{_SECRET[:9]}\n{_SECRET[9:]}", "\u200b".join(_SECRET)],
+    ids=["NUL", "line break", "zero-width spaces"],
+)
+def test_a_control_character_inside_an_echoed_secret_does_not_hide_it(echoed: str) -> None:
+    _start_logging()
+    event = _logged("refused [%s]", echoed, error=f"refused [{echoed}]")
+    assert event["message"] == "refused [***]"
+    assert event["extra"]["error"] == "refused [***]"
+
+
+@pytest.mark.parametrize(
+    "secret", ["Fake\t-pw-1", "Fake\r\n-pw-1", "Fake\u00ad-pw-1"], ids=["tab", "CRLF", "soft hyphen"]
+)
+def test_a_secret_that_holds_a_control_character_is_masked_as_written_and_cleaned(secret: str) -> None:
+    _start_logging(value=secret)
+    event = _logged("refused [%s] [%s]", secret, "Fake-pw-1", pass_traceback=f"line\nrefused [{secret}]")
+    assert event["message"] == "refused [***] [***]"
+    assert event["extra"]["pass_traceback"] == "line\nrefused [***]"
+
+
+def test_a_field_of_more_values_than_are_searched_is_masked_whole() -> None:
+    """Forty lists in all, each holding the next one twice: 2 to the 40th values to walk through."""
+    _start_logging()
+    shared: list[object] = [_SECRET]
+    for _ in range(40):
+        shared = [shared, shared]
+    event = _logged("failure", shared=shared, error="kept")
+    assert event["extra"]["shared"] == "***"
+    assert event["extra"]["error"] == "kept"
+
+
+def test_a_field_of_as_many_values_as_are_searched_is_shown() -> None:
+    record = logging.makeLogRecord({"msg": "x", "found": [_SECRET, *["ok"] * (MAX_VALUES - 2)]})
+    shown = SecretFilter((_SECRET,)).filter(record).__dict__["found"]
+    assert (shown[0], shown[-1], len(shown)) == ("***", "ok", MAX_VALUES - 1)
 
 
 def test_a_secret_nested_in_any_container_is_masked() -> None:
