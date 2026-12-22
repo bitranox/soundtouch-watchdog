@@ -683,6 +683,24 @@ def test_a_crash_of_accept_itself_exits_2_with_an_internal_envelope(
     }
 
 
+@pytest.mark.parametrize("flags", [[], ["--traceback"]], ids=["no-traceback", "traceback"])
+def test_a_crash_of_accept_shows_its_traceback_only_when_asked(
+    cli_runner: CliRunner, home_site: FakeSite, tmp_path: Path, flags: list[str]
+) -> None:
+    data = _data(tmp_path)
+    _serve_pass(home_site, data, at=NOW)
+
+    def boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("boom")
+
+    def services() -> AppServices:
+        return dataclasses.replace(_factory(home_site, data, at=NOW + STEP)(), run_accept=boom)
+
+    result = cli_runner.invoke(cli_mod.cli, [*flags, "accept"], obj=services)
+    assert result.exit_code == 2
+    assert ("Traceback (most recent call last)" in result.stderr) is bool(flags)
+
+
 #: A state path no command can ever use, and what the refusal says about it.
 _NEVER_USABLE = [
     pytest.param("file-in-the-way", "can never exist", id="file-in-the-way"),

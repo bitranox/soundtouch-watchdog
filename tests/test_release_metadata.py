@@ -30,7 +30,7 @@ import tomllib
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Protocol, TextIO, cast
+from typing import NamedTuple, Protocol, TextIO, cast
 
 import pytest
 from pydantic import BaseModel, ConfigDict
@@ -595,20 +595,25 @@ def _plugin_manifest() -> _PluginManifest:
     return _PluginManifest.model_validate_json(_read_text(_PLUGIN_DIR / "plugin.json"))
 
 
-def _skill_text(name: str) -> tuple[_SkillFrontMatter, str]:
+class _SkillText(NamedTuple):
+    front: _SkillFrontMatter
+    body: str
+
+
+def _skill_text(name: str) -> _SkillText:
     """The front matter and the body of ``skills/<name>/SKILL.md``."""
     text = _read_text(_ROOT / "skills" / name / "SKILL.md")
     match = re.fullmatch(r"---\n(?P<front>.*?)\n---\n(?P<body>.*)", text, flags=re.DOTALL)
     assert match, f"skills/{name}/SKILL.md does not start with a --- front matter block"
     yaml = cast("_SafeYamlLoader", YAML(typ="safe"))
-    return _SkillFrontMatter.model_validate(yaml.load(match["front"])), match["body"]
+    return _SkillText(_SkillFrontMatter.model_validate(yaml.load(match["front"])), match["body"])
 
 
 @pytest.mark.os_agnostic
 def test_skill_gives_the_state_back_and_links_the_manuals_where_an_installed_plugin_finds_them() -> None:
     """The skill has no INSTALL.md beside it, and a reader with root-owned state needs the exact commands."""
     names = _published_names()
-    _, body = _skill_text(_plugin_manifest().name)
+    body = _skill_text(_plugin_manifest().name).body
     blob = f"https://github.com/{names.owner}/{names.repo_slug}/blob/main"
 
     assert [doc for doc in ("INSTALL.md", "CONFIG.md") if f"({blob}/{doc})" not in body] == []

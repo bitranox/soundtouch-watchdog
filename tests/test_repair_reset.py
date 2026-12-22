@@ -635,6 +635,25 @@ def test_a_crash_shows_its_traceback_only_when_the_command_says_so(
     assert ("Traceback (most recent call last)" in capsys.readouterr().err) is show_traceback
 
 
+@pytest.mark.parametrize("flags", [[], ["--traceback"]], ids=["no-traceback", "traceback"])
+def test_a_crash_of_repair_reset_shows_its_traceback_only_when_asked(
+    cli_runner: CliRunner, tmp_path: Path, flags: list[str]
+) -> None:
+    # repair and release-speaker refuse through the same run_or_refuse_state.
+    data = _data(tmp_path)
+    _saved(data, AccountRepairs.empty())
+
+    def boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("boom")
+
+    def services() -> AppServices:
+        return replace(_factory(data)(), run_repair_reset=boom)
+
+    result = cli_runner.invoke(cli_mod.cli, [*flags, "repair-reset"], obj=services)
+    assert result.exit_code == 2
+    assert ("Traceback (most recent call last)" in result.stderr) is bool(flags)
+
+
 def test_a_corrupt_state_file_exits_2_and_is_left_for_serve(cli_runner: CliRunner, tmp_path: Path) -> None:
     data = _data(tmp_path)
     path = _saved(data, AccountRepairs.empty())

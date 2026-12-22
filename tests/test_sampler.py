@@ -107,6 +107,20 @@ def _ran(sampler: Sampler, stop: StopSignal) -> BaseException | None:
     return None
 
 
+def test_the_scripted_prober_follows_a_script_changed_after_it_was_built() -> None:
+    clock = FakeClock(NOON)
+    prober = ScriptedProber(clock)
+    assert prober.probe(S1, ts=NOON).ssh_outcome is SshOutcome.OK
+    prober.scripts = {S1.device_id: ProbeScript(outcome=SshOutcome.LOST)}
+    prober.durations_s = [0.0, 7.0]
+    prober.steps_s = [0, MINUTE]
+    prober.raise_on = {2: RuntimeError("the probe broke")}
+    assert prober.probe(S1, ts=NOON).ssh_outcome is SshOutcome.LOST
+    assert clock.now() == NOON + 7 + MINUTE
+    with pytest.raises(RuntimeError, match="the probe broke"):
+        prober.probe(S1, ts=NOON)
+
+
 @pytest.mark.parametrize(
     ("interval_s", "waits", "rounds"),
     [

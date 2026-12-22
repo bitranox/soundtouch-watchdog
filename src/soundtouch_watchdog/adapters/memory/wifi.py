@@ -157,7 +157,8 @@ class ScriptedProber:
     when one is given and for its speaker's :attr:`ProbeScript.hold` (each at most ten seconds),
     moves ``clock`` by the next of ``durations_s`` and steps it by the next of ``steps_s``, then
     raises the exception ``raise_on`` names for its call number (from 0), or returns the sample its
-    speaker's :class:`ProbeScript` describes, and records the speaker in :attr:`ended`.
+    speaker's :class:`ProbeScript` describes, and records the speaker in :attr:`ended`. The script
+    is read at each probe, so a test may change any part of it between probes.
 
     Attributes:
         clock: The wall clock each probe's duration moves; ``None`` for probes that take no time.
@@ -182,19 +183,9 @@ class ScriptedProber:
     entered: threading.Event = field(default_factory=threading.Event, init=False)
     started: list[str] = field(default_factory=list[str], init=False)
     ended: list[str] = field(default_factory=list[str], init=False)
-    _scripts: dict[str, ProbeScript] = field(init=False)
-    _raise_on: dict[int, Exception] = field(init=False)
-    _durations: deque[float] = field(init=False)
-    _steps: deque[int] = field(init=False)
     _calls: int = field(default=0, init=False)
+    _timed: int = field(default=0, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
-
-    def __post_init__(self) -> None:
-        """Keep a copy of the script; nothing probed yet."""
-        self._scripts = dict(self.scripts or {})
-        self._raise_on = dict(self.raise_on or {})
-        self._durations = deque(self.durations_s)
-        self._steps = deque(self.steps_s)
 
     def probe(self, speaker: WifiSpeaker, *, ts: int) -> Sample:
         """Run the scripted probe of ``speaker`` for the grid minute ``ts``."""
@@ -205,12 +196,13 @@ class ScriptedProber:
         self.entered.set()
         if self.gate is not None:
             self.gate.wait(_GATE_LIMIT_S)
-        script = self._scripts.get(speaker.device_id, ProbeScript())
+        script = (self.scripts or {}).get(speaker.device_id, ProbeScript())
         if script.hold is not None:
             script.hold.wait(_GATE_LIMIT_S)
         self._take_time()
-        if call in self._raise_on:
-            raise self._raise_on[call]
+        error = (self.raise_on or {}).get(call)
+        if error is not None:
+            raise error
         found = ProbeResult(
             reachable=True, outcome=script.outcome, stdout=script.stdout, stderr_tail=script.error, took_ms=0
         )
@@ -220,8 +212,10 @@ class ScriptedProber:
 
     def _take_time(self) -> None:
         with self._lock:
-            seconds = self._durations.popleft() if self._durations else 0.0
-            step = self._steps.popleft() if self._steps else 0
+            turn = self._timed
+            self._timed += 1
+        seconds = self.durations_s[turn] if turn < len(self.durations_s) else 0.0
+        step = self.steps_s[turn] if turn < len(self.steps_s) else 0
         if self.clock is not None:
             self.clock.advance(seconds)
             self.clock.step(step)
