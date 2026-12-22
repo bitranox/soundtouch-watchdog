@@ -11,10 +11,15 @@ name's. That keeps links to sibling repositories under the same owner (``bitrano
 and install lines for other tools (``pip install uv``) out of the check.
 
 The licence is stated the same way everywhere: ``LICENSE``, the ``license`` field and licence
-classifier of ``pyproject.toml``, the plugin manifest once it exists, and every line of the
-tracked Markdown and notebooks that states a licence, all say MIT. A line states a licence when
-it names one (MIT, AGPL or Affero, GPL, Apache, BSD) and also says "licence" or "license"; a
-publication such as MIT Technology Review is not a licence.
+classifier of ``pyproject.toml``, the plugin manifest, and every line of the tracked Markdown
+and notebooks that states a licence, all say MIT. A line states a licence when it names one (MIT,
+AGPL or Affero, GPL, Apache, BSD) and also says "licence" or "license"; a publication such as
+MIT Technology Review is not a licence.
+
+The repo is its own Claude Code marketplace: ``.claude-plugin/marketplace.json`` lists one
+plugin, this repo (``source`` "."), and ``.claude-plugin/plugin.json`` carries the package's
+version, since an install re-fetches the skill only when that version changes. The skill under
+``skills/<plugin name>/SKILL.md`` is named after the plugin and tells a reader how to install it.
 """
 
 from __future__ import annotations
@@ -25,10 +30,13 @@ import tomllib
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Protocol, TextIO, cast
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
+from ruamel.yaml import YAML
 
+from soundtouch_watchdog import __init__conf__
 from soundtouch_watchdog.adapters.systemd import run_command
 
 _ROOT = Path(__file__).parent.parent
@@ -131,7 +139,44 @@ class _ProjectLicence(BaseModel):
 
 
 class _PluginManifest(BaseModel):
+    """The ``plugin.json`` keys these tests compare; Claude Code reads more, which pass through."""
+
+    name: str
+    version: str
     license: str
+    homepage: str
+    repository: str
+
+
+class _MarketplacePlugin(BaseModel):
+    name: str
+    source: str
+
+
+class _Marketplace(BaseModel):
+    name: str
+    plugins: list[_MarketplacePlugin]
+
+
+class _SkillFrontMatter(BaseModel):
+    """A SKILL.md front matter: Claude Code needs both keys, and this skill sets no other."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str
+
+
+class _SafeYamlLoader(Protocol):
+    """ruamel.yaml's ``YAML.load`` is typed ``(stream: Unknown) -> Any``: this typed facade is cast
+    onto the real loader once, so the member access is fully typed rather than suppressed."""
+
+    def load(self, stream: TextIO | str) -> object: ...
+
+
+_PLUGIN_DIR = _ROOT / ".claude-plugin"
+# The limit Claude Code puts on a skill's description; a longer one is cut in the skill listing.
+_DESCRIPTION_MAX = 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -512,11 +557,7 @@ def test_license_file_pyproject_and_plugin_manifest_declare_mit() -> None:
     licence_classifiers = [c for c in project.classifiers if c.startswith("License ::")]
     assert licence_classifiers == [f"License :: OSI Approved :: {_PROJECT_LICENCE} License"]
 
-    # The plugin manifest arrives with the skill; until it exists there is nothing to compare.
-    manifest = _ROOT / ".claude-plugin" / "plugin.json"
-    if manifest.exists():
-        plugin = _PluginManifest.model_validate_json(manifest.read_text(encoding="utf-8"))
-        assert plugin.license == _PROJECT_LICENCE
+    assert _plugin_manifest().license == _PROJECT_LICENCE
 
 
 @pytest.mark.os_agnostic
@@ -542,3 +583,62 @@ def test_ai_stance_citing_mit_technology_review_is_not_a_licence_statement() -> 
     cited = [line for _where, line in _doc_lines("ai-stance.md") if "MIT Technology Review" in line]
     assert cited, "ai-stance.md no longer cites MIT Technology Review; this pinned case checks nothing"
     assert [_licences_named(line) for line in cited] == [frozenset()] * len(cited)
+
+
+def _read_text(path: Path) -> str:
+    """``path``'s text; a missing file fails as an assertion that names it, not an OSError."""
+    assert path.is_file(), f"{path.relative_to(_ROOT)} is missing"
+    return path.read_text(encoding="utf-8")
+
+
+def _plugin_manifest() -> _PluginManifest:
+    return _PluginManifest.model_validate_json(_read_text(_PLUGIN_DIR / "plugin.json"))
+
+
+def _skill_text(name: str) -> tuple[_SkillFrontMatter, str]:
+    """The front matter and the body of ``skills/<name>/SKILL.md``."""
+    text = _read_text(_ROOT / "skills" / name / "SKILL.md")
+    match = re.fullmatch(r"---\n(?P<front>.*?)\n---\n(?P<body>.*)", text, flags=re.DOTALL)
+    assert match, f"skills/{name}/SKILL.md does not start with a --- front matter block"
+    yaml = cast("_SafeYamlLoader", YAML(typ="safe"))
+    return _SkillFrontMatter.model_validate(yaml.load(match["front"])), match["body"]
+
+
+@pytest.mark.os_agnostic
+def test_plugin_manifest_carries_the_package_version() -> None:
+    project = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    versions = {
+        "pyproject.toml": str(project["version"]),
+        "__init__conf__.version": __init__conf__.version,
+        ".claude-plugin/plugin.json": _plugin_manifest().version,
+    }
+    assert len(set(versions.values())) == 1, f"the versions differ: {versions}"
+
+
+@pytest.mark.os_agnostic
+def test_marketplace_lists_this_repo_as_its_one_plugin() -> None:
+    names = _published_names()
+    marketplace = _Marketplace.model_validate_json(_read_text(_PLUGIN_DIR / "marketplace.json"))
+    plugin = _plugin_manifest()
+    assert marketplace.name == plugin.name == names.distribution
+    assert [(p.name, p.source) for p in marketplace.plugins] == [(plugin.name, ".")]
+
+
+@pytest.mark.os_agnostic
+def test_plugin_manifest_points_at_the_published_repository() -> None:
+    names = _published_names()
+    repository = f"https://github.com/{names.owner}/{names.repo_slug}"
+    plugin = _plugin_manifest()
+    assert (plugin.homepage, plugin.repository) == (repository, repository)
+
+
+@pytest.mark.os_agnostic
+def test_skill_is_named_after_the_plugin_and_tells_how_to_install_it() -> None:
+    names = _published_names()
+    plugin = _plugin_manifest()
+    front, body = _skill_text(plugin.name)
+    assert front.name == plugin.name
+    assert front.description.startswith("Use when "), "a skill description says when to use it"
+    assert len(front.description) <= _DESCRIPTION_MAX
+    assert f"/plugin marketplace add {names.owner}/{names.repo_slug}" in body
+    assert f"/plugin install {plugin.name}" in body

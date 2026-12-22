@@ -1,0 +1,16 @@
+{
+  "name": "soundtouch-watchdog",
+  "owner": {
+    "name": "bitranox"
+  },
+  "metadata": {
+    "description": "The soundtouch-watchdog skill delivered as a single Claude Code plugin: keep de-clouded Bose SoundTouch speakers working."
+  },
+  "plugins": [
+    {
+      "name": "soundtouch-watchdog",
+      "source": ".",
+      "description": "Watch Bose SoundTouch speakers on a self-hosted AfterTouch service: install and configure soundtouch-watchdog, read its alerts and do the named fix, accept a deliberate change, and switch its preset, wedge and clock repairs on safely."
+    }
+  ]
+}
