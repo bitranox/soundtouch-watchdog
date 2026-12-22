@@ -3,7 +3,7 @@
 <!-- Badges -->
 [![CI](https://github.com/bitranox/soundtouch-watchdog/actions/workflows/default_cicd_public.yml/badge.svg)](https://github.com/bitranox/soundtouch-watchdog/actions/workflows/default_cicd_public.yml)
 [![CodeQL](https://github.com/bitranox/soundtouch-watchdog/actions/workflows/codeql.yml/badge.svg)](https://github.com/bitranox/soundtouch-watchdog/actions/workflows/codeql.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/bitranox/soundtouch-watchdog/blob/main/LICENSE)
 [![Open in Codespaces](https://img.shields.io/badge/Codespaces-Open-blue?logo=github&logoColor=white&style=flat-square)](https://codespaces.new/bitranox/soundtouch-watchdog?quickstart=1)
 [![PyPI](https://img.shields.io/pypi/v/soundtouch-watchdog.svg)](https://pypi.org/project/soundtouch-watchdog/)
 [![PyPI - Downloads](https://img.shields.io/pypi/dm/soundtouch-watchdog.svg)](https://pypi.org/project/soundtouch-watchdog/)
@@ -99,25 +99,30 @@ There are 17 kinds of finding. Two of them are reported but never alert.
 
 ### The commands
 
-| Command           | What it is for                                                                                                                                                                                                                                                         |
-|-------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `check`           | read everything once and print what is wrong; read-only. Exit 0 fine, 1 findings, 2 could not tell, 75 try again later (the resolver could not answer for `repair.speaker_service_url` and nothing it checks before it runs is wrong; it did not run), 78 config error |
-| `serve`           | the watchdog itself: run until stopped, a pass every 10 minutes, the streams daily, alerts as they fall due                                                                                                                                                            |
-| `accept`          | after a deliberate change (new presets, a retired speaker): take the current state as the new last-known-good                                                                                                                                                          |
-| `test-alert`      | send one labelled test message through every notifier                                                                                                                                                                                                                  |
-| `mail-preview`    | write every kind of mail as an HTML page to look at (`--out DIR`), or mail the worst case to the configured recipients (`--send`)                                                                                                                                      |
-| `self-check`      | check that this user and configuration can run `serve`, and summarise the state: last pass, open alerts, each repair kind's mode, the preset repair's latch                                                                                                            |
-| `repair`          | repair one speaker's account (presets) now, as a pass would (`--speaker <id or address>`, `--dry-run`)                                                                                                                                                                 |
-| `repair-reset`    | switch the preset repair back on after a repair latched it off; keeps every repair record                                                                                                                                                                              |
-| `release-speaker` | after you restarted a speaker a POWER press did not clear: let the wedge repair press it again (`release-speaker <device id>`)                                                                                                                                         |
-| `install-service` | install `serve` as a systemd service and verify it as the user it runs as                                                                                                                                                                                              |
-| `config`          | show the merged configuration and where each value came from                                                                                                                                                                                                           |
+| Command                    | What it is for                                                                                                                                                                                                                                                         |
+|----------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `check`                    | read everything once and print what is wrong; read-only. Exit 0 fine, 1 findings, 2 could not tell, 75 try again later (the resolver could not answer for `repair.speaker_service_url` and nothing it checks before it runs is wrong; it did not run), 78 config error |
+| `serve`                    | the watchdog itself: run until stopped, a pass every 10 minutes, the streams daily, alerts as they fall due                                                                                                                                                            |
+| `accept`                   | after a deliberate change (new presets, a retired speaker): take the current state as the new last-known-good                                                                                                                                                          |
+| `test-alert`               | send one labelled test message through every notifier                                                                                                                                                                                                                  |
+| `mail-preview`             | write every kind of mail as an HTML page to look at (`--out DIR`), or mail the worst case to the configured recipients (`--send`)                                                                                                                                      |
+| `self-check`               | check that this user and configuration can run `serve`, and summarise the state: last pass, open alerts, each repair kind's mode, the preset repair's latch                                                                                                            |
+| `repair`                   | repair one speaker's account (presets) now, as a pass would (`--speaker <id or address>`, `--dry-run`)                                                                                                                                                                 |
+| `repair-reset`             | switch the preset repair back on after a repair latched it off; keeps every repair record                                                                                                                                                                              |
+| `release-speaker`          | after you restarted a speaker a POWER press did not clear: let the wedge repair press it again (`release-speaker <device id>`)                                                                                                                                         |
+| `install-service`          | install `serve` as a systemd service and verify it as the user it runs as                                                                                                                                                                                              |
+| `config`                   | show the merged configuration and where each value came from                                                                                                                                                                                                           |
+| `config-deploy`            | write the shipped configuration files, every value commented out and explained, into the app, host or user layer (`--target`)                                                                                                                                          |
+| `config-generate-examples` | write small generic example files that show where each configuration layer's file goes (`--destination DIR`); they hold none of this tool's settings                                                                                                                   |
+| `info`                     | print the installed version, the homepage and the command's name                                                                                                                                                                                                       |
+| `send-email`               | send one mail through the `[email]` settings (`--subject`, `--body`, attachments)                                                                                                                                                                                      |
+| `send-notification`        | send one plain-text mail through the `[email]` settings (`--subject`, `--message`)                                                                                                                                                                                     |
 
 
 ### Exit codes
 
-Every command exits with one of these codes (`adapters/cli/exit_codes.py`); the table above
-says which ones each command uses.
+Every command exits with one of these codes (`adapters/cli/exit_codes.py`). What 0, 1 and 2 mean
+for one watchdog command, such as `check` or `accept`, is in its `--help`.
 
 | Code | Name | Usage |
 |---|---|---|
@@ -191,7 +196,7 @@ uv pip install soundtouch-watchdog
 ```
 
 For alternative install paths (pip, pipx, source builds, etc.), see
-[INSTALL.md](INSTALL.md). All supported methods register both the
+[INSTALL.md](https://github.com/bitranox/soundtouch-watchdog/blob/main/INSTALL.md). All supported methods register both the
 `soundtouch_watchdog` and `soundtouch-watchdog` commands on your PATH.
 
 ### Why we recommend uv: supply-chain protection
@@ -249,16 +254,16 @@ exclude-newer = "7 days"
 
 ## Configuration
 
-See [CONFIG.md](CONFIG.md) for detailed documentation on the layered configuration system, including precedence rules, profile support, and customization best practices.
+See [CONFIG.md](https://github.com/bitranox/soundtouch-watchdog/blob/main/CONFIG.md) for detailed documentation on the layered configuration system, including precedence rules, profile support, and customization best practices.
 
 ---
 
 ## Running as a service
 
 `soundtouch-watchdog` is a daemon (`serve`), not a one-shot command: see [INSTALL.md, "Running as
-a service"](INSTALL.md#running-as-a-service) for the two supported routes once it is installed
+a service"](https://github.com/bitranox/soundtouch-watchdog/blob/main/INSTALL.md#running-as-a-service) for the two supported routes once it is installed
 and configured - `install-service` on systemd, or the Docker Compose example at
-[`docs/examples/compose.yaml`](docs/examples/compose.yaml).
+[`docs/examples/compose.yaml`](https://github.com/bitranox/soundtouch-watchdog/blob/main/docs/examples/compose.yaml).
 
 ---
 
@@ -327,7 +332,7 @@ soundtouch-watchdog config-deploy --target app --no-permissions       # Skip per
 # Profile names: alphanumeric, hyphens, underscores; max 64 chars; must start with letter/digit
 # See CONFIG.md for full validation rules
 
-# Deploy configuration examples
+# Write small generic example files (not this tool's settings: config-deploy writes those)
 soundtouch-watchdog config-generate-examples --destination ./examples
 
 # Load configuration from an explicit .env file (skips upward directory search)
@@ -557,9 +562,9 @@ send_notification(
 
 ## Further Documentation
 
-- [Install Guide](INSTALL.md)
-- [Development Handbook](DEVELOPMENT.md)
-- [Contributor Guide](CONTRIBUTING.md)
-- [Changelog](CHANGELOG.md)
-- [Module Reference](docs/systemdesign/module_reference.md)
-- [License](LICENSE)
+- [Install Guide](https://github.com/bitranox/soundtouch-watchdog/blob/main/INSTALL.md)
+- [Development Handbook](https://github.com/bitranox/soundtouch-watchdog/blob/main/DEVELOPMENT.md)
+- [Contributor Guide](https://github.com/bitranox/soundtouch-watchdog/blob/main/CONTRIBUTING.md)
+- [Changelog](https://github.com/bitranox/soundtouch-watchdog/blob/main/CHANGELOG.md)
+- [Module Reference](https://github.com/bitranox/soundtouch-watchdog/blob/main/docs/systemdesign/module_reference.md)
+- [License](https://github.com/bitranox/soundtouch-watchdog/blob/main/LICENSE)
