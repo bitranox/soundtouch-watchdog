@@ -7,21 +7,26 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 ## [Unreleased]
 
 ### Fixed
-- A clock repair dated later than the host's clock (the clock ran ahead and was corrected) counts as
-  made just now, so the speaker is repaired and reported again `window_s` after the correction, not
-  only after the whole time the clock had been ahead as well.
-- Control characters are taken out of every log message and field, so text from a speaker or a
-  server cannot forge or colour a log line; a field whose name ends in `_traceback` keeps its line
-  breaks.
+- A clock repair dated later than the host's clock (the clock ran ahead and was corrected, or is
+  behind just now) counts from the first pass that sees it so, and the speaker is repaired and
+  reported again `window_s` after that pass, not only after the whole time the clock had been ahead
+  as well. While such a record is held, the state file has a key (`ahead_since`) that 0.4.4 and
+  earlier refuse; without one, the file is as before.
+- Control characters are taken out of every log message and field, and a run of line breaks or tabs
+  becomes one space, so text from a speaker or a server cannot forge or colour a log line; a field
+  whose name ends in `_traceback` keeps its line breaks.
 - A configured secret is masked in the log when it is escaped as in JSON, percent-encoded in lower
-  case, or split by a control character, too.
+  case, or split by a control character or a line break, too; so is the heartbeat URL as the HTTP
+  client sends it, with only the characters encoded that must be, and a secret in the arguments of a
+  log message that cannot be formatted.
 - The `Error:` line `serve` prints when its start message reached no notifier, or when its state file
   or lock is refused, masks the configured secrets: under systemd it goes to the journal.
 - A log field that holds more than 10000 values is logged as `***` instead of being searched for
   secrets without a bound.
-- The preset repair report, the note on a wedged speaker and `repair` round the time before which
-  nothing happens up to the whole minute, so it is never named too early.
-- The `Fix:` line of a clock repair report is cut at 2000 characters: a longer one pushed itself and
+- The preset repair report, the note on a wedged speaker, the refusal of a preset repair inside the
+  alert cooldown and `repair` round the time before which nothing happens up to the whole minute, so
+  it is never named too early.
+- The `Fix:` line of a clock repair report is cut at 2000 bytes: a longer one pushed itself and
   every line after it out of an ntfy message.
 - `[watchdog.repair] enabled = true` with an empty `kinds` is refused with one message, without the
   second one that asked for a `speaker_service_url` because of an `account-short` nobody listed.

@@ -595,8 +595,9 @@ and no setting moves it.
 `***` in a log message or field stands where a secret stood. The values of `[email] smtp_password`,
 `[watchdog.admin] password`, `[watchdog.heartbeat] secret_url` and `[watchdog.ntfy] token` are
 replaced wherever their exact text occurs, percent-encoded or escaped as JSON or Python's `repr`
-writes it too. So a secret that is an ordinary word blanks that word everywhere: with the token `kitchen`,
-every `kitchen` in the log reads `***`. In a sentence the watchdog always writes the same way, that gap gives the word away to
+writes it too, and also where line breaks, tabs or invisible characters split it. So a secret that
+is an ordinary word blanks that word everywhere: with the token `kitchen`, every `kitchen` in the
+log reads `***`. In a sentence the watchdog always writes the same way, that gap gives the word away to
 anyone who can read the log, so use a long random value for each of the four. No setting switches
 the masking off. `[lib_log_rich] scrub_patterns` works beside it, by field name.
 
@@ -604,17 +605,17 @@ The `Error:` line `serve` prints on stderr when it ends by itself (the start mes
 notifier, the state file or its lock was refused) is masked the same way: under systemd it goes to
 the journal.
 
-Control characters (line breaks, terminal colour codes, text direction overrides) are taken out of
-every log message and field first, so text from a speaker or a server cannot forge or colour a log
-line, or hide a secret by splitting it. A field whose name ends in `_traceback` keeps its line
-breaks.
+Control characters (terminal colour codes, text direction overrides, every zero-width character) are
+taken out of every log message and field, and a run of line breaks or tabs becomes one space, so
+text from a speaker or a server cannot forge or colour a log line. That includes the zero-width
+joiners, so a joined emoji shows as its parts and Persian text loses its non-joiners. A field whose
+name ends in `_traceback` keeps its line breaks.
 
 A field that holds more than 10000 values, or a list that contains itself, is logged as `***`.
 
 Not masked:
 
-- a secret under 4 characters, or one written in base64, cut short, or broken over two lines of a
-  traceback;
+- a secret under 4 characters, or one written in base64 or cut short;
 - the name of a log field;
 - one the configuration does not hold: `send-email --smtp-password`, or a secret only the profile
   of `config --profile <name>` sets, which is loaded after logging started;
@@ -1265,9 +1266,12 @@ over ssh" below).
   ssh printed more than 64 KiB on stdout or 16 KiB on stderr (exit status 125) is not one: only
   an ssh that got in prints that much, so it starts the window like an ntpd that failed. A speaker whose last
   report no notifier has taken yet waits for that report.
-- An attempt dated later than the host's clock (the clock ran ahead and was corrected) counts as
-  made just now: its window, and the wait before the next `not-connected` report, end `window_s`
-  after the first pass that sees it.
+- A host clock that is wrong for a while does not stretch or cut short these waits. An attempt dated
+  later than the host's clock (the clock ran ahead and was corrected, or is behind just now) counts
+  from the first pass that sees it so: its window, and the wait before the next `not-connected`
+  report, end `window_s` after that pass. Once the clock has reached the attempt's own time, that
+  time counts again. One case is not covered: an attempt made while the clock was behind is dated
+  too early, so after the correction the next one can come before `window_s` has passed.
 - Every attempt is logged, and every result reported under the `repairs` message switch: the
   clock before, each source tried with its exit status, the source used, the clock after, the
   result and when the speaker may be tried again. A speaker ssh never gets in to is tried on every
