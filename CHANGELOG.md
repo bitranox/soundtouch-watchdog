@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-22
+
 ### Fixed
 - `config --profile <name>` refuses a `[lib_log_rich]` setting that lib_log_rich refuses, as
   `config` without a profile does: exit 78 and one `Error:` line naming each refused key. It used
