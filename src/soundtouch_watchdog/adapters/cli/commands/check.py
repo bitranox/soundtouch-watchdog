@@ -39,7 +39,8 @@ def cli_check(ctx: click.Context, as_json: bool, stations: bool) -> None:
 
     Exit codes: 0 fine, 1 findings, 2 could not tell (the service did not answer or lists no
     speakers, or the check itself failed), 75 the resolver could not answer for
-    repair.speaker_service_url's name now and nothing else is wrong (try again later), 78
+    repair.speaker_service_url's name now and nothing it checks before it runs is wrong; it did
+    not run (try again later), 78
     configuration.
     """
     cli_ctx = get_cli_context(ctx)

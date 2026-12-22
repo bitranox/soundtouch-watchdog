@@ -96,19 +96,19 @@ There are 17 kinds of finding. Two of them are reported but never alert.
 
 ### The commands
 
-| Command           | What it is for                                                                                                                                                                                                                     |
-|-------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `check`           | read everything once and print what is wrong; read-only. Exit 0 fine, 1 findings, 2 could not tell, 75 try again later (the resolver could not answer for `repair.speaker_service_url` and nothing else is wrong), 78 config error |
-| `serve`           | the watchdog itself: run until stopped, a pass every 10 minutes, the streams daily, alerts as they fall due                                                                                                                        |
-| `accept`          | after a deliberate change (new presets, a retired speaker): take the current state as the new last-known-good                                                                                                                      |
-| `test-alert`      | send one labelled test message through every notifier                                                                                                                                                                              |
-| `mail-preview`    | write every kind of mail as an HTML page to look at (`--out DIR`), or mail the worst case to the configured recipients (`--send`)                                                                                                  |
-| `self-check`      | check that this user and configuration can run `serve`, and summarise the state: last pass, open alerts, each repair kind's mode, the preset repair's latch                                                                        |
-| `repair`          | repair one speaker's account (presets) now, as a pass would (`--speaker <id or address>`, `--dry-run`)                                                                                                                             |
-| `repair-reset`    | switch the preset repair back on after a repair latched it off; keeps every repair record                                                                                                                                          |
-| `release-speaker` | after you restarted a speaker a POWER press did not clear: let the wedge repair press it again (`release-speaker <device id>`)                                                                                                     |
-| `install-service` | install `serve` as a systemd service and verify it as the user it runs as                                                                                                                                                          |
-| `config`          | show the merged configuration and where each value came from                                                                                                                                                                       |
+| Command           | What it is for                                                                                                                                                                                                                                                         |
+|-------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `check`           | read everything once and print what is wrong; read-only. Exit 0 fine, 1 findings, 2 could not tell, 75 try again later (the resolver could not answer for `repair.speaker_service_url` and nothing it checks before it runs is wrong; it did not run), 78 config error |
+| `serve`           | the watchdog itself: run until stopped, a pass every 10 minutes, the streams daily, alerts as they fall due                                                                                                                                                            |
+| `accept`          | after a deliberate change (new presets, a retired speaker): take the current state as the new last-known-good                                                                                                                                                          |
+| `test-alert`      | send one labelled test message through every notifier                                                                                                                                                                                                                  |
+| `mail-preview`    | write every kind of mail as an HTML page to look at (`--out DIR`), or mail the worst case to the configured recipients (`--send`)                                                                                                                                      |
+| `self-check`      | check that this user and configuration can run `serve`, and summarise the state: last pass, open alerts, each repair kind's mode, the preset repair's latch                                                                                                            |
+| `repair`          | repair one speaker's account (presets) now, as a pass would (`--speaker <id or address>`, `--dry-run`)                                                                                                                                                                 |
+| `repair-reset`    | switch the preset repair back on after a repair latched it off; keeps every repair record                                                                                                                                                                              |
+| `release-speaker` | after you restarted a speaker a POWER press did not clear: let the wedge repair press it again (`release-speaker <device id>`)                                                                                                                                         |
+| `install-service` | install `serve` as a systemd service and verify it as the user it runs as                                                                                                                                                                                              |
+| `config`          | show the merged configuration and where each value came from                                                                                                                                                                                                           |
 
 
 ### Exit codes
@@ -116,22 +116,22 @@ There are 17 kinds of finding. Two of them are reported but never alert.
 Every command exits with one of these codes (`adapters/cli/exit_codes.py`); the table above
 says which ones each command uses.
 
-| Code | Name                 | Usage                                                                                                                                                                                                    |
-|------|----------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 0    | `SUCCESS`            | Command completed successfully                                                                                                                                                                           |
-| 1    | `GENERAL_ERROR`      | Unhandled exception, general failure                                                                                                                                                                     |
-| 2    | `FILE_NOT_FOUND`     | Attachment or file not found; also click's usage error (bad option value, malformed `--set`, invalid `--profile` name)                                                                                   |
-| 13   | `PERMISSION_DENIED`  | Cannot write to target directory                                                                                                                                                                         |
-| 22   | `INVALID_ARGUMENT`   | Invalid CLI argument or section not found                                                                                                                                                                |
-| 69   | `SMTP_FAILURE`       | SMTP delivery failed                                                                                                                                                                                     |
-| 70   | `PAST_DEADLINE`      | A pass ran past its deadline (`serve`, or `accept` holding the state lock)                                                                                                                               |
-| 75   | `TEMPORARY_FAILURE`  | `serve`'s start message reached no notifier, or the resolver could not answer for `repair.speaker_service_url` and nothing else is wrong (each command's own checks included); a later start may succeed |
-| 77   | `ATTACHMENT_REFUSED` | Attachment refused by btx_lib_mail's security checks (blocked extension or directory, symlink, size, ...)                                                                                                |
-| 78   | `CONFIG_ERROR`       | Configuration missing, not loadable or invalid                                                                                                                                                           |
-| 110  | `TIMEOUT`            | Operation timed out                                                                                                                                                                                      |
-| 130  | `SIGNAL_INT`         | Interrupted (SIGINT/Ctrl+C)                                                                                                                                                                              |
-| 141  | `BROKEN_PIPE`        | Output pipe closed                                                                                                                                                                                       |
-| 143  | `SIGNAL_TERM`        | Terminated (SIGTERM)                                                                                                                                                                                     |
+| Code | Name | Usage |
+|---|---|---|
+| 0 | `SUCCESS` | Command completed successfully |
+| 1 | `GENERAL_ERROR` | Unhandled exception, general failure |
+| 2 | `FILE_NOT_FOUND` | Attachment or file not found; also click's usage error (bad option value, malformed `--set`, invalid `--profile` name) |
+| 13 | `PERMISSION_DENIED` | Cannot write to target directory |
+| 22 | `INVALID_ARGUMENT` | Invalid CLI argument or section not found |
+| 69 | `SMTP_FAILURE` | SMTP delivery failed |
+| 70 | `PAST_DEADLINE` | A pass ran past its deadline (`serve`, or `accept` holding the state lock) |
+| 75 | `TEMPORARY_FAILURE` | `serve`'s start message reached no notifier, or the resolver could not answer for `repair.speaker_service_url` and nothing the command checks before it runs is wrong (the command did not run, so a problem only its run finds waits for the retry); a later start may succeed |
+| 77 | `ATTACHMENT_REFUSED` | Attachment refused by btx_lib_mail's security checks (blocked extension or directory, symlink, size, ...) |
+| 78 | `CONFIG_ERROR` | Configuration missing, not loadable or invalid |
+| 110 | `TIMEOUT` | Operation timed out |
+| 130 | `SIGNAL_INT` | Interrupted (SIGINT/Ctrl+C) |
+| 141 | `BROKEN_PIPE` | Output pipe closed |
+| 143 | `SIGNAL_TERM` | Terminated (SIGTERM) |
 
 ### Platform: Linux, Python 3.15
 

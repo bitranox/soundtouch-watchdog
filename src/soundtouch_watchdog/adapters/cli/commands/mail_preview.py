@@ -69,7 +69,8 @@ def cli_mail_preview(ctx: click.Context, out: Path | None, send: bool, as_json: 
     Exit codes: 0 the pages were written or the mail was taken, 1 the email notifier failed to
     send, 2 the pages could not be written, the options were wrong (neither or both of --out and
     --send) or the command itself failed, 75 the resolver could not answer for
-    repair.speaker_service_url's name now and nothing else is wrong (try again later), 78
+    repair.speaker_service_url's name now and nothing it checks before it runs is wrong; it
+    wrote and sent nothing (try again later), 78
     configuration: an invalid configuration, or with --send no email notifier.
     """
     if (out is None) == (not send):

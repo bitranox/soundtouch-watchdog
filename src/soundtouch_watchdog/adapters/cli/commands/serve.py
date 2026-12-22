@@ -54,7 +54,7 @@ def cli_serve(ctx: click.Context) -> None:
     write to, and another serve already running on the same state file), 75 a later start may
     succeed (the service manager restarts it): the start message reached no notifier (a watchdog
     that cannot alert does not run) or the resolver could not answer for
-    repair.speaker_service_url's name now and nothing else is wrong, 70 a pass ran past its
+    repair.speaker_service_url's name now and nothing it checks before it starts is wrong, 70 a pass ran past its
     deadline (the service manager restarts it).
     """
     cli_ctx = get_cli_context(ctx)

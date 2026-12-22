@@ -18,6 +18,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `accept` (and every other command that reads the state file without creating it) refuses a state
   file this user owns but whose mode forbids reading it with exit 78, naming the file, as
   `self-check` does, before it reads the speakers. It used to exit 2 with a raw permission error.
+- The help of `check`, `accept`, `test-alert`, `mail-preview`, `install-service` and `serve`, and
+  README.md and INSTALL.md, say what exit 75 promises: nothing the command checks before it runs
+  is wrong, and it did not run. They used to say "nothing else is wrong", though a problem only
+  the run finds (a service that does not answer, a corrupt state file) waits for the retry.
 
 ### Added
 - README.md and INSTALL.md show how to install with a seven-day supply-chain cooldown that still

@@ -1306,6 +1306,33 @@ def test_a_lookup_that_could_not_answer_exits_75_when_it_is_the_only_problem(
         assert said["kind"] == "temporary"
 
 
+#: A problem each command finds only once it runs, so an unanswered lookup defers it.
+_DEFERRED = {
+    "check": "service-down",
+    "accept": "corrupt-state",
+    "self-check": "corrupt-state",
+}
+
+
+@pytest.mark.parametrize("command", sorted(_DEFERRED))
+def test_an_unanswered_lookup_exits_75_before_the_command_runs_whatever_it_would_find(
+    cli_runner: CliRunner, home_site: FakeSite, tmp_path: Path, command: str
+) -> None:
+    # The help says 75 means nothing the command checks before it runs is wrong, and that it did
+    # not run: a problem only the run finds (exit 2 once the name resolves) waits for the retry.
+    _with_a_state_file(tmp_path)
+    if _DEFERRED[command] == "corrupt-state":
+        _state_path(tmp_path).write_bytes(b"not json")
+    else:
+        home_site.service_up = False
+    args = [command, "--json"]
+    code, stdout, stderr = _cli(home_site, cli_runner, args, data=_ready(tmp_path), host_addresses=_UNANSWERED)
+    assert code == 75, stdout + stderr
+    assert home_site.requests == []
+    code, stdout, stderr = _cli(home_site, cli_runner, args, data=_ready(tmp_path), host_addresses=_ANSWERED)
+    assert code == 2, stdout + stderr
+
+
 def test_mail_preview_exits_75_on_an_unanswered_lookup_and_writes_nothing(
     cli_runner: CliRunner, home_site: FakeSite, tmp_path: Path
 ) -> None:

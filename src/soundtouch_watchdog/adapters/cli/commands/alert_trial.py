@@ -56,7 +56,8 @@ def cli_test_alert(ctx: click.Context, notifier: str | None, heartbeat: bool, as
 
     Exit codes: 0 every notifier tried (and the heartbeat, with --heartbeat) took it, 1 any
     failed, 2 the command itself failed, 75 the resolver could not answer for
-    repair.speaker_service_url's name now and nothing else is wrong (try again later), 78
+    repair.speaker_service_url's name now and nothing it checks before it sends is wrong; it
+    sent nothing (try again later), 78
     configuration (no notifier, an unknown --notifier, --heartbeat with no heartbeat URL, or an
     invalid configuration).
     """

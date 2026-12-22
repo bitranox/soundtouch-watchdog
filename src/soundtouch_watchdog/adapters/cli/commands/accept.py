@@ -51,9 +51,10 @@ def cli_accept(ctx: click.Context, dry_run: bool, as_json: bool) -> None:
     accepted or retired, the state file is corrupt, the state lock stayed held, a stop, or the
     command itself failed), 70 the read under the state lock ran past the pass deadline (the
     process ends from the deadline's timer thread, so no --json envelope is printed), 75 the
-    resolver could not answer for repair.speaker_service_url's name now and nothing else is wrong
-    (try again later), 78 configuration (including no state file, a state file another user owns, and a state
-    directory this user may not reach: run it as the user serve runs as, never through sudo).
+    resolver could not answer for repair.speaker_service_url's name now and nothing it checks
+    before it runs is wrong; it did not run (try again later), 78 configuration (including no
+    state file, a state file another user owns or this user may not read, and a state directory
+    this user may not reach: run it as the user serve runs as, never through sudo).
     """
     cli_ctx = get_cli_context(ctx)
     state = StateFileCheck(cli_ctx, command="accept")

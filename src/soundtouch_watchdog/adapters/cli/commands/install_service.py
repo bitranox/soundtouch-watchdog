@@ -174,7 +174,8 @@ def cli_install_service(
     systemd reports failed or restarting, or still pending after --wait; 2 could not tell (a
     systemctl call failed, self-check printed no report, the command itself failed) or options
     that cannot go together; 75 the resolver could not answer for repair.speaker_service_url's
-    name now and nothing else is wrong (try again later); 78 cannot install (not root,
+    name now and nothing it checks before it installs is wrong; it installed nothing (try again
+    later); 78 cannot install (not root,
     systemd older than 242, LIB_LAYERED_CONFIG_ETC set, a missing user or group, root or root's
     group as the run user, an executable the user cannot run or under a home directory, a drop-in
     with other content, a unit file it did not write, a masked unit, or one already running

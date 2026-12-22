@@ -38,8 +38,9 @@ class ExitCode(IntEnum):
       reached no notifier (a watchdog that cannot alert must not run quietly; a mail relay or an
       ntfy server down, the network not up yet), or the resolver could not answer for
       ``watchdog.repair.speaker_service_url`` (no answer in time, or a temporary failure) and
-      nothing else is wrong, the command's own checks before it runs included (any other problem
-      beside it makes the exit 78, naming both).
+      nothing the command checks before it runs is wrong (any other such problem beside it makes
+      the exit 78, naming both). The command did not run, so a problem only its run finds (a
+      service that does not answer, a corrupt state file) waits for the retry.
       Distinct from 1 (findings), 2 (could not tell), 70 (a pass past its deadline) and 78
       (configuration), and outside the signal range.
     * 77: EX_NOPERM (sysexits.h): refused by policy, such as an email attachment
