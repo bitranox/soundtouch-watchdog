@@ -386,8 +386,20 @@ GONE = "F0F0000000FF"
     [
         # Reported and its window over: nothing needs it once its speaker is gone.
         (_record(ClockRepairResult.HELD, at=NOW - WINDOW, reported=True), False),
-        # not-connected starts no window: reported, it is needed by nobody either.
-        (_record(ClockRepairResult.NOT_CONNECTED, at=NOW, reported=True), False),
+        # A not-connected record starts no window, but it carries when the last such attempt was
+        # reported: needed until window_s after that, however recent the record's own attempt is.
+        (_reported_nc(at=NOW - WINDOW + 1, last=NOW - WINDOW + 1), True),
+        (_reported_nc(at=NOW - WINDOW, last=NOW - WINDOW), False),
+        (_reported_nc(at=NOW - WINDOW - 1, last=NOW - WINDOW - 1), False),
+        (_reported_nc(at=NOW, last=NOW - WINDOW + 1), True),
+        (_reported_nc(at=NOW, last=NOW - WINDOW), False),
+        # One saved without that time: the next attempt is reported whether it is kept or not.
+        (_reported_nc(at=NOW, last=None), False),
+        # Another result ended the row, so a time it still carries keeps nothing.
+        (
+            replace(_record(ClockRepairResult.HELD, at=NOW - WINDOW, reported=True), not_connected_reported_at=NOW),
+            False,
+        ),
         # Its report is still owed: kept until a notifier took it.
         (_record(ClockRepairResult.HELD, at=NOW - 2 * WINDOW), True),
         # A step may still be running it.

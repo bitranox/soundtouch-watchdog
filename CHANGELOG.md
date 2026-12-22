@@ -33,8 +33,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   right on the re-read), asks the setter for its time sources before it writes its record, and a
   setter with no source leaves no record. A record dated after this host's time says by how much
   (its clock went back) instead of "-90 s ago".
-- A speaker that left the site keeps its clock repair record only while a report is owed or its
-  window runs; the record used to stay in the state file for good.
+- A speaker that left the site keeps its clock repair record only while a report is owed or
+  `window_s` runs, counted from the attempt or, for `not-connected`, from the last one reported;
+  the record used to stay in the state file for good.
 - A time source named twice in different case is tried once.
 
 ### Changed

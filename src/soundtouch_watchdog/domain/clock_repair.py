@@ -310,7 +310,9 @@ def kept_records(
 
     A speaker in ``known`` keeps its record whatever it holds (its ``not-connected`` row reads the
     last report's time). A speaker that is not keeps its record while a report of it is owed or a
-    step may still be running it (not yet reported), and while the window it started is open.
+    step may still be running it (not yet reported), while the window it started is open, and, for a
+    ``not-connected`` one, until ``window_s`` passed since the last one reported (:func:`quiet_repeat`):
+    a speaker one pass missed is not reported again early.
 
     Args:
         records: The records by device id.
@@ -324,7 +326,10 @@ def kept_records(
     return {
         device_id: record
         for device_id, record in records.items()
-        if device_id in known or not record.reported or (starts_window(record) and record.at + window_s > now)
+        if device_id in known
+        or not record.reported
+        or (starts_window(record) and record.at + window_s > now)
+        or _keeps_quiet(record, at=now, window_s=window_s)
     }
 
 
@@ -359,9 +364,8 @@ def quiet_repeat(record: ClockRepairRecord, *, prior: ClockRepairRecord | None, 
     """
     if record.result is not ClockRepairResult.NOT_CONNECTED:
         return replace(record, not_connected_reported_at=None)
-    last = prior.not_connected_reported_at if prior is not None and prior.result is record.result else None
-    if last is not None and record.at < last + window_s:
-        return replace(record, reported=True, not_connected_reported_at=last)
+    if prior is not None and _keeps_quiet(prior, at=record.at, window_s=window_s):
+        return replace(record, reported=True, not_connected_reported_at=prior.not_connected_reported_at)
     return replace(record, not_connected_reported_at=record.at)
 
 
@@ -378,6 +382,13 @@ def report_owed(record: ClockRepairRecord) -> bool:
         ``True`` while a report of it has still to be taken by a notifier that carries it.
     """
     return not record.reported and record.result is not ClockRepairResult.IN_PROGRESS
+
+
+def _keeps_quiet(prior: ClockRepairRecord, *, at: int, window_s: int) -> bool:
+    # Whether a not-connected attempt started at ``at`` is only logged because of ``prior``: the one
+    # test of the report rule and of how long a departed speaker's record is kept for it.
+    last = prior.not_connected_reported_at if prior.result is ClockRepairResult.NOT_CONNECTED else None
+    return last is not None and at < last + window_s
 
 
 def _never_got_in(attempts: Sequence[ClockSetAttempt]) -> bool:

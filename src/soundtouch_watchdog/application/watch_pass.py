@@ -27,7 +27,8 @@ anything about a notifier. Every pass writes one structured log line (decision 1
 Every clock repair record not yet reported rides in the pass's messages where a notifier carries
 ``repairs`` (:mod:`~soundtouch_watchdog.domain.clock_report`), its own pass's attempts included:
 :attr:`PassOutcome.clock_reports` names them, and the delivery record marks the ones a carrier took.
-A record of a speaker the pass did not read goes once it is reported and its window has ended
+A record of a speaker the pass did not read goes once it is reported and its window, or for a
+``not-connected`` one the window of the last report, has ended
 (:func:`~soundtouch_watchdog.domain.clock_repair.kept_records`). Account repair reports ride the
 same way (:attr:`PassOutcome.account_reports`), and so do the wedge repair reports
 (:attr:`PassOutcome.wedge_reports`).

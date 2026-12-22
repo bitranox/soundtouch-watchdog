@@ -884,6 +884,35 @@ def test_a_speaker_ssh_never_reaches_is_retried_every_pass_and_reported_once_per
     assert _owed(outcome) == [(ONE, NOW + WINDOW_S)]
 
 
+def test_a_speaker_a_pass_missed_is_still_reported_once_per_window(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, _settings(tmp_path))
+    first = rig.run(_never_gets_in(rig))
+    assert _owed(first) == [(ONE, NOW)]
+    rig.reports_delivered(first)
+    # Its clock never was right, so it has no last-known-good and only the listing names it.
+    home_site.list_only("192.0.2.12")
+    missed = _never_gets_in(rig)
+    rig.run(missed, at=NOW + STEP_S)
+    assert [ip for ip, _source in missed.calls] == ["192.0.2.12"], "the pass still read the speaker"
+    home_site.list_only("192.0.2.11", "192.0.2.12")
+    for later in (2 * STEP_S, WINDOW_S - 1):
+        outcome = rig.run(_never_gets_in(rig), at=NOW + later)
+        assert rig.records()[ONE].at == NOW + later, "tried again"
+        assert _owed(outcome) == [], f"reported again {later} s after the last report"
+    assert _owed(rig.run(_never_gets_in(rig), at=NOW + WINDOW_S)) == [(ONE, NOW + WINDOW_S)]
+
+
+@pytest.mark.parametrize("gone_s", [WINDOW_S - 1, WINDOW_S])
+def test_a_departed_speaker_s_not_connected_record_goes_a_window_after_its_report(
+    home_site: FakeSite, tmp_path: Path, gone_s: int
+) -> None:
+    rig = _rig(home_site, _settings(tmp_path))
+    rig.reports_delivered(rig.run(_never_gets_in(rig)))
+    home_site.list_only("192.0.2.12")
+    rig.run(_never_gets_in(rig), at=NOW + gone_s)
+    assert (ONE in rig.records()) is (gone_s < WINDOW_S)
+
+
 @pytest.mark.parametrize(
     ("returncodes", "result"),
     [({}, R.HELD), ({"a.example": 1}, R.NO_SOURCE_ANSWERED)],
