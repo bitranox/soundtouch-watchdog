@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from .account_view import account_devices, account_of, account_readings, short_slots, thin_in_service
 from .baseline import shortened_account
-from .digest import shown_at
+from .digest import shown_not_before
 from .findings import FindingKind
 from .policy import cooldown_ends_at, is_confirmed
 from .repair import RepairEvidence, RepairPlan, judgeable, plan_repair
@@ -230,7 +230,7 @@ def confirmed_problem(finding: Finding, inputs: RepairInputs, *, alerts: AlertPo
     # UTC, named as such: the refusal goes into the pass's log line, which carries no zone of its
     # own, and the seconds still to wait say it to the second as the other refusals do.
     detail = (
-        f"the fault came back inside the alert cooldown, which ends at {shown_at(ends_at, UTC)} "
+        f"the fault came back inside the alert cooldown, which ends at {shown_not_before(ends_at, UTC)} "
         f"(in {ends_at - inputs.now} s); a repair can come one confirm hold ({alerts.confirm_hold_s} s) after that"
     )
     return Refusal(RefusalReason.IN_COOLDOWN, finding.subject, detail)

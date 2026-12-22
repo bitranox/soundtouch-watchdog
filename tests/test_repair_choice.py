@@ -169,14 +169,15 @@ def test_a_key_the_fold_does_not_confirm_refuses_not_confirmed() -> None:
 def test_a_fault_back_inside_its_alert_cooldown_refuses_until_the_cooldown_ends() -> None:
     # Its alert and its recovery went out; the fault came back inside the cooldown of that alert,
     # so the fold sends no alert for it before the cooldown is over, and no repair runs without
-    # one. "Not confirmed yet" would hide that the wait has a known end: 600 s into a 3600 s
-    # cooldown, it ends 3000 s from now.
-    quiet = {key: replace(state, streak=0, confirm_at=None, last_alert_at=NOW - 600) for key, state in DUE.items()}
+    # one. "Not confirmed yet" would hide that the wait has a known end: 599 s into a 3600 s
+    # cooldown, it ends 3001 s from now.
+    quiet = {key: replace(state, streak=0, confirm_at=None, last_alert_at=NOW - 599) for key, state in DUE.items()}
     choice = _choose(watch=replace(WATCH, keys=quiet))
     assert _first_refusal(choice) is RefusalReason.IN_COOLDOWN
+    # One second into the minute 15:15, so the first whole minute at or after the end is the next.
     assert (
         choice.refused[0].detail
-        == "the fault came back inside the alert cooldown, which ends at 2026-09-27 15:15 UTC (in 3000 s); "
+        == "the fault came back inside the alert cooldown, which ends at 2026-09-27 15:16 UTC (in 3001 s); "
         "a repair can come one confirm hold (300 s) after that"
     )
 
