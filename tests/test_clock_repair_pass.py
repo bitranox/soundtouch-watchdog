@@ -51,13 +51,13 @@ from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSe
 from soundtouch_watchdog.application.site import SiteAccess
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, PassPorts, run_pass
 from soundtouch_watchdog.composition import build_testing, clock_setter_for
-from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult, ClockSetAttempt
+from soundtouch_watchdog.domain.clock_repair import AheadNote, ClockRepairRecord, ClockRepairResult, ClockSetAttempt
 from soundtouch_watchdog.domain.clock_report import mark_reported, with_clock_reports
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.shell import RunEnd, SpeakerAddress
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Container, Iterable
     from pathlib import Path
 
     from soundtouch_watchdog.application.ports import ClockSetter, StateStore
@@ -1157,7 +1157,8 @@ def test_a_repair_dated_ahead_holds_the_speaker_one_window_from_the_correction(
         if "192.0.2.11" in [ip for ip, _source in setter.calls]:
             tried.append(later)
         else:
-            assert (rig.records()[ONE].at, rig.records()[ONE].ahead_since) == (NOW + SKEW_S, NOW)
+            assert rig.records()[ONE].at == NOW + SKEW_S
+            assert rig.records()[ONE].ahead == AheadNote(since=NOW, seen_at=NOW + later)
     assert tried == [WINDOW_S]
 
 
@@ -1214,21 +1215,30 @@ def test_the_report_of_a_repair_dated_ahead_names_the_real_offset_and_the_end_of
     assert f"Next attempt: not before {ends}" in message.body
 
 
-def _reports_at(rig: Rig, offsets: tuple[int, ...]) -> list[int]:
+def _clocks_before(rig: Rig, offset: int, healthy: Container[int]) -> None:
+    rig.reset_every_clock()
+    if offset in healthy:
+        for speaker in rig.site.speakers.values():
+            speaker.clock_time = _clock_body(NOW + offset)
+
+
+# Every pass of these two opens the store anew, as a restarted service does.
+def _reports_at(rig: Rig, offsets: Iterable[int], *, healthy: Container[int] = ()) -> list[int]:
     """The offsets from ``NOW`` whose pass owed a not-connected report; each is delivered at once."""
     reported: list[int] = []
     for offset in offsets:
+        _clocks_before(rig, offset, healthy)
         outcome = rig.run(_never_gets_in(rig), at=NOW + offset)
         reported.extend(offset for _ in _owed(outcome))
         rig.reports_delivered(outcome)
     return reported
 
 
-def _repairs_at(rig: Rig, offsets: tuple[int, ...]) -> list[int]:
-    """The offsets from ``NOW`` whose pass set the clock, which is reset again before every pass."""
+def _repairs_at(rig: Rig, offsets: Iterable[int], *, healthy: Container[int] = ()) -> list[int]:
+    """The offsets from ``NOW`` whose pass set the clock, reset again before every pass not in ``healthy``."""
     repaired: list[int] = []
     for offset in offsets:
-        rig.reset_every_clock()
+        _clocks_before(rig, offset, healthy)
         setter = rig.setter()
         outcome = rig.run(setter, at=NOW + offset)
         repaired.extend(offset for ip, _source in setter.calls if ip == "192.0.2.11")
@@ -1246,8 +1256,12 @@ _CLOCKS = {
         (0, _BEHIND, _BEHIND + 600, _BEHIND + WINDOW_S, _BEHIND + WINDOW_S + 600, _BEHIND + 2 * WINDOW_S),
         [0, _BEHIND + WINDOW_S, _BEHIND + 2 * WINDOW_S],
     ),
-    # The limit of a wall clock, in this case and the next: after a jump forward past the window the
-    # last turn looks older than it is.
+    # The limit of a wall clock, in this case and the next two: after a jump forward the last turn
+    # looks older than it is, by at most the size of the jump.
+    "behind past the record's own time, then corrected": (
+        (0, -1800, -600, 600, WINDOW_S - 601, WINDOW_S - 600),
+        [0, WINDOW_S - 600],
+    ),
     "jumping ahead": ((0, _AHEAD, _AHEAD + WINDOW_S - 1), [0, _AHEAD]),
     "behind for longer than the window, then corrected": (
         (0, _BEHIND, _BEHIND + WINDOW_S, WINDOW_S + 600, 2 * WINDOW_S + 599, 2 * WINDOW_S + 600),
@@ -1263,6 +1277,8 @@ _CLOCKS = {
         (_AHEAD, 0, _AHEAD + 600, 1200, 1200 + WINDOW_S - 1, 1200 + WINDOW_S),
         [_AHEAD, 1200 + WINDOW_S],
     ),
+    # The clock crosses the record's own time after a gap: the hold ends at most that gap late.
+    "ahead, corrected, passes missed": ((1800, 0, 600, 2400, 5399, 5400), [1800, 5400]),
     "small steps around the record": ((0, -1, 0, 1, -1, -2, WINDOW_S - 3, WINDOW_S - 1, WINDOW_S), [0, WINDOW_S]),
 }
 
@@ -1272,11 +1288,59 @@ _CLOCKS = {
 def test_a_wrong_host_clock_gives_a_speaker_one_turn_per_window(
     home_site: FakeSite,
     tmp_path: Path,
-    turns_at: Callable[[Rig, tuple[int, ...]], list[int]],
+    turns_at: Callable[[Rig, Iterable[int]], list[int]],
     offsets: tuple[int, ...],
     turns: list[int],
 ) -> None:
     assert turns_at(_rig(home_site, _settings(tmp_path)), offsets) == turns
+
+
+@pytest.mark.parametrize("turns_at", [_reports_at, _repairs_at], ids=["reports", "repairs"])
+@pytest.mark.parametrize(
+    ("skew_s", "due"),
+    [(1800, WINDOW_S + STEP_S), (3000, WINDOW_S + STEP_S), (36_000, WINDOW_S)],
+    ids=["30 min ahead", "50 min ahead", "10 h ahead"],
+)
+def test_after_a_clock_that_ran_ahead_the_next_turn_comes_a_window_after_the_correction(
+    home_site: FakeSite,
+    tmp_path: Path,
+    turns_at: Callable[[Rig, Iterable[int]], list[int]],
+    skew_s: int,
+    due: int,
+) -> None:
+    # A clock that walks to the record's own time inside the hold ends it one pass gap late, no more.
+    passes = sorted({*range(0, due, STEP_S), WINDOW_S - 1, due - 1, due})
+    assert turns_at(_rig(home_site, _settings(tmp_path)), (skew_s, *passes)) == [skew_s, due]
+
+
+@pytest.mark.parametrize("turns_at", [_reports_at, _repairs_at], ids=["reports", "repairs"])
+def test_a_clock_that_reaches_the_record_s_own_time_starts_no_second_hold(
+    home_site: FakeSite, tmp_path: Path, turns_at: Callable[..., list[int]]
+) -> None:
+    own = 10 * WINDOW_S
+    healthy = range(0, own, STEP_S)
+    rig = _rig(home_site, _settings(tmp_path))
+    assert turns_at(rig, (own, *healthy, own), healthy=healthy) == [own, own]
+
+
+def test_a_pass_killed_while_the_clock_was_behind_does_not_open_the_window_early(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, _settings(tmp_path))
+    assert _repairs_at(rig, (0,), healthy=(0,)) == []
+    held = replace(_dated_ahead(R.HELD, reported=True), at=NOW)
+    _store_records(rig, {ONE: held})
+    rig.reset_every_clock()
+    killed = rig.setter()
+
+    def kill(_ip: str, _source: str) -> None:
+        raise SimulatedKill
+
+    killed.on_set = kill
+    # Its write-ahead save, for another speaker, stored that the clock was behind; it completed nothing.
+    with pytest.raises(SimulatedKill):
+        rig.run(killed, at=NOW + _BEHIND)
+    assert _repairs_at(rig, (600, WINDOW_S - 1, WINDOW_S)) == [WINDOW_S]
 
 
 @pytest.mark.parametrize("offsets", [entry[0] for entry in _CLOCKS.values()], ids=list(_CLOCKS))

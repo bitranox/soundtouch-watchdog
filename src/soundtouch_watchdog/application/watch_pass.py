@@ -365,7 +365,9 @@ def run_pass(
         loaded = store.load()
         now = access.clock.now()
         # Here, before anything reads a record: every save of this pass stores what it noted.
-        clock_repairs = ahead_times_noted(interrupt_stale(loaded.clock_repairs), now=now)
+        clock_repairs = ahead_times_noted(
+            interrupt_stale(loaded.clock_repairs), now=now, window_s=config.clock_repair.window_s
+        )
         prior = dataclasses.replace(loaded, clock_repairs=clock_repairs)
         probe_stations = _probes_stations(kind, prior.watch.keys)
         site = read_site(

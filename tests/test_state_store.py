@@ -55,7 +55,7 @@ from soundtouch_watchdog.domain.account_repair import (
     RepairLatch,
     WrittenSlot,
 )
-from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
+from soundtouch_watchdog.domain.clock_repair import AheadNote, ClockRepairRecord, ClockRepairResult
 from soundtouch_watchdog.domain.digest import VersionChange
 from soundtouch_watchdog.domain.errors import (
     StateFileCorruptError,
@@ -604,10 +604,10 @@ def test_a_clock_repair_not_dated_ahead_is_saved_with_only_the_keys_the_previous
     assert _moved_aside(store) == []
 
 
-def test_a_clock_repair_dated_ahead_keeps_when_that_was_first_seen(tmp_path: Path) -> None:
+def test_a_clock_repair_dated_ahead_keeps_its_note(tmp_path: Path) -> None:
     store = _created(tmp_path)
-    noted = replace(HELD_REPAIR, ahead_since=1700)
-    assert _saved_clock_repair(store, noted)["ahead_since"] == 1700
+    noted = replace(HELD_REPAIR, ahead=AheadNote(since=1700, seen_at=1750))
+    assert _saved_clock_repair(store, noted)["ahead"] == {"since": 1700, "seen_at": 1750}
     with store.lock():
         assert store.load().clock_repairs["F0F000000001"] == noted
 

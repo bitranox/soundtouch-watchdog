@@ -7,11 +7,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 ## [Unreleased]
 
 ### Fixed
-- A clock repair dated later than the host's clock (the clock ran ahead and was corrected, or is
-  behind just now) counts from the first pass that sees it so, and the speaker is repaired and
-  reported again `window_s` after that pass, not only after the whole time the clock had been ahead
-  as well. While such a record is held, the state file has a key (`ahead_since`) that 0.4.4 and
-  earlier refuse; without one, the file is as before.
+- After a host clock that ran ahead is corrected, a clock repair made meanwhile holds its speaker for
+  `window_s` from the first pass after the correction (one pass more at most), not for the whole time
+  the clock had been ahead as well. While such a record counts, the state file has a key (`ahead`)
+  0.4.4 does not know: a rollback then sets the file aside and starts with an empty state, so every
+  last-known-good is forgotten.
 - Control characters are taken out of every log message and field, and a run of line breaks or tabs
   becomes one space, so text from a speaker or a server cannot forge or colour a log line; a field
   whose name ends in `_traceback` keeps its line breaks.

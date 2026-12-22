@@ -9,10 +9,10 @@ speaker ssh keeps failing to reach is retried every pass but reported at most on
 (:func:`quiet_repeat`): every attempt is logged, every result reported.
 
 The host's clock can be wrong for a while, in either direction, so a record can be dated after the
-host's time. It keeps its own times, and while they lie ahead it counts from the first pass that saw
-them there (:func:`ahead_times_noted`). What no stored wall time can show is a clock that jumps
-forward past the window (it starts to run ahead, or was behind when the attempt was made and is
-corrected): the attempt then looks older than it is.
+host's time. It keeps its own times and counts from the first pass that saw them ahead
+(:func:`ahead_times_noted`). What no stored wall time can show is a jump forward of a clock that
+starts to run ahead, was already behind when the attempt was made, or passed the record's own time
+while it was behind: the hold then ends early, by at most the size of the jump.
 
 The adapter that runs ssh and the pass step that records results are elsewhere; this module only
 plans, checks the re-read, judges the outcome and says which records the state still needs.
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from .findings import Finding
 
 __all__ = [
+    "AheadNote",
     "ClockPlan",
     "ClockReading",
     "ClockRepairPolicy",
@@ -115,6 +116,23 @@ class ClockSetAttempt:
 
 
 @dataclass(frozen=True, slots=True)
+class AheadNote:
+    """That a record's own time lay after this host's clock, and what is known of the time since.
+
+    The two moments are stored together, in every save: a pass that is killed after its first save
+    leaves a pair that still belongs together.
+
+    Attributes:
+        since: The time the record's hold is counted from.
+        seen_at: The time of the last pass that looked while the record's time lay ahead, or of the
+            one that saw the clock reach it.
+    """
+
+    since: int
+    seen_at: int
+
+
+@dataclass(frozen=True, slots=True)
 class ClockRepairRecord:
     """The last clock repair of one speaker, kept in the state.
 
@@ -132,8 +150,8 @@ class ClockRepairRecord:
         not_connected_reported_at: For a ``not-connected`` attempt, the start of the last one in
             the speaker's current row of them whose report went out (this one's own when it is
             reported); ``None`` for every other result.
-        ahead_since: The time of the first pass that saw :attr:`holds_from` lie after this host's
-            time; ``None`` while it does not (:func:`ahead_times_noted`).
+        ahead: What the passes noted that saw :attr:`holds_from` lie after this host's time;
+            ``None`` when none did, or when it no longer matters (:func:`ahead_times_noted`).
     """
 
     at: int
@@ -145,7 +163,7 @@ class ClockRepairRecord:
     reported: bool
     fix: str | None = None
     not_connected_reported_at: int | None = None
-    ahead_since: int | None = None
+    ahead: AheadNote | None = None
 
     @property
     def holds_from(self) -> int | None:
@@ -158,8 +176,8 @@ class ClockRepairRecord:
 
     @property
     def counts_from(self) -> int | None:
-        """The time the hold is counted from: :attr:`holds_from`, or :attr:`ahead_since` while that lies ahead."""
-        return self.holds_from if self.ahead_since is None else self.ahead_since
+        """The time the hold is counted from: the note's while there is one, else :attr:`holds_from`."""
+        return self.holds_from if self.ahead is None else self.ahead.since
 
 
 @dataclass(frozen=True, slots=True)
@@ -328,26 +346,34 @@ def interrupt_stale(records: Mapping[str, ClockRepairRecord]) -> dict[str, Clock
     }
 
 
-def ahead_times_noted(records: Mapping[str, ClockRepairRecord], *, now: int) -> dict[str, ClockRepairRecord]:
-    """``records``, each one dated after ``now`` with the time it counts from meanwhile.
+def ahead_times_noted(
+    records: Mapping[str, ClockRepairRecord], *, now: int, window_s: int
+) -> dict[str, ClockRepairRecord]:
+    """``records``, each with the :class:`AheadNote` that holds at ``now``.
 
     A record is dated ahead when the host's clock ran ahead and was corrected, or when it is behind
-    just now: one reading cannot tell which. Held to its own time, a speaker would wait for the length
-    of the skew; moved to ``now`` for good, the record would be too old once a clock that was behind is
-    right again, and the speaker repaired or reported twice in one window. So the record keeps its
-    times, and the first pass that sees them ahead is noted beside them. The note goes once the clock
-    has reached the record's own time. A clock that falls back further moves the note back with it, so
-    that it is never ahead itself.
+    just now: one reading cannot tell which. So the record keeps its own time, and its hold is counted
+    from the first pass that saw that time ahead (a clock that falls back further moves this along).
+
+    When the clock has reached the record's own time, the note moves to ``now`` less the time that had
+    passed between its two moments. A clock that was behind and is right again gives the record's own
+    time exactly; one that walked there gives the first pass that saw it ahead, later by the gap
+    between two passes at most. The note stays, so that the own time starts no second hold, until
+    neither time can hold any more.
 
     Args:
         records: The records by device id, as loaded.
         now: The watchdog's wall time in epoch seconds.
+        window_s: Seconds a repair, or a report, holds the speaker.
 
     Returns:
         A new mapping, which the caller stores: a note taken anew on every pass would never end. The
         input is untouched.
     """
-    return {device_id: replace(record, ahead_since=_ahead_since(record, now)) for device_id, record in records.items()}
+    return {
+        device_id: replace(record, ahead=None if _is_over(record, now, window_s) else _ahead_at(record, now))
+        for device_id, record in records.items()
+    }
 
 
 def kept_records(
@@ -413,7 +439,7 @@ def quiet_repeat(record: ClockRepairRecord, *, prior: ClockRepairRecord | None, 
             record,
             reported=True,
             not_connected_reported_at=prior.not_connected_reported_at,
-            ahead_since=prior.ahead_since,
+            ahead=prior.ahead,
         )
     return replace(record, not_connected_reported_at=record.at)
 
@@ -433,21 +459,27 @@ def report_owed(record: ClockRepairRecord) -> bool:
     return not record.reported and record.result is not ClockRepairResult.IN_PROGRESS
 
 
-def _ahead_since(record: ClockRepairRecord, now: int) -> int | None:
-    if record.holds_from is None or record.holds_from <= now:
+def _is_over(record: ClockRepairRecord, now: int, window_s: int) -> bool:
+    return record.holds_from is None or record.holds_from + window_s <= now
+
+
+def _ahead_at(record: ClockRepairRecord, now: int) -> AheadNote | None:
+    own, note = record.holds_from, record.ahead
+    if own is None:
         return None
-    return now if record.ahead_since is None else min(record.ahead_since, now)
+    if own > now:
+        return AheadNote(since=now if note is None else min(note.since, now), seen_at=now)
+    if note is None or note.seen_at >= own:
+        return note
+    # Reached since the last look: at least the time between the note's two moments has passed.
+    return AheadNote(since=min(own, now - (note.seen_at - note.since)), seen_at=now)
 
 
 def _holds(record: ClockRepairRecord, *, now: int, window_s: int) -> bool:
     # The one test of the window, of the report rule and of how long a departed speaker's record is
-    # kept for either.
-    own, counted = record.holds_from, record.counts_from
-    if own is None or counted is None:
-        return False
-    # The time that counted while the record lay ahead gives way as soon as its own is reached. One
-    # still ahead and not noted comes from a clock that went back during the pass: it is just now.
-    return (own if own <= now else min(counted, now)) + window_s > now
+    # kept for either. The note is brought up to ``now``: the clock may have been set during the pass.
+    start = replace(record, ahead=_ahead_at(record, now)).counts_from
+    return start is not None and start + window_s > now
 
 
 def _never_got_in(attempts: Sequence[ClockSetAttempt]) -> bool:

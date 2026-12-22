@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from soundtouch_watchdog.domain.clock_repair import (
+    AheadNote,
     ClockPlan,
     ClockReading,
     ClockRepairPolicy,
@@ -383,7 +384,7 @@ def _ahead(result: ClockRepairResult, *, by: int = 90) -> ClockRepairRecord:
 
 
 def _noted(record: ClockRepairRecord, *, now: int) -> ClockRepairRecord:
-    return ahead_times_noted({GONE: record}, now=now)[GONE]
+    return ahead_times_noted({GONE: record}, now=now, window_s=WINDOW)[GONE]
 
 
 @pytest.mark.parametrize("result", list(ClockRepairResult), ids=[result.value for result in ClockRepairResult])
@@ -392,10 +393,28 @@ def test_a_record_dated_after_now_keeps_its_times_and_counts_from_the_first_pass
 ) -> None:
     ahead = _ahead(result)
     first = _noted(ahead, now=NOW)
-    assert first == replace(ahead, ahead_since=NOW)
-    assert _noted(first, now=NOW + 60).ahead_since == NOW, "a later pass does not start it again"
-    assert _noted(first, now=NOW - 60).ahead_since == NOW - 60, "never later than the clock itself"
-    assert _noted(first, now=NOW + 90) == ahead, "reached: its own time counts again"
+    assert first == replace(ahead, ahead=AheadNote(since=NOW, seen_at=NOW))
+    assert _noted(first, now=NOW + 60).ahead == AheadNote(NOW, NOW + 60), "a later pass does not start it again"
+    assert _noted(first, now=NOW - 60).ahead == AheadNote(NOW - 60, NOW - 60), "never later than the clock itself"
+
+
+@pytest.mark.parametrize(
+    ("note", "now", "after"),
+    [
+        # The record's own time is NOW + 90.
+        pytest.param(AheadNote(NOW, NOW + 60), NOW + 90, AheadNote(NOW + 30, NOW + 90), id="walked there"),
+        pytest.param(AheadNote(NOW - 900, NOW - 860), NOW + 140, AheadNote(NOW + 90, NOW + 140), id="was behind"),
+        pytest.param(AheadNote(NOW + 30, NOW + 90), NOW + 150, AheadNote(NOW + 30, NOW + 90), id="settled"),
+        pytest.param(
+            AheadNote(NOW, NOW + 60), NOW + 90 + WINDOW - 1, AheadNote(NOW + 90, NOW + 89 + WINDOW), id="last"
+        ),
+        pytest.param(AheadNote(NOW, NOW + 60), NOW + 90 + WINDOW, None, id="over"),
+    ],
+)
+def test_the_note_when_the_clock_has_reached_the_record_s_own_time(
+    note: AheadNote, now: int, after: AheadNote | None
+) -> None:
+    assert _noted(replace(_ahead(ClockRepairResult.HELD), ahead=note), now=now).ahead == after
 
 
 def test_a_record_dated_now_or_earlier_is_left_as_it_is() -> None:
@@ -405,7 +424,7 @@ def test_a_record_dated_now_or_earlier_is_left_as_it_is() -> None:
         # Never reported: there is no time it could keep the next report back from.
         "F0F0000000FE": _reported_nc(at=NOW + 90, last=None),
     }
-    assert ahead_times_noted(records, now=NOW) == records
+    assert ahead_times_noted(records, now=NOW, window_s=WINDOW) == records
 
 
 @pytest.mark.parametrize("result", [NC, ClockRepairResult.HELD], ids=["report", "window"])
@@ -413,14 +432,14 @@ def test_a_record_dated_now_or_earlier_is_left_as_it_is() -> None:
 def test_a_departed_speaker_s_record_dated_ahead_is_kept_a_window_from_when_it_was_seen(
     result: ClockRepairResult, later_s: int, *, held: bool
 ) -> None:
-    records = {GONE: replace(_ahead(result, by=10 * WINDOW), ahead_since=NOW)}
+    records = {GONE: replace(_ahead(result, by=10 * WINDOW), ahead=AheadNote(NOW, NOW))}
     kept = kept_records(records, known=frozenset(), now=NOW + later_s, window_s=WINDOW)
     assert (GONE in kept) is held
 
 
 def test_a_record_s_own_time_counts_from_the_moment_it_is_reached_during_a_pass() -> None:
     # Noted a whole window ago by a clock that ran behind, which was put right after this pass noted it.
-    record = replace(_ahead(ClockRepairResult.HELD), ahead_since=NOW - WINDOW)
+    record = replace(_ahead(ClockRepairResult.HELD), ahead=AheadNote(NOW - WINDOW, NOW - WINDOW))
     assert isinstance(_plan(record=record), ClockPlan)
     assert _reason(_plan(record=replace(record, at=NOW))) is RefusalReason.IN_WINDOW
 
