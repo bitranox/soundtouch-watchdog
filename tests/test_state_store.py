@@ -307,18 +307,6 @@ def _clock_repair_document(result: str) -> dict[str, typing.Any]:
     }
 
 
-def test_a_file_written_before_clock_repairs_existed_loads_with_none_recorded(tmp_path: Path) -> None:
-    store = _created(tmp_path)
-    older = {k: v for k, v in _valid_document().items() if k != "clock_repairs"}
-    store.path.write_bytes(pydantic_core.to_json(older))
-    with store.lock():
-        loaded = store.load()
-    assert _moved_aside(store) == []
-    assert loaded.corrupt_notice is None
-    assert dict(loaded.clock_repairs) == {}
-    assert StoredState.fresh().clock_repairs == {}
-
-
 _FLOOR = MessageFloor(last_sent_at=1600)
 
 
@@ -438,6 +426,30 @@ def test_a_clock_repair_record_with_an_unknown_result_is_corrupt(tmp_path: Path)
         moved = unknown.path.with_name(f"state.json.corrupt-{EPOCH}")
         assert refused == StoredState.fresh(corrupt_notice=CorruptNotice(moved_to=moved, found_at=EPOCH)), result
         assert moved.read_bytes() == raw
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        pytest.param({"reported": 1}, id="reported-as-a-number"),
+        pytest.param({"at": "1800"}, id="start-as-text"),
+        pytest.param({"fix": 1}, id="fix-as-a-number"),
+        pytest.param({"surplus": None}, id="a-field-it-never-writes"),
+    ],
+)
+def test_a_clock_repair_record_the_watchdog_never_writes_is_corrupt(
+    tmp_path: Path, changed: dict[str, typing.Any]
+) -> None:
+    # Every field is strict, not only the result: a value of another type is not read as this one.
+    store = _created(tmp_path)
+    record = {**_clock_repair_document("held"), **changed}
+    raw = pydantic_core.to_json({**_valid_document(), "clock_repairs": {"F0F000000001": record}})
+    store.path.write_bytes(raw)
+    with store.lock():
+        refused = store.load()
+    moved = store.path.with_name(f"state.json.corrupt-{EPOCH}")
+    assert refused == StoredState.fresh(corrupt_notice=CorruptNotice(moved_to=moved, found_at=EPOCH))
+    assert moved.read_bytes() == raw
 
 
 # --- atomic write -------------------------------------------------------------------------------

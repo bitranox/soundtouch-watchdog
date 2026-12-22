@@ -433,11 +433,17 @@ def test_a_report_no_notifier_carries_is_settled_at_once() -> None:
     assert settled.anything
 
 
+#: The parts that reach no notifier on their own: a recovery needs its alert, and "passes complete
+#: again" needs the failing report. Every other part, a part added later included, does.
+_NEED_ANOTHER_PART = frozenset({MessagePart.RECOVERIES, MessagePart.PASSES_COMPLETE_AGAIN})
+
+
 def test_every_part_counts_toward_a_notifier_carrying_something_by_its_own_rule() -> None:
     # A part added later is counted by the rule that carries it, never left out of a hand-made list.
     for part in MessagePart:
         alone = NotifierSwitches(parts=frozenset({part}))
-        assert alone.silent is not alone.delivers(part), part
+        delivers = part not in _NEED_ANOTHER_PART
+        assert (alone.delivers(part), alone.silent) == (delivers, not delivers), part
 
 
 def test_the_repairs_switch_keeps_a_notifier_from_silence_only_while_a_repair_is_on() -> None:

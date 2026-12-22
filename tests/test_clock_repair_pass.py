@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 import httpx2
 import pytest
 from ssh_stand_in import KEY_CHANGED, write_program
-from test_serve_loop import SimulatedKill
 
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
@@ -32,7 +31,13 @@ from soundtouch_watchdog.adapters.config.watchdog import (
     state_file,
 )
 from soundtouch_watchdog.adapters.memory.clock import RecordingClockSetter, RecordingCommands
-from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTimers, ServeDoubles, SpyNotifier
+from soundtouch_watchdog.adapters.memory.serve import (
+    ClockedStop,
+    RecordingTimers,
+    ServeDoubles,
+    SimulatedKill,
+    SpyNotifier,
+)
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, FakeSpeaker, FixedClock, ManualMonotonic
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.speaker.ssh import SpeakerShell
@@ -51,7 +56,6 @@ from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.shell import RunEnd, SpeakerAddress
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
     from soundtouch_watchdog.application.ports import ClockSetter, StateStore
@@ -84,12 +88,13 @@ def _settings(
     budget_s: int = 150,
     messages: MessagesSettings = _NO_START,
     confirm_hold_s: int = 0,
+    intervals: Intervals | None = None,
 ) -> WatchdogSettings:
     return WatchdogSettings(
         service_url="http://192.0.2.10:8000",
         clock_tolerance_s=TOLERANCE_S,
         # A repair's budget runs inside the pass deadline, so the deadline must leave room for it.
-        intervals=Intervals(site_pass_s=STEP_S, pass_deadline_s=400),
+        intervals=intervals or Intervals(site_pass_s=STEP_S, pass_deadline_s=400),
         thresholds=Thresholds(clock_reset=1),
         alerts=AlertSettings(site="home", confirm_hold_s=confirm_hold_s),
         messages=messages,
@@ -98,25 +103,6 @@ def _settings(
             enabled=enabled, dry_run=dry_run, kinds=kinds, window_s=WINDOW_S, repair_budget_s=budget_s
         ),
     )
-
-
-@dataclass
-class TimedClockSetter(RecordingClockSetter):
-    """A recording setter whose every call, failed or not, ends by calling ``tick``.
-
-    Attributes:
-        tick: Called after each call; a test moves the monotonic clock there, as a real ssh call
-            spends its time whether ntpd answered or not.
-    """
-
-    tick: Callable[[], None] | None = None
-
-    def set_from(self, ip: str, source: str) -> ClockSetAttempt:
-        """Record and answer the call as scripted, then tick."""
-        attempt = super().set_from(ip, source)
-        if self.tick is not None:
-            self.tick()
-        return attempt
 
 
 @dataclass
@@ -136,12 +122,12 @@ class Rig:
         returncodes: dict[str, int] | None = None,
         ends: dict[str, RunEnd] | None = None,
         call_budget_s: float = 30.0,
-    ) -> TimedClockSetter:
+    ) -> RecordingClockSetter:
         """A setter whose successful calls set the speaker's clock to the pass's time.
 
         Every call, successful or not, takes ``advance_per_call_s`` on the monotonic clock.
         """
-        return TimedClockSetter(
+        return RecordingClockSetter(
             source_list=sources,
             returncodes=returncodes or {},
             ends=ends or {},
@@ -392,8 +378,14 @@ def test_a_dry_run_sends_nothing_and_records_once_per_window(
     assert first.detail.startswith("would run ")
     assert first.reported is False
     assert _clock_alerts(outcome) == {ONE, TWO}
+    # Delivered, so only the dry run's window holds the speaker back: inside it nothing is recorded.
+    rig.reports_delivered(outcome)
     rig.run(setter if with_setter else None, at=NOW + STEP_S)
-    assert rig.records()[ONE] == first
+    assert rig.records()[ONE] == replace(first, reported=True)
+    # At the window's end the next dry run is recorded, for its own attempt.
+    rig.run(setter if with_setter else None, at=NOW + WINDOW_S)
+    again = rig.records()[ONE]
+    assert (again.result, again.at, again.reported) == (R.DRY_RUN, NOW + WINDOW_S, False)
     assert setter.calls == []
 
 
@@ -421,7 +413,7 @@ def test_a_repair_on_for_another_kind_only_sends_nothing(home_site: FakeSite, tm
     assert _clock_alerts(outcome) == {ONE, TWO}
 
 
-def test_the_write_ahead_record_survives_a_kill_and_the_next_pass_marks_it_interrupted(
+def test_a_killed_attempt_is_interrupted_reported_held_for_its_window_and_then_tried_again(
     home_site: FakeSite, tmp_path: Path
 ) -> None:
     rig = _rig(home_site, _settings(tmp_path))
@@ -435,10 +427,20 @@ def test_the_write_ahead_record_survives_a_kill_and_the_next_pass_marks_it_inter
         rig.run(killed)
     assert rig.records()[ONE].result is R.IN_PROGRESS
     after = rig.setter()
-    rig.run(after, at=NOW + STEP_S)
+    interrupted = rig.run(after, at=NOW + STEP_S)
     assert rig.records()[ONE].result is R.INTERRUPTED
     assert rig.records()[ONE].at == NOW
     assert ("192.0.2.11", "pool.ntp.org") not in after.calls
+    assert ONE in {report.device_id for report in interrupted.clock_reports}
+    # Delivered, so only the killed attempt's window holds the speaker back, up to its end.
+    rig.reports_delivered(interrupted)
+    inside = rig.setter()
+    rig.run(inside, at=NOW + WINDOW_S - 1)
+    assert ("192.0.2.11", "pool.ntp.org") not in inside.calls
+    retried = rig.setter()
+    rig.run(retried, at=NOW + WINDOW_S)
+    assert ("192.0.2.11", "pool.ntp.org") in retried.calls
+    assert rig.records()[ONE].result is R.HELD
 
 
 # --- several speakers ------------------------------------------------------------------------------
@@ -587,6 +589,20 @@ def test_a_live_speaker_starts_only_while_its_call_gateway_lookup_and_verify_rea
     assert (ONE in rig.records()) is started
     warnings = [r for r in caplog.records if r.name == REPAIR_LOGGER and r.levelno == logging.WARNING]
     assert len(warnings) == (0 if started else 1)
+
+
+def test_a_gateway_lookup_that_overran_its_bound_still_leaves_the_speaker_its_first_try(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    # The first try was reserved before the write-ahead record, so a lookup that took longer than
+    # its own bound cannot stop the step before any try: there would be no attempt to judge.
+    rig = _rig(home_site, _settings(tmp_path, budget_s=100))
+    setter = rig.setter()
+    setter.sources_budget_s = 5.0
+    setter.on_sources = lambda: rig.monotonic.advance(60.0)
+    rig.run(setter)
+    assert ("192.0.2.11", "pool.ntp.org") in setter.calls
+    assert rig.records()[ONE].result is R.HELD
 
 
 def test_a_further_source_is_not_tried_when_its_call_and_the_verify_read_would_pass_the_budget(
@@ -764,7 +780,7 @@ class Served:
     ntfy: SpyNotifier
 
 
-def _serve(rig: Rig, setter: TimedClockSetter, *, passes: int, fails_on: frozenset[int] = frozenset()) -> Served:
+def _serve(rig: Rig, setter: RecordingClockSetter, *, passes: int, fails_on: frozenset[int] = frozenset()) -> Served:
     """Run serve for ``passes`` passes with ntfy, which fails its sends numbered in ``fails_on`` (1 first)."""
     clock = FakeClock(NOW)
     store = rig.store()
@@ -794,7 +810,7 @@ def _serve(rig: Rig, setter: TimedClockSetter, *, passes: int, fails_on: frozens
     return served
 
 
-def _never_gets_in(rig: Rig) -> TimedClockSetter:
+def _never_gets_in(rig: Rig) -> RecordingClockSetter:
     # not-connected starts no window, so only an owed report can keep the next pass from trying.
     return rig.setter(sources=("a.example",), returncodes={"a.example": 255})
 
@@ -884,7 +900,7 @@ def test_after_a_reported_not_connected_attempt_another_result_is_reported_at_on
 
 
 @dataclass
-class StderrClockSetter(TimedClockSetter):
+class StderrClockSetter(RecordingClockSetter):
     """A timed setter whose failed calls print a long stderr, as a chatty ssh or ntpd does."""
 
     def set_from(self, ip: str, source: str) -> ClockSetAttempt:
@@ -905,7 +921,7 @@ def test_every_source_s_exit_status_survives_in_the_report(home_site: FakeSite, 
 
 
 @dataclass
-class HostKeyChangedSetter(TimedClockSetter):
+class HostKeyChangedSetter(RecordingClockSetter):
     """A timed setter whose failed calls run through the real ssh setter, whose ssh says the host key changed.
 
     Attributes:
@@ -946,18 +962,34 @@ def test_a_changed_host_key_keeps_its_fix_whole_in_the_report(home_site: FakeSit
     assert report.count("pool.ntp.org rc 255: ssh host key changed\n") == 2, report
 
 
+#: A pass interval and deadline that hold the longest repair budget the settings allow.
+_ROOM_FOR_1800_S = Intervals(site_pass_s=3600, pass_deadline_s=2400)
+
+
+@pytest.mark.parametrize(
+    ("budget_s", "call_s", "intervals"),
+    [(110, 7.0, None), (1800, 160.0, _ROOM_FOR_1800_S)],
+    ids=["budget-110", "longest-budget-note"],
+)
 def test_eleven_sources_keep_every_exit_status_after_a_budget_stop(
-    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    home_site: FakeSite,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    budget_s: int,
+    call_s: float,
+    intervals: Intervals | None,
 ) -> None:
-    rig = _rig(home_site, _settings(tmp_path, budget_s=110))
-    # Fifteen characters each, as long as an IPv4 address can be; the 7 s calls fit eleven times,
+    # The longest budget, 1800 s, makes the longest budget note: the field's tightest case.
+    rig = _rig(home_site, _settings(tmp_path, budget_s=budget_s, intervals=intervals))
+    # Fifteen characters each, as long as an IPv4 address can be; the calls fit eleven times,
     # each further one only while it and the 30 s verify read still fit.
     sources = tuple(f"t{n:02d}.example.net" for n in range(1, 13))
     setter = StderrClockSetter(
         source_list=sources,
         returncodes=dict.fromkeys(sources, 255),
-        call_budget_s=7.0,
-        tick=lambda: rig.monotonic.advance(7.0),
+        call_budget_s=call_s,
+        tick=lambda: rig.monotonic.advance(call_s),
     )
     with caplog.at_level(logging.INFO, logger=REPAIR_LOGGER):
         outcome = rig.run(setter)
@@ -966,7 +998,7 @@ def test_eleven_sources_keep_every_exit_status_after_a_budget_stop(
     message = with_clock_reports(None, outcome.clock_reports, site="home", tz=None)
     assert message is not None
     [tried_line] = [line for line in message.body.split("\n") if line.strip().startswith("Tried:")]
-    assert "the repair budget of 110 s ran out" in tried_line
+    assert f"the repair budget of {budget_s} s ran out" in tried_line
     for source in tried:
         assert f"{source} rc 255" in tried_line, (source, tried_line)
     # No source saw a changed host key, so there is nothing to fix by hand.

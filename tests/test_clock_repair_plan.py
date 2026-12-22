@@ -37,6 +37,9 @@ READING = ClockReading(epoch=NOW - 3_600_000, read_at=NOW)
 POLICY = ClockRepairPolicy(
     enabled=True, dry_run=False, kinds=frozenset({FindingKind.CLOCK_RESET}), window_s=WINDOW, tolerance_s=TOLERANCE
 )
+DRY_RUN_POLICY = replace(POLICY, dry_run=True)
+DISABLED_POLICY = replace(POLICY, enabled=False)
+ACCOUNT_ONLY_POLICY = replace(POLICY, kinds=frozenset({FindingKind.ACCOUNT_SHORT}))
 
 
 def _record(result: ClockRepairResult, *, at: int, reported: bool = False) -> ClockRepairRecord:
@@ -64,14 +67,14 @@ def test_every_clock_reset_of_the_pass_is_a_candidate() -> None:
     assert clock_candidates([FINDING, noise, other]) == [other, FINDING]
 
 
-def test_a_clock_reset_is_planned_with_its_address_and_reading() -> None:
+def test_a_clock_reset_is_planned_with_its_finding_and_reading() -> None:
     plan = _plan()
     assert isinstance(plan, ClockPlan)
     assert (plan.finding, plan.dry_run, plan.clock_before) == (FINDING, False, READING)
 
 
 def test_a_dry_run_is_planned_and_marked() -> None:
-    plan = _plan(policy=ClockRepairPolicy(True, True, POLICY.kinds, WINDOW, TOLERANCE))
+    plan = _plan(policy=DRY_RUN_POLICY)
     assert isinstance(plan, ClockPlan)
     assert plan.dry_run
 
@@ -79,15 +82,15 @@ def test_a_dry_run_is_planned_and_marked() -> None:
 @pytest.mark.parametrize(
     ("policy", "record", "reason"),
     [
-        (ClockRepairPolicy(False, False, POLICY.kinds, WINDOW, TOLERANCE), None, RefusalReason.DISABLED),
+        (DISABLED_POLICY, None, RefusalReason.DISABLED),
         # Disabled is judged before the kind, which is judged before the window.
         (
-            ClockRepairPolicy(False, False, frozenset(), WINDOW, TOLERANCE),
+            replace(DISABLED_POLICY, kinds=frozenset()),
             _record(ClockRepairResult.HELD, at=NOW),
             RefusalReason.DISABLED,
         ),
         (
-            ClockRepairPolicy(True, False, frozenset({FindingKind.ACCOUNT_SHORT}), WINDOW, TOLERANCE),
+            ACCOUNT_ONLY_POLICY,
             _record(ClockRepairResult.HELD, at=NOW),
             RefusalReason.KIND_NOT_ENABLED,
         ),
@@ -97,12 +100,12 @@ def test_a_dry_run_is_planned_and_marked() -> None:
         # An owed report is judged last: the switches first, then the window, so report-owed names
         # a speaker that only the owed report holds back.
         (
-            ClockRepairPolicy(False, False, POLICY.kinds, WINDOW, TOLERANCE),
+            DISABLED_POLICY,
             _record(ClockRepairResult.HELD, at=NOW - WINDOW),
             RefusalReason.DISABLED,
         ),
         (
-            ClockRepairPolicy(True, False, frozenset({FindingKind.ACCOUNT_SHORT}), WINDOW, TOLERANCE),
+            ACCOUNT_ONLY_POLICY,
             _record(ClockRepairResult.HELD, at=NOW - WINDOW),
             RefusalReason.KIND_NOT_ENABLED,
         ),
@@ -154,7 +157,7 @@ def test_a_speaker_whose_last_report_is_owed_is_not_tried_until_it_is_reported(r
 
 
 def test_an_owed_dry_run_holds_back_the_next_dry_run() -> None:
-    dry = ClockRepairPolicy(True, True, POLICY.kinds, WINDOW, TOLERANCE)
+    dry = DRY_RUN_POLICY
     owed = _record(ClockRepairResult.DRY_RUN, at=NOW - WINDOW)
     assert _reason(_plan(record=owed, policy=dry)) is RefusalReason.REPORT_OWED
     assert isinstance(_plan(record=replace(owed, reported=True), policy=dry), ClockPlan)

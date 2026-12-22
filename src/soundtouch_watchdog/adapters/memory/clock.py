@@ -41,6 +41,10 @@ class RecordingClockSetter:
         sources_budget_s: What the setter says finding its sources may take.
         on_set: Called with the speaker's address and the source after each successful call; a
             test uses it to change the fake speaker's clock, as a real ntpd would.
+        on_sources: Called each time :meth:`sources` is asked; a test moves its monotonic clock
+            there, as a real gateway lookup spends its time.
+        tick: Called at the end of each call, failed or not; a test moves its monotonic clock
+            there, as a real ssh call spends its time whether ntpd answered or not.
         calls: Each call, as ``(ip, source)``, in order.
         made_for: Each state directory a maker built this setter for, in order (``build_testing``
             records the one ``serve``'s speaker shell keeps ``known_hosts`` in).
@@ -53,12 +57,16 @@ class RecordingClockSetter:
     call_budget_s: float = 30.0
     sources_budget_s: float = 0.0
     on_set: Callable[[str, str], None] | None = None
+    on_sources: Callable[[], None] | None = None
+    tick: Callable[[], None] | None = None
     calls: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
     made_for: list[Path] = field(default_factory=list[Path])
     shells: list[SpeakerShell] = field(default_factory=list["SpeakerShell"])
 
     def sources(self) -> tuple[str, ...]:
         """The scripted sources."""
+        if self.on_sources is not None:
+            self.on_sources()
         return self.source_list
 
     def set_from(self, ip: str, source: str) -> ClockSetAttempt:
@@ -71,6 +79,8 @@ class RecordingClockSetter:
         )
         if attempt.ok and self.on_set is not None:
             self.on_set(ip, source)
+        if self.tick is not None:
+            self.tick()
         return attempt
 
 

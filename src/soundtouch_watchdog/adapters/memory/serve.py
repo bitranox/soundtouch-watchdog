@@ -39,6 +39,7 @@ __all__ = [
     "RecordedTimer",
     "RecordingTimers",
     "ServeDoubles",
+    "SimulatedKill",
     "SpyHeartbeat",
     "SpyNotifier",
     "SteppedMonotonic",
@@ -178,6 +179,14 @@ class CallerGaveUp(BaseException):
 
     A ``BaseException``: nothing the call runs through (btx_lib_mail's host failover catches
     ``Exception``) may take it for a failure of its own.
+    """
+
+
+class SimulatedKill(BaseException):
+    """A kill of the process mid-pass, raised from inside a double where the kill lands.
+
+    A ``BaseException``: no layer of the watchdog catches it, as none catches a real kill, so a
+    test sees what the state file holds when the process dies there.
     """
 
 

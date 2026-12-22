@@ -50,6 +50,7 @@ from soundtouch_watchdog.adapters.memory.serve import (
     ClockedStop,
     RecordingTimers,
     ServeDoubles,
+    SimulatedKill,
     SpyHeartbeat,
     SpyNotifier,
     SteppedMonotonic,
@@ -99,10 +100,6 @@ PASS_LOGGER = "soundtouch_watchdog.application.watch_pass"
 LOOP_LOGGER = "soundtouch_watchdog.application.serve"
 #: How long a test waits for a thread it started; never a bound under test.
 JOIN_S = 10.0
-
-
-class SimulatedKill(BaseException):
-    """A kill no layer of the watchdog catches (M3's test double for one)."""
 
 
 #: The loop's own schedule is what most tests watch; the start message has tests of its own.

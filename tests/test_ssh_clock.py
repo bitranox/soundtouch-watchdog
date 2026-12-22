@@ -142,11 +142,12 @@ def test_a_long_stderr_is_cut_to_its_tail(tmp_path: Path) -> None:
     assert attempt.detail.endswith("the end")
 
 
-def test_a_timeout_is_exit_code_124(tmp_path: Path) -> None:
-    timed_out = CommandResult(returncode=TIMED_OUT, stderr="ssh: no answer within 30 s")
+def test_a_call_the_runner_timed_out_keeps_its_end_its_exit_code_and_its_line(tmp_path: Path) -> None:
+    # The end, not the 124, says this host cut the call off: a remote command may exit 124 itself.
+    timed_out = CommandResult(returncode=TIMED_OUT, stderr="ssh: no answer within 30 s", end=RunEnd.TIMED_OUT)
     commands = RecordingCommands(answers={"ssh": timed_out})
     attempt = _setter(tmp_path, commands).set_from("192.0.2.11", "192.0.2.1")
-    assert attempt.returncode == 124
+    assert (attempt.end, attempt.returncode, attempt.ok) == (RunEnd.TIMED_OUT, 124, False)
     assert attempt.detail == "ssh: no answer within 30 s"
 
 
@@ -340,14 +341,16 @@ def test_a_watchdog_ssh_binary_that_cannot_be_started_is_a_failed_attempt(
 
 
 def test_the_detail_of_an_unstartable_ssh_stays_one_bounded_line(tmp_path: Path) -> None:
+    # The settings refuse a control character in the binary; the shell still keeps its own line
+    # to one line, so the path is built past them with a line break in it.
     stand_in = _a_directory(tmp_path / ("d" * 120))
-    stand_in = _a_directory(stand_in / ("e" * 120))
-    ssh = SshSettings(binary=str(stand_in))
+    stand_in = _a_directory(stand_in / ("e" * 60 + "\n" + "e" * 59))
+    ssh = SshSettings.model_construct(binary=str(stand_in))
     attempt = _real(ClockRepairSettings(), ssh=ssh, state_dir=tmp_path).set_from("192.0.2.11", "192.0.2.1")
     assert attempt.returncode == CANNOT_EXECUTE
     assert len(attempt.detail) <= 200
     assert "\n" not in attempt.detail
-    assert attempt.detail.endswith(f"{'e' * 120}: cannot be started: {os.strerror(errno.EACCES)}")
+    assert attempt.detail.endswith(f"{'e' * 60} {'e' * 59}: cannot be started: {os.strerror(errno.EACCES)}")
 
 
 # --- sources ------------------------------------------------------------------------------------
@@ -483,3 +486,27 @@ def test_an_unreadable_clock_reads_as_no_epoch_at_the_time_it_was_tried() -> Non
         httpx2.Client(transport=httpx2.MockTransport(handle)), budget_s=LIMITS.speaker_budget_s, now=lambda: 42
     )
     assert reader.read_clock(DEVICE) == ClockReading(epoch=None, read_at=42)
+
+
+def test_read_clock_sends_nothing_once_its_own_deadline_passed_and_reads_no_epoch() -> None:
+    paths: list[str] = []
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        paths.append(request.url.path)
+        return httpx2.Response(200, content=(FIXTURES / "clock_time_ok.xml").read_bytes())
+
+    readings: list[float] = []
+
+    def monotonic() -> float:
+        # The deadline is taken at 0 s; every later reading is past it, as after a stalled host.
+        readings.append(0.0 if not readings else LIMITS.speaker_budget_s + 1)
+        return readings[-1]
+
+    reader = HttpSpeakerReader(
+        httpx2.Client(transport=httpx2.MockTransport(handle)),
+        budget_s=LIMITS.speaker_budget_s,
+        clock=monotonic,
+        now=lambda: 42,
+    )
+    assert reader.read_clock(DEVICE) == ClockReading(epoch=None, read_at=42)
+    assert paths == []

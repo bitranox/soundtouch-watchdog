@@ -21,7 +21,6 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from lib_layered_config import Config
-from test_serve_loop import SimulatedKill
 
 from soundtouch_watchdog.adapters import cli as cli_mod
 from soundtouch_watchdog.adapters.cli.commands.repair import (
@@ -52,7 +51,7 @@ from soundtouch_watchdog.adapters.memory.account_fixtures import (
     presets_body,
     stored_body,
 )
-from soundtouch_watchdog.adapters.memory.serve import RecordingTimers, refuse_exit
+from soundtouch_watchdog.adapters.memory.serve import RecordingTimers, SimulatedKill, refuse_exit
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, FixedClock, ManualMonotonic, RequestClock
 from soundtouch_watchdog.adapters.memory.state import HeldElsewhere
 from soundtouch_watchdog.adapters.site_access import site_opener

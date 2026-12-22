@@ -885,7 +885,7 @@ def _clock_data(tmp_path: Path, **repair: Any) -> dict[str, Any]:
     return _data(tmp_path, intervals={"pass_deadline_s": 400}, repair={**_LIVE_CLOCK_REPAIR, **repair})
 
 
-def _finding(data: dict[str, Any], programs: Mapping[str, str]) -> Callable[[], AppServices]:
+def _with_programs(data: dict[str, Any], programs: Mapping[str, str]) -> Callable[[], AppServices]:
     def services() -> AppServices:
         return dataclasses.replace(_factory(data)(), which=KnownPrograms(programs))
 
@@ -897,7 +897,7 @@ def test_a_live_clock_repair_whose_ssh_this_user_does_not_find_is_a_problem(
 ) -> None:
     data = _clock_data(tmp_path)
     _saved(data)
-    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {}))
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_with_programs(data, {}))
     assert result.exit_code == 1, result.output
     (problem,) = _envelope(result)["data"]["problems"]
     assert problem["kind"] == "ssh-missing"
@@ -911,7 +911,7 @@ def test_a_live_clock_repair_whose_configured_ssh_is_found_is_no_problem(cli_run
     data["watchdog"]["ssh"] = {"binary": _SSH}
     _saved(data)
     result = cli_runner.invoke(
-        cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH, _KEYGEN: _KEYGEN})
+        cli_mod.cli, ["self-check", "--json"], obj=_with_programs(data, {_SSH: _SSH, _KEYGEN: _KEYGEN})
     )
     assert result.exit_code == 0, result.output
     assert _kinds(result) == []
@@ -919,7 +919,11 @@ def test_a_live_clock_repair_whose_configured_ssh_is_found_is_no_problem(cli_run
 
 @pytest.mark.parametrize(
     "repair",
-    [pytest.param({"dry_run": True}, id="dry-run"), pytest.param({"kinds": ["account-short"]}, id="kind-off")],
+    [
+        pytest.param({"dry_run": True}, id="dry-run"),
+        pytest.param({"kinds": ["account-short"]}, id="kind-off"),
+        pytest.param({"enabled": False}, id="disabled"),
+    ],
 )
 def test_a_clock_repair_that_is_not_live_reports_no_missing_ssh(
     cli_runner: CliRunner, tmp_path: Path, repair: dict[str, Any]
@@ -927,7 +931,7 @@ def test_a_clock_repair_that_is_not_live_reports_no_missing_ssh(
     # The same rule decides as the one that builds serve's clock setter: no setter, no ssh needed.
     data = _clock_data(tmp_path, speaker_service_url="http://192.0.2.10:8000", **repair)
     _saved(data)
-    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {}))
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_with_programs(data, {}))
     assert result.exit_code == 0, result.output
     assert _kinds(result) == []
 
@@ -963,7 +967,7 @@ def test_ssh_not_found_while_something_runs_it_is_a_problem_naming_what_needs_it
 ) -> None:
     data = _ssh_data(tmp_path, clock=clock, sampling=sampling)
     _saved(data)
-    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {}))
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_with_programs(data, {}))
     assert result.exit_code == 1, result.output
     (problem,) = _envelope(result)["data"]["problems"]
     assert (problem["kind"], problem["message"]) == ("ssh-missing", said + _INSTALL_HINT)
@@ -972,7 +976,7 @@ def test_ssh_not_found_while_something_runs_it_is_a_problem_naming_what_needs_it
 def test_neither_the_clock_repair_nor_sampling_on_looks_for_no_ssh(cli_runner: CliRunner, tmp_path: Path) -> None:
     data = _ssh_data(tmp_path, clock=False, sampling=False)
     _saved(data)
-    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {}))
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_with_programs(data, {}))
     assert result.exit_code == 0, result.output
     assert _kinds(result) == []
 
@@ -984,7 +988,7 @@ def test_sampling_whose_configured_ssh_is_found_is_no_problem(cli_runner: CliRun
     data["watchdog"]["ssh"] = {"binary": _SSH}
     _saved(data)
     result = cli_runner.invoke(
-        cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH, _KEYGEN: _KEYGEN})
+        cli_mod.cli, ["self-check", "--json"], obj=_with_programs(data, {_SSH: _SSH, _KEYGEN: _KEYGEN})
     )
     assert result.exit_code == 0, result.output
     assert _kinds(result) == []
@@ -1003,7 +1007,7 @@ def test_a_found_ssh_whose_ssh_keygen_is_not_found_is_a_problem_while_sampling_i
     data = _ssh_data(tmp_path, clock=clock, sampling=True)
     data["watchdog"]["ssh"] = {"binary": _SSH}
     _saved(data)
-    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_finding(data, {_SSH: _SSH}))
+    result = cli_runner.invoke(cli_mod.cli, ["self-check", "--json"], obj=_with_programs(data, {_SSH: _SSH}))
     assert result.exit_code == 1, result.output
     (problem,) = _envelope(result)["data"]["problems"]
     assert (problem["kind"], problem["message"]) == (
@@ -1026,7 +1030,7 @@ def test_a_found_ssh_whose_ssh_keygen_is_not_found_is_only_a_warning_while_sampl
     _saved(data)
     args = ["self-check", "--json"] if as_json else ["self-check"]
     with caplog.at_level(logging.WARNING, logger=_SELF_CHECK_LOGGER):
-        result = cli_runner.invoke(cli_mod.cli, args, obj=_finding(data, {_SSH: _SSH}))
+        result = cli_runner.invoke(cli_mod.cli, args, obj=_with_programs(data, {_SSH: _SSH}))
     assert result.exit_code == 0, result.output
     if as_json:
         assert _kinds(result) == []

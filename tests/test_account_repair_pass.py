@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING
 
 import httpx2
 import pytest
-from test_serve_loop import SimulatedKill
 
 from soundtouch_watchdog.adapters.config.watchdog import (
     AccountRepairSettings,
@@ -44,6 +43,7 @@ from soundtouch_watchdog.adapters.memory.account_fixtures import (
     presets_body,
     stored_body,
 )
+from soundtouch_watchdog.adapters.memory.serve import SimulatedKill
 from soundtouch_watchdog.adapters.memory.site import FakeSite, FixedClock, ManualMonotonic
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state import state_store_opener
