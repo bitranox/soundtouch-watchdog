@@ -558,6 +558,8 @@ def test_a_dry_run_stops_before_a_re_read_the_budget_cannot_cover(
     assert spent_s == 2 * READ_S
     [warned] = [r for r in caplog.records if r.name == REPAIR_LOGGER and r.levelno == logging.WARNING]
     assert THREE in warned.getMessage()
+    # A journal query selects by this text.
+    assert warned.__dict__["clock_repair_stopped_before"] == "a clock read"
 
 
 @pytest.mark.parametrize(
@@ -588,7 +590,8 @@ def test_a_live_speaker_starts_only_while_its_call_gateway_lookup_and_verify_rea
     assert (("192.0.2.11", "pool.ntp.org") in setter.calls) is started
     assert (ONE in rig.records()) is started
     warnings = [r for r in caplog.records if r.name == REPAIR_LOGGER and r.levelno == logging.WARNING]
-    assert len(warnings) == (0 if started else 1)
+    stopped_before = [r.__dict__["clock_repair_stopped_before"] for r in warnings]
+    assert stopped_before == ([] if started else ["the gateway lookup, one ssh call and the verify read"])
 
 
 def test_a_gateway_lookup_that_overran_its_bound_still_leaves_the_speaker_its_first_try(
