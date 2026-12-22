@@ -1192,14 +1192,17 @@ over ssh" below).
   that starts with a letter or digit, at most 253 characters (`fallback_server` may also be
   empty). `[watchdog.ssh] user` is checked as "Logging in to a speaker over ssh" below says.
 - A clock-only repair (`kinds = ["clock-reset"]`) writes nothing to the service, so it needs no
-  `speaker_service_url` and no `alerts.confirm_hold_s` above 0. With `account-short` in `kinds`
-  both are required again.
+  `speaker_service_url` and no `alerts.confirm_hold_s` above 0, and a `speaker_service_url` left
+  set is not resolved at load. With `account-short` in `kinds` both are required again. An empty
+  `kinds` is refused (exit 78) while `enabled = true`: such a repair repairs nothing.
   `intervals.pass_deadline_s` must cover the repair phase either way.
 - `[watchdog.repair] repair_budget_s` is wall time from the start of the repair step: every clock
   read (a dry run's too), the gateway lookup and every ssh call count, and the step starts each one
   only while what is left covers it. A live clock repair is refused (exit 78) unless the budget
   covers one speaker: its re-read and verify read (2 x `timeouts.speaker_budget_s`), the 5 s
-  gateway lookup and one ssh call (`ssh_timeout_s`), 95 s at the defaults. It must also be longer
+  gateway lookup and one ssh call (`ssh_timeout_s`), 95 s at the defaults; a dry-run clock repair
+  is refused unless the budget is longer than one clock read (`timeouts.speaker_budget_s`). It
+  must also be longer
   than `settle_s` plus the last `verify_after_s`, which is more than the account repair's phase
   needs (it waits only `settle_s` after its writes); the check stays so that an existing
   configuration loads, or is refused, as before. A speaker the budget
@@ -1280,10 +1283,10 @@ ntp_servers = ["192.0.2.123"]
 `[watchdog.ssh]` (shipped in `68-watchdog-reachability.toml`) says how every ssh the watchdog runs
 logs in to a speaker: the clock repair's and the Wi-Fi sampler's (see "Wi-Fi sampling" below).
 
-| Key      | Type   | Default  | What it sets                                                                                                                                    |
-|----------|--------|----------|-------------------------------------------------------------------------------------------------------------------------------------------------|
-| `user`   | string | `"root"` | The user ssh logs in to the speaker as                                                                                                          |
-| `binary` | string | `"ssh"`  | The ssh client program: a name found on `PATH`, or an absolute path; refused (exit 78) when empty or holding a control character (NUL included) |
+| Key      | Type   | Default  | What it sets                                                                                                                                                                       |
+|----------|--------|----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `user`   | string | `"root"` | The user ssh logs in to the speaker as                                                                                                                                             |
+| `binary` | string | `"ssh"`  | The ssh client program: a name found on `PATH`, or an absolute path; refused (exit 78) when empty, holding a control character (NUL included) or a relative path such as `bin/ssh` |
 
 - `user` reaches the command line of the ssh this host runs, as `user@<speaker address>`, so it
   is refused (exit 78) unless it is a name of letters, digits, `.` and `-` that starts with a

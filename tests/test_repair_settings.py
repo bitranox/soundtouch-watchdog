@@ -246,6 +246,66 @@ def test_a_clock_only_repair_needs_no_speaker_service_url() -> None:
     assert _settings(CLOCK_ONLY).repair.speaker_service_url == ""
 
 
+def test_a_clock_only_repair_never_resolves_a_leftover_speaker_service_url() -> None:
+    # Only the account-short repair reads the URL: a clock-only start must not wait on DNS for it,
+    # nor exit 75 while the resolver is down.
+    lookups = _Lookups()
+    url = "http://aftertouch.lan:8000"
+    for dry_run in (True, False):
+        settings = _settings({**CLOCK_ONLY, "dry_run": dry_run, "speaker_service_url": url}, resolve=lookups)
+        assert settings.repair.speaker_service_url == url
+    assert lookups.asked == []
+
+
+def test_listing_account_short_beside_the_clock_resolves_the_speaker_service_url_again() -> None:
+    lookups = _Lookups()
+    repair = {
+        **CLOCK_ONLY,
+        "kinds": ["clock-reset", "account-short"],
+        "speaker_service_url": "http://aftertouch.lan:8000",
+    }
+    _settings(repair, resolve=lookups)
+    assert lookups.asked == ["aftertouch.lan"]
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "live"])
+def test_an_enabled_repair_that_lists_no_kind_is_refused_by_its_key(dry_run: bool) -> None:
+    # Such a repair is switched on and repairs nothing, while serve and self-check call it on.
+    problems = _problems({"enabled": True, "dry_run": dry_run, "kinds": []})
+    assert "repair.kinds" in problems
+    assert "is empty while repair.enabled is true: a repair with no kind repairs nothing" in problems
+
+
+def test_a_disabled_repair_may_list_no_kind() -> None:
+    assert _settings({"enabled": False, "kinds": []}).repair.kinds == ()
+
+
+#: A read bound long enough that the shipped repair budget (150 s) is one read and no more.
+LONG_READS = {"speaker_budget_s": 150.0}
+#: Room for one slow pass at LONG_READS plus a budget of up to a few hundred seconds.
+LONG_READ_INTERVALS = {"pass_deadline_s": 1200, "site_pass_s": 3600}
+
+
+@pytest.mark.parametrize(
+    "repair",
+    [CLOCK_ONLY, {**CLOCK_ONLY, "kinds": ["clock-reset", "account-short"], "speaker_service_url": REACHABLE}],
+    ids=["clock-only", "beside-a-dry-account-repair"],
+)
+def test_a_dry_run_clock_repair_s_budget_must_outlast_one_clock_read(repair: dict[str, Any]) -> None:
+    # The step's budget starts before its first re-read and a read starts only while what is left
+    # covers it: a budget no longer than one read never re-reads, so the dry run records nothing.
+    dry = {**repair, "dry_run": True, "repair_budget_s": 150}
+    problems = _problems(dry, intervals=LONG_READ_INTERVALS, timeouts=LONG_READS)
+    assert (
+        "repair.enabled with clock-reset in repair.kinds needs repair.repair_budget_s (150 s) longer than one "
+        "clock re-read (timeouts.speaker_budget_s, 150 s)"
+    ) in problems
+    assert "at least 151" in problems
+    one_more = {**dry, "repair_budget_s": 151}
+    loaded = _settings(one_more, intervals=LONG_READ_INTERVALS, timeouts=LONG_READS)
+    assert loaded.repair.repair_budget_s == 151
+
+
 def test_a_clock_only_repair_needs_no_confirm_hold() -> None:
     # The hold keeps a repair from reverting a deliberate preset change; a clock has none.
     assert _settings(CLOCK_ONLY, alerts={"confirm_hold_s": 0}).alerts.confirm_hold_s == 0
@@ -440,6 +500,21 @@ def test_an_ssh_program_that_is_empty_or_holds_a_control_character_is_refused_wi
 @pytest.mark.parametrize("binary", ["ssh", "/usr/bin/ssh", "/opt/my ssh/ssh", "/opt/ssh-" + chr(0xE9)])
 def test_an_ssh_program_name_or_path_is_taken(binary: str) -> None:
     assert _settings({}, ssh={"binary": binary}).ssh.binary == binary
+
+
+#: The rule a relative ssh program path's refusal states, word for word.
+RELATIVE_BINARY_RULE = (
+    "must be a program name found on PATH or an absolute path, not a relative path: self-check and serve "
+    "may start in different directories, so the two would run different programs"
+)
+
+
+@pytest.mark.parametrize("binary", ["bin/ssh", "./ssh", "../openssh/bin/ssh"], ids=["bare-dir", "dot", "dot-dot"])
+def test_an_ssh_program_written_as_a_relative_path_is_refused_with_the_rule(binary: str) -> None:
+    # self-check looks a relative path up from the directory it runs in, serve from systemd's /.
+    problems = _problems({}, ssh={"binary": binary})
+    assert "ssh.binary" in problems
+    assert RELATIVE_BINARY_RULE in problems
 
 
 @pytest.mark.parametrize("timeout", [4, 121], ids=["below-5", "above-120"])

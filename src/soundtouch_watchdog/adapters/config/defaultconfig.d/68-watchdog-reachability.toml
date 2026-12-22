@@ -17,7 +17,7 @@
 user = "root"
 
 # Purpose: The ssh client program, a name found on PATH or an absolute path
-# Type: string, not empty, without control characters (NUL included)
+# Type: string, not empty, without control characters (NUL included), no relative path
 binary = "ssh"
 
 [watchdog.wifi]

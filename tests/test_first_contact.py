@@ -225,7 +225,7 @@ def test_a_call_to_a_known_address_never_waits_for_another_s_first_contact(tmp_p
 
 @pytest.mark.parametrize(
     ("binary", "keygen"),
-    [("ssh", "ssh-keygen"), ("/opt/openssh/bin/ssh", "/opt/openssh/bin/ssh-keygen"), ("./ssh", "./ssh-keygen")],
+    [("ssh", "ssh-keygen"), ("/opt/openssh/bin/ssh", "/opt/openssh/bin/ssh-keygen")],
 )
 def test_the_lookup_asks_the_ssh_keygen_beside_the_configured_ssh(tmp_path: Path, binary: str, keygen: str) -> None:
     commands = RecordingCommands()

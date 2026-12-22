@@ -528,6 +528,10 @@ class NtfySettings(BaseModel, frozen=True, extra="forbid", hide_input_in_errors=
 
 #: The rule ``[watchdog.ssh] binary`` is refused by, word for word as its validator applies it.
 _SSH_BINARY_RULE = "must name a program: not empty, and without control characters (NUL included)"
+_SSH_BINARY_RELATIVE = (
+    "must be a program name found on PATH or an absolute path, not a relative path: self-check and serve "
+    "may start in different directories, so the two would run different programs"
+)
 #: The keys ``[watchdog.ssh]`` took over from ``[watchdog.repair.clock]``, with their new names.
 _MOVED_TO_SSH = MappingProxyType({"ssh_user": "user", "ssh_binary": "binary"})
 
@@ -550,7 +554,10 @@ class SshSettings(BaseModel, frozen=True, extra="forbid"):
     characters. ``binary`` is a program name found on ``PATH``,
     or an absolute path; ``self-check`` looks it up while something that runs ssh is live. It is
     refused when empty or holding a control character: ``execve`` cannot take a NUL in a path, and
-    a call that could not start ssh must fail as one, not raise.
+    a call that could not start ssh must fail as one, not raise. A relative path (a ``/`` not at
+    the start) is refused too: ``self-check`` would judge it from the directory it runs in, and
+    ``serve`` under systemd starts in ``/``. Only ``/`` counts as a separator, as ssh's own
+    ``ssh-keygen`` is found beside it (:func:`~..speaker.ssh.keygen_beside`).
     """
 
     user: str = "root"
@@ -568,6 +575,8 @@ class SshSettings(BaseModel, frozen=True, extra="forbid"):
     def _program_name(cls, value: str) -> str:
         if not value or any(is_control_character(character) for character in value):
             raise ValueError(_SSH_BINARY_RULE)
+        if "/" in value and not value.startswith("/"):
+            raise ValueError(_SSH_BINARY_RELATIVE)
         return value
 
 
@@ -710,6 +719,19 @@ def _shell_safe_host(server: str) -> bool:
     return not (isinstance(address, IPv6Address) and address.scope_id is not None)
 
 
+def _repairs_accounts(*, enabled: bool, kinds: tuple[FindingKind, ...]) -> bool:
+    """Repair is enabled with ``account-short`` in ``kinds``: the one statement of that rule.
+
+    :attr:`RepairSettings.repairs_accounts` reads it, and so does the ``speaker_service_url``
+    validator, which runs before the model exists.
+
+    Examples:
+        >>> _repairs_accounts(enabled=True, kinds=(FindingKind.CLOCK_RESET,))
+        False
+    """
+    return enabled and FindingKind.ACCOUNT_SHORT in kinds
+
+
 class ServiceManagerSettings(BaseModel, frozen=True, extra="forbid"):
     """How the service manager runs ``serve``: the unit ``install-service`` writes, and the stop
     timeout the Compose example derives the same way.
@@ -806,7 +828,8 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
     and it must name a host a speaker can follow: never
     loopback (the whole of 127.0.0.0/8 and ``::1``, so a Debian host's own name on 127.0.1.1 fails
     too), link-local, unspecified, ``localhost`` or a Bose host. A name is resolved once, at load, within a bound,
-    only while repair is enabled, as written and the way this host resolves it (its DNS search list
+    only while repair is enabled for ``account-short`` (a dry run included), as written and the way this host
+    resolves it (its DNS search list
     and ``/etc/hosts`` count). That proves what THIS host resolves, not what a speaker does; the
     registry check in account-short planning covers the speakers' side.
 
@@ -836,7 +859,13 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
 
     @field_validator("kinds")
     @classmethod
-    def _repairable_only(cls, value: tuple[FindingKind, ...]) -> tuple[FindingKind, ...]:
+    def _repairable_only(cls, value: tuple[FindingKind, ...], info: ValidationInfo) -> tuple[FindingKind, ...]:
+        # enabled is declared before kinds, so info.data holds it.
+        if not value and info.data.get("enabled") is True:
+            raise ValueError(
+                "is empty while repair.enabled is true: a repair with no kind repairs nothing; list the kinds to "
+                "repair, or set repair.enabled = false"
+            )
         # FindingKind.repairable is the one statement of which kinds a repair may act on.
         refused = [kind.value for kind in value if not kind.repairable]
         if refused:
@@ -863,7 +892,7 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
         listed ``short`` needs it listed, is planned against ``speaker_service_url`` too and needs
         its own alert routed.
         """
-        return self.enabled and FindingKind.ACCOUNT_SHORT in self.kinds
+        return _repairs_accounts(enabled=self.enabled, kinds=self.kinds)
 
     @property
     def writes_accounts(self) -> bool:
@@ -989,12 +1018,12 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
     @classmethod
     def _a_host_the_speakers_can_follow(cls, value: str, info: ValidationInfo) -> str:
         cleaned = value.strip().rstrip("/")
-        enabled = info.data.get("enabled") is True
+        # kinds is declared before this field, so info.data holds it unless it was refused; a
+        # refused kinds is judged as account-short, the stricter reading.
+        kinds = cast("tuple[FindingKind, ...]", info.data.get("kinds", (FindingKind.ACCOUNT_SHORT,)))
+        accounts = _repairs_accounts(enabled=info.data.get("enabled") is True, kinds=kinds)
         if not cleaned:
-            # kinds is declared before this field, so info.data holds it unless it was refused;
-            # a refused kinds is judged as account-short, the stricter reading.
-            kinds = info.data.get("kinds", (FindingKind.ACCOUNT_SHORT,))
-            if enabled and FindingKind.ACCOUNT_SHORT in kinds:
+            if accounts:
                 raise ValueError(
                     "is required while repair.enabled is true and repair.kinds lists account-short: the URL the "
                     "speakers reach the service at"
@@ -1004,8 +1033,9 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
         # The spelling is judged after the host, so a loopback written as one number is refused as
         # the loopback it is; and before any lookup, so only a value stored as judged is resolved.
         reason = _host_reason(host) or _respelled(cleaned)
-        # A refused resolve_budget_s is a refusal already, so no settings come out unchecked.
-        if not reason and enabled and _literal_address(host) is None and "resolve_budget_s" in info.data:
+        # A refused resolve_budget_s is a refusal already, so no settings come out unchecked. Only the
+        # account repair reads the URL: a clock-only repair keeps a leftover one unresolved.
+        if not reason and accounts and _literal_address(host) is None and "resolve_budget_s" in info.data:
             budget_s = cast("float", info.data["resolve_budget_s"])
             reason = _resolved_reason(
                 host, _resolver(info, budget_s=budget_s), budget_s=budget_s, unanswered=_unanswered(info)
@@ -1287,6 +1317,9 @@ def _repair_problems(settings: WatchdogSettings) -> list[str]:
         problems.extend(_live_repairs_problem(settings, slow_s=slow))
     elif repair.sets_clocks:
         problems.extend(_one_live_speaker_problem(settings, slow_s=slow))
+    elif repair.reports_clocks and not repair.repairs_wedges:
+        # Beside a wedge step, the press check above counts the dry-run re-read already.
+        problems.extend(_one_dry_read_problem(settings, slow_s=slow))
     return problems
 
 
@@ -1350,6 +1383,23 @@ def _one_live_speaker_problem(settings: WatchdogSettings, *, slow_s: float) -> l
         f"speaker: its re-read and verify read (2 x timeouts.speaker_budget_s, {reads_s:g} s), the gateway lookup "
         f"({GATEWAY_TIMEOUT_S:g} s) and one ssh call (repair.clock.ssh_timeout_s, {repair.clock.ssh_timeout_s} s): "
         f"at least {least}{_deadline_hint(settings, slow_s=slow_s, least=least)}"
+    ]
+
+
+def _one_dry_read_problem(settings: WatchdogSettings, *, slow_s: float) -> list[str]:
+    # The step's budget starts before its first re-read, and a read starts only while what is left
+    # covers it: a budget no longer than one read never re-reads, so the dry run would record
+    # nothing, every pass, and say so only in a warning line.
+    repair = settings.repair
+    read_s = settings.timeouts.speaker_budget_s
+    if repair.repair_budget_s > read_s:
+        return []
+    least = math.floor(read_s) + 1
+    return [
+        f"repair.enabled with clock-reset in repair.kinds needs repair.repair_budget_s ({repair.repair_budget_s} s) "
+        f"longer than one clock re-read (timeouts.speaker_budget_s, {read_s:g} s): a dry run re-reads each "
+        f"clock-reset speaker before it records what it would do: at least {least}"
+        f"{_deadline_hint(settings, slow_s=slow_s, least=least)}"
     ]
 
 

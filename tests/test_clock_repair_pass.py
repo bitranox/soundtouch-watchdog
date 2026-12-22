@@ -83,6 +83,7 @@ def _settings(
     kinds: tuple[FindingKind, ...] = (K.CLOCK_RESET,),
     budget_s: int = 150,
     messages: MessagesSettings = _NO_START,
+    confirm_hold_s: int = 0,
 ) -> WatchdogSettings:
     return WatchdogSettings(
         service_url="http://192.0.2.10:8000",
@@ -90,7 +91,7 @@ def _settings(
         # A repair's budget runs inside the pass deadline, so the deadline must leave room for it.
         intervals=Intervals(site_pass_s=STEP_S, pass_deadline_s=400),
         thresholds=Thresholds(clock_reset=1),
-        alerts=AlertSettings(site="home", confirm_hold_s=0),
+        alerts=AlertSettings(site="home", confirm_hold_s=confirm_hold_s),
         messages=messages,
         state=StateSettings(directory=str(tmp_path / "state")),
         repair=RepairSettings(
@@ -396,15 +397,25 @@ def test_a_dry_run_sends_nothing_and_records_once_per_window(
     assert setter.calls == []
 
 
-@pytest.mark.parametrize(
-    ("enabled", "kinds"), [(False, (K.CLOCK_RESET,)), (True, ())], ids=["repair disabled", "clock-reset not in kinds"]
-)
-def test_disabled_or_the_kind_off_sends_nothing(
-    home_site: FakeSite, tmp_path: Path, enabled: bool, kinds: tuple[FindingKind, ...]
-) -> None:
-    rig = _rig(home_site, _settings(tmp_path, enabled=enabled, kinds=kinds))
+#: A repair on for another kind only: wedged, which needs a confirm hold (every kind but the clock does).
+OTHER_KIND = (K.WEDGED,)
+
+
+def test_a_disabled_repair_sends_nothing(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, _settings(tmp_path, enabled=False))
     setter = rig.setter()
     outcome = rig.run(setter)
+    assert setter.calls == []
+    assert rig.records() == {}
+    assert _clock_alerts(outcome) == {ONE, TWO}
+
+
+def test_a_repair_on_for_another_kind_only_sends_nothing(home_site: FakeSite, tmp_path: Path) -> None:
+    # The confirm hold that kind needs holds the alert for one pass; neither pass sets a clock.
+    rig = _rig(home_site, _settings(tmp_path, kinds=OTHER_KIND, confirm_hold_s=1))
+    setter = rig.setter()
+    rig.run(setter)
+    outcome = rig.run(setter, at=NOW + STEP_S)
     assert setter.calls == []
     assert rig.records() == {}
     assert _clock_alerts(outcome) == {ONE, TWO}
@@ -677,14 +688,15 @@ def test_serve_warns_it_sends_nothing_only_while_no_clock_repair_can_report(
         (True, False, (K.CLOCK_RESET,), True),
         (True, True, (K.CLOCK_RESET,), False),
         (False, False, (K.CLOCK_RESET,), False),
-        (True, False, (), False),
+        (True, False, OTHER_KIND, False),
     ],
     ids=["live", "dry run", "disabled", "clock-reset not in kinds"],
 )
 def test_composition_builds_the_ssh_setter_only_for_a_live_clock_repair(
     tmp_path: Path, enabled: bool, dry_run: bool, kinds: tuple[FindingKind, ...], builds: bool
 ) -> None:
-    settings = _settings(tmp_path, enabled=enabled, dry_run=dry_run, kinds=kinds)
+    hold = 1 if kinds == OTHER_KIND else 0
+    settings = _settings(tmp_path, enabled=enabled, dry_run=dry_run, kinds=kinds, confirm_hold_s=hold)
     setter = clock_setter_for(settings, speaker_shell=SpeakerShell(settings.ssh, state_dir=tmp_path))
     assert isinstance(setter, SshClockSetter) is builds
     assert (setter is None) is not builds

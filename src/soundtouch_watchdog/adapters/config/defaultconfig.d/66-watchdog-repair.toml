@@ -46,6 +46,7 @@ dry_run = true
 #          (a clock-only repair) needs no speaker_service_url and no alerts.confirm_hold_s above 0;
 #          with account-short listed, repair enabled requires both, and one configured notifier
 #          that carries both the account-short alert and the repair reports (a dry run included).
+#          An empty list is refused while enabled is true: such a repair repairs nothing.
 # Type: list of strings, each "account-short", "clock-reset", "short" or "wedged"
 kinds = ["account-short"]
 
@@ -67,8 +68,9 @@ resolve_budget_s = 12.0
 #          credentials, path, query, fragment or other spelling of it (such as an address as one
 #          number, a port with a leading zero or a dot after the host name). Never loopback (any
 #          127.x.y.z or ::1, also a name resolving to one, such as a Debian host's own name on
-#          127.0.1.1), link-local, localhost or a Bose host; a name is resolved once at load and
-#          must resolve. A lookup the resolver cannot answer then (no answer in time, or a
+#          127.0.1.1), link-local, localhost or a Bose host; while enabled with account-short in
+#          kinds, a name is resolved once at load and must resolve. A lookup the resolver cannot
+#          answer then (no answer in time, or a
 #          temporary failure within resolve_budget_s) exits 75, which the service manager
 #          restarts, unless something else is wrong too (exit 78).
 # Type: string, http(s)://host[:port]
@@ -101,7 +103,8 @@ quiet_s = 180
 #          intervals.pass_deadline_s must be longer than one slow pass (195 s at the default
 #          timeouts) plus this, so the default deadline must be raised to at least 346.
 #          A live clock repair needs room for one speaker: 2 x timeouts.speaker_budget_s, 5 s and
-#          clock.ssh_timeout_s (95 s at the defaults). A live account repair needs room for a
+#          clock.ssh_timeout_s (95 s at the defaults); a dry-run one needs more than one clock read
+#          (timeouts.speaker_budget_s). A live account repair needs room for a
 #          repair of all 6 preset buttons (the re-read, 6 adopt calls and settle_s): 245 s at the
 #          default timeouts, with intervals.pass_deadline_s at least 441; beside a dry-run clock
 #          repair 275 s (deadline 471); beside a live clock repair 340 s (deadline 536,
