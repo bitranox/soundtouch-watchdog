@@ -605,6 +605,21 @@ def _skill_text(name: str) -> tuple[_SkillFrontMatter, str]:
 
 
 @pytest.mark.os_agnostic
+def test_skill_gives_the_state_back_and_links_the_manuals_where_an_installed_plugin_finds_them() -> None:
+    """The skill has no INSTALL.md beside it, and a reader with root-owned state needs the exact commands."""
+    names = _published_names()
+    _, body = _skill_text(_plugin_manifest().name)
+    blob = f"https://github.com/{names.owner}/{names.repo_slug}/blob/main"
+
+    assert [doc for doc in ("INSTALL.md", "CONFIG.md") if f"({blob}/{doc})" not in body] == []
+    assert (
+        "sudo systemctl stop soundtouch-watchdog.service\n"
+        "sudo chown -R soundtouch-watchdog:soundtouch-watchdog /var/lib/soundtouch-watchdog\n"
+        "sudo systemctl start soundtouch-watchdog.service\n"
+    ) in body
+
+
+@pytest.mark.os_agnostic
 def test_plugin_manifest_carries_the_package_version() -> None:
     project = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     versions = {

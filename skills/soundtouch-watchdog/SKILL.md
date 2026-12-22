@@ -18,19 +18,33 @@ When a detail is not here, ask the tool: `soundtouch-watchdog --help`,
 `soundtouch-watchdog <command> --help` (each lists its exit codes), and
 `soundtouch-watchdog config --section watchdog`, which shows every key, its value and where it
 came from. Never invent a configuration key: a `[watchdog]` key that does not exist is refused
-(exit 78), not ignored.
+(exit 78), not ignored. The two manuals this skill names are
+[INSTALL.md](https://github.com/bitranox/soundtouch-watchdog/blob/main/INSTALL.md) and
+[CONFIG.md](https://github.com/bitranox/soundtouch-watchdog/blob/main/CONFIG.md); the
+example files are in
+[docs/examples](https://github.com/bitranox/soundtouch-watchdog/tree/main/docs/examples).
 
 ## Three rules that decide the outcome
 
 **Run every command that touches the state as the user `serve` runs as, never as root.**
 That is `accept`, `self-check`, `repair`, `repair-reset` and `release-speaker`. As root (a plain
-`sudo`) they exit 78 (the state file belongs to the service user), and a `sudo accept` can leave
-a root-owned state or lock file that `serve` can no longer use. On the systemd route
+`sudo`) they exit 78 and change nothing, since the state file belongs to the service user. A
+`serve` started by hand through `sudo` does the harm: it leaves root-owned files in the state
+directory, which the service can no longer use. On the systemd route
 `sudo -u soundtouch-watchdog` runs a command as that user, for example
 `sudo -u soundtouch-watchdog soundtouch-watchdog self-check`; the state directory there is
 `/var/lib/soundtouch-watchdog` (`/var/lib/<unit name without .service>`), and every file in it
 belongs to the run user. Only `install-service` runs as root. `test-alert`, `check` and
-`mail-preview` touch no state and run as any user who can read the configuration.
+`mail-preview` touch no state and run as any user who can read the configuration: on route A
+that is the run user too, since your own login cannot read the `0640` `config.toml`.
+
+To give root-owned files back on route A:
+
+```bash
+sudo systemctl stop soundtouch-watchdog.service
+sudo chown -R soundtouch-watchdog:soundtouch-watchdog /var/lib/soundtouch-watchdog
+sudo systemctl start soundtouch-watchdog.service
+```
 
 **Out of the box it never writes.** Every alert says what is wrong and what fixes it, and the
 owner makes the fix. The four repairs are opt-in and each starts as a dry run (see "Repairs").
@@ -80,6 +94,14 @@ the container has no ssh client and no `ip`.
    the run user a few minutes later.
 6. As the run user: `test-alert`, then `self-check` (both must exit 0).
 
+**Running it (route A).** `serve` reads its configuration only when it starts, so after an edit
+run `self-check` as the run user, then `sudo systemctl restart soundtouch-watchdog.service`. Run
+`install-service` again instead (same options; it restarts the unit) when the edit changes how
+long a stop may take: `pass_deadline_s`, a timeout, `[watchdog.service_manager]`, or more speakers
+or streams (`--speakers`, `--streams`). What `serve` printed, a refusal included, is in
+`sudo journalctl -u soundtouch-watchdog.service -n 50`. After exit 78 systemd does not start it
+again: fix the cause, then restart it. After any other failure it comes back within about a minute.
+
 A second site on the same host needs its own `--profile` and `--unit-name`.
 
 **Route B (Compose).** Copy `docs/examples/compose.yaml` and
@@ -93,7 +115,8 @@ sets the restart policy, so the container comes back by itself), and run command
 through `uvx` inside the container:
 `sudo docker compose exec soundtouch-watchdog uvx soundtouch-watchdog==<version> self-check`,
 where `<version>` is the one `compose.yaml` pins. `service_url` must be an address the container
-can reach.
+can reach. After an edit of either file, run the same `up -d --force-recreate`; `serve`'s output is
+in `sudo docker compose logs`.
 
 ## Configure the site and the notifiers
 
@@ -116,9 +139,10 @@ smtp_password = "replace-with-your-smtp-password"
 ```
 
 - **A topic on a public ntfy server is readable by anyone who guesses it.** A short name such
-  as `soundtouch` is a bad topic. Choose a long random one, protect it with `token` (sent as a
-  bearer token), or run your own ntfy server (`[watchdog.ntfy] server`, default
-  `https://ntfy.sh`). Alerts name speakers and stations.
+  as `soundtouch` is a bad topic: choose a long random one. `token` (sent as a bearer token) only
+  logs the watchdog in and does not make a public topic private. For that, reserve the topic in
+  your ntfy account with no access for others, or run your own server with access control
+  (`[watchdog.ntfy] server`, default `https://ntfy.sh`). Alerts name speakers and stations.
 - **Prove delivery with `test-alert`**, not by waiting for a real fault: it sends one labelled
   test message through each notifier and says what each did (exit 0 all took it, 1 any failed).
   `--notifier ntfy` tries one; `--heartbeat` also pings the heartbeat URL.
@@ -128,7 +152,8 @@ smtp_password = "replace-with-your-smtp-password"
   through a proxy can alert by email only.
 - Which notifier gets which message: `[watchdog.messages.email]` and `[watchdog.messages.ntfy]`
   (CONFIG.md, "Messages"). Each notifier gets at most one message an hour
-  (`[watchdog.alerts] min_interval_s`); what the floor holds back is sent later, not lost.
+  (`[watchdog.alerts] min_interval_s`); what the floor holds back is sent later, not lost. The
+  start message has an hourly floor of its own, so a restart does not delay an alert.
 
 ## Make the first run a good one
 
@@ -157,25 +182,29 @@ invisible until it is refilled.
 A finding alerts only after it lasted its threshold and a five-minute recheck still finds it;
 `unreachable` waits 18 passes (three hours), since a sleeping Wi-Fi speaker looks dead.
 
-| Finding                                                                | What it means                                                                                                    | What the owner does                                                                                       |
-|------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------|
-| `short`                                                                | a button the service's copy holds is missing on the speaker, or a button is gone from both since last-known-good | restore the preset, or "Keep ours" in the player; `accept` if it was deliberate                           |
-| `account-short`                                                        | the service's copy lost a button the speaker still holds                                                         | restore the service's copy before the next account sync empties the speaker                               |
-| `disagrees`                                                            | the service's copy and the speaker hold different stations on a button                                           | settle each button in the player: "Keep ours" or "Take the speaker's"                                     |
-| `wedged`                                                               | the speaker answers but is stuck in setup                                                                        | press POWER once, or switch on the wedge repair                                                           |
-| `unreachable`                                                          | the speaker did not answer                                                                                       | check its power and network                                                                               |
-| `fell-off`                                                             | it points at Bose again, its radio source is not ready, or its account changed or is gone                        | re-run the soundtouch-decloud step the alert names; `accept` a deliberate account move or retired speaker |
-| `clock-reset`                                                          | the clock is far off (a power cut resets it; HTTPS stations then fail)                                           | switch on the clock repair, or soundtouch-decloud's clock step                                            |
-| `station-dead`                                                         | a preset's stream is gone or not audio (checked daily)                                                           | find the station's current stream (soundtouch-decloud `validate`)                                         |
-| `service-down`, `no-speakers`, `registry-*`, `device-entry-unreadable` | the AfterTouch service or its configuration                                                                      | look at the AfterTouch container; check `service_url`                                                     |
-| `notifier-failing`                                                     | the watchdog's own alerts cannot be delivered                                                                    | check that notifier's settings and server; `test-alert`                                                   |
-| `unregistered`, `absolute-location`                                    | reported, never alerted                                                                                          | nothing needed                                                                                            |
+| Finding                                                                | What it means                                                                                                    | What the owner does                                                                                        |
+|------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
+| `short`                                                                | a button the service's copy holds is missing on the speaker, or a button is gone from both since last-known-good | restore the preset, or "Keep ours" in the player; `accept` if it was deliberate                            |
+| `account-short`                                                        | the service's copy lost a button the speaker still holds                                                         | restore the service's copy before the next account sync empties the speaker; deleted on purpose: see below |
+| `disagrees`                                                            | the service's copy and the speaker hold different stations on a button                                           | settle each button in the player: "Keep ours" or "Take the speaker's"                                      |
+| `wedged`                                                               | the speaker answers but is stuck in setup                                                                        | press POWER once, or switch on the wedge repair                                                            |
+| `unreachable`                                                          | the speaker did not answer                                                                                       | check its power and network                                                                                |
+| `fell-off`                                                             | it points at Bose again, its radio source is not ready, or its account changed or is gone                        | re-run the soundtouch-decloud step the alert names; `accept` a deliberate account move or retired speaker  |
+| `clock-reset`                                                          | the clock is far off (a power cut resets it; HTTPS stations then fail)                                           | switch on the clock repair (route A only, needs ssh to the speaker), or soundtouch-decloud's clock step    |
+| `station-dead`                                                         | a preset's stream is gone or not audio (checked daily)                                                           | find the station's current stream (soundtouch-decloud `validate`)                                          |
+| `service-down`, `no-speakers`, `registry-*`, `device-entry-unreadable` | the AfterTouch service or its configuration                                                                      | look at the AfterTouch container; check `service_url`                                                      |
+| `notifier-failing`                                                     | the watchdog's own alerts cannot be delivered                                                                    | check that notifier's settings and server; `test-alert`                                                    |
+| `unregistered`, `absolute-location`                                    | reported, never alerted                                                                                          | nothing needed                                                                                             |
 
-**A deliberate change: `accept`.** After a preset change made on purpose, a speaker moved to
+**A deliberate change: `accept`.** After a button removed on purpose, a speaker moved to
 another account, or a speaker retired, the alert ends with "If a change above was deliberate, run
-`soundtouch-watchdog accept`". Run `accept --dry-run` first (the old last-known-good is not kept),
-then `accept`, as the run user. It takes every completely read speaker as its new last-known-good
-and clears only the alerts that are a difference against the old one. It does not clear
+`soundtouch-watchdog accept`". A button given another station needs no `accept`: it raises
+`disagrees` while the speaker and the service's copy differ, and nothing once both hold the new one.
+Run `accept --dry-run` first (the old last-known-good is not kept), then `accept`, as the run user.
+It takes EVERY completely read speaker as its new last-known-good, not only the one you changed, so
+a button another speaker really lost on both sides is accepted with it and never alerted again:
+read each `->` line of the dry run and restore what you did not change first. It clears only the
+alerts that are a difference against the old last-known-good. It does not clear
 `account-short`, `disagrees`, `unreachable` or a clock: those are not differences against
 last-known-good.
 
@@ -186,7 +215,9 @@ the button from the speakers too (`check` no longer lists `account-short`); the 
 reports a `short` "gone from the speaker and the service since last-known-good", which `accept`
 settles. With the account repair live, it waits `quiet_s` (180 s) of an unchanged account so a
 delete still on its way to the speakers is not reverted; a button every speaker of the account
-still holds after that is copied back into the account.
+still holds after that is copied back into the account. If that happened, set
+`[watchdog.repair.account] dry_run = true`, restart `serve`, delete the station again, and switch
+the repair back to live once it is gone from every speaker.
 
 ## Repairs: opt-in, and each starts as a dry run
 
@@ -207,7 +238,9 @@ name each kind as live or dry run.
   `[watchdog.intervals] pass_deadline_s` (default 300) is longer than one slow pass plus
   `repair_budget_s` (default 150): at least 346 at the defaults. The refusal names the figure.
   A live account, short or wedge repair needs a bigger `repair_budget_s` and deadline again; the
-  refusal and the comments in `66-watchdog-repair.toml` give those figures too.
+  refusal and the comments in `66-watchdog-repair.toml` give those figures too
+  (`sudo soundtouch-watchdog config-deploy --target app` writes that file, commented out, into
+  `/etc/xdg/soundtouch-watchdog/config.d/`; set your values in `config.toml`).
 - With `account-short` listed, repair also needs `[watchdog.repair] speaker_service_url` (the
   service as the SPEAKERS reach it, never loopback) and `alerts.confirm_hold_s` above 0. Each
   preset or POWER kind needs one notifier that carries both its alert and the repair reports.
@@ -236,7 +269,7 @@ name each kind as live or dry run.
 |------------------------------------------------------------------------|-----------------------------------------------------------------------|
 | `sudo soundtouch-watchdog accept` or `self-check`                      | run it as the user `serve` runs as; only `install-service` takes root |
 | a Windows install with Task Scheduler or a Windows service             | Linux only: route A on a Linux host, or route B in a Linux container  |
-| a public ntfy topic such as `soundtouch`                               | a long random topic plus `token`, or your own ntfy server             |
+| a public ntfy topic such as `soundtouch`                               | a long random topic, a reserved one, or your own ntfy server          |
 | waiting for a real fault to see whether alerts arrive                  | `test-alert` (with `--heartbeat` when a heartbeat URL is set)         |
 | starting `serve` on a site with empty buttons                          | refill first, `check` until it exits 0, then start                    |
 | muting or "configuring away" `account-short` after a deliberate delete | let the delete reach the speakers, then `accept`                      |
