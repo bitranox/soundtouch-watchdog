@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-22
+
 ### Added
 - The repository is a Claude Code plugin with one skill, `soundtouch-watchdog`, on installing,
   configuring and running the watchdog: `/plugin marketplace add bitranox/soundtouch-watchdog`,

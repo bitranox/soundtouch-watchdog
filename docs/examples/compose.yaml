@@ -67,7 +67,7 @@ services:
     # settings from the `uv_resolution` config mounted below (UV_CONFIG_FILE in `environment:`
     # points uv at it). That is the one place to change the resolution instant or the
     # soundtouch-watchdog exemption; neither needs to be repeated per command.
-    command: ["uvx", "soundtouch-watchdog==0.4.3", "serve"]
+    command: ["uvx", "soundtouch-watchdog==0.4.4", "serve"]
     # tini (via Docker's own --init) as PID 1: it forwards SIGTERM/SIGINT to serve and reaps
     # zombies, whatever uvx itself does with them.
     init: true
