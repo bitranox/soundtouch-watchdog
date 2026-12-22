@@ -477,7 +477,14 @@ class NtfySettings(BaseModel, frozen=True, extra="forbid", hide_input_in_errors=
     @classmethod
     def _http_url_without_credentials(cls, value: str) -> str:
         cleaned = value.strip().rstrip("/")
+        # pydantic and the HTTP client read "\" as "/", urllib reads it as text, so a backslash
+        # makes them place the host, the user and the path apart; a server root needs none.
+        if "\\" in cleaned:
+            raise ValueError("must not contain a backslash: write '/' between host and path")
         _check_http_url(cleaned)
+        # Without a backslash urllib's netloc ends where the client's authority ends, so both
+        # read the same userinfo; urllib also refuses an empty one ("http://@host") that pydantic
+        # reads as none.
         split = urlsplit(cleaned)
         if split.username is not None or split.password is not None:
             raise ValueError("must not carry credentials: set watchdog.ntfy.token instead")

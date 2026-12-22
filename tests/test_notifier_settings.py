@@ -106,6 +106,16 @@ def test_a_server_url_carrying_a_query_or_a_fragment_is_refused_without_quoting_
     assert "watchdog.ntfy.token" in problems
 
 
+@pytest.mark.parametrize("server", ["http://ntfy.example\\@evil.example", "https://ntfy.example\\base"])
+def test_a_server_url_with_a_backslash_is_refused_for_the_backslash(server: str) -> None:
+    # pydantic and the HTTP client read "\" as "/", urllib reads it as text: for the first URL one
+    # side sees the host ntfy.example, the other a user "ntfy.example\" at evil.example.
+    problems = _problems(server=server, topic="t")
+    assert "ntfy.server" in problems
+    assert "backslash" in problems
+    assert "credentials" not in problems
+
+
 def test_a_trailing_slash_on_the_server_is_dropped() -> None:
     assert _ntfy(server="https://ntfy.example/base/").server == "https://ntfy.example/base"
 

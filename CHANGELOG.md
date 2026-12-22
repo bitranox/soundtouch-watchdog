@@ -11,6 +11,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `config` without a profile does: exit 78 and one `Error:` line naming each refused key. It used
   to print the profile's configuration anyway, with only a warning when the setting also applied
   without the profile, and with no word at all when the setting was in the profile's own files.
+- `watchdog.ntfy.server` refuses a URL with a backslash, naming the backslash. The HTTP client
+  reads `\` as `/` while the configuration display reads it as text, so the two disagreed on the
+  host: `https://ntfy.example\base` was accepted, and `http://ntfy.example\@other.example` was
+  refused as carrying credentials, which it does not.
 
 ### Added
 - README.md and INSTALL.md show how to install with a seven-day supply-chain cooldown that still
