@@ -7,12 +7,20 @@ another wording, or still says the pass does not run the repair, fails here.
 
 from __future__ import annotations
 
+import itertools
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+from click.testing import CliRunner
 
-from soundtouch_watchdog.adapters.cli.commands.repair import REPAIR_OFF, repair_not_live
+from soundtouch_watchdog.adapters.cli import cli
+from soundtouch_watchdog.adapters.cli.commands.accept import cli_accept
+from soundtouch_watchdog.adapters.cli.commands.release_speaker import cli_release_speaker
+from soundtouch_watchdog.adapters.cli.commands.repair import REPAIR_OFF, cli_repair, repair_not_live
+from soundtouch_watchdog.adapters.cli.commands.repair_reset import cli_repair_reset
+from soundtouch_watchdog.adapters.cli.commands.self_check import cli_self_check
 from soundtouch_watchdog.adapters.cli.notifier_config import ACCOUNT_SHORT_UNROUTED
 from soundtouch_watchdog.adapters.cli.state_file import say_waiting
 from soundtouch_watchdog.adapters.config.watchdog import (
@@ -22,6 +30,9 @@ from soundtouch_watchdog.adapters.config.watchdog import (
     repair_warnings,
 )
 from soundtouch_watchdog.domain.findings import FindingKind
+
+if TYPE_CHECKING:
+    import click
 
 _ROOT = Path(__file__).resolve().parent.parent
 _DEFAULTS = _ROOT / "src" / "soundtouch_watchdog" / "adapters" / "config" / "defaultconfig.d"
@@ -72,9 +83,15 @@ def test_the_figures_are_the_loads_own() -> None:
     assert _refused_figures("live") == ("340", "536", "607")
 
 
-def _press_figures() -> tuple[str, ...]:
-    # What listing wedged needs beside the live clock repair at the default timeouts (a site with clock-reset live).
-    repair = {"enabled": True, "dry_run": False, "kinds": ["clock-reset", "wedged"], "speaker_service_url": _URL}
+def _press_figures(*, clock_dry_run: bool = False) -> tuple[str, ...]:
+    # What listing wedged needs beside the clock repair, live or dry, at the default timeouts.
+    repair = {
+        "enabled": True,
+        "dry_run": False,
+        "kinds": ["clock-reset", "wedged"],
+        "speaker_service_url": _URL,
+        "clock": {"dry_run": clock_dry_run},
+    }
     with pytest.raises(ValueError, match="to cover one press") as refused:
         load_watchdog_settings({"watchdog": {"service_url": _URL, "repair": repair}})
     found = _LEAST.search(str(refused.value).split("to cover one press", 1)[1])
@@ -84,6 +101,13 @@ def _press_figures() -> tuple[str, ...]:
 
 def test_the_press_figures_are_the_loads_own() -> None:
     assert _press_figures() == ("225", "421")
+    assert _press_figures(clock_dry_run=True) == ("160", "356")
+
+
+def test_config_md_states_what_a_press_needs_beside_a_dry_run_clock_repair() -> None:
+    budget, deadline = _press_figures(clock_dry_run=True)
+    said = f"clock repair that is repair_budget_s at least {budget} s and intervals.pass_deadline_s at least {deadline}"
+    assert said in _flat((_ROOT / "CONFIG.md").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("document", [_ROOT / "CONFIG.md", _ROOT / "CHANGELOG.md"], ids=["CONFIG.md", "CHANGELOG.md"])
@@ -149,6 +173,14 @@ def test_the_readme_commands_table_lines_up() -> None:
     start = next(i for i, line in enumerate(lines) if line.startswith("| Command "))
     end = next(i for i in range(start, len(lines)) if not lines[i].startswith("|"))
     assert {len(line) for line in lines[start:end]} == {len(lines[start])}
+
+
+def test_the_readme_commands_table_lists_every_command_the_help_lists() -> None:
+    lines = (_ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("| Command "))
+    rows = itertools.takewhile(lambda line: line.startswith("|"), lines[start + 2 :])
+    documented = [row.split("|")[1].strip().strip("`") for row in rows]
+    assert sorted(documented) == sorted(name for name, command in cli.commands.items() if not command.hidden)
 
 
 @pytest.mark.parametrize("document", [_ROOT / "CONFIG.md", _ROOT / "CHANGELOG.md"], ids=["CONFIG.md", "CHANGELOG.md"])
@@ -289,3 +321,15 @@ def test_the_documents_state_what_a_press_and_a_live_account_repair_need_togethe
         f"{clock_budget} s ({clock_deadline} s, {clock_site_pass} s)"
     )
     assert said in _flat(document.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [cli_accept, cli_self_check, cli_repair, cli_repair_reset, cli_release_speaker],
+    ids=["accept", "self-check", "repair", "repair-reset", "release-speaker"],
+)
+def test_the_help_of_every_state_command_names_a_state_file_this_user_may_not_read(command: click.Command) -> None:
+    # Each refuses it with exit 78 by the same check, so each help says so in the same words.
+    result = CliRunner().invoke(command, ["--help"])
+    assert result.exit_code == 0, result.output
+    assert "a state file another user owns or this user may not read" in _flat(result.output)

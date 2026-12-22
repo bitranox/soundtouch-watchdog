@@ -29,8 +29,11 @@ written in Rust, compatible with PEP 621 (`pyproject.toml`)
 
 ## Install uv (if not already installed)
 
+Install uv first, as [uv's own install page](https://docs.astral.sh/uv/getting-started/installation/)
+describes for your system, then check that it runs:
+
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
+uv --version
 ```
 
 ## One-shot run via uvx (no install needed)
@@ -105,7 +108,8 @@ There are two supported routes, and both end up running the same command:
 
 * **systemd**, via the `install-service` command: the primary route on a systemd Linux host.
 * **Docker Compose**, via `docs/examples/compose.yaml`: for a non-systemd Linux host, a NAS, or
-  anywhere Docker is already how services are run here.
+  anywhere Docker is already how services are run here. Docker Desktop for Windows is
+  untested: it may or may not work there.
 
 Upgrading from a release that shipped one `60-watchdog.toml`: `config-deploy` removes the old
 `config.d/60-watchdog.toml` an earlier `config-deploy` wrote, as long as it is byte for byte as
@@ -275,6 +279,14 @@ scratch directory shown as `/etc`):
 
 ```text
 Error: [Errno 13] Permission denied: '/etc/xdg/soundtouch-watchdog/config.toml'
+```
+
+Before the first `serve` starts, refill every preset the way it should be and run `check` as the
+run user until it exits 0. A button already missing on both the speaker and the service at the
+first pass is never reported:
+
+```bash
+sudo -u soundtouch-watchdog soundtouch-watchdog check
 ```
 
 #### 4. Preview with `--print` before writing anything
@@ -595,6 +607,8 @@ sudo docker run --rm --user 0 \
 
 ```bash
 sudo docker compose config -q   # validates, starts nothing
+# refill every preset first, then repeat this until it exits 0
+sudo docker compose run --rm soundtouch-watchdog uvx soundtouch-watchdog==0.4.4 check
 sudo docker compose up -d --force-recreate
 sudo docker compose exec soundtouch-watchdog uvx soundtouch-watchdog==0.4.4 self-check
 ```

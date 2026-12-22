@@ -74,7 +74,7 @@ def cli_release_speaker(ctx: click.Context, device_id: str, as_json: bool) -> No
     (no --json envelope is printed then), 75 the resolver could not answer for
     repair.speaker_service_url's name now and nothing it checks before it runs is wrong; it did
     not run (try again later), 78 configuration (including no state file, a state file another
-    user owns, and a state directory this user may not reach).
+    user owns or this user may not read, and a state directory this user may not reach).
     """
     cli_ctx = get_cli_context(ctx)
     state = StateFileCheck(cli_ctx, command=_COMMAND)
