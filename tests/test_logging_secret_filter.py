@@ -258,7 +258,7 @@ def test_a_percent_sign_beside_a_masked_secret_is_not_read_as_a_format() -> None
     assert _logged("100%% of %s", f"{_SECRET} %s")["message"] == "100% of *** %s"
 
 
-def test_a_message_that_does_not_render_is_passed_on_unchanged() -> None:
+def test_a_message_that_does_not_render_is_passed_on_unchanged_when_it_holds_no_secret() -> None:
     _start_logging()
     record = _LOGGER.makeRecord(
         _LOGGER.name, logging.ERROR, __file__, 1, "%d speakers", ("no number",), None, extra={"error": "kept"}
@@ -269,6 +269,17 @@ def test_a_message_that_does_not_render_is_passed_on_unchanged() -> None:
     assert event["message"].startswith("%d speakers [formatting failed:")
     assert event["extra"]["error"] == "kept"
     assert SecretFilter((_SECRET,)).filter(record) is record
+
+
+def test_a_secret_beside_a_message_that_does_not_render_is_masked() -> None:
+    _start_logging()
+    record = _LOGGER.makeRecord(
+        _LOGGER.name, logging.ERROR, __file__, 1, f"{_SECRET} %d", ("no number",), None, extra={"error": _SECRET}
+    )
+    lib_log_rich.runtime.attach_std_logging().handle(record)
+    [event] = _events()
+    assert event["message"].startswith("*** %d [formatting failed:")
+    assert event["extra"]["error"] == "***"
 
 
 def test_a_field_that_cannot_be_walked_is_masked_whole_and_the_record_kept() -> None:

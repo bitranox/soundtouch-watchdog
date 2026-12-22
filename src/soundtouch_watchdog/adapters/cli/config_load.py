@@ -172,7 +172,8 @@ def start_logging(services: AppServices, config: Config, *, env_file: str | None
     the configuration exits 78 (``check --json`` in its envelope) while one that does not, such as
     ``config-deploy``, still runs and can log. The fallback is lib_log_rich's defaults plus the
     shipped ``scrub_patterns``, so the scrubbing does not rest on the reasoning that every command
-    handling a secret reads the configuration first and stops before it logs anything.
+    handling a secret reads the configuration first and stops before it logs anything. Every other
+    table is kept, since logging masks the secrets the configuration holds.
 
     Args:
         services: The composition's services; ``init_logging`` is the only one used.
@@ -192,7 +193,7 @@ def start_logging(services: AppServices, config: Config, *, env_file: str | None
         refused = describe_rejection(exc, section="lib_log_rich")
     else:
         return ""
-    fallback = Config({"lib_log_rich": {"scrub_patterns": dict(_SHIPPED_SCRUB_PATTERNS)}}, {})
+    fallback = Config({**config.as_dict(), "lib_log_rich": {"scrub_patterns": dict(_SHIPPED_SCRUB_PATTERNS)}}, {})
     try:
         services.init_logging(fallback, dotenv_path=env_file)
     except ValueError:

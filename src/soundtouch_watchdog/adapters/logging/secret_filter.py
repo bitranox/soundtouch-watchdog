@@ -105,17 +105,10 @@ class SecretFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> logging.LogRecord:
         """The record to handle in place of ``record``; never a refusal, and it never raises.
 
-        A record whose message does not render is passed on unchanged, so it fails where it would
-        have failed without the filter.
+        A record whose message does not render keeps its arguments, so it fails where it would have
+        failed without the filter.
         """
-        try:
-            message = record.getMessage()
-        except Exception:
-            return record
-        changes: dict[str, object] = {}
-        masked_message = self._masked_text(message)
-        if masked_message is not message:
-            changes = {"msg": masked_message, "args": ()}
+        changes = self._message_changes(record)
         extras: dict[str, object] = {
             name: value for name, value in record.__dict__.items() if name not in _STANDARD_FIELDS
         }
@@ -124,6 +117,19 @@ class SecretFilter(logging.Filter):
             return record
         standard = {name: value for name, value in record.__dict__.items() if name in _STANDARD_FIELDS}
         return logging.makeLogRecord({**standard, **changes, **masked_extras})
+
+    def _message_changes(self, record: logging.LogRecord) -> dict[str, object]:
+        """The masked message as record fields; empty when the message holds no secret."""
+        args: object = ()
+        try:
+            message = record.getMessage()
+        except Exception:
+            # Its template is still shown beside the formatting failure, so that is masked instead.
+            if not isinstance(record.msg, str):
+                return {}
+            message, args = record.msg, record.args
+        masked = self._masked_text(message)
+        return {} if masked is message else {"msg": masked, "args": args}
 
     def _masked_text(self, text: str) -> str:
         """``text`` with every form replaced; the same object when it holds none."""

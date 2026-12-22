@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import lib_log_rich.runtime
 import pytest
 from lib_layered_config import Config
 
@@ -21,7 +23,7 @@ from soundtouch_watchdog.adapters.cli.config_load import start_logging
 from soundtouch_watchdog.adapters.cli.main import main
 from soundtouch_watchdog.adapters.email.sender import load_email_config_from_dict, send_email, send_notification
 from soundtouch_watchdog.adapters.logging.setup import init_logging
-from soundtouch_watchdog.composition import AppServices, build_testing
+from soundtouch_watchdog.composition import AppServices, build_production, build_testing
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -114,6 +116,19 @@ def test_a_command_that_reads_no_configuration_warns_once_that_logging_fell_back
 
 #: The shipped logging defaults, read as the file the package carries, not through the code under test.
 _SHIPPED_LOGGING = Path(__file__).parents[1] / "src/soundtouch_watchdog/adapters/config/defaultconfig.d/90-logging.toml"
+
+
+def test_the_logging_fallback_still_masks_the_configured_secrets() -> None:
+    """A refused ``[lib_log_rich]`` table says nothing about the secrets, and commands that do not
+    read the configuration run on and log."""
+    secret = "Fake-Pw-91c4e07ab2d6"
+    config = Config({**_BAD_LOGGING, "email": {"smtp_password": secret}}, {})
+    assert start_logging(build_production(), config, env_file=None), "control: the table is refused"
+    logging.getLogger("soundtouch_watchdog.test_fallback").error("refused %s", secret)
+    lib_log_rich.runtime.flush()
+    dump = lib_log_rich.runtime.dump(dump_format="json")
+    assert "refused ***" in dump
+    assert secret not in dump
 
 
 def test_the_logging_fallback_keeps_the_shipped_scrub_patterns() -> None:
