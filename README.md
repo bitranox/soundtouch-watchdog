@@ -259,6 +259,16 @@ and configured - `install-service` on systemd, or the Docker Compose example at
 
 ---
 
+## Claude Code skill
+
+This repository is also a Claude Code plugin with one skill, which helps Claude install and
+configure the watchdog, read its alerts and switch its repairs on. Install it in Claude Code with:
+
+```
+/plugin marketplace add bitranox/soundtouch-watchdog
+/plugin install soundtouch-watchdog
+```
+
 ## Quick Start
 
 ```bash

@@ -6,6 +6,49 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+- The repository is a Claude Code plugin with one skill, `soundtouch-watchdog`, on installing,
+  configuring and running the watchdog: `/plugin marketplace add bitranox/soundtouch-watchdog`,
+  then `/plugin install soundtouch-watchdog`.
+
+### Fixed
+- A configured secret (`[email] smtp_password`, `[watchdog.admin] password`,
+  `[watchdog.heartbeat] secret_url`, `[watchdog.ntfy] token`) is replaced by `***` in log messages
+  and their fields. Only URLs were cut to the host before, so a password a library put into its
+  exception message reached the console, the journal and the ring buffer.
+- A clock-only repair (`[watchdog.repair] kinds` without `account-short`) no longer resolves a
+  `speaker_service_url` left set: only the account repair reads it, so a start no longer waits on
+  DNS for it or exits 75 while the resolver is down.
+- A dry-run clock repair whose `repair_budget_s` is no longer than one clock read
+  (`timeouts.speaker_budget_s`) is refused (exit 78), naming the figure it needs: the step's budget
+  starts before its first re-read, so such a dry run never recorded what it would do.
+- A clock repair report for a clock that held says the next attempt comes only if the clock is
+  reset again; it used to read as if another attempt were planned. The `clock-reset` fix text names
+  every switch the clock repair needs (`enabled`, `clock-reset` in `kinds`, no `dry_run`).
+- A clock repair report shows the next attempt rounded up to the whole minute, never a minute
+  before the window ends; a clock that read the watchdog's time says "the same as the watchdog's
+  time" instead of "0 s ahead of the watchdog's time"; and its `Fix:` line keeps a long
+  `ssh-keygen` command whole instead of cutting it at 300 characters.
+- The clock repair logs why it leaves a speaker alone (its window, an owed report, a clock already
+  right on the re-read), asks the setter for its time sources before it writes its record, and a
+  setter with no source leaves no record. A record dated after this host's time says by how much
+  (its clock went back) instead of "-90 s ago".
+- A speaker that left the site keeps its clock repair record only while a report is owed or its
+  window runs; the record used to stay in the state file for good.
+- A time source named twice in different case is tried once.
+
+### Changed
+- No command the watchdog starts (such as `ssh`, `ssh-keygen` or `systemctl`) sees its own
+  `SOUNDTOUCH_WATCHDOG___*` variables any more, the SMTP password and the ntfy token among them.
+- `[watchdog.repair] enabled = true` with an empty `kinds` is refused (exit 78): such a repair
+  repairs nothing.
+- `[watchdog.ssh] binary` written as a relative path (such as `bin/ssh`) is refused (exit 78):
+  `self-check` would judge it from the directory it runs in, `serve` under systemd from `/`. A
+  program name found on `PATH` or an absolute path is taken as before.
+
+### Removed
+- The template's `rename.sh`, `rename_dry.sh` and `reset_git_history.sh` from the repository root.
+
 ## [0.4.3] - 2026-12-22
 
 ### Fixed
