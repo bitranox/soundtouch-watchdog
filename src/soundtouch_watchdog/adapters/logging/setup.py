@@ -199,8 +199,8 @@ def init_logging(config: Config, *, dotenv_path: str | None = None) -> None:
         invocation; no other line, and no variable that is already set.
         May initialize the global lib_log_rich runtime on first invocation.
         Subsequent calls have no effect.
-        Masks every secret ``config`` holds in each record on its way to the runtime
-        (:mod:`.secret_filter`).
+        Takes control characters out of each record on its way to the runtime
+        (:mod:`.control_filter`) and masks every secret ``config`` holds (:mod:`.secret_filter`).
 
     Note:
         This function is safe to call multiple times. The first call loads .env
