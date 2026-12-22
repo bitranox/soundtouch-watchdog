@@ -108,8 +108,9 @@ There are two supported routes, and both end up running the same command:
 
 * **systemd**, via the `install-service` command: the primary route on a systemd Linux host.
 * **Docker Compose**, via `docs/examples/compose.yaml`: for a non-systemd Linux host, a NAS, or
-  anywhere Docker is already how services are run here. Docker Desktop for Windows is
-  untested: it may or may not work there.
+  anywhere Docker is already how services are run here. It also works in Docker Desktop for
+  Windows, but only while a user is signed in there ("Docker Desktop for Windows", at the end of
+  Route B).
 
 Upgrading from a release that shipped one `60-watchdog.toml`: `config-deploy` removes the old
 `config.d/60-watchdog.toml` an earlier `config-deploy` wrote, as long as it is byte for byte as
@@ -670,6 +671,38 @@ repair under Compose reports `ssh-missing` in `self-check` because the image has
 only looks the program up, so an image that adds ssh but no passwd entry passes it, and every
 attempt then ends with ssh's exit 255 ("No user exists for uid 10001"). `compose.yaml`'s header
 carries a recipe for a derived image that adds all three.
+
+#### Docker Desktop for Windows
+
+Route B runs in Docker Desktop for Windows with its default WSL 2 engine (tried on Windows 11). The
+catch is when it runs: Docker Desktop is a program of the signed-in user. **Signing out stops the
+watchdog, and by default nothing starts it again after a restart of Windows.** For a watchdog that
+has to run all the time, use a small Linux box or a Linux Docker host. If a Windows computer is what
+you have:
+
+* Turn on Docker Desktop's setting that starts it when you sign in. It is off after the
+  installation. With it on, the container comes back a few minutes after you sign in.
+* Stay signed in; locking the screen is not signing out. While the computer sleeps, nothing is
+  watched.
+* Set up the heartbeat (`[watchdog.heartbeat]`): its service tells you when the watchdog has gone
+  quiet, which the watchdog itself cannot do.
+
+The files go into a folder in your user profile. In PowerShell, from the checkout:
+
+```powershell
+$dir = "$HOME\soundtouch-watchdog"
+New-Item -ItemType Directory -Force "$dir\config"
+Copy-Item docs\examples\compose.yaml $dir
+Copy-Item docs\examples\soundtouch-watchdog.env.example "$dir\soundtouch-watchdog.env"
+notepad "$dir\soundtouch-watchdog.env"
+notepad "$dir\config\config.toml"
+cd $dir
+```
+
+Then run the `docker` commands above without `sudo`, the `docker run ... chown` one on a single line
+(PowerShell does not continue a line at `\`). Windows line endings in the three files do no harm. The
+file modes above do not apply: the container sees every mounted file as readable, and what keeps the
+env file from other users of the computer is the folder it is in.
 
 ---
 

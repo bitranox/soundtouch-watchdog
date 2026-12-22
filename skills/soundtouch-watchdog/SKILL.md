@@ -56,8 +56,10 @@ owner makes the fix. The four repairs are opt-in and each starts as a dry run (s
 
 It runs on Linux only and needs Python 3.15 (uv downloads it: every install line passes
 `--python 3.15`). There is no Windows or macOS install and no Windows service. A Windows or Mac
-owner runs it on a small Linux box or on a Linux Docker host. Docker Desktop for Windows is
-untested: route B may or may not work there.
+owner runs it on a small Linux box or on a Linux Docker host. Route B also works in Docker Desktop
+for Windows, but only while a user is signed in: signing out stops it, and Docker Desktop does not
+start by itself unless its start-at-sign-in setting is turned on (INSTALL.md, "Docker Desktop for
+Windows"). Offer it only when there is no Linux host, and with the heartbeat set up.
 
 | The host                                            | Route                                                       |
 |-----------------------------------------------------|-------------------------------------------------------------|
