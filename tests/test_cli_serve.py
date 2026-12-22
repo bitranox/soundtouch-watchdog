@@ -7,6 +7,7 @@ double raises SIGTERM (or SIGINT) in the process while the first pass is deliver
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import logging
@@ -182,6 +183,64 @@ def test_serve_exits_75_when_no_notifier_takes_the_start_message(
     store = FileStateStore(state_file(load_watchdog_settings(data).state), clock=FixedClock(NOW), create=False)
     with store.lock(timeout_s=0):
         assert store.load().watch.last_pass_at is None
+
+
+_SECRET = "Fake-Pw-3c7a19e5d0b8"
+
+
+def _errors(stderr: str) -> list[str]:
+    return [line for line in stderr.splitlines() if line.startswith("Error:")]
+
+
+def test_a_start_message_no_notifier_takes_ends_serve_with_75_and_shows_no_configured_secret(
+    cli_runner: CliRunner, home_site: FakeSite, tmp_path: Path
+) -> None:
+    # Under systemd stderr is the journal, which the log's own masking never sees.
+    data = {**_data(tmp_path), "email": {"smtp_password": _SECRET}}
+    reason = f"smtp.example: 535 no user {_SECRET[:6]}\x00{_SECRET[6:]}\nError: forged"
+    ntfy = SpyNotifier("ntfy", fails_with=reason)
+    result = cli_runner.invoke(cli_mod.cli, ["serve"], obj=_factory(home_site, data, notifiers=(ntfy,)))
+    assert result.exit_code == 75, result.output
+    [error] = _errors(result.stderr)
+    assert "(ntfy: smtp.example: 535 no user *** Error: forged)" in error
+
+
+@pytest.mark.parametrize("at_the_loop", [False, True], ids=["the check before the start", "the start itself"])
+def test_a_refused_state_shows_no_configured_secret(
+    cli_runner: CliRunner, home_site: FakeSite, tmp_path: Path, *, at_the_loop: bool
+) -> None:
+    data = {**_data(tmp_path, state={"directory": str(tmp_path / _SECRET)}), "email": {"smtp_password": _SECRET}}
+    path = state_file(load_watchdog_settings(data).state)
+    first = contextlib.ExitStack()
+
+    class LateLoop:
+        """serve's loop, before which another serve takes the lock once the check has passed."""
+
+        def __init__(self, loop: ServeLoop) -> None:
+            self._loop = loop
+            self.check_instance = loop.check_instance
+
+        def run(self, stop: Any) -> None:
+            first.enter_context(serve_instance_lock(path))
+            self._loop.run(stop)
+
+    def services() -> AppServices:
+        built = _factory(home_site, data, notifiers=(SpyNotifier("ntfy"),))()
+
+        def late_loop(*args: Any, **kwargs: Any) -> Any:
+            return LateLoop(built.serve_loop(*args, **kwargs))
+
+        return dataclasses.replace(built, serve_loop=late_loop) if at_the_loop else built
+
+    with first:
+        if not at_the_loop:
+            first.enter_context(serve_instance_lock(path))
+        result = cli_runner.invoke(cli_mod.cli, ["serve"], obj=services)
+    assert result.exit_code == 78, result.output
+    [error] = _errors(result.stderr)
+    assert error.startswith("Error: serve already runs for ")
+    assert "***" in error
+    assert _SECRET not in result.output
 
 
 def _started_logged(caplog: pytest.LogCaptureFixture) -> bool:

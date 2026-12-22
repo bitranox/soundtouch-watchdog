@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 import rich_click as click
 
+from soundtouch_watchdog.adapters.logging.secret_filter import masked_line
 from soundtouch_watchdog.domain.errors import (
     ServeAlreadyRunsError,
     StartMessageUndeliveredError,
@@ -69,9 +70,9 @@ def cli_serve(ctx: click.Context) -> None:
         with logged_and_stoppable("serve") as stop:
             loop.run(stop)
     except _STATE_REFUSALS as exc:
-        _refuse_state(ctx, exc)
+        _refuse_state(ctx, _shown(exc, cli_ctx))
     except StartMessageUndeliveredError as exc:
-        safe_console.echo(f"Error: {exception_text(exc)}", err=True)
+        safe_console.echo(f"Error: {_shown(exc, cli_ctx)}", err=True)
         ctx.exit(ExitCode.TEMPORARY_FAILURE)
     ctx.exit(ExitCode.SUCCESS)
 
@@ -91,10 +92,16 @@ def _start_problems(cli_ctx: CLIContext, settings: WatchdogSettings) -> tuple[st
             # the lookup's) leaves no state directory or lock file: only its start makes them.
             cli_ctx.services.serve_loop(settings, notifiers=()).check_instance()
     except _STATE_REFUSALS as exc:
-        return (*problems, exception_text(exc))
+        return (*problems, _shown(exc, cli_ctx))
     return problems
 
 
-def _refuse_state(ctx: click.Context, exc: Exception) -> NoReturn:
+def _shown(exc: Exception, cli_ctx: CLIContext) -> str:
+    # Under systemd serve's stderr is the journal, which the logging handler's masking never sees,
+    # and a relay can echo the password it refused.
+    return masked_line(exception_text(exc), cli_ctx.config)
+
+
+def _refuse_state(ctx: click.Context, problem: str) -> NoReturn:
     """One ``Error:`` line naming the refusal, and exit 78: every refusal in ``_STATE_REFUSALS``."""
-    refuse(ctx, exception_text(exc), kind=ERROR_KIND_CONFIG, code=ExitCode.CONFIG_ERROR, as_json=False, command="serve")
+    refuse(ctx, problem, kind=ERROR_KIND_CONFIG, code=ExitCode.CONFIG_ERROR, as_json=False, command="serve")
