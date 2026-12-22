@@ -13,8 +13,8 @@ from soundtouch_watchdog.domain.clock_repair import (
     ClockRepairRecord,
     ClockRepairResult,
     ClockSetAttempt,
+    ahead_times_noted,
     clock_candidates,
-    future_times_reset,
     interrupt_stale,
     judge_budget_stop,
     judge_clock,
@@ -368,7 +368,7 @@ def test_a_record_dated_after_now_holds_the_speaker_and_says_so_without_a_negati
     refusal = _plan(record=_record(ClockRepairResult.HELD, at=NOW + 90, reported=True))
     assert _reason(refusal) is RefusalReason.IN_WINDOW
     assert isinstance(refusal, Refusal)
-    assert refusal.detail == "the last attempt is dated 90 s after this host's time (its clock went back)"
+    assert refusal.detail == "the last attempt is dated 90 s after this host's time (its clock was ahead or is behind)"
 
 
 def test_a_record_dated_now_is_zero_seconds_ago() -> None:
@@ -377,21 +377,52 @@ def test_a_record_dated_now_is_zero_seconds_ago() -> None:
     assert refusal.detail == "the last attempt was 0 s ago"
 
 
+def _ahead(result: ClockRepairResult, *, by: int = 90) -> ClockRepairRecord:
+    last = NOW + by if result is NC else None
+    return replace(_record(result, at=NOW + by, reported=True), not_connected_reported_at=last)
+
+
+def _noted(record: ClockRepairRecord, *, now: int) -> ClockRepairRecord:
+    return ahead_times_noted({GONE: record}, now=now)[GONE]
+
+
 @pytest.mark.parametrize("result", list(ClockRepairResult), ids=[result.value for result in ClockRepairResult])
-@pytest.mark.parametrize("reported", [True, False], ids=["reported", "owed"])
-def test_a_record_dated_after_now_is_counted_as_just_now(result: ClockRepairResult, *, reported: bool) -> None:
-    ahead = replace(_record(result, at=NOW + 90, reported=reported), not_connected_reported_at=NOW + 60)
-    records = {GONE: ahead}
-    assert future_times_reset(records, now=NOW) == {GONE: replace(ahead, at=NOW, not_connected_reported_at=NOW)}
-    assert records == {GONE: ahead}, "the input is untouched"
+def test_a_record_dated_after_now_keeps_its_times_and_counts_from_the_first_pass_that_saw_it(
+    result: ClockRepairResult,
+) -> None:
+    ahead = _ahead(result)
+    first = _noted(ahead, now=NOW)
+    assert first == replace(ahead, ahead_since=NOW)
+    assert _noted(first, now=NOW + 60).ahead_since == NOW, "a later pass does not start it again"
+    assert _noted(first, now=NOW - 60).ahead_since == NOW - 60, "never later than the clock itself"
+    assert _noted(first, now=NOW + 90) == ahead, "reached: its own time counts again"
 
 
-def test_a_record_dated_now_or_earlier_keeps_its_times() -> None:
+def test_a_record_dated_now_or_earlier_is_left_as_it_is() -> None:
     records = {
         GONE: _reported_nc(at=NOW, last=NOW - 5),
-        FINDING.subject: _record(ClockRepairResult.HELD, at=NOW - 9),
+        FINDING.subject: _record(ClockRepairResult.HELD, at=NOW),
+        # Never reported: there is no time it could keep the next report back from.
+        "F0F0000000FE": _reported_nc(at=NOW + 90, last=None),
     }
-    assert future_times_reset(records, now=NOW) == records
+    assert ahead_times_noted(records, now=NOW) == records
+
+
+@pytest.mark.parametrize("result", [NC, ClockRepairResult.HELD], ids=["report", "window"])
+@pytest.mark.parametrize(("later_s", "held"), [(0, True), (WINDOW - 1, True), (WINDOW, False)])
+def test_a_departed_speaker_s_record_dated_ahead_is_kept_a_window_from_when_it_was_seen(
+    result: ClockRepairResult, later_s: int, *, held: bool
+) -> None:
+    records = {GONE: replace(_ahead(result, by=10 * WINDOW), ahead_since=NOW)}
+    kept = kept_records(records, known=frozenset(), now=NOW + later_s, window_s=WINDOW)
+    assert (GONE in kept) is held
+
+
+def test_a_record_s_own_time_counts_from_the_moment_it_is_reached_during_a_pass() -> None:
+    # Noted a whole window ago by a clock that ran behind, which was put right after this pass noted it.
+    record = replace(_ahead(ClockRepairResult.HELD), ahead_since=NOW - WINDOW)
+    assert isinstance(_plan(record=record), ClockPlan)
+    assert _reason(_plan(record=replace(record, at=NOW))) is RefusalReason.IN_WINDOW
 
 
 # --- which records the state keeps -----------------------------------------------------------------

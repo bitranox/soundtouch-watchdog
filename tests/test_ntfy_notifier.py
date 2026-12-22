@@ -174,9 +174,16 @@ def test_a_digest_over_ntfys_size_limit_is_cut_at_a_line_and_says_how_many_lines
     _assert_cut_at_a_line(lines, message)
 
 
-def test_an_overlong_fix_of_a_clock_repair_leaves_room_for_the_lines_after_it(httpserver: HTTPServer) -> None:
+@pytest.mark.parametrize("letter", ["d", "\u5bb6"], ids=["ASCII", "3 bytes each"])
+def test_an_overlong_fix_of_a_clock_repair_leaves_room_for_the_lines_after_it(
+    httpserver: HTTPServer, letter: str
+) -> None:
     # A line that does not fit is dropped with every line after it.
-    fix = "the speaker's ssh host key changed; if it was reset, run: ssh-keygen -R 192.0.2.11 -f /" + "d" * 4000 + "/kh"
+    fix = (
+        "the speaker's ssh host key changed; if it was reset, run: ssh-keygen -R 192.0.2.11 -f /"
+        + letter * 4000
+        + "/kh"
+    )
     record = ClockRepairRecord(
         at=1_790_519_120,
         result=ClockRepairResult.NOT_CONNECTED,
@@ -193,7 +200,7 @@ def test_an_overlong_fix_of_a_clock_repair_leaves_room_for_the_lines_after_it(ht
     assert message is not None
     shown = _text(_publish(httpserver, message), "message").split("\n")
     [fix_line] = [line for line in shown if line.startswith("    Fix: ")]
-    assert fix_line.endswith("d...")
+    assert fix_line.endswith(f"{letter}...")
     assert shown[-1] == "    Next attempt: on the next pass"
 
 

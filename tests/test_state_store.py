@@ -578,6 +578,40 @@ def test_a_state_without_account_repairs_saves_only_the_keys_the_previous_build_
     assert set(pydantic_core.from_json(store.path.read_bytes())) == _PREVIOUS_BUILD_KEYS
 
 
+def _saved_clock_repair(store: FileStateStore, record: ClockRepairRecord) -> dict[str, object]:
+    with store.lock():
+        store.save(replace(StoredState.fresh(), clock_repairs={"F0F000000001": record}))
+    return pydantic_core.from_json(store.path.read_bytes())["clock_repairs"]["F0F000000001"]
+
+
+def test_a_clock_repair_not_dated_ahead_is_saved_with_only_the_keys_the_previous_build_reads(tmp_path: Path) -> None:
+    store = _created(tmp_path)
+    saved = _saved_clock_repair(store, HELD_REPAIR)
+    assert set(saved) == {
+        "at",
+        "result",
+        "clock_before",
+        "source",
+        "clock_after",
+        "detail",
+        "reported",
+        "fix",
+        "not_connected_reported_at",
+    }
+    # Such a file, which the previous build writes too, loads with nothing noted.
+    with store.lock():
+        assert store.load().clock_repairs["F0F000000001"] == HELD_REPAIR
+    assert _moved_aside(store) == []
+
+
+def test_a_clock_repair_dated_ahead_keeps_when_that_was_first_seen(tmp_path: Path) -> None:
+    store = _created(tmp_path)
+    noted = replace(HELD_REPAIR, ahead_since=1700)
+    assert _saved_clock_repair(store, noted)["ahead_since"] == 1700
+    with store.lock():
+        assert store.load().clock_repairs["F0F000000001"] == noted
+
+
 #: Account repair states that each hold one thing, and so must be written.
 _ONE_PIECE = {
     "latch": AccountRepairs(records={}, views={}, latch=ACCOUNT_REPAIRS.latch),

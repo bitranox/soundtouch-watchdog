@@ -143,6 +143,19 @@ def test_a_fix_naming_a_long_state_directory_is_shown_whole() -> None:
     assert f"    Fix: {fix}" in lines
 
 
+@pytest.mark.parametrize("letter", ["d", "\u00fc", "\u5bb6", "\U0001f50a"], ids=["1 byte", "2", "3", "4"])
+def test_a_long_fix_is_cut_at_2000_bytes_between_two_characters(letter: str) -> None:
+    fix = "run: ssh-keygen -f /" + letter * 2000
+    [shown] = [line for line in _body(_report(replace(NOT_CONNECTED, fix=fix))).splitlines() if "Fix:" in line]
+    kept = shown.removeprefix("    Fix: ")
+    assert 2000 - len(letter.encode()) < len(kept.encode()) <= 2000
+    assert fix.startswith(kept.removesuffix("..."))
+
+
+def test_a_fix_naming_a_path_that_is_not_unicode_does_not_stop_the_report() -> None:
+    assert "    Fix: run: /\udce9" in _body(_report(replace(NOT_CONNECTED, fix="run: /\udce9"))).splitlines()
+
+
 def test_a_clock_read_at_the_watchdog_s_own_time_is_not_called_ahead() -> None:
     lines = _body(_report(replace(HELD, clock_before=AT))).splitlines()
     assert "    Clock before: 2026-09-27 14:25:20 UTC, the same as the watchdog's time" in lines

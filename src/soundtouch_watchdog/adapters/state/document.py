@@ -158,6 +158,8 @@ class ClockRepairDoc(_Stored, frozen=True, extra="forbid"):
     # A record saved before not-connected repeats were rate-limited has none: its next
     # not-connected attempt is reported.
     not_connected_reported_at: StrictInt | None = None
+    # Written only while the record is dated after the host's clock (StateDocument.saved_form).
+    ahead_since: StrictInt | None = None
 
 
 class HeldMessageDoc(_Stored, frozen=True, extra="forbid"):
@@ -371,12 +373,12 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
         ``start_floors`` while no notifier was sent or held a start message,
         ``account_repairs`` while it holds nothing, its ``wedges`` while no speaker was pressed,
         its ``presence`` while the short repair keeps none, a record's ``kind`` while it is
-        ``account-short`` and its ``not_held`` while it names no speaker. The builds before the
-        database check, the start floor, account repair, the wedge repair and the short repair read the file with
-        ``extra="forbid"``, so a file carrying such a key, even empty, would be set aside as
-        corrupt after a rollback to them; loading supplies the default again. The keys are excluded
-        by name: ``exclude_defaults`` would also drop the defaulted fields those builds always
-        write.
+        ``account-short`` and its ``not_held`` while it names no speaker, and a clock repair's
+        ``ahead_since`` while the record is not dated after the host's clock. The builds before
+        each of them read the file with ``extra="forbid"``, so a file carrying such a key, even
+        empty, would be set aside as corrupt after a rollback to them; loading supplies the default
+        again. The keys are excluded by name: ``exclude_defaults`` would also drop the defaulted
+        fields those builds always write.
 
         Returns:
             The document dumped in JSON mode, without each key above while it is empty.
@@ -391,6 +393,9 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
         left_out: dict[str, Any] = {"db_corrupt_notice": True} if self.db_corrupt_notice is None else {}
         if not self.start_floors:
             left_out["start_floors"] = True
+        left_out["clock_repairs"] = {
+            device_id: {"ahead_since"} for device_id, doc in self.clock_repairs.items() if doc.ahead_since is None
+        }
         left_out["account_repairs"] = _repairs_left_out(self.account_repairs)
         return self.model_dump(mode="json", exclude=left_out)
 
@@ -571,6 +576,7 @@ def _clock_repair_doc(record: ClockRepairRecord) -> ClockRepairDoc:
         reported=record.reported,
         fix=record.fix,
         not_connected_reported_at=record.not_connected_reported_at,
+        ahead_since=record.ahead_since,
     )
 
 
@@ -585,6 +591,7 @@ def _clock_repair(doc: ClockRepairDoc) -> ClockRepairRecord:
         reported=doc.reported,
         fix=doc.fix,
         not_connected_reported_at=doc.not_connected_reported_at,
+        ahead_since=doc.ahead_since,
     )
 
 

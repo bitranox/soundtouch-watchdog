@@ -16,7 +16,7 @@ line of its own, so its own field's bound is the only one that can cut it), the 
 verified clock after, the result, and when the speaker may be tried again (the domain's window
 decision, :func:`~.clock_repair.starts_window`). Every field that came from elsewhere is stripped
 of control characters and bounded: the fix at :data:`_FIX_LIMIT`, so that its command stays whole
-with paths of up to 850 characters, every other one by :func:`~.digest.clean_field`.
+with paths of up to 850 bytes, every other one by :func:`~.digest.clean_field`.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from .clock_repair import ClockRepairResult, report_owed, starts_window
 from .digest import FIELD_LIMIT, Message, clean_field, shown_not_before
 from .mail_document import Repair, Repairs
 from .repair_message import ReportSection, with_report_section
-from .text import clip, strip_control_characters
+from .text import clip_bytes, strip_control_characters
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -41,10 +41,11 @@ __all__ = ["ClockReport", "RepairKey", "mark_reported", "owed_reports", "with_cl
 
 _NOT_READ = "not read"
 _UNITS = ((86_400, "d"), (3600, "h"), (60, "min"), (1, "s"))
-#: The bound of the ``Fix:`` line: room for the two paths the fix names (the ``ssh-keygen`` beside the
-#: configured ssh, and ``known_hosts`` in the state directory) at 850 characters each, besides its
-#: sentence and the speaker's address, which one field holds. An ntfy message holds 3840 bytes and
-#: loses a line that does not fit with every line after it, so a longer line would hide the rest.
+#: The bound of the ``Fix:`` line in bytes of UTF-8, which is what ntfy counts: room for the two paths
+#: the fix names (the ``ssh-keygen`` beside the configured ssh, and ``known_hosts`` in the state
+#: directory) at 850 bytes each, besides its sentence and the speaker's address, which one field
+#: holds. An ntfy message holds 3840 bytes and loses a line that does not fit with every line after
+#: it, so a longer line would hide the rest.
 _FIX_LIMIT = 2 * 850 + FIELD_LIMIT
 
 
@@ -101,7 +102,7 @@ def owed_reports(
             device_id=device_id,
             speaker=names.get(device_id, device_id),
             record=record,
-            window_ends_at=record.at + window_s if starts_window(record) else None,
+            window_ends_at=_window_ends_at(record, window_s),
         )
         for device_id, record in sorted(records.items())
         if report_owed(record)
@@ -157,6 +158,11 @@ def mark_reported(
     }
 
 
+def _window_ends_at(record: ClockRepairRecord, window_s: int) -> int | None:
+    start = record.counts_from if starts_window(record) else None
+    return None if start is None else start + window_s
+
+
 def _carried(device_id: str, record: ClockRepairRecord, settled: frozenset[RepairKey]) -> bool:
     return RepairKey(device_id, record.at) in settled and record.result is not ClockRepairResult.IN_PROGRESS
 
@@ -171,7 +177,7 @@ def _repair(report: ClockReport, tz: tzinfo | None) -> Repair:
         dry_run=record.result is ClockRepairResult.DRY_RUN,
         clock_before=_before(record),
         tried=clean_field(record.detail),
-        fix=None if record.fix is None else clip(strip_control_characters(record.fix), _FIX_LIMIT),
+        fix=None if record.fix is None else clip_bytes(strip_control_characters(record.fix), _FIX_LIMIT),
         source="none" if record.source is None else clean_field(record.source),
         clock_after=_NOT_READ if record.clock_after is None else _utc(record.clock_after),
         next_attempt=_next_attempt(report.window_ends_at, tz, held=record.result is ClockRepairResult.HELD),

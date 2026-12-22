@@ -33,7 +33,7 @@ import httpx2
 import pydantic_core
 
 from soundtouch_watchdog.domain.notify import SendOutcome
-from soundtouch_watchdog.domain.text import exception_text, strip_control_characters
+from soundtouch_watchdog.domain.text import clip_bytes, exception_text, strip_control_characters
 
 from ..deadline_transport import DeadlineTransport, bounded_by
 from ..http_body import UNENCODED, BodyDeadlineError, BodyRefusedError, Deadline, read_capped
@@ -121,7 +121,7 @@ def _payload(message: Message, settings: NtfySettings) -> bytes:
     lines = [strip_control_characters(line) for line in message.body.split("\n")]
     document: dict[str, object] = {
         "topic": settings.topic,
-        "title": _cut_to_bytes(strip_control_characters(message.subject), _MAX_TITLE_BYTES),
+        "title": clip_bytes(strip_control_characters(message.subject), _MAX_TITLE_BYTES),
         "message": "",
         "priority": settings.urgent_priority if message.urgent else settings.default_priority,
         "tags": list(settings.urgent_tags if message.urgent else settings.default_tags),
@@ -205,20 +205,6 @@ def _cut_note(missing: int) -> str:
     if missing:
         return f"{_CUT} {missing} more line(s) not shown (ntfy size limit)"
     return f"{_CUT} cut to fit (ntfy size limit)"
-
-
-def _cut_to_bytes(text: str, limit: int) -> str:
-    """``text`` within ``limit`` UTF-8 bytes, cut on a character and marked ``...`` when too long.
-
-    Examples:
-        >>> _cut_to_bytes("K\u00fcche", 6), _cut_to_bytes("K\u00fcche", 5)
-        ('K\u00fcche', 'K...')
-    """
-    encoded = text.encode("utf-8")
-    if len(encoded) <= limit:
-        return text
-    # A cut inside a character leaves an incomplete sequence at the end; "ignore" drops it.
-    return encoded[: limit - len(_CUT)].decode("utf-8", "ignore") + _CUT
 
 
 def _headers(settings: NtfySettings) -> dict[str, str]:

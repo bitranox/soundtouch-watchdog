@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, fields, replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import httpx2
@@ -56,6 +57,7 @@ from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.shell import RunEnd, SpeakerAddress
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from soundtouch_watchdog.application.ports import ClockSetter, StateStore
@@ -1115,7 +1117,7 @@ def _fix_sentence(ip: str, state_dir: Path) -> str:
     return f"the speaker's ssh host key changed; if it was reset, run: {forget}"
 
 
-# --- a record dated ahead of the host's clock counts as just now ---------------------------------
+# --- a host clock that was ahead or is behind: a record is dated after the host's time ------------
 
 #: How far this host's clock ran ahead before it was corrected: longer than several windows.
 SKEW_S = 10 * WINDOW_S
@@ -1147,15 +1149,15 @@ def test_a_repair_dated_ahead_holds_the_speaker_one_window_from_the_correction(
     rig = _rig(home_site, _settings(tmp_path))
     _store_records(rig, {ONE: _dated_ahead(R.DID_NOT_HOLD, reported=True)})
     tried: list[int] = []
-    # The hold must not restart on every pass: the corrected time is the one the state keeps.
+    # The hold must not restart on every pass: the first pass that saw it ahead is kept in the state.
     for later in (0, STEP_S, WINDOW_S - 1, WINDOW_S):
         rig.reset_every_clock()
         setter = rig.setter()
         rig.run(setter, at=NOW + later)
         if "192.0.2.11" in [ip for ip, _source in setter.calls]:
             tried.append(later)
-        elif later < WINDOW_S:
-            assert rig.records()[ONE].at == NOW
+        else:
+            assert (rig.records()[ONE].at, rig.records()[ONE].ahead_since) == (NOW + SKEW_S, NOW)
     assert tried == [WINDOW_S]
 
 
@@ -1179,10 +1181,10 @@ def test_an_unreported_repair_dated_ahead_is_reported_once_and_settled_by_its_de
     rig = _rig(home_site, _settings(tmp_path))
     _store_records(rig, {ONE: _dated_ahead(stored, reported=False)})
     outcome = rig.run(_never_gets_in(rig))
-    assert _owed(outcome) == [(ONE, NOW)]
+    assert _owed(outcome) == [(ONE, NOW + SKEW_S)]
     rig.reports_delivered(outcome)
     settled = rig.records()[ONE]
-    assert (settled.at, settled.result, settled.reported) == (NOW, shown, True)
+    assert (settled.at, settled.result, settled.reported) == (NOW + SKEW_S, shown, True)
 
 
 def test_a_departed_speaker_s_record_dated_ahead_goes_a_window_after_the_correction(
@@ -1195,6 +1197,94 @@ def test_a_departed_speaker_s_record_dated_ahead_goes_a_window_after_the_correct
         rig.run(rig.setter(), at=NOW + later)
         kept.append(GONE in rig.records())
     assert kept == [True, True, False]
+
+
+def test_the_report_of_a_repair_dated_ahead_names_the_real_offset_and_the_end_of_the_hold(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    # The host's clock was two days ahead when it was compared with the speaker's.
+    rig = _rig(home_site, _settings(tmp_path))
+    at = NOW + 2 * 86_400
+    _store_records(rig, {ONE: replace(_dated_ahead(R.DID_NOT_HOLD, reported=False), at=at, clock_before=NOW)})
+    outcome = rig.run(rig.setter())
+    message = with_clock_reports(None, [r for r in outcome.clock_reports if r.device_id == ONE], site="home", tz=UTC)
+    assert message is not None
+    assert ", 2 d behind the watchdog's time" in message.body
+    ends = datetime.fromtimestamp(NOW + WINDOW_S + 59, tz=UTC).strftime("%Y-%m-%d %H:%M UTC")
+    assert f"Next attempt: not before {ends}" in message.body
+
+
+def _reports_at(rig: Rig, offsets: tuple[int, ...]) -> list[int]:
+    """The offsets from ``NOW`` whose pass owed a not-connected report; each is delivered at once."""
+    reported: list[int] = []
+    for offset in offsets:
+        outcome = rig.run(_never_gets_in(rig), at=NOW + offset)
+        reported.extend(offset for _ in _owed(outcome))
+        rig.reports_delivered(outcome)
+    return reported
+
+
+def _repairs_at(rig: Rig, offsets: tuple[int, ...]) -> list[int]:
+    """The offsets from ``NOW`` whose pass set the clock, which is reset again before every pass."""
+    repaired: list[int] = []
+    for offset in offsets:
+        rig.reset_every_clock()
+        setter = rig.setter()
+        outcome = rig.run(setter, at=NOW + offset)
+        repaired.extend(offset for ip, _source in setter.calls if ip == "192.0.2.11")
+        rig.reports_delivered(outcome)
+    return repaired
+
+
+_BEHIND = -5 * WINDOW_S
+_AHEAD = SKEW_S
+#: What the host's clock reads on each pass, and on which of them a speaker's turn comes.
+_CLOCKS = {
+    "behind for one pass": ((0, _BEHIND, 600, WINDOW_S - 1, WINDOW_S), [0, WINDOW_S]),
+    "behind for some passes": ((0, _BEHIND, _BEHIND + WINDOW_S - 1, WINDOW_S - 1, WINDOW_S), [0, WINDOW_S]),
+    "behind for longer than the window": (
+        (0, _BEHIND, _BEHIND + 600, _BEHIND + WINDOW_S, _BEHIND + WINDOW_S + 600, _BEHIND + 2 * WINDOW_S),
+        [0, _BEHIND + WINDOW_S, _BEHIND + 2 * WINDOW_S],
+    ),
+    # The limit of a wall clock: the turn taken while it was behind is dated behind as well, so once
+    # it is right again that turn looks older than it is.
+    "behind for longer than the window, then corrected": (
+        (0, _BEHIND, _BEHIND + WINDOW_S, WINDOW_S + 600, 2 * WINDOW_S + 599, 2 * WINDOW_S + 600),
+        [0, _BEHIND + WINDOW_S, WINDOW_S + 600, 2 * WINDOW_S + 600],
+    ),
+    "falling back further": ((0, -600, _BEHIND, _BEHIND + WINDOW_S - 1, _BEHIND + WINDOW_S), [0, _BEHIND + WINDOW_S]),
+    "ahead, then corrected": ((_AHEAD, 0, 600, WINDOW_S - 1, WINDOW_S, WINDOW_S + 600), [_AHEAD, WINDOW_S]),
+    "ahead, corrected, ahead again": (
+        (_AHEAD, 0, _AHEAD + 600, _AHEAD + WINDOW_S - 1, _AHEAD + WINDOW_S),
+        [_AHEAD, _AHEAD + WINDOW_S],
+    ),
+    "ahead, corrected, ahead, corrected": (
+        (_AHEAD, 0, _AHEAD + 600, 1200, 1200 + WINDOW_S - 1, 1200 + WINDOW_S),
+        [_AHEAD, 1200 + WINDOW_S],
+    ),
+    "small steps around the record": ((0, -1, 0, 1, -1, -2, WINDOW_S - 3, WINDOW_S - 1, WINDOW_S), [0, WINDOW_S]),
+}
+
+
+@pytest.mark.parametrize("turns_at", [_reports_at, _repairs_at], ids=["reports", "repairs"])
+@pytest.mark.parametrize(("offsets", "turns"), list(_CLOCKS.values()), ids=list(_CLOCKS))
+def test_a_wrong_host_clock_gives_a_speaker_one_turn_per_window(
+    home_site: FakeSite,
+    tmp_path: Path,
+    turns_at: Callable[[Rig, tuple[int, ...]], list[int]],
+    offsets: tuple[int, ...],
+    turns: list[int],
+) -> None:
+    assert turns_at(_rig(home_site, _settings(tmp_path)), offsets) == turns
+
+
+@pytest.mark.parametrize("offsets", [entry[0] for entry in _CLOCKS.values()], ids=list(_CLOCKS))
+def test_an_undelivered_report_stays_owed_under_its_own_time_whatever_the_host_clock_does(
+    home_site: FakeSite, tmp_path: Path, offsets: tuple[int, ...]
+) -> None:
+    rig = _rig(home_site, _settings(tmp_path))
+    owed = [_owed(rig.run(_never_gets_in(rig), at=NOW + offset)) for offset in offsets]
+    assert owed == [[(ONE, NOW + offsets[0])]] * len(offsets)
 
 
 # --- what the log says, a setter with no source, departed speakers -----------------------------------

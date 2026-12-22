@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 __all__ = [
     "clip",
+    "clip_bytes",
     "describe_exception",
     "exception_text",
     "is_control_character",
@@ -99,6 +100,28 @@ def clip(text: str, limit: int) -> str:
         ('Kitchen', 'Living ...')
     """
     return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def clip_bytes(text: str, limit: int) -> str:
+    """Cut ``text`` to at most ``limit`` bytes of UTF-8, between two characters, marking a cut with ``...``.
+
+    Args:
+        text: The text to bound.
+        limit: The most bytes kept; at least 7, so a cut still shows one character of any script.
+
+    Returns:
+        ``text`` unchanged when it fits, else as many whole characters as fit before the ``...``.
+
+    Examples:
+        >>> clip_bytes("K\u00fcche", 6), clip_bytes("K\u00fcche", 5)
+        ('K\u00fcche', 'K...')
+    """
+    # surrogatepass: a path that is not UTF-8 holds lone surrogates, which the strict default refuses.
+    encoded = text.encode("utf-8", "surrogatepass")
+    if len(encoded) <= limit:
+        return text
+    # A cut inside a character leaves an incomplete sequence at the end; "ignore" drops it.
+    return encoded[: limit - 3].decode("utf-8", "ignore") + "..."
 
 
 def plural(count: int, word: str) -> str:

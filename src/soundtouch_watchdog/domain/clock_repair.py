@@ -6,8 +6,13 @@ only an attempt where ssh got in and ntpd ran on some source starts one. A speak
 attempt is still owed its report is not tried again until a notifier took that report: the state
 keeps one record per speaker, and a new attempt would replace the report before it was sent. A
 speaker ssh keeps failing to reach is retried every pass but reported at most once per window
-(:func:`quiet_repeat`): every attempt is logged, every result reported. A record dated after the
-host's time counts as just now (:func:`future_times_reset`).
+(:func:`quiet_repeat`): every attempt is logged, every result reported.
+
+The host's clock can be wrong for a while, in either direction, so a record can be dated after the
+host's time. It keeps its own times, and while they lie ahead it counts from the first pass that saw
+them there (:func:`ahead_times_noted`). What that cannot repair: an attempt made while the clock is
+behind is dated behind, so after the correction it looks older than it is.
+
 The adapter that runs ssh and the pass step that records results are elsewhere; this module only
 plans, checks the re-read, judges the outcome and says which records the state still needs.
 """
@@ -34,8 +39,8 @@ __all__ = [
     "ClockRepairRecord",
     "ClockRepairResult",
     "ClockSetAttempt",
+    "ahead_times_noted",
     "clock_candidates",
-    "future_times_reset",
     "interrupt_stale",
     "judge_budget_stop",
     "judge_clock",
@@ -126,6 +131,8 @@ class ClockRepairRecord:
         not_connected_reported_at: For a ``not-connected`` attempt, the start of the last one in
             the speaker's current row of them whose report went out (this one's own when it is
             reported); ``None`` for every other result.
+        ahead_since: The time of the first pass that saw :attr:`holds_from` lie after this host's
+            time; ``None`` while it does not (:func:`ahead_times_noted`).
     """
 
     at: int
@@ -137,6 +144,21 @@ class ClockRepairRecord:
     reported: bool
     fix: str | None = None
     not_connected_reported_at: int | None = None
+    ahead_since: int | None = None
+
+    @property
+    def holds_from(self) -> int | None:
+        """The time this record holds its speaker from, as it was taken.
+
+        The attempt's start for one that started a window, the last report's for a ``not-connected``
+        one, which only keeps the next such report back; ``None`` when that has no report to count from.
+        """
+        return self.not_connected_reported_at if self.result is ClockRepairResult.NOT_CONNECTED else self.at
+
+    @property
+    def counts_from(self) -> int | None:
+        """The time the hold is counted from: :attr:`holds_from`, or :attr:`ahead_since` while that lies ahead."""
+        return self.holds_from if self.ahead_since is None else self.ahead_since
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,7 +240,7 @@ def plan_clock_repair(
     # The policy's kinds are the whole repair's: one switched on for another repair is no clock reset.
     if finding.kind is not FindingKind.CLOCK_RESET or finding.kind not in policy.kinds:
         return _refuse(RefusalReason.KIND_NOT_ENABLED, finding, f"{finding.kind.value} is not repaired")
-    if record is not None and starts_window(record) and record.at + policy.window_s > now:
+    if record is not None and starts_window(record) and _holds(record, now=now, window_s=policy.window_s):
         return _refuse(RefusalReason.IN_WINDOW, finding, _age(record, now=now))
     if record is not None and report_owed(record):
         return _refuse(RefusalReason.REPORT_OWED, finding, f"the {record.result.value} attempt is not reported yet")
@@ -305,22 +327,26 @@ def interrupt_stale(records: Mapping[str, ClockRepairRecord]) -> dict[str, Clock
     }
 
 
-def future_times_reset(records: Mapping[str, ClockRepairRecord], *, now: int) -> dict[str, ClockRepairRecord]:
-    """``records`` with every time later than ``now`` set to ``now``: such a record counts as just now.
+def ahead_times_noted(records: Mapping[str, ClockRepairRecord], *, now: int) -> dict[str, ClockRepairRecord]:
+    """``records``, each one dated after ``now`` with the time it counts from meanwhile.
 
-    A time ahead of the clock was taken while the host's clock ran ahead and was corrected since;
-    kept, it would hold its speaker's window, or keep it unreported, for the length of the skew. Set to
-    ``now``, both end ``window_s`` after the correction, so a speaker is still reported at most once
-    per window. The caller stores what this returns: a time moved again on every pass would never end.
+    A record is dated ahead when the host's clock ran ahead and was corrected, or when it is behind
+    just now: one reading cannot tell which. Held to its own time, a speaker would wait for the length
+    of the skew; moved to ``now`` for good, the record would be too old once a clock that was behind is
+    right again, and the speaker repaired or reported twice in one window. So the record keeps its
+    times, and the first pass that sees them ahead is noted beside them. The note goes once the clock
+    has reached the record's own time. A clock that falls back further moves the note back with it, so
+    that it is never ahead itself.
 
     Args:
         records: The records by device id, as loaded.
         now: The watchdog's wall time in epoch seconds.
 
     Returns:
-        A new mapping; the input is untouched.
+        A new mapping, which the caller stores: a note taken anew on every pass would never end. The
+        input is untouched.
     """
-    return {device_id: _no_later_than(record, now) for device_id, record in records.items()}
+    return {device_id: replace(record, ahead_since=_ahead_since(record, now)) for device_id, record in records.items()}
 
 
 def kept_records(
@@ -346,10 +372,7 @@ def kept_records(
     return {
         device_id: record
         for device_id, record in records.items()
-        if device_id in known
-        or not record.reported
-        or (starts_window(record) and record.at + window_s > now)
-        or _keeps_quiet(record, at=now, window_s=window_s)
+        if device_id in known or not record.reported or _holds(record, now=now, window_s=window_s)
     }
 
 
@@ -384,8 +407,13 @@ def quiet_repeat(record: ClockRepairRecord, *, prior: ClockRepairRecord | None, 
     """
     if record.result is not ClockRepairResult.NOT_CONNECTED:
         return replace(record, not_connected_reported_at=None)
-    if prior is not None and _keeps_quiet(prior, at=record.at, window_s=window_s):
-        return replace(record, reported=True, not_connected_reported_at=prior.not_connected_reported_at)
+    if prior is not None and not starts_window(prior) and _holds(prior, now=record.at, window_s=window_s):
+        return replace(
+            record,
+            reported=True,
+            not_connected_reported_at=prior.not_connected_reported_at,
+            ahead_since=prior.ahead_since,
+        )
     return replace(record, not_connected_reported_at=record.at)
 
 
@@ -404,16 +432,21 @@ def report_owed(record: ClockRepairRecord) -> bool:
     return not record.reported and record.result is not ClockRepairResult.IN_PROGRESS
 
 
-def _no_later_than(record: ClockRepairRecord, now: int) -> ClockRepairRecord:
-    last = record.not_connected_reported_at
-    return replace(record, at=min(record.at, now), not_connected_reported_at=None if last is None else min(last, now))
+def _ahead_since(record: ClockRepairRecord, now: int) -> int | None:
+    if record.holds_from is None or record.holds_from <= now:
+        return None
+    return now if record.ahead_since is None else min(record.ahead_since, now)
 
 
-def _keeps_quiet(prior: ClockRepairRecord, *, at: int, window_s: int) -> bool:
-    # Whether a not-connected attempt started at ``at`` is only logged because of ``prior``: the one
-    # test of the report rule and of how long a departed speaker's record is kept for it.
-    last = prior.not_connected_reported_at if prior.result is ClockRepairResult.NOT_CONNECTED else None
-    return last is not None and at < last + window_s
+def _holds(record: ClockRepairRecord, *, now: int, window_s: int) -> bool:
+    # The one test of the window, of the report rule and of how long a departed speaker's record is
+    # kept for either.
+    own, counted = record.holds_from, record.counts_from
+    if own is None or counted is None:
+        return False
+    # The time that counted while the record lay ahead gives way as soon as its own is reached. One
+    # still ahead and not noted comes from a clock that went back during the pass: it is just now.
+    return (own if own <= now else min(counted, now)) + window_s > now
 
 
 def _never_got_in(attempts: Sequence[ClockSetAttempt]) -> bool:
@@ -440,10 +473,10 @@ def _within(reading: ClockReading, tolerance_s: int) -> bool:
 
 
 def _age(record: ClockRepairRecord, *, now: int) -> str:
-    # A pass moves no record's time after its own start (future_times_reset), so one dated after now
-    # means this host's clock went back during the pass: said so, never as a negative age.
+    # Said as what it is, never as a negative age.
     if record.at > now:
-        return f"the last attempt is dated {record.at - now} s after this host's time (its clock went back)"
+        ahead = record.at - now
+        return f"the last attempt is dated {ahead} s after this host's time (its clock was ahead or is behind)"
     return f"the last attempt was {now - record.at} s ago"
 
 
