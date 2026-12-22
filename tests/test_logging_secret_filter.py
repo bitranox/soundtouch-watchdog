@@ -1,4 +1,4 @@
-"""A configured secret reaches no log sink, wherever in a record it stands.
+"""A configured secret reaches no log sink, in a record's message or in the value of a field.
 
 The tests run the real logging path: ``init_logging`` with the shipped ``[lib_log_rich]`` table,
 payload limits included, then read back what the sinks are handed, from lib_log_rich's own ring

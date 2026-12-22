@@ -38,7 +38,7 @@ belongs to the run user. Only `install-service` runs as root. `test-alert`, `che
 `mail-preview` touch no state and run as any user who can read the configuration: on route A
 that is the run user too, since your own login cannot read the `0640` `config.toml`.
 
-To give root-owned files back on route A:
+To give root-owned files back on route A, end the `serve` started by hand first, then:
 
 ```bash
 sudo systemctl stop soundtouch-watchdog.service
@@ -97,8 +97,8 @@ the container has no ssh client and no `ip`.
 **Running it (route A).** `serve` reads its configuration only when it starts, so after an edit
 run `self-check` as the run user, then `sudo systemctl restart soundtouch-watchdog.service`. Run
 `install-service` again instead (same options; it restarts the unit) when the edit changes how
-long a stop may take: `pass_deadline_s`, a timeout, `[watchdog.service_manager]`, or more speakers
-or streams (`--speakers`, `--streams`). What `serve` printed, a refusal included, is in
+long a stop may take: `pass_deadline_s`, a timeout, `max_parallel`, `[watchdog.service_manager]`, or more
+speakers or streams (`--speakers`, `--streams`). What `serve` printed, a refusal included, is in
 `sudo journalctl -u soundtouch-watchdog.service -n 50`. After exit 78 systemd does not start it
 again: fix the cause, then restart it. After any other failure it comes back within about a minute.
 

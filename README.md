@@ -46,9 +46,10 @@ switched on beside it, a button a speaker lost is stored back on the speaker its
 service's copy or, when that lost it too, from the account's other speakers; see CONFIG.md,
 "Repair: a speaker short of a button (store)". With the clock repair switched on, a speaker whose
 clock a power cut reset is set right over ssh (by the speaker's own ntpd) and checked with a fresh
-read. Each speaker is tried at most once in six hours by default; one that ssh cannot reach at all is tried again on every pass, but
-reported to you at most once in six hours. Every attempt is logged and every result reported. It
-starts as a dry run that only says what it would do; see CONFIG.md, "Repair: the speaker clock".
+read. Each speaker is tried at most once in six hours by default; one that ssh cannot reach at all
+is tried again on every pass, but reported to you at most once in six hours. Every attempt is logged
+and every result reported. It starts as a dry run that only says what it would do; see CONFIG.md,
+"Repair: the speaker clock".
 With the wedge repair switched on, a speaker that answers but is stuck in setup is pressed POWER
 once, only after two reads 5 s apart both find it stuck, at most one speaker per pass; a speaker
 that wakes into playback switches the preset and POWER-press repairs off until you run
@@ -126,7 +127,7 @@ says which ones each command uses.
 | 13 | `PERMISSION_DENIED` | Cannot write to target directory |
 | 22 | `INVALID_ARGUMENT` | Invalid CLI argument or section not found |
 | 69 | `SMTP_FAILURE` | SMTP delivery failed |
-| 70 | `PAST_DEADLINE` | A pass ran past its deadline (`serve`, or `accept` holding the state lock) |
+| 70 | `PAST_DEADLINE` | A pass ran past its deadline (`serve`, or `accept`, `repair`, `repair-reset` or `release-speaker` holding the state lock) |
 | 75 | `TEMPORARY_FAILURE` | `serve`'s start message reached no notifier, or the resolver could not answer for `repair.speaker_service_url` and nothing the command checks before it runs is wrong (the command did not run, so a problem only its run finds waits for the retry); a later start may succeed |
 | 77 | `ATTACHMENT_REFUSED` | Attachment refused by btx_lib_mail's security checks (blocked extension or directory, symlink, size, ...) |
 | 78 | `CONFIG_ERROR` | Configuration missing, not loadable or invalid |
