@@ -223,7 +223,7 @@ class StoredState:
             ``notifier-failing`` findings and carries it through; only a delivery record changes
             it, applying ``NotifierHealth.after`` to the health as loaded under the lock.
         clock_repairs: Each speaker's last clock repair, by device id; a speaker never repaired is
-            absent. The state keeps its own read-only copy.
+            absent. The state keeps its own read-only copy, in key order, as the state file holds it.
         message_floors: Each notifier's hourly floor for every message but the start message
             (:mod:`~..domain.floor`), by notifier name: when it last took one and what was held back
             since; a notifier never sent one is absent. ``serve`` alone writes it, whole, from what

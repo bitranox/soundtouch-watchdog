@@ -74,8 +74,10 @@ _FIRST_CONTACT = threading.Lock()
 # so bounded by the speakers configured. Written from several threads, hence its own lock.
 _KNOWN: set[tuple[str, str]] = set()
 _KNOWN_GUARD = threading.Lock()
-_HOST_KEY_CHANGED = "REMOTE HOST IDENTIFICATION HAS CHANGED"
-_KEY_CHANGED = "ssh host key changed"
+#: What ssh prints when the speaker's host key is not the one it learnt.
+_SSH_SAYS_HOST_KEY_CHANGED = "REMOTE HOST IDENTIFICATION HAS CHANGED"
+#: The detail a call shows for it: brief, as the fix rides apart.
+_HOST_KEY_CHANGED_DETAIL = "ssh host key changed"
 # The lines this host's ssh client prints when the speaker refused the connection or the login
 # (OpenSSH 10.2 measured), each matched as a whole line, so the words inside a longer line of the
 # remote command's stderr do not match. A remote line that is exactly ssh's line still matches; what
@@ -283,7 +285,7 @@ class SpeakerShell:
         ]
 
     def _result(self, ip: str, result: CommandResult) -> ShellResult:
-        if _HOST_KEY_CHANGED in result.stderr:
+        if _SSH_SAYS_HOST_KEY_CHANGED in result.stderr:
             # The fix rides apart from what failed, so whoever shows the call can keep it whole.
             # Quoted for this platform's shell, so the command pasted forgets the key in the file ssh
             # keeps it in.
@@ -298,7 +300,7 @@ class SpeakerShell:
                 end=result.end,
                 returncode=result.returncode,
                 stderr_tail=_tail(result.stderr),
-                detail=_KEY_CHANGED,
+                detail=_HOST_KEY_CHANGED_DETAIL,
                 host_key=host_key,
             )
         return ShellResult(

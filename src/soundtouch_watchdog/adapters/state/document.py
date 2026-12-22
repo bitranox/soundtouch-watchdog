@@ -453,13 +453,12 @@ def document_of(state: StoredState) -> StateDocument:
             name: NotifierStreakDoc(failures=streak.failures, last_reason=streak.last_reason)
             for name, streak in state.notifier_health.streaks.items()
         },
-        clock_repairs={
-            device_id: _clock_repair_doc(state.clock_repairs[device_id]) for device_id in sorted(state.clock_repairs)
-        },
-        message_floors={name: _floor_doc(state.message_floors[name]) for name in sorted(state.message_floors)},
+        # StoredState keeps these three in key order already, so the file is too.
+        clock_repairs={device_id: _clock_repair_doc(record) for device_id, record in state.clock_repairs.items()},
+        message_floors={name: _floor_doc(floor) for name, floor in state.message_floors.items()},
         account_repairs=_account_repairs_doc(state.account_repairs),
         db_corrupt_notice=_notice_doc(state.db_corrupt_notice),
-        start_floors={name: _floor_doc(state.start_floors[name]) for name in sorted(state.start_floors)},
+        start_floors={name: _floor_doc(floor) for name, floor in state.start_floors.items()},
     )
 
 

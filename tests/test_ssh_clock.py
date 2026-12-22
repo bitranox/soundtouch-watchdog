@@ -374,6 +374,35 @@ def test_a_gateway_already_configured_is_tried_once(tmp_path: Path) -> None:
     assert _setter(tmp_path, commands, settings).sources() == ("pool.ntp.org", "192.0.2.1")
 
 
+def test_a_source_named_again_in_another_case_is_tried_once(tmp_path: Path) -> None:
+    # A host name is the same name in any case: the first spelling is the one tried.
+    commands = RecordingCommands(answers={"ip": CommandResult(returncode=1)})
+    settings = ClockRepairSettings(
+        ntp_servers=("time.example.org", "TIME.Example.ORG"), fallback_server="Time.example.org"
+    )
+    assert _setter(tmp_path, commands, settings).sources() == ("time.example.org",)
+
+
+def test_no_command_the_clock_repair_starts_sees_the_watchdog_s_own_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The settings variables carry the SMTP password and the ntfy token; ip, ssh-keygen and ssh need
+    # none of them, while every other variable (HOME and PATH among them) is kept.
+    monkeypatch.setenv("SOUNDTOUCH_WATCHDOG___EMAIL__SMTP_PASSWORD", "example-secret")
+    monkeypatch.setenv("STW_SSH_PROBE", "kept")
+    commands = RecordingCommands(answers={"ip": CommandResult(returncode=0, stdout=ROUTE)})
+    setter = _setter(tmp_path, commands)
+    setter.set_from("192.0.2.11", setter.sources()[0])
+    assert [call.argv[0] for call in commands.calls] == ["ip", "ssh-keygen", "ssh"]
+    # Names only: a failing assert must not print the environment into a log.
+    assert [[name for name in call.env if name.startswith("SOUNDTOUCH_WATCHDOG___")] for call in commands.calls] == [
+        [],
+        [],
+        [],
+    ]
+    assert [call.env.get("STW_SSH_PROBE") for call in commands.calls] == ["kept", "kept", "kept"]
+
+
 def test_no_ip_binary_skips_the_gateway(tmp_path: Path) -> None:
     missing = CommandResult(returncode=NOT_FOUND, stderr="ip: command not found")
     commands = RecordingCommands(answers={"ip": missing})

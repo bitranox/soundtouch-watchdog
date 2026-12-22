@@ -25,9 +25,10 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, NamedTuple
 
 from .clock_repair import ClockRepairResult, report_owed, starts_window
-from .digest import Message, clean_field, shown_at
+from .digest import FIELD_LIMIT, Message, clean_field, shown_at
 from .mail_document import Repair, Repairs
 from .repair_message import ReportSection, with_report_section
+from .text import clip, strip_control_characters
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -39,6 +40,10 @@ __all__ = ["ClockReport", "RepairKey", "mark_reported", "owed_reports", "with_cl
 
 _NOT_READ = "not read"
 _UNITS = ((86_400, "d"), (3600, "h"), (60, "min"), (1, "s"))
+#: The bound of the ``Fix:`` line: the fix names two paths (the ``ssh-keygen`` beside the configured
+#: ssh, and ``known_hosts`` in the state directory), each up to Linux's PATH_MAX of 4096, besides
+#: its sentence and the speaker's address, which one field holds.
+_FIX_LIMIT = 2 * 4096 + FIELD_LIMIT
 
 
 class RepairKey(NamedTuple):
@@ -164,7 +169,7 @@ def _repair(report: ClockReport, tz: tzinfo | None) -> Repair:
         dry_run=record.result is ClockRepairResult.DRY_RUN,
         clock_before=_before(record),
         tried=clean_field(record.detail),
-        fix=None if record.fix is None else clean_field(record.fix),
+        fix=None if record.fix is None else clip(strip_control_characters(record.fix), _FIX_LIMIT),
         source="none" if record.source is None else clean_field(record.source),
         clock_after=_NOT_READ if record.clock_after is None else _utc(record.clock_after),
         next_attempt=_next_attempt(report.window_ends_at, tz),
@@ -175,6 +180,8 @@ def _before(record: ClockRepairRecord) -> str:
     if record.clock_before is None:
         return _NOT_READ
     offset = record.clock_before - record.at
+    if offset == 0:
+        return f"{_utc(record.clock_before)}, the same as the watchdog's time"
     direction = "behind" if offset < 0 else "ahead of"
     return f"{_utc(record.clock_before)}, {_span(abs(offset))} {direction} the watchdog's time"
 
@@ -182,7 +189,9 @@ def _before(record: ClockRepairRecord) -> str:
 def _next_attempt(window_ends_at: int | None, tz: tzinfo | None) -> str:
     if window_ends_at is None:
         return "on the next pass"
-    return f"not before {shown_at(window_ends_at, tz)}"
+    # A message shows whole minutes: the minute the window ends in is still inside it unless the
+    # window ends on its first second, so the next whole minute is shown, never one too early.
+    return f"not before {shown_at(-(-window_ends_at // 60) * 60, tz)}"
 
 
 def _utc(epoch: int) -> str:

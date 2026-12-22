@@ -60,7 +60,7 @@ def test_the_report_says_every_part_of_the_attempt() -> None:
         "    Tried: 192.0.2.1 rc 1: ntpd: no reply; ntp.example rc 0",
         "    Source used: ntp.example",
         "    Clock after: 2026-09-27 14:25:45 UTC",
-        "    Next attempt: not before 2026-09-27 20:25 UTC",
+        "    Next attempt: not before 2026-09-27 20:26 UTC",
     ]
 
 
@@ -127,6 +127,33 @@ def test_a_fix_is_stripped_of_control_characters_too() -> None:
     lines = _body(_report(record)).splitlines()
     assert "    Fix: run: ssh-keygenFAKE: forged line" in lines
     assert not any(line.startswith("FAKE") for line in lines)
+
+
+def test_a_fix_naming_a_long_state_directory_is_shown_whole() -> None:
+    # The fix names two paths (ssh-keygen and known_hosts): one field's bound would cut the command.
+    fix = "the speaker's ssh host key changed; if it was reset, run: ssh-keygen -R 192.0.2.11 -f /" + "d" * 400 + "/kh"
+    lines = _body(_report(replace(NOT_CONNECTED, fix=fix))).splitlines()
+    assert f"    Fix: {fix}" in lines
+
+
+def test_a_clock_read_at_the_watchdog_s_own_time_is_not_called_ahead() -> None:
+    lines = _body(_report(replace(HELD, clock_before=AT))).splitlines()
+    assert "    Clock before: 2026-09-27 14:25:20 UTC, the same as the watchdog's time" in lines
+
+
+@pytest.mark.parametrize(
+    ("at", "shown"),
+    [
+        # The window ends at 20:25:00: that minute is not early.
+        (AT - 20, "2026-09-27 20:25"),
+        # It ends at 20:25:01 or 20:25:20: a pass at 20:25 is still inside it, so the next whole minute.
+        (AT - 19, "2026-09-27 20:26"),
+        (AT, "2026-09-27 20:26"),
+    ],
+)
+def test_the_next_attempt_is_never_shown_before_the_window_ends(at: int, shown: str) -> None:
+    lines = _body(_report(replace(HELD, at=at))).splitlines()
+    assert lines[-1] == f"    Next attempt: not before {shown} UTC"
 
 
 def test_a_report_with_no_fix_has_no_fix_line() -> None:

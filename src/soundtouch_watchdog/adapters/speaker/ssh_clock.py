@@ -61,11 +61,17 @@ class SshClockSetter:
         return GATEWAY_TIMEOUT_S
 
     def sources(self) -> tuple[str, ...]:
-        """The configured servers, then this host's default gateway, then ``fallback_server`` if set, each once."""
+        """The configured servers, then this host's default gateway, then ``fallback_server`` if set, each once.
+
+        A name given again in another case is the same host: the first spelling is the one tried.
+        """
         gateway = self._gateway()
         fallback = self._settings.fallback_server
         candidates = (*self._settings.ntp_servers, *((gateway,) if gateway else ()), *((fallback,) if fallback else ()))
-        return tuple(dict.fromkeys(candidates))
+        first: dict[str, str] = {}
+        for candidate in candidates:
+            first.setdefault(candidate.casefold(), candidate)
+        return tuple(first.values())
 
     def set_from(self, ip: str, source: str) -> ClockSetAttempt:
         """Run ntpd on the speaker at ``ip`` against ``source``, within the ssh timeout.

@@ -144,6 +144,15 @@ def test_the_command_keeps_this_process_environment_and_gets_the_overrides(
     assert result.stdout == "kept set\n"
 
 
+def test_the_command_never_sees_the_watchdog_s_own_settings_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Inherited from the watchdog's own environment: a command needs none of its settings.
+    monkeypatch.setenv("SOUNDTOUCH_WATCHDOG___WATCHDOG__NTFY__TOKEN", "example-token")
+    child = _program(tmp_path, 'echo "[${SOUNDTOUCH_WATCHDOG___WATCHDOG__NTFY__TOKEN-unset}]"')
+    assert run_bounded([child], timeout_s=10).stdout == "[unset]\n"
+
+
 def _peak(argv: list[str], *, returncode: int) -> int:
     tracemalloc.start()
     try:

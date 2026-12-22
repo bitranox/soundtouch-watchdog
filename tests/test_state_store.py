@@ -319,6 +319,27 @@ def test_a_file_written_before_clock_repairs_existed_loads_with_none_recorded(tm
     assert StoredState.fresh().clock_repairs == {}
 
 
+_FLOOR = MessageFloor(last_sent_at=1600)
+
+
+@pytest.mark.parametrize(
+    ("field", "state"),
+    [
+        ("clock_repairs", replace(StoredState.fresh(), clock_repairs={"ntfy": HELD_REPAIR, "email": HELD_REPAIR})),
+        ("message_floors", replace(StoredState.fresh(), message_floors={"ntfy": _FLOOR, "email": _FLOOR})),
+        ("start_floors", replace(StoredState.fresh(), start_floors={"ntfy": _FLOOR, "email": _FLOOR})),
+    ],
+    ids=["clock_repairs", "message_floors", "start_floors"],
+)
+def test_each_keyed_table_is_saved_in_key_order_whatever_order_it_was_built_in(
+    tmp_path: Path, field: str, state: StoredState
+) -> None:
+    store = _created(tmp_path)
+    with store.lock():
+        store.save(state)
+    assert list(pydantic_core.from_json(store.path.read_bytes())[field]) == ["email", "ntfy"]
+
+
 def test_clock_repair_records_survive_a_round_trip_with_the_result_stored_by_value(tmp_path: Path) -> None:
     store = _created(tmp_path)
     state = replace(StoredState.fresh(), clock_repairs={"F0F000000002": UNREAD_REPAIR, "F0F000000001": HELD_REPAIR})

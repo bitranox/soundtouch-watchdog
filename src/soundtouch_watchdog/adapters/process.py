@@ -8,7 +8,10 @@ command line a person is told to paste (:func:`pasteable_command`), in POSIX she
 A command always runs in this process's environment (:func:`child_environment`): a caller names
 only the variables it sets or replaces and the name prefixes it drops, never a whole environment.
 ssh needs ``HOME`` and ``PATH``; a caller handing over an environment built from scratch would
-lose them silently, so no caller can hand one over.
+lose them silently, so no caller can hand one over. The watchdog's own settings variables
+(:data:`SETTINGS_ENV_PREFIX`: the SMTP password and the ntfy token among them) are dropped for
+every command, besides the prefixes its caller names: no command it starts needs them, and a
+wrapper named as ``[watchdog.ssh] binary`` would otherwise read them.
 """
 
 from __future__ import annotations
@@ -24,6 +27,9 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import IO, TYPE_CHECKING, Protocol
 
+from lib_layered_config import default_env_prefix
+
+from soundtouch_watchdog import __init__conf__
 from soundtouch_watchdog.application.install_ports import CommandResult
 from soundtouch_watchdog.domain.shell import RunEnd
 
@@ -34,6 +40,7 @@ __all__ = [
     "NOT_FOUND",
     "NO_ENV_OVERRIDES",
     "OVER_CAP",
+    "SETTINGS_ENV_PREFIX",
     "TIMED_OUT",
     "OutputCaps",
     "TimedCommandRunner",
@@ -49,6 +56,8 @@ NOT_FOUND = 127
 TIMED_OUT = 124
 #: The exit code reported for a command :func:`run_bounded` stopped because it printed past a cap.
 OVER_CAP = 125
+#: The name prefix of the watchdog's own settings variables, as the configuration loader reads them.
+SETTINGS_ENV_PREFIX = default_env_prefix(__init__conf__.LAYEREDCONF_SLUG)
 #: The ``env_overrides`` of a command that runs in this process's environment unchanged.
 NO_ENV_OVERRIDES: Mapping[str, str] = MappingProxyType({})
 # One read from a pipe: small against both caps, so a stream stops within one read of its cap.
@@ -87,9 +96,11 @@ def child_environment(
 ) -> dict[str, str]:
     """The environment a command runs in: this process's, less the dropped names, plus the overrides.
 
+    The watchdog's own settings variables (:data:`SETTINGS_ENV_PREFIX`) are always dropped.
+
     Args:
         env_overrides: Variables to set, or to replace where this process has them.
-        drop_env_prefixes: Every variable whose name starts with one of these is left out (the
+        drop_env_prefixes: Every variable whose name starts with one of these is left out too (the
             match is case-sensitive, as POSIX names are).
             An override is applied after the drop, so it is set even when its name matches.
 
@@ -102,8 +113,8 @@ def child_environment(
         >>> any(name.startswith("GIT_") for name in child_environment(drop_env_prefixes=("GIT_",)))
         False
     """
-    dropped = tuple(drop_env_prefixes)
-    kept = {name: value for name, value in os.environ.items() if not (dropped and name.startswith(dropped))}
+    dropped = (*drop_env_prefixes, SETTINGS_ENV_PREFIX)
+    kept = {name: value for name, value in os.environ.items() if not name.startswith(dropped)}
     return {**kept, **env_overrides}
 
 
