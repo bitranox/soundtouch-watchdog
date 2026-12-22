@@ -12,10 +12,10 @@ index e7493a315d033b734d2108750e009471a125a500..f39040990bc10a16a1c87e523f7d079d
 +  then `/plugin install soundtouch-watchdog`.
 +
 +### Fixed
-+- A logged traceback that quotes a configured secret (`[email] smtp_password`,
-+  `[watchdog.admin] password`, `[watchdog.heartbeat] secret_url`, `[watchdog.ntfy] token`) is
-+  masked whole on every log sink. Tracebacks had only their URLs cut to the host, so a password a
-+  library put into its exception message reached the console, the journal and the ring buffer.
++- A configured secret (`[email] smtp_password`, `[watchdog.admin] password`,
++  `[watchdog.heartbeat] secret_url`, `[watchdog.ntfy] token`) is replaced by `***` in log messages
++  and their fields. Only URLs were cut to the host before, so a password a library put into its
++  exception message reached the console, the journal and the ring buffer.
 +- A clock-only repair (`[watchdog.repair] kinds` without `account-short`) no longer resolves a
 +  `speaker_service_url` left set: only the account repair reads it, so a start no longer waits on
 +  DNS for it or exits 75 while the resolver is down.
@@ -38,7 +38,7 @@ index e7493a315d033b734d2108750e009471a125a500..f39040990bc10a16a1c87e523f7d079d
 +- A time source named twice in different case is tried once.
 +
 +### Changed
-+- No command the watchdog starts (`ssh`, `ip route`, `systemctl`, `systemd-run`) sees its own
++- No command the watchdog starts (such as `ssh`, `ssh-keygen` or `systemctl`) sees its own
 +  `SOUNDTOUCH_WATCHDOG___*` variables any more, the SMTP password and the ntfy token among them.
 +- `[watchdog.repair] enabled = true` with an empty `kinds` is refused (exit 78): such a repair
 +  repairs nothing.

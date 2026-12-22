@@ -273,7 +273,7 @@ index 944d8533f467bee7a5cc77aa138e61e992981ff5..dc03b5de1522b7eab5427e4fe7eb0ef6
 +def test_the_command_never_sees_the_watchdog_s_own_settings_variables(
 +    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 +) -> None:
-+    # Not even when the caller sets one: a command needs none of the watchdog's settings.
++    # Inherited from the watchdog's own environment: a command needs none of its settings.
 +    monkeypatch.setenv("SOUNDTOUCH_WATCHDOG___WATCHDOG__NTFY__TOKEN", "example-token")
 +    child = _program(tmp_path, 'echo "[${SOUNDTOUCH_WATCHDOG___WATCHDOG__NTFY__TOKEN-unset}]"')
 +    assert run_bounded([child], timeout_s=10).stdout == "[unset]\n"

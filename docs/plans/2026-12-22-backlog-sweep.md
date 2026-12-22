@@ -9,9 +9,9 @@ Mode: quality
 in one branch, each change test-first with a mutation proof for every new guard.
 
 **Architecture:** Every change stays inside the existing layers (domain, application, adapters, composition; the three
-import-linter contracts hold). The one new module is `adapters/logging/secret_patterns.py`: the configured secrets reach
-lib_log_rich's scrubber as patterns for the traceback fields, so redaction lives in the scrub configuration, never at a
-call site. The tidy items ([43], [46], [47], [48]) change code, tests, configuration validation and docs of the clock
+import-linter contracts hold). The one new module is `adapters/logging/secret_filter.py`: a filter on
+the logging handler replaces the configured secrets in every record before lib_log_rich sees it, so redaction lives in
+the logging setup, never at a call site. The tidy items ([43], [46], [47], [48]) change code, tests, configuration validation and docs of the clock
 repair. [158] bundles over-long parameter lists into records. [150] removes the template scripts and ships the repo as
 its own Claude Code plugin with one skill.
 
@@ -223,68 +223,81 @@ Expected: pytest passes (`129 passed`), `grep -c` prints `0`.
 
 ---
 
-### Task 4: A logged traceback quoting a configured secret is masked ([49])
+### Task 4: A configured secret is masked everywhere in a log record ([49])
 
 **Files:**
-- Create: `src/soundtouch_watchdog/adapters/logging/secret_patterns.py`
-- Modify: `src/soundtouch_watchdog/adapters/logging/setup.py` (`_build_runtime_config`, new `_add_secret_patterns`)
+- Create: `src/soundtouch_watchdog/adapters/logging/secret_filter.py`
+- Modify: `src/soundtouch_watchdog/adapters/logging/setup.py` (`init_logging`)
 - Modify: `src/soundtouch_watchdog/adapters/logging/__init__.py` (module list)
-- Modify: `src/soundtouch_watchdog/domain/text.py` (`scrubbed_traceback` docstring: names where secrets are masked)
-- Test: `tests/test_logging_secret_patterns.py` (new)
+- Modify: `src/soundtouch_watchdog/domain/text.py` (`scrubbed_traceback` docstring only: names where secrets are masked)
+- Test: `tests/test_logging_secret_filter.py` (new)
 
-**Skills:** bitranox:coding-python-logging
+**Skills:** bitranox:coding-python-logging, bitranox:coding-input-sanitization
+
+This task has no patch: the plan review refused the first draft (scrub patterns on the traceback fields), so it is
+built test-first from this text. Why a filter and not a scrub pattern: lib_log_rich's scrubber masks `extra` fields
+only, never the message text, so `serve`'s "site pass failed (1 in a row): RuntimeError: ..." kept the secret beside a
+masked traceback; it truncates a field (512 characters as shipped) before it scrubs, so a secret across the cut kept its
+start; and it masks the whole field, which hides the diagnosis.
 
 **Interfaces:**
-- Consumes: `lib_layered_config.Config.get(dotted_path, default=None)`; lib_log_rich's `scrub_patterns` (field name to
-  regex; a match masks the whole field value).
-- Produces:
-  - `TRACEBACK_FIELDS: Final = ("delivery_traceback", "html_traceback", "pass_traceback", "send_traceback",
-    "smtp_traceback")`
+- Consumes: `lib_layered_config.Config.get(dotted_path, default=None)`; the `StdlibLoggingHandler` that
+  `lib_log_rich.runtime.attach_std_logging()` returns.
+- Produces (adapter-private to `adapters/logging`):
   - `SECRET_SETTINGS: Final = ("email.smtp_password", "watchdog.admin.password", "watchdog.heartbeat.secret_url",
     "watchdog.ntfy.token")`
-  - `configured_secrets(config: Config) -> tuple[str, ...]` (str or int values, longest first)
-  - `secret_scrub_patterns(config: Config) -> dict[str, str]` (empty when no secret is set)
-  - `with_secret_patterns(configured: Mapping[str, str], secret: Mapping[str, str]) -> dict[str, str]` (a configured
-    pattern for the same field is kept as an alternative, never replaced)
+  - `secret_forms(config: Config) -> tuple[str, ...]`: every text to replace, longest first, without duplicates.
+  - `SecretFilter(logging.Filter)`: built from those forms; `filter(record)` always keeps the record.
 
-Design decision (logged as autonomous): the secrets are masked by the scrubber at every sink, not replaced inside
-`scrubbed_traceback`. The domain function has no access to configuration, the house rule puts redaction in the scrub
-configuration, and the whole field is masked when a secret is quoted (over-redaction is the safe direction). A secret
-given only on the command line (`send-email --smtp-password`) is not in the configuration and is not covered; the module
-docstring says so.
+**Behaviour required:**
+1. `init_logging` adds one `SecretFilter` to the handler `attach_std_logging()` returned, when at least one secret is
+   configured. It runs before lib_log_rich truncates or scrubs anything.
+2. The filter replaces each form by `***` in the rendered message (`record.getMessage()`, after which `args` is empty)
+   and, recursively, in every string of the record's extra fields (mappings, lists, tuples, sets, keys included). Only
+   the secret goes; the text around it stays readable. A record that quotes no secret is passed on unchanged, with its
+   original `msg`, `args` and field objects.
+3. Forms per secret: as configured; stripped of surrounding whitespace, as the settings models strip it; the body of
+   its `repr`; the body of the `repr` of its UTF-8 bytes; percent-encoded (`urllib.parse.quote` with `safe=""`). For the
+   heartbeat URL also its path with query, since an error can quote the path alone. An int value is read as its text.
+4. A blank value, and any form shorter than 4 characters, is not replaced: replacing "a" would destroy every line. The
+   module docstring says so, and names the other limit: a password given only as `send-email --smtp-password` is not in
+   the configuration.
+5. The filter never raises and never drops a record: a record whose message does not render is passed on unchanged and
+   fails where it would have failed without the filter.
+6. `exc_info` text is rendered by lib_log_rich itself; this project logs none (the existing rule: a traceback goes in a
+   field). A test pins that `src` passes no `exc_info` and calls no `logger.exception`.
 
 **Out of scope** - do NOT touch, though they look related:
-- `src/soundtouch_watchdog/domain/text.py` behaviour (only its docstring changes): the URL cutting stays where it is.
-- the five call sites of `scrubbed_traceback`: the AST test pins their field names instead.
+- `[lib_log_rich] scrub_patterns` and `LOG_SCRUB_PATTERNS`: the operator's own patterns keep working beside the filter.
+- the call sites that log exceptions; text a command prints to the operator's terminal.
 
 **STOP conditions** - stop and report rather than improvise, if:
-- a `scrubbed_traceback(...)` call logs under a field the AST test cannot name (the test lists it as `None`);
-- a settings model gains a `SecretStr` field the module does not list (the model-walk test fails).
+- a record can reach a sink without passing the handler `attach_std_logging()` returned (grep `src` for
+  `lib_log_rich.runtime.bind` and `getLogger(`; a direct lib_log_rich logger would bypass the filter);
+- a settings model has a `SecretStr` field `SECRET_SETTINGS` does not list.
 
-- [ ] **Step 1: RED** - apply the test file alone:
-  `git apply --index --include='tests/*' docs/plans/2026-12-22-backlog-sweep/T04.patch`. It imports the new module, so
-  apply the module too without the wiring:
-  `git apply --index --include='src/soundtouch_watchdog/adapters/logging/secret_patterns.py' docs/plans/2026-12-22-backlog-sweep/T04.patch`.
+- [ ] **Step 1: RED** - write the tests through the real `init_logging` with the SHIPPED payload limits, reading what a
+  sink receives (the ring buffer dump): the message, `error`, `pass_error` and a traceback field of one failing-pass
+  record; a secret lying across character 512 of a field; each form of point 3; a secret nested in a mapping and in a
+  list; blank and 3-character secrets left alone; an operator's `LOG_SCRUB_PATTERNS` for a traceback field still in
+  force beside the filter; a record without a secret unchanged; a message whose arguments do not render; the model-walk
+  test for `SecretStr` fields; the `exc_info` rule.
 
-Run: `env -u VIRTUAL_ENV .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_logging_secret_patterns.py`
-Expected: `11 failed, 3 passed`; the failures read `assert _SECRET not in dumped` (the secret reaches the ring buffer).
+Run: `env -u VIRTUAL_ENV .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_logging_secret_filter.py`
+Expected: the masking tests FAIL with the secret in the dump (an import stub for the new module is allowed); the
+controls pass.
 
-- [ ] **Step 2: GREEN** - apply the rest:
-  `git apply --index --exclude='tests/*' --exclude='src/soundtouch_watchdog/adapters/logging/secret_patterns.py' docs/plans/2026-12-22-backlog-sweep/T04.patch`.
+- [ ] **Step 2: GREEN** - write the module and the wiring. Run the same file plus `tests/test_logging.py`,
+  `tests/test_email_traceback_logging.py`, `tests/test_serve_loop.py`, `tests/test_logging_dotenv_isolation.py` and
+  `src/soundtouch_watchdog/adapters/logging`. Expected: all pass.
 
-Run: `env -u VIRTUAL_ENV .venv/bin/python -m pytest -p no:cacheprovider -q tests/test_logging_secret_patterns.py src/soundtouch_watchdog/adapters/logging src/soundtouch_watchdog/domain/text.py tests/test_logging.py tests/test_email_traceback_logging.py`
-Expected: all pass.
+- [ ] **Step 3: Mutation proof** with `mutation_arm.py`, one arm each: the wiring removed, the message left unmasked,
+  the extras left unmasked, the nested walk stopped at the first level, each form of point 3 dropped, one setting
+  dropped, the length floor removed. Expected: every arm KILLED.
 
-- [ ] **Step 3: Mutation proof** - battery `T04-battery.json`, five arms: `49-wiring-off`, `49-one-setting-dropped`,
-  `49-one-field-dropped`, `49-int-secret-skipped`, `49-configured-pattern-wins`.
-Expected: 5 of 5 KILLED.
+- [ ] **Step 4: Static checks** - `ruff check src tests`, `ruff format --check src tests`, `pyright`, `lint-imports`.
 
-- [ ] **Step 4: Static checks**
-
-Run: `env -u VIRTUAL_ENV .venv/bin/ruff check src tests && env -u VIRTUAL_ENV .venv/bin/pyright && env -u VIRTUAL_ENV .venv/bin/lint-imports`
-Expected: `All checks passed!`, `0 errors`, `Contracts: 3 kept, 0 broken.`
-
-- [ ] **Step 5: Commit** ("fix(logging): mask a logged traceback that quotes a configured secret").
+- [ ] **Step 5: Commit** ("fix(logging): mask a configured secret anywhere in a log record").
 
 ---
 
@@ -737,10 +750,10 @@ Each needs its own backlog line, worded as below:
   log sink, larger than a tidy.
 - m9's side effect: an enabled repair with empty `kinds` also gets a misleading "speaker_service_url is required"
   error (Task 5's out-of-scope note).
-- `LOG_SCRUB_PATTERNS` from the environment is merged by lib_log_rich after the configuration and can replace a
-  traceback field's pattern (Task 4; read from lib_log_rich's `resolve_scrub_patterns`, not exercised); decide
-  whether the secret patterns must survive an operator override.
 - README has no plugin install line (`claude plugin validate --strict .` passes and advises one after Task 12).
+
+The unticked box of the M3 plan's Task 1 Step 7 ([150]'s line names it) is closed without a change: dated plans are
+records of their run, not living documents.
 
 Accepted with reason: m28 (the classifier runs with repair off; it is pure and its result discarded, so the mutant is
 equivalent). Decided: B M11 (no rollback below 0.4.0 is supported; nothing to build).
