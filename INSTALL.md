@@ -105,7 +105,8 @@ There are two supported routes, and both end up running the same command:
 
 * **systemd**, via the `install-service` command: the primary route on a systemd Linux host.
 * **Docker Compose**, via `docs/examples/compose.yaml`: for a non-systemd Linux host, a NAS, or
-  anywhere Docker is already how services are run here.
+  anywhere Docker is already how services are run here. It is untested on Docker Desktop for
+  Windows.
 
 Upgrading from a release that shipped one `60-watchdog.toml`: `config-deploy` removes the old
 `config.d/60-watchdog.toml` an earlier `config-deploy` wrote, as long as it is byte for byte as

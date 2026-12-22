@@ -319,7 +319,9 @@ replaces a destination that carries a bad value, or does not parse at all, witho
 
 ### Generate Example Configuration Files
 
-Create example TOML files showing all available options with default values and documentation comments. Useful for learning the configuration structure or creating initial configuration files.
+Create small generic example files that show where the file of each configuration layer goes. They
+hold a made-up `[service]` table and none of this tool's settings: for every setting with its
+default and an explanation, use `config-deploy`.
 
 #### Options Reference
 
@@ -343,12 +345,15 @@ soundtouch-watchdog config-generate-examples --destination .
 
 #### Generated Files
 
-| File              | Description                                        |
-|-------------------|----------------------------------------------------|
-| `config.toml`     | Main configuration file with all sections          |
-| `config.d/*.toml` | Modular configuration files (email, logging, etc.) |
+On Linux, below the destination:
 
-Each file contains commented documentation explaining available options and their default values.
+| File                                                 | Description                            |
+|------------------------------------------------------|----------------------------------------|
+| `xdg/soundtouch-watchdog/config.toml`                | The app layer's file                   |
+| `xdg/soundtouch-watchdog/hosts/your-hostname.toml`   | A host layer's file                    |
+| `home/soundtouch-watchdog/config.toml`               | The user layer's file                  |
+| `home/soundtouch-watchdog/config.d/10-override.toml` | A split file of the user layer         |
+| `.env.example`                                       | A `.env` file; its keys take no prefix |
 
 ### Runtime Overrides
 
@@ -754,7 +759,15 @@ How serve routes by these switches:
   notice goes where `corrupt_state` is on, beside the state file's, and every pass's message carries
   it until such a notifier took it. With `corrupt_state` off but `start` on,
   the start message still says in its gap line that the state file was corrupt. serve exits 75 when
-  no notifier it sent the start message to took it.
+  no notifier it sent the start message to took it: nothing it sends gets through then, so it ends
+  and the service manager starts it again.
+- A state file `serve` cannot read when it starts (its mode forbids it, for example) does not end
+  it. `serve` logs a warning, says in the start message that its state could not be read, and keeps
+  running, because a watchdog that stopped could not say why. Every pass tries the file again, so
+  it carries on by itself once the file is readable. After
+  `failing_passes_reported_at` failed passes in a row (`[watchdog.alerts]`, 3 as shipped) it sends
+  the failing-passes report, with the error in it. Only what `serve` checks before it starts ends it with exit 78:
+  among them a state directory this user may not write and a lock file another user owns.
 - `muted_kinds` is spelt with the finding kinds, as `[watchdog.repair] kinds` spells them. It
   refuses a kind that never alerts: the configuration is refused (exit 78).
   `notifier-failing` is reported through the other notifiers, so muting it on the only working
@@ -1051,11 +1064,13 @@ enabled, a pass may press POWER once on one such speaker:
 two reads, no key) until it is set to `false` as well as `[watchdog.repair] dry_run`. With
 `wedged` listed, the load refuses `alerts.confirm_hold_s = 0`, and a `repair_budget_s` below one
 press: three reads and the press (4 x `timeouts.speaker_budget_s`) and two settles, 130 s at the
-default timeouts, after the clock step's share when `clock-reset` is listed too: with the clock
-repair live, `repair_budget_s` at least 225 s and `intervals.pass_deadline_s` at least 421 s at the
-default timeouts. A wedge step that sent no key leaves the account step the rest of its pass, and
-its back-off is shorter than a pass, so beside an account repair the budget covers both steps in
-one pass: the press is counted before the account repair's share (the load refuses a live account
+default timeouts, after the clock step's share when `clock-reset` is listed too. Beside a dry-run
+clock repair that is `repair_budget_s` at least 160 s and `intervals.pass_deadline_s` at least 356 s,
+more than the default budget of 150 s, so listing both kinds is refused until you raise it; with
+the clock repair live, `repair_budget_s` at least 225 s and `intervals.pass_deadline_s` at least
+421 s at the default timeouts. A wedge step that sent no key leaves the account step the rest of
+its pass, and its back-off is shorter than a pass, so beside an account repair the budget covers
+both steps in one pass: the press is counted before the account repair's share (the load refuses a live account
 repair below it, and `serve` warns of a dry-run one), so at the default timeouts it needs,
 beside a live account repair, `repair_budget_s` at least 375 s (`intervals.pass_deadline_s` at
 least 571 s, `intervals.site_pass_s` at least 642 s), and with the clock repair live too 470 s
