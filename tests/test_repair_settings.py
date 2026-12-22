@@ -276,6 +276,18 @@ def test_an_enabled_repair_that_lists_no_kind_is_refused_by_its_key(dry_run: boo
     assert "is empty while repair.enabled is true: a repair with no kind repairs nothing" in problems
 
 
+def test_an_enabled_repair_that_lists_no_kind_is_not_told_that_it_lists_account_short() -> None:
+    problems = _problems({"enabled": True, "kinds": []})
+    assert "1 validation error" in problems
+    assert "speaker_service_url" not in problems
+
+
+def test_a_refused_kind_does_not_hide_what_is_wrong_with_the_speaker_service_url() -> None:
+    problems = _problems({"enabled": True, "kinds": [], "speaker_service_url": "http://127.0.0.1:8000"})
+    assert "repair.kinds" in problems
+    assert "repair.speaker_service_url" in problems
+
+
 def test_a_disabled_repair_may_list_no_kind() -> None:
     assert _settings({"enabled": False, "kinds": []}).repair.kinds == ()
 

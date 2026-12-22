@@ -1018,9 +1018,10 @@ class RepairSettings(BaseModel, frozen=True, extra="forbid"):
     @classmethod
     def _a_host_the_speakers_can_follow(cls, value: str, info: ValidationInfo) -> str:
         cleaned = value.strip().rstrip("/")
-        # kinds is declared before this field, so info.data holds it unless it was refused; a
-        # refused kinds is judged as account-short, the stricter reading.
-        kinds = cast("tuple[FindingKind, ...]", info.data.get("kinds", (FindingKind.ACCOUNT_SHORT,)))
+        # kinds is declared before this field, so info.data holds it unless it was refused. That is a
+        # refusal already, so no settings come out unchecked, and what it lists is not known here: a
+        # URL is not called required for an account-short nobody listed.
+        kinds = cast("tuple[FindingKind, ...]", info.data.get("kinds", ()))
         accounts = _repairs_accounts(enabled=info.data.get("enabled") is True, kinds=kinds)
         if not cleaned:
             if accounts:
