@@ -51,7 +51,8 @@ from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSe
 from soundtouch_watchdog.application.site import SiteAccess
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, PassPorts, run_pass
 from soundtouch_watchdog.composition import build_testing, clock_setter_for
-from soundtouch_watchdog.domain.clock_repair import AheadNote, ClockRepairRecord, ClockRepairResult, ClockSetAttempt
+from soundtouch_watchdog.domain.ahead_note import AheadNote
+from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult, ClockSetAttempt
 from soundtouch_watchdog.domain.clock_report import mark_reported, with_clock_reports
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.shell import RunEnd, SpeakerAddress

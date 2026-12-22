@@ -27,7 +27,8 @@ from soundtouch_watchdog.domain.account_repair import (
     RepairLatch,
     WrittenSlot,
 )
-from soundtouch_watchdog.domain.clock_repair import AheadNote, ClockRepairRecord, ClockRepairResult
+from soundtouch_watchdog.domain.ahead_note import AheadNote
+from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
 from soundtouch_watchdog.domain.digest import VersionChange
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.floor import HELD_SHOWN, HeldMessage, MessageFloor

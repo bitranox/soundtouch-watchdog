@@ -34,6 +34,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `domain/{repair,short_repair,repair_choice}`                                   | Plan the preset repair of one account, or say why there is none, and choose the one to make      |
 | `domain/{account_view,presence,account_repair,account_report}`                 | What preset repairs remember between passes (quiet period, windows, latch) and their report      |
 | `domain/{clock_repair,clock_report}`                                           | Plan and judge the clock repair over ssh, and its report                                         |
+| `domain/ahead_note.py`                                                         | How long a stored time has held something while the host's clock was wrong                        |
 | `domain/{wedge_choice,wedge_repair,wedge_notes,wedge_report}`                  | Choose, judge, note and report the POWER press of a speaker stuck in setup                       |
 | `domain/wifi.py`                                                               | Pure Wi-Fi rules: the probe command, reading `iw` output, one sample, the set of Wi-Fi speakers  |
 | `domain/{errors,enums,text,shell,repair_types,repair_message}`                 | Shared values: typed errors, enums, cleaning of reported text, how a command ended               |
