@@ -26,7 +26,7 @@ from ..json_records import device_json
 from ..notifier_config import unrouted_repair_problems
 from ..state_file import StateFileCheck, logged_and_stoppable, run_or_refuse_state, say_waiting
 from ..typed_click import option
-from ..watchdog_settings import service_url_problems, settings_or_exit
+from ..watchdog_settings import SettingsChecks, service_url_problems, settings_or_exit
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -171,11 +171,13 @@ def cli_repair(ctx: click.Context, speaker: str, dry_run: bool, as_json: bool) -
     """
     cli_ctx = get_cli_context(ctx)
     state = StateFileCheck(cli_ctx, command=_COMMAND)
-    checks = (
-        partial(_mode_problems, dry_run=dry_run),
-        service_url_problems,
-        partial(unrouted_repair_problems, cli_ctx),
-        state,
+    checks = SettingsChecks(
+        refused=(
+            partial(_mode_problems, dry_run=dry_run),
+            service_url_problems,
+            partial(unrouted_repair_problems, cli_ctx),
+            state,
+        )
     )
     settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks)
     store = state.opened()

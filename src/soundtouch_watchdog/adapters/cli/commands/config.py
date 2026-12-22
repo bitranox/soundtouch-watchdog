@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, NoReturn, cast
 
 import lib_log_rich.runtime
@@ -296,9 +297,7 @@ def cli_config_deploy(
 
     extra = {"command": "config-deploy", "targets": target_values, "force": force, "profile": effective_profile}
     with lib_log_rich.runtime.bind(job_id="cli-config-deploy", extra=extra):
-        _execute_deploy(
-            cli_ctx,
-            ctx=ctx,
+        options = _DeployOptions(
             targets=deploy_targets,
             force=force,
             profile=effective_profile,
@@ -306,19 +305,32 @@ def cli_config_deploy(
             dir_mode=dir_mode,
             file_mode=file_mode,
         )
+        _execute_deploy(cli_ctx, ctx=ctx, options=options)
 
 
-def _execute_deploy(
-    cli_ctx: CLIContext,
-    *,
-    ctx: click.Context,
-    targets: tuple[DeployTarget, ...],
-    force: bool,
-    profile: str | None,
-    set_permissions: bool | None,
-    dir_mode: int | None,
-    file_mode: int | None,
-) -> None:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _DeployOptions:
+    """What the ``config-deploy`` command line asks the deploy for.
+
+    Attributes:
+        targets: Deployment target layers.
+        force: Whether to overwrite existing files.
+        profile: Optional profile name.
+        set_permissions: ``--permissions`` (True), ``--no-permissions`` (False), or neither
+            (None: the configured ``enabled`` decides).
+        dir_mode: Directory mode for every target; None leaves it to the configured setting.
+        file_mode: File mode for every target; None leaves it to the configured setting.
+    """
+
+    targets: tuple[DeployTarget, ...]
+    force: bool
+    profile: str | None
+    set_permissions: bool | None
+    dir_mode: int | None
+    file_mode: int | None
+
+
+def _execute_deploy(cli_ctx: CLIContext, *, ctx: click.Context, options: _DeployOptions) -> None:
     """Execute configuration deployment with error handling.
 
     The command decides no permission itself: what the command line said goes to
@@ -330,13 +342,7 @@ def _execute_deploy(
     Args:
         cli_ctx: CLI context containing services; only its ``--set`` strings are read.
         ctx: Click context, used to exit with the right code on failure.
-        targets: Deployment target layers.
-        force: Whether to overwrite existing files.
-        profile: Optional profile name.
-        set_permissions: ``--permissions`` (True), ``--no-permissions`` (False), or neither
-            (None: the configured ``enabled`` decides).
-        dir_mode: Directory mode for every target; None leaves it to the configured setting.
-        file_mode: File mode for every target; None leaves it to the configured setting.
+        options: What the command line asks the deploy for.
 
     Raises:
         click.UsageError: A ``--set`` is malformed (exit 2).
@@ -347,20 +353,24 @@ def _execute_deploy(
     overrides = _permission_overrides(cli_ctx, ctx=ctx)
     try:
         deployed_paths = cli_ctx.services.deploy_configuration(
-            targets=targets,
-            force=force,
-            profile=profile,
-            set_permissions=set_permissions,
-            dir_mode=dir_mode,
-            file_mode=file_mode,
+            targets=options.targets,
+            force=options.force,
+            profile=options.profile,
+            set_permissions=options.set_permissions,
+            dir_mode=options.dir_mode,
+            file_mode=options.file_mode,
             permission_overrides=overrides,
         )
         # Logged after the call, so the line reports what happened rather than an attempt.
         logger.info(
             "Deployed configuration",
-            extra={"targets": tuple(t.value for t in targets), "force": force, "profile": profile},
+            extra={
+                "targets": tuple(t.value for t in options.targets),
+                "force": options.force,
+                "profile": options.profile,
+            },
         )
-        _report_deployment_result(deployed_paths, profile, set_permissions, force=force)
+        _report_deployment_result(deployed_paths, options.profile, options.set_permissions, force=options.force)
     except DeployPermissionsError as exc:
         # A ValueError subclass, so it comes before the generic branch below: a refused setting
         # is a configuration error (78), not a failed deploy (1).

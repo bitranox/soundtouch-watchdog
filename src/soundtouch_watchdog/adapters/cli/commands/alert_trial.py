@@ -23,7 +23,7 @@ from ..json_output import terminal_json
 from ..notifier_config import NO_NOTIFIER, configured_notifiers_or_exit, notifiers_or_problems
 from ..refusal import refuse
 from ..typed_click import option
-from ..watchdog_settings import ERROR_KIND_INTERNAL, settings_or_exit
+from ..watchdog_settings import ERROR_KIND_INTERNAL, SettingsChecks, settings_or_exit
 
 if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
@@ -63,7 +63,7 @@ def cli_test_alert(ctx: click.Context, notifier: str | None, heartbeat: bool, as
     """
     cli_ctx = get_cli_context(ctx)
     # It never reads the site, so an unset service_url is no problem of its own.
-    checks = (partial(_trial_problems, cli_ctx, name=notifier, heartbeat=heartbeat),)
+    checks = SettingsChecks(refused=(partial(_trial_problems, cli_ctx, name=notifier, heartbeat=heartbeat),))
     settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks)
     # Cannot refuse now: _trial_problems parsed the same [email] section and found the notifier.
     configured = configured_notifiers_or_exit(ctx, cli_ctx, settings, command=_COMMAND, as_json=as_json)

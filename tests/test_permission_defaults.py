@@ -31,6 +31,7 @@ from soundtouch_watchdog.adapters import cli as cli_mod
 from soundtouch_watchdog.adapters.config.deploy import deploy_configuration
 from soundtouch_watchdog.adapters.config.loader import get_default_config_path
 from soundtouch_watchdog.composition import AppServices, build_production, build_testing
+from soundtouch_watchdog.domain.enums import DeployTarget
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -106,6 +107,30 @@ def test_one_deploy_call_carries_what_the_command_line_said(
     assert result.exit_code == 0, result.output
     assert [_decision(call) for call in calls] == [expected]
     assert [target.value for target in calls[0]["targets"]] == ["app", "user"]
+
+
+@pytest.mark.os_agnostic
+def test_each_config_deploy_option_lands_in_its_own_deploy_argument(
+    cli_runner: CliRunner, recorded_deploys: RecordedDeploys
+) -> None:
+    """Every option at a value no other option and no default has, so a swapped one shows as a mismatch."""
+    calls, factory = recorded_deploys({})
+    options = ["--target", "host", "--force", "--profile", "staging", "--permissions"]
+
+    result = cli_runner.invoke(
+        cli_mod.cli, ["config-deploy", *options, "--dir-mode", "700", "--file-mode", "600"], obj=factory
+    )
+
+    assert result.exit_code == 0, result.output
+    (call,) = calls
+    assert {key: value for key, value in call.items() if key != "permission_overrides"} == {
+        "targets": (DeployTarget.HOST,),
+        "force": True,
+        "profile": "staging",
+        "set_permissions": True,
+        "dir_mode": 0o700,
+        "file_mode": 0o600,
+    }
 
 
 #: Configured sections the command used to read and act on. The library reads the section

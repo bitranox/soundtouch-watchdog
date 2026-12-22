@@ -11,7 +11,7 @@ from pathlib import Path
 
 import lib_log_rich.runtime
 import rich_click as click
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from ...config_load import require_config
 from ...constants import CLICK_CONTEXT_SETTINGS
@@ -89,11 +89,11 @@ def cli_send_email(
     body_html: str,
     from_address: str | None,
     attachments: tuple[str, ...],
-    smtp_hosts: tuple[str, ...],
+    smtphosts: tuple[str, ...] | None,
     smtp_username: str | None,
-    smtp_password: str | None,
-    use_starttls: bool | None,
-    timeout: float | None,
+    smtp_password: SecretStr | None,
+    smtp_use_starttls: bool | None,
+    smtp_timeout: float | None,
     raise_on_missing_attachments: bool | None,
     raise_on_invalid_recipient: bool | None,
 ) -> None:
@@ -112,12 +112,12 @@ def cli_send_email(
 
     with lib_log_rich.runtime.bind(job_id="cli-send-email", extra=extra):
         email_config = load_and_validate_email_config(config, cli_ctx.services.load_email_config_from_dict)
-        overrides = EmailConfigOverrides.from_cli_options(
-            smtp_hosts=smtp_hosts,
+        overrides = EmailConfigOverrides(
+            smtphosts=smtphosts,
             smtp_username=smtp_username,
             smtp_password=smtp_password,
-            use_starttls=use_starttls,
-            timeout=timeout,
+            smtp_use_starttls=smtp_use_starttls,
+            smtp_timeout=smtp_timeout,
             raise_on_missing_attachments=raise_on_missing_attachments,
             raise_on_invalid_recipient=raise_on_invalid_recipient,
         )

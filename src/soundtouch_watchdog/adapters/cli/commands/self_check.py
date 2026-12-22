@@ -38,7 +38,7 @@ from ..notifier_config import (
 from ..refusal import RefusalProblem, refuse_crash
 from ..render_self_check import render_self_check_json, render_self_check_text
 from ..typed_click import option
-from ..watchdog_settings import service_url_problems, settings_or_exit
+from ..watchdog_settings import SettingsChecks, service_url_problems, settings_or_exit
 
 if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
@@ -116,13 +116,15 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
     # the account-short alert and the repair reports. An [email] section it cannot parse is refused,
     # judged with the settings. The state is what it reports on: what it would report
     # as configuration is judged only beside an unanswered lookup, which would hide it behind a 75.
-    checks = (
-        service_url_problems,
-        partial(notifier_problems, cli_ctx, required=False),
-        partial(unrouted_repair_problems, cli_ctx),
+    checks = SettingsChecks(
+        refused=(
+            service_url_problems,
+            partial(notifier_problems, cli_ctx, required=False),
+            partial(unrouted_repair_problems, cli_ctx),
+        ),
+        reported=(partial(_state_problems, cli_ctx),),
     )
-    reported = (partial(_state_problems, cli_ctx),)
-    settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks, reported=reported)
+    settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks)
     notifiers = configured_notifiers_or_exit(ctx, cli_ctx, settings, command=_COMMAND, as_json=as_json)
     services = cli_ctx.services
     store = services.open_state_store(settings, create=False)

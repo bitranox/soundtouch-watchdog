@@ -19,10 +19,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+import rich_click as click
+from click import exceptions as click_exceptions
 from lib_layered_config import Config
 
 from soundtouch_watchdog.adapters import cli as cli_mod
-from soundtouch_watchdog.adapters.cli.state_file import ErrorKind, state_error_refusal
+from soundtouch_watchdog.adapters.cli.state_file import ErrorKind, StateCommand, refuse_state, state_error_refusal
 from soundtouch_watchdog.adapters.config.watchdog import load_watchdog_settings, pass_budget, state_file
 from soundtouch_watchdog.adapters.memory.account_fixtures import (
     ACCOUNT,
@@ -586,6 +588,51 @@ def test_a_state_refusal_names_its_kind_as_a_member_and_the_envelope_as_its_valu
     refusal = state_error_refusal(exc, unchanged="nothing was changed")
     assert refusal.kind is kind
     assert refusal.kind.value == word
+
+
+_PROBE_LOG = logging.getLogger("tests.state-command-probe")
+
+
+def _probe_command(*, show_traceback: bool) -> StateCommand:
+    """A command whose every field differs from the defaults the commands use."""
+    return StateCommand(
+        name="probe-command", unchanged="nothing probed", as_json=True, show_traceback=show_traceback, log=_PROBE_LOG
+    )
+
+
+def test_a_lock_refusal_carries_the_command_s_name_unchanged_words_envelope_and_logger(
+    capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    busy = StateLockBusyError(Path("state.json.lock"), timeout_s=5)
+
+    with caplog.at_level(logging.ERROR, logger=_PROBE_LOG.name), pytest.raises(click_exceptions.Exit) as exited:
+        refuse_state(click.Context(click.Command("probe-command")), busy, command=_probe_command(show_traceback=False))
+
+    out, err = capsys.readouterr()
+    assert exited.value.exit_code == 2
+    assert "Error: the state lock state.json.lock stayed held for 5 s; nothing probed" in err.splitlines()
+    assert out.startswith("{"), "no envelope on stdout"
+    assert json.loads(out)["command"] == "probe-command"
+    assert [(record.name, record.getMessage()) for record in caplog.records] == [
+        (_PROBE_LOG.name, "probe-command refused")
+    ]
+
+
+@pytest.mark.parametrize("show_traceback", [False, True], ids=["no-traceback", "traceback"])
+def test_a_crash_shows_its_traceback_only_when_the_command_says_so(
+    capsys: pytest.CaptureFixture[str], show_traceback: bool
+) -> None:
+    try:
+        raise RuntimeError("boom")
+    except RuntimeError as exc:
+        crash = exc
+
+    with pytest.raises(click_exceptions.Exit):
+        refuse_state(
+            click.Context(click.Command("probe-command")), crash, command=_probe_command(show_traceback=show_traceback)
+        )
+
+    assert ("Traceback (most recent call last)" in capsys.readouterr().err) is show_traceback
 
 
 def test_a_corrupt_state_file_exits_2_and_is_left_for_serve(cli_runner: CliRunner, tmp_path: Path) -> None:

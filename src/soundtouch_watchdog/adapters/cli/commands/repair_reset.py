@@ -22,7 +22,7 @@ from ..json_output import terminal_json
 from ..json_records import latch_json, open_press_json, open_repair_json
 from ..state_file import StateFileCheck, logged_and_stoppable, run_or_refuse_state, say_waiting
 from ..typed_click import option
-from ..watchdog_settings import settings_or_exit
+from ..watchdog_settings import SettingsChecks, settings_or_exit
 
 if TYPE_CHECKING:
     from datetime import tzinfo
@@ -71,7 +71,9 @@ def cli_repair_reset(ctx: click.Context, as_json: bool) -> None:
     """
     cli_ctx = get_cli_context(ctx)
     state = StateFileCheck(cli_ctx, command=_COMMAND)
-    settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=(state,))
+    settings = settings_or_exit(
+        ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=SettingsChecks(refused=(state,))
+    )
     store = state.opened()
     outcome = run_or_refuse_state(
         ctx, partial(_run, cli_ctx, settings, store=store), command=_COMMAND, as_json=as_json, log=logger

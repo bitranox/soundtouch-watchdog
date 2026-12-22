@@ -28,7 +28,7 @@ from ..exit_codes import ExitCode
 from ..refusal import refuse, refuse_crash
 from ..render_install_service import render_install_json, render_install_text, render_plan_text
 from ..typed_click import option
-from ..watchdog_settings import ERROR_KIND_CONFIG, refuse_startup_failure, settings_or_exit
+from ..watchdog_settings import ERROR_KIND_CONFIG, SettingsChecks, refuse_startup_failure, settings_or_exit
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -185,7 +185,8 @@ def cli_install_service(
     cli_ctx = get_cli_context(ctx)
     refuse_startup_failure(ctx, cli_ctx, command=_COMMAND, as_json=as_json)
     ports = cli_ctx.services.install_ports()
-    _check_options(ctx, cli_ctx, ports=ports, no_start=no_start, wait_s=wait_s, as_json=as_json)
+    _refuse_root_overrides(ctx, cli_ctx, ports=ports, as_json=as_json)
+    _refuse_wait_without_start(ctx, no_start=no_start, wait_s=wait_s, as_json=as_json)
 
     def request_for(settings: WatchdogSettings) -> InstallRequest:
         return InstallRequest(
@@ -207,7 +208,7 @@ def cli_install_service(
 
     # It never reads the site, so an unset service_url is no problem of its own.
     preflight = _Preflight(ports, request_for=request_for, print_only=print_only)
-    settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=(preflight,))
+    settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=SettingsChecks(refused=(preflight,)))
     with lib_log_rich.runtime.bind(job_id="cli-install-service", extra={"command": _COMMAND}):
         outcome = _run(ctx, cli_ctx, preflight.passed(), ports=ports, as_json=as_json)
     if as_json:
@@ -219,9 +220,7 @@ def cli_install_service(
     ctx.exit(outcome.exit_code)
 
 
-def _check_options(
-    ctx: click.Context, cli_ctx: CLIContext, *, ports: InstallPorts, no_start: bool, wait_s: float, as_json: bool
-) -> None:
+def _refuse_root_overrides(ctx: click.Context, cli_ctx: CLIContext, *, ports: InstallPorts, as_json: bool) -> None:
     # The unit runs serve with the configuration alone: an override on this command line would size
     # the unit for settings serve never sees. The file named is the app layer's config.toml: the
     # config.d companions config-deploy writes beside it only show each key commented out.
@@ -232,6 +231,9 @@ def _check_options(
             f"in {config_toml} (config-deploy writes it), and run install-service without them"
         )
         refuse(ctx, message, kind=ERROR_KIND_CONFIG, code=ExitCode.CONFIG_ERROR, as_json=as_json, command=_COMMAND)
+
+
+def _refuse_wait_without_start(ctx: click.Context, *, no_start: bool, wait_s: float, as_json: bool) -> None:
     if no_start and wait_s > 0:
         message = "--wait waits for the started service: it cannot go with --no-start"
         refuse(ctx, message, kind=ERROR_KIND_USAGE, code=_USAGE, as_json=as_json, command=_COMMAND)

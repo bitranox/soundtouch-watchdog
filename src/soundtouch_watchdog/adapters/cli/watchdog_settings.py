@@ -43,9 +43,11 @@ __all__ = [
     "ERROR_KIND_CONFIG",
     "ERROR_KIND_INTERNAL",
     "ERROR_KIND_TEMPORARY",
+    "SITE_CHECKS",
     "LoadedSettings",
     "ReportCheck",
     "RunCheck",
+    "SettingsChecks",
     "load_settings",
     "refuse_startup_failure",
     "service_url_problems",
@@ -98,24 +100,35 @@ class LoadedSettings:
     retry_later: bool = False
 
 
-def load_settings(
-    cli_ctx: CLIContext,
-    *,
-    checks: Sequence[RunCheck] = (service_url_problems,),
-    reported: Sequence[ReportCheck] = (),
-) -> LoadedSettings:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SettingsChecks:
+    """A command's own checks of settings every value of which passed.
+
+    Attributes:
+        refused: What the command refuses before it runs (:data:`RunCheck`), run whether or not
+            the name lookup answered.
+        reported: What the command reports itself, as configuration (exit 78), once it runs
+            (:data:`ReportCheck`: ``self-check``'s state, each problem with the kind its report
+            would give it). Run only when the lookup did not answer, which would otherwise keep
+            the command from running: what they find then makes the exit 78, named beside the
+            lookup, not 75.
+    """
+
+    refused: Sequence[RunCheck] = (service_url_problems,)
+    reported: Sequence[ReportCheck] = ()
+
+
+#: The checks of a command that talks to the site and reports nothing as configuration itself.
+SITE_CHECKS = SettingsChecks()
+
+
+def load_settings(cli_ctx: CLIContext, *, checks: SettingsChecks = SITE_CHECKS) -> LoadedSettings:
     """Parse the settings, or list every reason they cannot be used.
 
     Args:
         cli_ctx: The CLI state; a configuration the root could not load arrives as
             ``config_error``.
-        checks: The command's own checks (:data:`RunCheck`), run on settings every value of which
-            passed, whether or not the name lookup answered.
-        reported: Checks of what the command reports itself, as configuration (exit 78), once it
-            runs (:data:`ReportCheck`: ``self-check``'s state, each problem with the kind its
-            report would give it). Run only when the lookup did not answer, which would otherwise
-            keep the command from running: what they find then makes the exit 78, named beside
-            the lookup, not 75.
+        checks: The command's own checks.
 
     Returns:
         The settings and no problems, or no settings and every problem with its kind.
@@ -129,9 +142,9 @@ def load_settings(
     except SettingsTryAgainError as exc:
         # Every value passed; the command's own checks run on them too before a later start is
         # asked for, so a problem they find is never hidden behind the unanswered lookup.
-        problems = (*_problems(exc.settings, checks=checks), *_reported(exc.settings, checks=reported))
+        problems = (*_problems(exc.settings, checks=checks.refused), *_reported(exc.settings, checks=checks.reported))
         return LoadedSettings(None, (*_rejected(exc.refusal), *problems), retry_later=not problems)
-    problems = _problems(settings, checks=checks)
+    problems = _problems(settings, checks=checks.refused)
     return LoadedSettings(None, problems) if problems else LoadedSettings(settings)
 
 
@@ -173,14 +186,13 @@ def settings_or_exit(
     *,
     command: str,
     as_json: bool,
-    checks: Sequence[RunCheck] = (service_url_problems,),
-    reported: Sequence[ReportCheck] = (),
+    checks: SettingsChecks = SITE_CHECKS,
 ) -> WatchdogSettings:
     """Return usable settings, or report every problem and exit with :data:`ExitCode.CONFIG_ERROR`.
 
     A configuration whose only problem is a lookup the resolver could not answer now exits with
-    :data:`ExitCode.TEMPORARY_FAILURE` instead, which a service manager restarts; ``checks`` and
-    ``reported`` are run first, so a problem one of them finds makes it 78, named beside the lookup.
+    :data:`ExitCode.TEMPORARY_FAILURE` instead, which a service manager restarts; ``checks`` are
+    run first, so a problem one of them finds makes it 78, named beside the lookup.
 
     The refusal is :func:`~.refusal.refuse`'s: one ``Error:`` line per problem, the envelope under
     ``--json``, the exit through ``ctx.exit``.
@@ -190,15 +202,14 @@ def settings_or_exit(
         cli_ctx: The CLI state.
         command: The command name the envelope reports.
         as_json: Also print one ok:false envelope on stdout.
-        checks: See :func:`load_settings`.
-        reported: See :func:`load_settings`.
+        checks: The command's own checks (:class:`SettingsChecks`).
 
     Returns:
         The validated settings.
     """
     refuse_startup_failure(ctx, cli_ctx, command=command, as_json=as_json)
     try:
-        loaded = load_settings(cli_ctx, checks=checks, reported=reported)
+        loaded = load_settings(cli_ctx, checks=checks)
     except Exception as exc:
         # C1 decision 6: a failure of loading, or of a command's own check, that is not a refused
         # value is "could not tell" (2), reported like any other crash (its traceback under

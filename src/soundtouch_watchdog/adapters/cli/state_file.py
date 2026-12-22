@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 __all__ = [
     "CONFIG_REFUSALS",
     "ErrorKind",
+    "StateCommand",
     "StateFileCheck",
     "StateRefusal",
     "logged_and_stoppable",
@@ -189,16 +190,26 @@ def state_error_refusal(exc: Exception, *, unchanged: str) -> StateRefusal:
     return StateRefusal(CheckVerdict.UNKNOWN, ErrorKind.INTERNAL, describe_exception(exc))
 
 
-def refuse_state(
-    ctx: click.Context,
-    exc: Exception,
-    *,
-    command: str,
-    unchanged: str,
-    as_json: bool,
-    show_traceback: bool,
-    log: logging.Logger,
-) -> NoReturn:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StateCommand:
+    """A command that writes the state file, as :func:`refuse_state` reports its refusal.
+
+    Attributes:
+        name: The command's name, for the log line and the envelope.
+        unchanged: What the lock refusals add after "; ": what the command left as it was.
+        as_json: Also print the ok:false envelope on stdout.
+        show_traceback: Print a crash's traceback on stderr.
+        log: The command's own logger, which writes the refusal's log line.
+    """
+
+    name: str
+    unchanged: str
+    as_json: bool
+    show_traceback: bool
+    log: logging.Logger
+
+
+def refuse_state(ctx: click.Context, exc: Exception, *, command: StateCommand) -> NoReturn:
     """Say why a command that writes the state file changed nothing, on stderr (and as an ok:false envelope), and exit.
 
     A failure of the command itself is a crash (:func:`~.refusal.refuse_crash`, exit 2); every
@@ -207,20 +218,17 @@ def refuse_state(
     Args:
         ctx: The command's click context.
         exc: What stopped the run.
-        command: The command's name, for the log line and the envelope.
-        unchanged: What the lock refusals add after "; ": what the command left as it was.
-        as_json: Also print the ok:false envelope on stdout.
-        show_traceback: Print a crash's traceback on stderr.
-        log: The command's own logger, which writes the refusal's log line.
+        command: The refused command: its name, what it left unchanged, and how it reports.
 
     Raises:
         click.exceptions.Exit: Always; it carries the refusal's exit code.
     """
-    refusal = state_error_refusal(exc, unchanged=unchanged)
+    refusal = state_error_refusal(exc, unchanged=command.unchanged)
+    name, as_json = command.name, command.as_json
     if refusal.kind is ErrorKind.INTERNAL:
-        refuse_crash(ctx, exc, command=command, as_json=as_json, show_traceback=show_traceback)
-    log.error("%s refused", command, extra={"error": refusal.message})
-    refuse(ctx, refusal.message, kind=refusal.kind.value, code=refusal.code, as_json=as_json, command=command)
+        refuse_crash(ctx, exc, command=name, as_json=as_json, show_traceback=command.show_traceback)
+    command.log.error("%s refused", name, extra={"error": refusal.message})
+    refuse(ctx, refusal.message, kind=refusal.kind.value, code=refusal.code, as_json=as_json, command=name)
 
 
 def run_or_refuse_state[T](
@@ -253,12 +261,11 @@ def run_or_refuse_state[T](
         # from anything run calls and re-report it as a crash.
         raise
     except Exception as exc:
-        refuse_state(
-            ctx,
-            exc,
-            command=command,
+        refused = StateCommand(
+            name=command,
             unchanged="nothing was changed",
             as_json=as_json,
             show_traceback=get_cli_context(ctx).traceback,
             log=log,
         )
+        refuse_state(ctx, exc, command=refused)

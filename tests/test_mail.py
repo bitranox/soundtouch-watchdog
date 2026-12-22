@@ -409,7 +409,7 @@ def test_no_rendering_of_the_email_config_shows_the_password(render: Callable[[E
 def test_an_override_keeps_the_configured_password() -> None:
     config = EmailConfig(smtphosts=["smtp.example.com:587"], smtp_username="user", smtp_password=SecretStr(_PASSWORD))
 
-    overridden = apply_validated_overrides(config, EmailConfigOverrides.from_cli_options(timeout=5.0))
+    overridden = apply_validated_overrides(config, EmailConfigOverrides(smtp_timeout=5.0))
 
     assert overridden.smtp_password is not None
     assert overridden.smtp_password.get_secret_value() == _PASSWORD
@@ -420,16 +420,16 @@ def test_an_override_keeps_the_configured_password() -> None:
 def test_no_override_given_returns_the_configuration_itself() -> None:
     config = EmailConfig(smtphosts=["smtp.example.com:587"])
 
-    assert apply_validated_overrides(config, EmailConfigOverrides.from_cli_options()) is config
+    assert apply_validated_overrides(config, EmailConfigOverrides()) is config
 
 
 @pytest.mark.os_agnostic
 def test_an_unset_host_option_keeps_the_hosts_and_a_set_one_replaces_them() -> None:
     config = EmailConfig(smtphosts=["smtp.example.com:587"])
 
-    unset = apply_validated_overrides(config, EmailConfigOverrides.from_cli_options(smtp_hosts=()))
+    unset = apply_validated_overrides(config, EmailConfigOverrides(smtphosts=None))
     replaced = apply_validated_overrides(
-        config, EmailConfigOverrides.from_cli_options(smtp_hosts=("other.example.com:25", "third.example.com:25"))
+        config, EmailConfigOverrides(smtphosts=("other.example.com:25", "third.example.com:25"))
     )
 
     assert unset.smtphosts == ["smtp.example.com:587"]
@@ -438,7 +438,7 @@ def test_an_unset_host_option_keeps_the_hosts_and_a_set_one_replaces_them() -> N
 
 @pytest.mark.os_agnostic
 def test_a_password_given_on_the_command_line_never_renders_from_the_overrides() -> None:
-    overrides = EmailConfigOverrides.from_cli_options(smtp_password=_PASSWORD)
+    overrides = EmailConfigOverrides(smtp_password=SecretStr(_PASSWORD))
 
     assert _PASSWORD not in repr(overrides)
     assert _PASSWORD not in str(overrides.model_dump())
@@ -451,33 +451,6 @@ def test_an_override_refuses_a_name_that_is_not_an_email_config_field() -> None:
     """The overrides carry EmailConfig's own field names, so a renamed field cannot pass unnoticed."""
     with pytest.raises(PydanticValidationError, match="smtp_hosts"):
         EmailConfigOverrides.model_validate({"smtp_hosts": ["smtp.example.com:587"]})
-
-
-@pytest.mark.os_agnostic
-def test_each_command_line_option_lands_in_its_own_field() -> None:
-    """Every option is distinct from its neighbours, so a swapped parameter shows as a mismatch."""
-    overrides = EmailConfigOverrides.from_cli_options(
-        smtp_hosts=("smtp.example.com:587",),
-        smtp_username="user",
-        smtp_password=_PASSWORD,
-        use_starttls=False,
-        timeout=7.5,
-        raise_on_missing_attachments=True,
-        raise_on_invalid_recipient=False,
-    )
-
-    dumped = overrides.model_dump()
-    secret = dumped.pop("smtp_password")
-
-    assert secret.get_secret_value() == _PASSWORD
-    assert dumped == {
-        "smtphosts": ("smtp.example.com:587",),
-        "smtp_username": "user",
-        "smtp_use_starttls": False,
-        "smtp_timeout": 7.5,
-        "raise_on_missing_attachments": True,
-        "raise_on_invalid_recipient": False,
-    }
 
 
 @pytest.mark.os_agnostic

@@ -26,7 +26,7 @@ from ..json_output import terminal_json
 from ..notifier_config import configured_notifiers_or_exit, notifiers_or_problems
 from ..refusal import ERROR_KIND_INTERNAL, refuse
 from ..typed_click import option
-from ..watchdog_settings import settings_or_exit
+from ..watchdog_settings import SettingsChecks, settings_or_exit
 
 if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
@@ -77,7 +77,7 @@ def cli_mail_preview(ctx: click.Context, out: Path | None, send: bool, as_json: 
         refuse(ctx, _ONE_OF, kind="usage", code=CheckVerdict.UNKNOWN, as_json=as_json, command=_COMMAND)
     cli_ctx = get_cli_context(ctx)
     # It never reads the speakers' service, so an unset service_url is no problem of its own.
-    checks = (partial(_send_problems, cli_ctx, send=send),)
+    checks = SettingsChecks(refused=(partial(_send_problems, cli_ctx, send=send),))
     settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks)
     try:
         with lib_log_rich.runtime.bind(job_id="cli-mail-preview", extra={"command": _COMMAND}):

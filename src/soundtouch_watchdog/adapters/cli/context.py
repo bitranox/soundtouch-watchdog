@@ -66,54 +66,24 @@ class CLIContext:
     startup_failure: StartupFailure | None = None
 
 
-def store_cli_context(
-    ctx: click.Context,
-    *,
-    traceback: bool,
-    config: Config,
-    services: AppServices,
-    profile: str | None = None,
-    set_overrides: tuple[str, ...] = (),
-    env_file: str | None = None,
-    config_error: str = "",
-    startup_failure: StartupFailure | None = None,
-) -> None:
+def store_cli_context(ctx: click.Context, state: CLIContext) -> None:
     """Store CLI state in the Click context for subcommand access.
 
     Args:
         ctx: Click context associated with the current invocation.
-        traceback: Whether verbose tracebacks were requested.
-        config: Loaded layered configuration object for all subcommands.
-        services: All application services from composition layer.
-        profile: Optional configuration profile name.
-        set_overrides: Raw ``--set`` override strings for reapplication when
-            subcommands reload config with a different profile.
-        env_file: The root's ``--env-file``, for the same reload.
-        config_error: Why the configuration could not be loaded, ``""`` when it loaded.
-        startup_failure: A failure the root met for the subcommand to refuse, None when none.
+        state: What the root read and built, for every subcommand.
 
     Example:
-        >>> from click.testing import CliRunner
         >>> from unittest.mock import MagicMock
         >>> from soundtouch_watchdog.composition import build_production
         >>> ctx = MagicMock()
         >>> ctx.obj = None
-        >>> mock_config = MagicMock()
-        >>> services = build_production()
-        >>> store_cli_context(ctx, traceback=True, config=mock_config, services=services, profile="test")
+        >>> state = CLIContext(traceback=True, config=MagicMock(), services=build_production(), profile="test")
+        >>> store_cli_context(ctx, state)
         >>> ctx.obj.traceback
         True
     """
-    ctx.obj = CLIContext(
-        traceback=traceback,
-        config=config,
-        services=services,
-        profile=profile,
-        set_overrides=set_overrides,
-        env_file=env_file,
-        config_error=config_error,
-        startup_failure=startup_failure,
-    )
+    ctx.obj = state
 
 
 def get_cli_context(ctx: click.Context) -> CLIContext:

@@ -169,14 +169,20 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel"]
 # PLC0415: local/deferred imports are a deliberate test idiom - several tests import inside the test
 # body to exercise import-time and cache behaviour, so moving them to module top would defeat intent.
 "tests/*.py" = ["T20", "S101", "S105", "S106", "S108", "FBT001", "FBT003", "PLR0913", "PLR2004", "PLC0415"]
-# CLI: Click framework injects boolean params; commands have many options
-"src/soundtouch_watchdog/adapters/cli/**/*.py" = ["FBT001", "FBT002", "PLR0913"]
+# CLI: Click framework injects boolean params
+"src/soundtouch_watchdog/adapters/cli/**/*.py" = ["FBT001", "FBT002"]
+# Click callbacks take one parameter per option; every other function in these files obeys PLR0913.
+"src/soundtouch_watchdog/adapters/cli/commands/config.py" = ["PLR0913"]
+"src/soundtouch_watchdog/adapters/cli/commands/email/send_email.py" = ["PLR0913"]
+"src/soundtouch_watchdog/adapters/cli/commands/email/send_notification.py" = ["PLR0913"]
+"src/soundtouch_watchdog/adapters/cli/commands/install_service.py" = ["PLR0913"]
 # ports.py: SendEmail and DeployConfiguration mirror send_email and deploy_configuration, a published API
 # (exported from composition, documented in README "Programmatic Email Usage"); the rest of application/ obeys PLR0913.
+# The adapters below implement those two ports, with the same parameters.
 "src/soundtouch_watchdog/application/ports.py" = ["PLR0913"]
-# Adapters: click callbacks take one parameter per option; several helpers here still need bundling
-"src/soundtouch_watchdog/adapters/config/*.py" = ["PLR0913"]
-"src/soundtouch_watchdog/adapters/email/*.py" = ["PLR0913"]
+"src/soundtouch_watchdog/adapters/config/deploy.py" = ["PLR0913"]
+"src/soundtouch_watchdog/adapters/email/transport.py" = ["PLR0913"]
+# Memory doubles: several constructors here still need bundling
 "src/soundtouch_watchdog/adapters/memory/*.py" = ["PLR0913"]
 
 [tool.pyright]

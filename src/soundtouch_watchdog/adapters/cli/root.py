@@ -20,7 +20,7 @@ from soundtouch_watchdog import __init__conf__
 from . import safe_console
 from .config_load import LoggingUnavailableError, load_config, start_logging
 from .constants import CLICK_CONTEXT_SETTINGS
-from .context import StartupFailure, apply_traceback_preferences, get_cli_context, store_cli_context
+from .context import CLIContext, StartupFailure, apply_traceback_preferences, get_cli_context, store_cli_context
 from .env_file import EnvFilePath
 from .exit_codes import ExitCode
 from .refusal import error_line
@@ -131,8 +131,7 @@ def cli(
         warning = f"Warning: logging runs on its defaults: {logging_error}"
         safe_console.echo(safe_console.strip_control_characters(warning), err=True)
     config_error = config_error or logging_error
-    store_cli_context(
-        ctx,
+    state = CLIContext(
         traceback=traceback,
         config=config,
         services=services,
@@ -142,6 +141,7 @@ def cli(
         config_error=config_error,
         startup_failure=startup,
     )
+    store_cli_context(ctx, state)
     apply_traceback_preferences(traceback)
 
     if ctx.invoked_subcommand is None:

@@ -16,9 +16,9 @@ from ..constants import CLICK_CONTEXT_SETTINGS
 from ..context import get_cli_context
 from ..exit_codes import ExitCode
 from ..render_accept import render_accept_json, render_accept_text, succeeded
-from ..state_file import StateFileCheck, logged_and_stoppable, refuse_state, say_waiting
+from ..state_file import StateCommand, StateFileCheck, logged_and_stoppable, refuse_state, say_waiting
 from ..typed_click import option
-from ..watchdog_settings import service_url_problems, settings_or_exit
+from ..watchdog_settings import SettingsChecks, service_url_problems, settings_or_exit
 
 if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
@@ -58,7 +58,9 @@ def cli_accept(ctx: click.Context, dry_run: bool, as_json: bool) -> None:
     """
     cli_ctx = get_cli_context(ctx)
     state = StateFileCheck(cli_ctx, command="accept")
-    settings = settings_or_exit(ctx, cli_ctx, command="accept", as_json=as_json, checks=(service_url_problems, state))
+    settings = settings_or_exit(
+        ctx, cli_ctx, command="accept", as_json=as_json, checks=SettingsChecks(refused=(service_url_problems, state))
+    )
     store = state.opened()
     if not as_json:
         # A configured path, so a terminal sees it stripped of control characters.
@@ -71,15 +73,14 @@ def cli_accept(ctx: click.Context, dry_run: bool, as_json: bool) -> None:
         raise
     except Exception as exc:
         # A refused accept read nothing either, and says so.
-        refuse_state(
-            ctx,
-            exc,
-            command="accept",
+        refused = StateCommand(
+            name="accept",
             unchanged="nothing was read or changed",
             as_json=as_json,
             show_traceback=cli_ctx.traceback,
             log=logger,
         )
+        refuse_state(ctx, exc, command=refused)
     ending = settings.alerts.account_ending_chars
     rendered = (
         render_accept_json(outcome, account_ending_chars=ending)

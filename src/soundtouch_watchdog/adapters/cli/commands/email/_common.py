@@ -27,6 +27,7 @@ from ...typed_click import get_current_context, option
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    import rich_click as click
     from lib_layered_config import Config
 
     from soundtouch_watchdog.application.ports import LoadEmailConfigFromDict
@@ -54,36 +55,42 @@ class EmailConfigOverrides(SecretSafeModel):
     raise_on_missing_attachments: bool | None = None
     raise_on_invalid_recipient: bool | None = None
 
-    @classmethod
-    def from_cli_options(
-        cls,
-        *,
-        smtp_hosts: tuple[str, ...] = (),
-        smtp_username: str | None = None,
-        smtp_password: str | None = None,
-        use_starttls: bool | None = None,
-        timeout: float | None = None,
-        raise_on_missing_attachments: bool | None = None,
-        raise_on_invalid_recipient: bool | None = None,
-    ) -> EmailConfigOverrides:
-        """Build the overrides from the values Click hands a command.
 
-        Click reports an option that was not given as ``None``, and a ``multiple=True`` option
-        that was not given as an empty tuple; both become ``None`` here.
+def _hosts_or_none(_ctx: click.Context, _param: click.Parameter, value: tuple[str, ...]) -> tuple[str, ...] | None:
+    """``--smtp-host`` as an override: Click hands an option given no time as ``()``, which overrides nothing.
 
-        Examples:
-            >>> EmailConfigOverrides.from_cli_options(smtp_hosts=(), timeout=5.0).model_dump(exclude_none=True)
-            {'smtp_timeout': 5.0}
-        """
-        return cls(
-            smtphosts=smtp_hosts or None,
-            smtp_username=smtp_username,
-            smtp_password=None if smtp_password is None else SecretStr(smtp_password),
-            smtp_use_starttls=use_starttls,
-            smtp_timeout=timeout,
-            raise_on_missing_attachments=raise_on_missing_attachments,
-            raise_on_invalid_recipient=raise_on_invalid_recipient,
-        )
+    Args:
+        _ctx: The command's click context (unused).
+        _param: The option (unused).
+        value: Every ``--smtp-host`` given, in order.
+
+    Returns:
+        The hosts, or None when none was given.
+
+    Examples:
+        >>> _hosts_or_none(None, None, ())
+        >>> _hosts_or_none(None, None, ("smtp.example.com:587",))
+        ('smtp.example.com:587',)
+    """
+    return value or None
+
+
+def _secret_or_none(_ctx: click.Context, _param: click.Parameter, value: str | None) -> SecretStr | None:
+    """``--smtp-password`` as a ``SecretStr`` from the moment Click hands it over, so it never renders.
+
+    Args:
+        _ctx: The command's click context (unused).
+        _param: The option (unused).
+        value: The password given, or None.
+
+    Returns:
+        The password as a ``SecretStr``, or None when none was given.
+
+    Examples:
+        >>> _secret_or_none(None, None, "pw")
+        SecretStr('**********')
+    """
+    return None if value is None else SecretStr(value)
 
 
 def apply_validated_overrides(base_config: EmailConfig, overrides: EmailConfigOverrides) -> EmailConfig:
@@ -119,7 +126,8 @@ def smtp_config_options(func: Callable[..., Any]) -> Callable[..., Any]:
     """Apply shared SMTP configuration override options to a Click command.
 
     Adds CLI flags for the SMTP connection and delivery settings (hosts, credentials,
-    STARTTLS, timeout, ``raise_on_invalid_recipient``). ``send-email`` adds its own
+    STARTTLS, timeout, ``raise_on_invalid_recipient``), each handed to the command under its
+    :class:`EmailConfigOverrides` field name and type. ``send-email`` adds its own
     ``--raise-on-missing-attachments`` switch, since only it takes attachments.
     ``starttls_verify``, ``local_hostname``, ``delivery_deadline``, ``recipient_max_count``
     and the attachment settings have no flag; set them with ``--set email.<key>=...``.
@@ -127,15 +135,16 @@ def smtp_config_options(func: Callable[..., Any]) -> Callable[..., Any]:
     options = [
         option(
             "--smtp-host",
-            "smtp_hosts",
+            "smtphosts",
             multiple=True,
             default=(),
+            callback=_hosts_or_none,
             help="Override SMTP host (can specify multiple; format host:port)",
         ),
         option("--smtp-username", default=None, help="Override SMTP authentication username"),
-        option("--smtp-password", default=None, help="Override SMTP authentication password"),
-        option("--use-starttls/--no-use-starttls", default=None, help="Override STARTTLS setting"),
-        option("--timeout", "timeout", type=float, default=None, help="Override socket timeout in seconds"),
+        option("--smtp-password", default=None, callback=_secret_or_none, help="Override SMTP authentication password"),
+        option("--use-starttls/--no-use-starttls", "smtp_use_starttls", default=None, help="Override STARTTLS setting"),
+        option("--timeout", "smtp_timeout", type=float, default=None, help="Override socket timeout in seconds"),
         option(
             "--raise-on-invalid-recipient/--no-raise-on-invalid-recipient",
             default=None,

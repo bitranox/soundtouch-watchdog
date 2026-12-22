@@ -815,3 +815,94 @@ def test_when_send_notification_receives_negative_timeout_it_exits_invalid_argum
 
     assert result.exit_code == 22
     assert "Invalid option value" in result.output or "timeout must be positive" in result.output
+
+
+# ======================== Each SMTP option lands in its own field ========================
+
+#: Every override at a value distinct from the configuration's and from every other option.
+_EACH_OVERRIDE = [
+    "--smtp-host",
+    "other.example.com:25",
+    "--smtp-host",
+    "third.example.com:25",
+    "--smtp-username",
+    "override-user",
+    "--smtp-password",
+    "override-password-4711",
+    "--no-use-starttls",
+    "--timeout",
+    "7.5",
+    "--no-raise-on-invalid-recipient",
+]
+_CONFIGURED = {"smtp_hosts": ["smtp.test.com:587"], "from_address": "sender@test.com", "smtp_username": "configured"}
+
+
+def _overridden_fields(config: Any) -> dict[str, object]:
+    return {
+        "smtphosts": config.smtphosts,
+        "smtp_username": config.smtp_username,
+        "smtp_password": config.smtp_password.get_secret_value(),
+        "smtp_use_starttls": config.smtp_use_starttls,
+        "smtp_timeout": config.smtp_timeout,
+        "raise_on_invalid_recipient": config.raise_on_invalid_recipient,
+    }
+
+
+_EXPECTED = {
+    "smtphosts": ["other.example.com:25", "third.example.com:25"],
+    "smtp_username": "override-user",
+    "smtp_password": "override-password-4711",
+    "smtp_use_starttls": False,
+    "smtp_timeout": 7.5,
+    "raise_on_invalid_recipient": False,
+}
+
+
+@pytest.mark.os_agnostic
+def test_each_send_email_option_lands_in_its_own_config_field(
+    cli_runner: CliRunner,
+    email_cli_context: Callable[[dict[str, Any]], EmailCliContext],
+) -> None:
+    """Every option is distinct from its neighbours, so a swapped destination shows as a mismatch."""
+    ctx = email_cli_context(_CONFIGURED)
+    command = ["send-email", "--to", "recipient@test.com", "--subject", "S", "--body", "B"]
+
+    result = cli_runner.invoke(
+        cli_mod.cli, [*command, *_EACH_OVERRIDE, "--no-raise-on-missing-attachments"], obj=ctx.factory
+    )
+
+    assert result.exit_code == 0, result.output
+    config = ctx.spy.sent_emails[0].config
+    assert _overridden_fields(config) == _EXPECTED
+    assert config.raise_on_missing_attachments is False
+
+
+@pytest.mark.os_agnostic
+def test_each_send_notification_option_lands_in_its_own_config_field(
+    cli_runner: CliRunner,
+    email_cli_context: Callable[[dict[str, Any]], EmailCliContext],
+) -> None:
+    """The same options through send-notification, which has no attachment switch."""
+    ctx = email_cli_context(_CONFIGURED)
+    command = ["send-notification", "--to", "recipient@test.com", "--subject", "S", "--message", "M"]
+
+    result = cli_runner.invoke(cli_mod.cli, [*command, *_EACH_OVERRIDE], obj=ctx.factory)
+
+    assert result.exit_code == 0, result.output
+    assert _overridden_fields(ctx.spy.sent_notifications[0].config) == _EXPECTED
+
+
+@pytest.mark.os_agnostic
+def test_no_smtp_option_leaves_the_configured_values(
+    cli_runner: CliRunner,
+    email_cli_context: Callable[[dict[str, Any]], EmailCliContext],
+) -> None:
+    """An option not given (``--smtp-host`` reaches the command as an empty tuple) overrides nothing."""
+    ctx = email_cli_context(_CONFIGURED)
+    command = ["send-notification", "--to", "recipient@test.com", "--subject", "S", "--message", "M"]
+
+    result = cli_runner.invoke(cli_mod.cli, command, obj=ctx.factory)
+
+    assert result.exit_code == 0, result.output
+    config = ctx.spy.sent_notifications[0].config
+    assert (config.smtphosts, config.smtp_username, config.smtp_password) == (["smtp.test.com:587"], "configured", None)

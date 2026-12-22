@@ -24,7 +24,7 @@ from ..exit_codes import ExitCode
 from ..notifier_config import configured_notifiers_or_exit, notifier_problems, unrouted_repair_problems
 from ..refusal import refuse
 from ..state_file import logged_and_stoppable
-from ..watchdog_settings import ERROR_KIND_CONFIG, service_url_problems, settings_or_exit
+from ..watchdog_settings import ERROR_KIND_CONFIG, SettingsChecks, service_url_problems, settings_or_exit
 
 if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
@@ -58,7 +58,7 @@ def cli_serve(ctx: click.Context) -> None:
     deadline (the service manager restarts it).
     """
     cli_ctx = get_cli_context(ctx)
-    checks = (service_url_problems, partial(_start_problems, cli_ctx))
+    checks = SettingsChecks(refused=(service_url_problems, partial(_start_problems, cli_ctx)))
     settings = settings_or_exit(ctx, cli_ctx, command="serve", as_json=False, checks=checks)
     # Cannot refuse now: _start_problems parsed the same [email] section and found a notifier.
     notifiers = configured_notifiers_or_exit(ctx, cli_ctx, settings, command="serve", as_json=False)
