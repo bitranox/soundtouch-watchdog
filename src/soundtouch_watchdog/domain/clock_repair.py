@@ -10,8 +10,9 @@ speaker ssh keeps failing to reach is retried every pass but reported at most on
 
 The host's clock can be wrong for a while, in either direction, so a record can be dated after the
 host's time. It keeps its own times, and while they lie ahead it counts from the first pass that saw
-them there (:func:`ahead_times_noted`). What that cannot repair: an attempt made while the clock is
-behind is dated behind, so after the correction it looks older than it is.
+them there (:func:`ahead_times_noted`). What no stored wall time can show is a clock that jumps
+forward past the window (it starts to run ahead, or was behind when the attempt was made and is
+corrected): the attempt then looks older than it is.
 
 The adapter that runs ssh and the pass step that records results are elsewhere; this module only
 plans, checks the re-read, judges the outcome and says which records the state still needs.

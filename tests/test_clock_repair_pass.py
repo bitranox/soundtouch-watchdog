@@ -1246,8 +1246,9 @@ _CLOCKS = {
         (0, _BEHIND, _BEHIND + 600, _BEHIND + WINDOW_S, _BEHIND + WINDOW_S + 600, _BEHIND + 2 * WINDOW_S),
         [0, _BEHIND + WINDOW_S, _BEHIND + 2 * WINDOW_S],
     ),
-    # The limit of a wall clock: the turn taken while it was behind is dated behind as well, so once
-    # it is right again that turn looks older than it is.
+    # The limit of a wall clock, in this case and the next: after a jump forward past the window the
+    # last turn looks older than it is.
+    "jumping ahead": ((0, _AHEAD, _AHEAD + WINDOW_S - 1), [0, _AHEAD]),
     "behind for longer than the window, then corrected": (
         (0, _BEHIND, _BEHIND + WINDOW_S, WINDOW_S + 600, 2 * WINDOW_S + 599, 2 * WINDOW_S + 600),
         [0, _BEHIND + WINDOW_S, WINDOW_S + 600, 2 * WINDOW_S + 600],

@@ -1266,12 +1266,14 @@ over ssh" below).
   ssh printed more than 64 KiB on stdout or 16 KiB on stderr (exit status 125) is not one: only
   an ssh that got in prints that much, so it starts the window like an ntpd that failed. A speaker whose last
   report no notifier has taken yet waits for that report.
-- A host clock that is wrong for a while does not stretch or cut short these waits. An attempt dated
+- A host clock that goes back does not stretch these waits by the length of the jump, and one that is
+  behind for a while does not cut short a wait that had already begun. An attempt dated
   later than the host's clock (the clock ran ahead and was corrected, or is behind just now) counts
   from the first pass that sees it so: its window, and the wait before the next `not-connected`
   report, end `window_s` after that pass. Once the clock has reached the attempt's own time, that
-  time counts again. One case is not covered: an attempt made while the clock was behind is dated
-  too early, so after the correction the next one can come before `window_s` has passed.
+  time counts again. What the watchdog cannot see is a clock that jumps forward by more than
+  `window_s`, because it starts to run ahead or because it was behind when the attempt was made and
+  is corrected: the attempt then looks older than it is, and the next one can come too early.
 - Every attempt is logged, and every result reported under the `repairs` message switch: the
   clock before, each source tried with its exit status, the source used, the clock after, the
   result and when the speaker may be tried again. A speaker ssh never gets in to is tried on every
