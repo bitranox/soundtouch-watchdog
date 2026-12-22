@@ -32,7 +32,7 @@ from soundtouch_watchdog.domain.enums import DeployTarget, OutputFormat
 from soundtouch_watchdog.domain.text import exception_text
 
 from .. import safe_console
-from ..config_load import load_config, require_config
+from ..config_load import check_logging, load_config, require_config
 from ..constants import CLICK_CONTEXT_SETTINGS
 from ..context import CLIContext, get_cli_context
 from ..exit_codes import ExitCode
@@ -127,6 +127,9 @@ def _resolve_config(ctx: click.Context, cli_ctx: CLIContext, profile: str | None
     config, error = load_config(
         cli_ctx.services, profile=profile, env_file=cli_ctx.env_file, set_overrides=cli_ctx.set_overrides
     )
+    # The root started logging from the configuration without this profile, so the profile's
+    # own [lib_log_rich] table is judged here, as plain config judges the root's.
+    error = error or check_logging(cli_ctx.services, config)
     if error:
         safe_console.echo(f"Error: {error}", err=True)
         ctx.exit(ExitCode.CONFIG_ERROR)

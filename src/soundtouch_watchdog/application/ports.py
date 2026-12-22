@@ -128,6 +128,15 @@ class InitLogging(Protocol):
     def __call__(self, config: Config, *, dotenv_path: str | None = None) -> None: ...
 
 
+class CheckLoggingConfig(Protocol):
+    """Refuse a configuration's logging settings as :class:`InitLogging` would, starting nothing.
+
+    Raises ``ValueError`` for what ``InitLogging`` refuses; the running runtime is left alone.
+    """
+
+    def __call__(self, config: Config) -> None: ...
+
+
 class ServiceReader(Protocol):
     """The AfterTouch service, read-only."""
 
@@ -624,6 +633,7 @@ class WifiProber(Protocol):
 
 __all__ = [
     "BuildServeLoop",
+    "CheckLoggingConfig",
     "Clock",
     "ClockSetter",
     "ConfiguredNotifiers",

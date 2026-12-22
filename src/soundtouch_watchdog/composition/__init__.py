@@ -37,7 +37,7 @@ from ..adapters.email.sender import (
 from ..adapters.heartbeat import HttpHeartbeat
 
 # Logging services
-from ..adapters.logging.setup import init_logging
+from ..adapters.logging.setup import check_logging_config, init_logging
 from ..adapters.notifiers import EmailNotifier, NtfyNotifier, email_configured
 from ..adapters.site_access import SystemClock, site_opener
 from ..adapters.speaker.key_presser import HttpKeyPresser
@@ -76,6 +76,7 @@ if TYPE_CHECKING:
     from ..application.accept import AcceptOutcome, AcceptRequest
     from ..application.ports import (
         BuildServeLoop,
+        CheckLoggingConfig,
         Clock,
         ClockSetter,
         ConfiguredNotifiers,
@@ -124,6 +125,7 @@ if TYPE_CHECKING:
     _assert_send_notification: SendNotification = send_notification
     _assert_load_email_config_from_dict: LoadEmailConfigFromDict = load_email_config_from_dict
     _assert_init_logging: InitLogging = init_logging
+    _assert_check_logging_config: CheckLoggingConfig = check_logging_config
     _assert_load_watchdog_settings: LoadWatchdogSettings = load_watchdog_settings
     _assert_site_opener: OpenSite = site_opener()
     _assert_state_store_opener: OpenStateStore = state_store_opener()
@@ -155,6 +157,7 @@ class AppServices:
     send_notification: SendNotification
     load_email_config_from_dict: LoadEmailConfigFromDict
     init_logging: InitLogging
+    check_logging_config: CheckLoggingConfig
     load_watchdog_settings: LoadWatchdogSettings
     open_site: OpenSite
     open_state_store: OpenStateStore
@@ -560,6 +563,7 @@ def build_production() -> AppServices:
         send_notification=send_notification,
         load_email_config_from_dict=load_email_config_from_dict,
         init_logging=init_logging,
+        check_logging_config=check_logging_config,
         load_watchdog_settings=load_watchdog_settings,
         open_site=open_site,
         open_state_store=open_state_store,
@@ -633,6 +637,7 @@ def build_testing(
         KnownPrograms,
         RecordingTimers,
         ServeDoubles,
+        check_logging_config_in_memory,
         configured_notifiers_in_memory,
         deploy_configuration_in_memory,
         display_config_in_memory,
@@ -709,6 +714,7 @@ def build_testing(
         # The real translation: an in-memory one would let every CLI test skip it.
         load_email_config_from_dict=load_email_config_from_dict,
         init_logging=init_logging_in_memory,
+        check_logging_config=check_logging_config_in_memory,
         load_watchdog_settings=_settings_loader(host_addresses or {}),
         open_site=open_site,
         open_state_store=open_state_store,
@@ -742,6 +748,7 @@ __all__ = [
     "accept_runner",
     "build_production",
     "build_testing",
+    "check_logging_config",
     "clock_setter_for",
     "configured_notifiers",
     "deploy_configuration",

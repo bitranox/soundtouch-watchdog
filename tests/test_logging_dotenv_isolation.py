@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import lib_log_rich.runtime
@@ -31,7 +32,6 @@ from soundtouch_watchdog.adapters.logging.setup import init_logging
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 PREFIX = __init__conf__.LAYEREDCONF_SLUG.upper().replace("-", "_")
 _HOMES = ("HOME", "XDG_CONFIG_HOME")
@@ -318,6 +318,66 @@ def test_an_invalid_logging_section_does_not_block_the_deploy_that_replaces_it(t
     )
 
     assert result.returncode == 0, result.stderr
+
+
+# ------------------------------------------------------------------ config --profile checks logging like config
+
+#: One setting per kind of logging refusal: a wrong type, a value out of range, a refused
+#: settings variable, a section level, a LOG_* level, a scrub pattern that does not compile, a
+#: console format preset and a console style key.
+_REFUSED_LOGGING = {
+    "type": {f"{PREFIX}___LIB_LOG_RICH__RATE_LIMIT": "100:60"},
+    "range": {f"{PREFIX}___LIB_LOG_RICH__QUEUE_MAXSIZE": "0"},
+    "settings-variable": {"LOG_RATE_LIMIT": "bogus"},
+    "section-level": {f"{PREFIX}___LIB_LOG_RICH__CONSOLE_LEVEL": "bogus"},
+    "log-variable": {"LOG_CONSOLE_LEVEL": "bogus"},
+    "scrub-pattern": {"LOG_SCRUB_PATTERNS": "token=("},
+    "console-preset": {"LOG_CONSOLE_FORMAT_PRESET": "bogus"},
+    "console-style": {"LOG_CONSOLE_STYLES": "bogus=red"},
+}
+
+
+def _error_lines(result: subprocess.CompletedProcess[str]) -> list[str]:
+    return [line for line in result.stderr.splitlines() if line.startswith("Error:")]
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize("env", _REFUSED_LOGGING.values(), ids=_REFUSED_LOGGING.keys())
+def test_config_with_a_profile_refuses_a_logging_setting_like_config_without_one(
+    tmp_path: Path, env: dict[str, str]
+) -> None:
+    plain = _run(tmp_path, "config", env=env)
+    reloaded = _run(tmp_path, "config", "--profile", "production", env=env)
+
+    # Premise: plain config refuses this setting with one line per problem.
+    assert plain.returncode == 78, plain.stderr
+    assert _error_lines(plain), plain.stderr
+    assert reloaded.returncode == 78, reloaded.stderr
+    assert _error_lines(reloaded) == _error_lines(plain)
+
+
+@pytest.mark.os_agnostic
+def test_a_logging_section_refused_only_in_the_profile_file_refuses_config_with_that_profile(tmp_path: Path) -> None:
+    # The user layer lives in a different place on each OS; the deploy writes it there and says where.
+    deployed = _run(tmp_path, "config-deploy", "--target", "user", "--profile", "broken")
+    assert deployed.returncode == 0, deployed.stderr
+    written = [line.strip()[2:] for line in deployed.stdout.splitlines() if line.strip().startswith("+ ")]
+    profile_files = [Path(path) for path in written if Path(path).name == "config.toml"]
+    assert len(profile_files) == 1, deployed.stdout
+    # config.d merges after config.toml, and the deployed 90-logging.toml sets rate_limit itself.
+    (profile_files[0].parent / "config.d" / "99-refused.toml").write_text(
+        '[lib_log_rich]\nrate_limit = "100:60"\n', encoding="utf-8"
+    )
+
+    plain = _run(tmp_path, "config")
+    reloaded = _run(tmp_path, "config", "--profile", "broken")
+
+    assert plain.returncode == 0, plain.stderr
+    assert reloaded.returncode == 78, reloaded.stderr
+    errors = _error_lines(reloaded)
+    assert len(errors) == 1, reloaded.stderr
+    assert "lib_log_rich.rate_limit" in errors[0]
+    assert "100:60" not in reloaded.stderr
 
 
 # ------------------------------------------------------------------ a refused section keeps the valid LOG_* variables

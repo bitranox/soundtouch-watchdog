@@ -53,6 +53,7 @@ _SHIPPED_SCRUB_PATTERNS = {"password": ".+", "secret": ".+", "token": ".+", "smt
 
 __all__ = [
     "LoggingUnavailableError",
+    "check_logging",
     "describe_rejection",
     "load_config",
     "rejection_problems",
@@ -197,6 +198,27 @@ def start_logging(services: AppServices, config: Config, *, env_file: str | None
     except ValueError:
         raise LoggingUnavailableError(refused) from None
     return refused
+
+
+def check_logging(services: AppServices, config: Config) -> str:
+    """Why ``config``'s ``[lib_log_rich]`` table would be refused, judged without restarting logging.
+
+    For a configuration loaded after logging started (``config --profile``'s reload): it refuses
+    what :func:`start_logging` refuses, in the same words, and the command keeps logging with the
+    settings logging started with.
+
+    Args:
+        services: The composition's services; ``check_logging_config`` is the only one used.
+        config: A loaded configuration.
+
+    Returns:
+        ``""``, or the reason the table is refused, in one line.
+    """
+    try:
+        services.check_logging_config(config)
+    except ValueError as exc:
+        return describe_rejection(exc, section="lib_log_rich")
+    return ""
 
 
 def require_config(ctx: click.Context, cli_ctx: CLIContext) -> Config:

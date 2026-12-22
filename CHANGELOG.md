@@ -6,6 +6,18 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+- `config --profile <name>` refuses a `[lib_log_rich]` setting that lib_log_rich refuses, as
+  `config` without a profile does: exit 78 and one `Error:` line naming each refused key. It used
+  to print the profile's configuration anyway, with only a warning when the setting also applied
+  without the profile, and with no word at all when the setting was in the profile's own files.
+
+### Added
+- README.md and INSTALL.md show how to install with a seven-day supply-chain cooldown that still
+  takes this tool's and its own libraries' newest releases.
+- README.md lists every exit code the commands use; CONFIG.md documents the `[email]` section's
+  keys, types and defaults and how the section is read.
+
 ## [0.4.2] - 2026-12-21
 
 ### Fixed

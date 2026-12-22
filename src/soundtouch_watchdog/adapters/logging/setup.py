@@ -218,6 +218,34 @@ def init_logging(config: Config, *, dotenv_path: str | None = None) -> None:
     _floor_http_client_loggers()
 
 
+def check_logging_config(config: Config) -> None:
+    """Refuse ``config``'s logging settings as :func:`init_logging` would, without touching the runtime.
+
+    :func:`init_logging` returns at once while a runtime is running, so a configuration loaded
+    after logging started (``config --profile``'s reload) would never have its logging settings
+    judged. lib_log_rich's ``validate_config`` refuses what its ``init`` refuses, with the same
+    message and the same ``LOG_*`` overrides, and neither reads nor replaces the running runtime,
+    so logging keeps running with the settings it started with.
+
+    Args:
+        config: Already-loaded layered configuration object.
+
+    Raises:
+        ValueError: As for :func:`init_logging`: a ``[lib_log_rich]`` value or a ``LOG_*``
+            variable lib_log_rich refuses.
+
+    Example:
+        >>> from lib_layered_config import Config
+        >>> check_logging_config(Config({"lib_log_rich": {"console_level": "info"}}, {}))
+        >>> try:
+        ...     check_logging_config(Config({"lib_log_rich": {"rate_limit": "100:60"}}, {}))
+        ... except ValueError:
+        ...     print("refused")
+        refused
+    """
+    lib_log_rich.runtime.validate_config(_build_runtime_config(config))
+
+
 def _floor_http_client_loggers() -> None:
     """Keep httpx/httpx2/httpcore/httpcore2 at :data:`_HTTP_CLIENT_LOGGER_FLOOR` or above.
 
@@ -233,5 +261,6 @@ def _floor_http_client_loggers() -> None:
 
 __all__ = [
     "LoggingConfigModel",
+    "check_logging_config",
     "init_logging",
 ]

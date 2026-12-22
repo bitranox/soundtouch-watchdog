@@ -4,10 +4,11 @@ Provides centralized logging initialization for all entry points.
 
 Contents:
     * :func:`.setup.init_logging` - Idempotent logging initialization
+    * :func:`.setup.check_logging_config` - Judge logging settings without starting logging
 """
 
 from __future__ import annotations
 
-from .setup import init_logging
+from .setup import check_logging_config, init_logging
 
-__all__ = ["init_logging"]
+__all__ = ["check_logging_config", "init_logging"]

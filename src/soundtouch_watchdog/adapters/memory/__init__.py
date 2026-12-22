@@ -24,7 +24,7 @@ from .config import (
 )
 from .email import EmailSpy
 from .install import install_ports_in_memory
-from .logging import init_logging_in_memory
+from .logging import check_logging_config_in_memory, init_logging_in_memory
 from .serve import (
     ClockedRunWithin,
     ClockedStop,
@@ -44,6 +44,7 @@ from .user import NamelessLogin
 if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.process import TimedCommandRunner
     from soundtouch_watchdog.application.ports import (
+        CheckLoggingConfig,
         ClockSetter,
         GetConfig,
         GetDefaultConfigPath,
@@ -54,6 +55,7 @@ if TYPE_CHECKING:
     _assert_get_config: GetConfig = get_config_in_memory
     _assert_get_default_config_path: GetDefaultConfigPath = get_default_config_path_in_memory
     _assert_init_logging: InitLogging = init_logging_in_memory
+    _assert_check_logging_config: CheckLoggingConfig = check_logging_config_in_memory
     _assert_clock_setter: ClockSetter = RecordingClockSetter()
     _assert_commands: TimedCommandRunner = RecordingCommands()
     _assert_which: Which = KnownPrograms()
@@ -77,6 +79,7 @@ __all__ = [
     "SpyHeartbeat",
     "SpyNotifier",
     "SteppedMonotonic",
+    "check_logging_config_in_memory",
     "configured_notifiers_in_memory",
     "deploy_configuration_in_memory",
     "display_config_in_memory",
