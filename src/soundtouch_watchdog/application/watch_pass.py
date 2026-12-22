@@ -68,7 +68,7 @@ from ..domain.account_report import latch_line, owed_account_reports, repair_not
 from ..domain.account_view import RepairInputs, account_of, account_readings, observe_accounts
 from ..domain.baseline import account_ending_width, baseline_findings, merge_findings, promote
 from ..domain.classify import classify_site, nothing_to_watch
-from ..domain.clock_repair import clock_candidates, interrupt_stale, kept_records
+from ..domain.clock_repair import clock_candidates, future_times_reset, interrupt_stale, kept_records
 from ..domain.clock_report import owed_reports
 from ..domain.digest import DigestContext, VersionChange
 from ..domain.findings import FindingKind
@@ -363,8 +363,10 @@ def run_pass(
     with store.lock() if guard is None else guard.hold():
         started = time.monotonic()
         loaded = store.load()
-        prior = dataclasses.replace(loaded, clock_repairs=interrupt_stale(loaded.clock_repairs))
         now = access.clock.now()
+        # Here, before anything reads a record: every save of this pass stores the moved times.
+        clock_repairs = future_times_reset(interrupt_stale(loaded.clock_repairs), now=now)
+        prior = dataclasses.replace(loaded, clock_repairs=clock_repairs)
         probe_stations = _probes_stations(kind, prior.watch.keys)
         site = read_site(
             access,

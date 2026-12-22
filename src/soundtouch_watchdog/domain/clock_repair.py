@@ -6,7 +6,8 @@ only an attempt where ssh got in and ntpd ran on some source starts one. A speak
 attempt is still owed its report is not tried again until a notifier took that report: the state
 keeps one record per speaker, and a new attempt would replace the report before it was sent. A
 speaker ssh keeps failing to reach is retried every pass but reported at most once per window
-(:func:`quiet_repeat`): every attempt is logged, every result reported.
+(:func:`quiet_repeat`): every attempt is logged, every result reported. A record dated after the
+host's time counts as just now (:func:`future_times_reset`).
 The adapter that runs ssh and the pass step that records results are elsewhere; this module only
 plans, checks the re-read, judges the outcome and says which records the state still needs.
 """
@@ -34,6 +35,7 @@ __all__ = [
     "ClockRepairResult",
     "ClockSetAttempt",
     "clock_candidates",
+    "future_times_reset",
     "interrupt_stale",
     "judge_budget_stop",
     "judge_clock",
@@ -303,6 +305,24 @@ def interrupt_stale(records: Mapping[str, ClockRepairRecord]) -> dict[str, Clock
     }
 
 
+def future_times_reset(records: Mapping[str, ClockRepairRecord], *, now: int) -> dict[str, ClockRepairRecord]:
+    """``records`` with every time later than ``now`` set to ``now``: such a record counts as just now.
+
+    A time ahead of the clock was taken while the host's clock ran ahead and was corrected since;
+    kept, it would hold its speaker's window, or keep it unreported, for the length of the skew. Set to
+    ``now``, both end ``window_s`` after the correction, so a speaker is still reported at most once
+    per window. The caller stores what this returns: a time moved again on every pass would never end.
+
+    Args:
+        records: The records by device id, as loaded.
+        now: The watchdog's wall time in epoch seconds.
+
+    Returns:
+        A new mapping; the input is untouched.
+    """
+    return {device_id: _no_later_than(record, now) for device_id, record in records.items()}
+
+
 def kept_records(
     records: Mapping[str, ClockRepairRecord], *, known: Collection[str], now: int, window_s: int
 ) -> dict[str, ClockRepairRecord]:
@@ -384,6 +404,11 @@ def report_owed(record: ClockRepairRecord) -> bool:
     return not record.reported and record.result is not ClockRepairResult.IN_PROGRESS
 
 
+def _no_later_than(record: ClockRepairRecord, now: int) -> ClockRepairRecord:
+    last = record.not_connected_reported_at
+    return replace(record, at=min(record.at, now), not_connected_reported_at=None if last is None else min(last, now))
+
+
 def _keeps_quiet(prior: ClockRepairRecord, *, at: int, window_s: int) -> bool:
     # Whether a not-connected attempt started at ``at`` is only logged because of ``prior``: the one
     # test of the report rule and of how long a departed speaker's record is kept for it.
@@ -415,8 +440,8 @@ def _within(reading: ClockReading, tolerance_s: int) -> bool:
 
 
 def _age(record: ClockRepairRecord, *, now: int) -> str:
-    # A record dated after now (this host's clock went back) holds the speaker until its window
-    # ends all the same; only the wording differs, never a negative age.
+    # A pass moves no record's time after its own start (future_times_reset), so one dated after now
+    # means this host's clock went back during the pass: said so, never as a negative age.
     if record.at > now:
         return f"the last attempt is dated {record.at - now} s after this host's time (its clock went back)"
     return f"the last attempt was {now - record.at} s ago"

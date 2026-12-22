@@ -14,6 +14,7 @@ from soundtouch_watchdog.domain.clock_repair import (
     ClockRepairResult,
     ClockSetAttempt,
     clock_candidates,
+    future_times_reset,
     interrupt_stale,
     judge_budget_stop,
     judge_clock,
@@ -374,6 +375,23 @@ def test_a_record_dated_now_is_zero_seconds_ago() -> None:
     refusal = _plan(record=_record(ClockRepairResult.HELD, at=NOW, reported=True))
     assert isinstance(refusal, Refusal)
     assert refusal.detail == "the last attempt was 0 s ago"
+
+
+@pytest.mark.parametrize("result", list(ClockRepairResult), ids=[result.value for result in ClockRepairResult])
+@pytest.mark.parametrize("reported", [True, False], ids=["reported", "owed"])
+def test_a_record_dated_after_now_is_counted_as_just_now(result: ClockRepairResult, *, reported: bool) -> None:
+    ahead = replace(_record(result, at=NOW + 90, reported=reported), not_connected_reported_at=NOW + 60)
+    records = {GONE: ahead}
+    assert future_times_reset(records, now=NOW) == {GONE: replace(ahead, at=NOW, not_connected_reported_at=NOW)}
+    assert records == {GONE: ahead}, "the input is untouched"
+
+
+def test_a_record_dated_now_or_earlier_keeps_its_times() -> None:
+    records = {
+        GONE: _reported_nc(at=NOW, last=NOW - 5),
+        FINDING.subject: _record(ClockRepairResult.HELD, at=NOW - 9),
+    }
+    assert future_times_reset(records, now=NOW) == records
 
 
 # --- which records the state keeps -----------------------------------------------------------------

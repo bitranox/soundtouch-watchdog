@@ -1112,6 +1112,88 @@ def _fix_sentence(ip: str, state_dir: Path) -> str:
     return f"the speaker's ssh host key changed; if it was reset, run: {forget}"
 
 
+# --- a record dated ahead of the host's clock counts as just now ---------------------------------
+
+#: How far this host's clock ran ahead before it was corrected: longer than several windows.
+SKEW_S = 10 * WINDOW_S
+
+
+def _store_records(rig: Rig, records: dict[str, ClockRepairRecord]) -> None:
+    store = rig.store()
+    with store.lock():
+        store.save(replace(store.load(), clock_repairs=records))
+
+
+def _dated_ahead(result: ClockRepairResult, *, reported: bool) -> ClockRepairRecord:
+    at = NOW + SKEW_S
+    return ClockRepairRecord(
+        at=at,
+        result=result,
+        clock_before=RESET,
+        source=None,
+        clock_after=None,
+        detail="a.example rc 255",
+        reported=reported,
+        not_connected_reported_at=at if result is R.NOT_CONNECTED else None,
+    )
+
+
+def test_a_repair_dated_ahead_holds_the_speaker_one_window_from_the_correction(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, _settings(tmp_path))
+    _store_records(rig, {ONE: _dated_ahead(R.DID_NOT_HOLD, reported=True)})
+    tried: list[int] = []
+    # The hold must not restart on every pass: the corrected time is the one the state keeps.
+    for later in (0, STEP_S, WINDOW_S - 1, WINDOW_S):
+        rig.reset_every_clock()
+        setter = rig.setter()
+        rig.run(setter, at=NOW + later)
+        if "192.0.2.11" in [ip for ip, _source in setter.calls]:
+            tried.append(later)
+        elif later < WINDOW_S:
+            assert rig.records()[ONE].at == NOW
+    assert tried == [WINDOW_S]
+
+
+def test_a_not_connected_report_dated_ahead_keeps_the_speaker_quiet_one_window_from_the_correction(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, _settings(tmp_path))
+    _store_records(rig, {ONE: _dated_ahead(R.NOT_CONNECTED, reported=True)})
+    owed = [_owed(rig.run(_never_gets_in(rig), at=NOW + later)) for later in (0, STEP_S, WINDOW_S - 1, WINDOW_S)]
+    # Never two reports inside one window, and none held back for the length of the skew.
+    assert owed == [[], [], [], [(ONE, NOW + WINDOW_S)]]
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [(R.NOT_CONNECTED, R.NOT_CONNECTED), (R.DID_NOT_HOLD, R.DID_NOT_HOLD), (R.IN_PROGRESS, R.INTERRUPTED)],
+)
+def test_an_unreported_repair_dated_ahead_is_reported_once_and_settled_by_its_delivery(
+    home_site: FakeSite, tmp_path: Path, stored: ClockRepairResult, shown: ClockRepairResult
+) -> None:
+    rig = _rig(home_site, _settings(tmp_path))
+    _store_records(rig, {ONE: _dated_ahead(stored, reported=False)})
+    outcome = rig.run(_never_gets_in(rig))
+    assert _owed(outcome) == [(ONE, NOW)]
+    rig.reports_delivered(outcome)
+    settled = rig.records()[ONE]
+    assert (settled.at, settled.result, settled.reported) == (NOW, shown, True)
+
+
+def test_a_departed_speaker_s_record_dated_ahead_goes_a_window_after_the_correction(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, _settings(tmp_path))
+    _store_records(rig, {GONE: _dated_ahead(R.HELD, reported=True)})
+    kept: list[bool] = []
+    for later in (0, WINDOW_S - 1, WINDOW_S):
+        rig.run(rig.setter(), at=NOW + later)
+        kept.append(GONE in rig.records())
+    assert kept == [True, True, False]
+
+
 # --- what the log says, a setter with no source, departed speakers -----------------------------------
 
 GONE = "F0F0000000FF"
