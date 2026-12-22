@@ -38,6 +38,7 @@ __all__ = [
     "FakeAccounts",
     "FakeExecutables",
     "FakeTargets",
+    "InstallDoubles",
     "MemoryFiles",
     "RecordingSystemctl",
     "ScriptedSelfCheck",
@@ -189,34 +190,65 @@ class SteppedSleep:
         return self.wall_start + self.clock()
 
 
-def install_ports_in_memory(
-    *,
-    host: HostFacts | None = None,
-    accounts: FakeAccounts | None = None,
-    targets: FakeTargets | None = None,
-    executables: FakeExecutables | None = None,
-    files: MemoryFiles | None = None,
-    systemctl: RecordingSystemctl | None = None,
-    self_check: ScriptedSelfCheck | None = None,
-    sleep: SteppedSleep | None = None,
-    homes: tuple[PurePosixPath, ...] = HOME_DIRECTORIES,
-) -> InstallPorts:
-    """Every ``install-service`` port as a double; by default a caller that is not root."""
-    stepped = sleep if sleep is not None else SteppedSleep()
+#: The doubles' host by default: a caller that is not root, so no test reaches systemctl by accident.
+_NOT_ROOT = HostFacts(root=False)
+
+
+def _self_check_that_could_not_tell() -> ScriptedSelfCheck:
+    return ScriptedSelfCheck([CommandResult(returncode=2)])
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class InstallDoubles:
+    """The doubles one install acts through; by default a caller that is not root.
+
+    Attributes:
+        host: The platform and whether the command runs as root.
+        accounts: The user and group database.
+        targets: What the kernel runs for the executable.
+        executables: Whether the run user can run the executable.
+        files: The unit and the drop-in.
+        systemctl: Records every ``systemctl`` call and answers as scripted.
+        self_check: Answers every ``self-check`` run; by default with exit 2 and no report.
+        sleep: Moves the clocks instead of waiting; the wall and monotonic clocks read from it.
+        homes: Where home directories are.
+    """
+
+    host: HostFacts = _NOT_ROOT
+    accounts: FakeAccounts = field(default_factory=FakeAccounts)
+    targets: FakeTargets = field(default_factory=FakeTargets)
+    executables: FakeExecutables = field(default_factory=FakeExecutables)
+    files: MemoryFiles = field(default_factory=MemoryFiles)
+    systemctl: RecordingSystemctl = field(default_factory=RecordingSystemctl)
+    self_check: ScriptedSelfCheck = field(default_factory=_self_check_that_could_not_tell)
+    sleep: SteppedSleep = field(default_factory=SteppedSleep)
+    homes: tuple[PurePosixPath, ...] = HOME_DIRECTORIES
+
+
+def install_ports_in_memory(doubles: InstallDoubles | None = None) -> InstallPorts:
+    """Every ``install-service`` port as a double; by default (no ``doubles``) a caller that is not root.
+
+    Args:
+        doubles: The doubles to act through; None takes a fresh :class:`InstallDoubles`.
+
+    Returns:
+        The ports, each one of ``doubles``.
+    """
+    used = doubles if doubles is not None else InstallDoubles()
     return InstallPorts(
-        host=host if host is not None else HostFacts(root=False),
+        host=used.host,
         running_executable=_no_executable,
         config_directory=_config_directory,
-        accounts=accounts if accounts is not None else FakeAccounts(),
-        home_directories=lambda: homes,
-        resolve_executable=targets if targets is not None else FakeTargets(),
-        inspect_executable=executables if executables is not None else FakeExecutables(),
-        files=files if files is not None else MemoryFiles(),
-        systemctl=systemctl if systemctl is not None else RecordingSystemctl(),
-        self_check=self_check if self_check is not None else ScriptedSelfCheck([CommandResult(returncode=2)]),
-        clock=stepped.wall,
-        monotonic=stepped.clock,
-        sleep=stepped,
+        accounts=used.accounts,
+        home_directories=lambda: used.homes,
+        resolve_executable=used.targets,
+        inspect_executable=used.executables,
+        files=used.files,
+        systemctl=used.systemctl,
+        self_check=used.self_check,
+        clock=used.sleep.wall,
+        monotonic=used.sleep.clock,
+        sleep=used.sleep,
     )
 
 

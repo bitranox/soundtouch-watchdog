@@ -23,7 +23,7 @@ from .config import (
     get_default_config_path_in_memory,
 )
 from .email import EmailSpy
-from .install import install_ports_in_memory
+from .install import InstallDoubles, install_ports_in_memory
 from .logging import check_logging_config_in_memory, init_logging_in_memory
 from .serve import (
     ClockedRunWithin,
@@ -70,6 +70,7 @@ __all__ = [
     "FakeStream",
     "FixedClock",
     "HeldElsewhere",
+    "InstallDoubles",
     "KnownPrograms",
     "NamelessLogin",
     "RecordingClockSetter",

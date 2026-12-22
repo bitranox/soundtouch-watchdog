@@ -45,6 +45,7 @@ _SPEAKER_PATHS = {
 }
 
 
+@dataclass(eq=False, kw_only=True)
 class FakeSpeaker:
     """One speaker's bodies. Set ``reachable = False`` to make every request to it refuse.
 
@@ -52,35 +53,23 @@ class FakeSpeaker:
 
     ``now_playing_next`` holds ``(status, body)`` answers ``/now_playing`` gives first, one per
     read, before it falls back to ``now_playing``; ``after_press`` is the answer it gives from then
-    on once a POWER press and its release were both taken (``None`` leaves it unchanged).
+    on once a POWER press and its release were both taken (``None`` leaves it unchanged). Those
+    three are set after construction, as a test scripts them. Two speakers are equal only when
+    they are the same object, as a speaker on a site is.
     """
 
-    def __init__(
-        self,
-        *,
-        device_id: str,
-        name: str,
-        info: bytes,
-        presets: bytes,
-        sources: bytes,
-        now_playing: bytes,
-        clock_time: bytes,
-        now_playing_status: int = 200,
-        reachable: bool = True,
-    ) -> None:
-        """Hold the bodies each endpoint answers with."""
-        self.device_id = device_id
-        self.name = name
-        self.info = info
-        self.presets = presets
-        self.sources = sources
-        self.now_playing = now_playing
-        self.clock_time = clock_time
-        self.now_playing_status = now_playing_status
-        self.reachable = reachable
-        self.now_playing_next: list[tuple[int, bytes]] = []
-        self.after_press: tuple[int, bytes] | None = None
-        self.network_info: bytes | None = None
+    device_id: str
+    name: str
+    info: bytes
+    presets: bytes
+    sources: bytes
+    now_playing: bytes
+    clock_time: bytes
+    now_playing_status: int = 200
+    reachable: bool = True
+    now_playing_next: list[tuple[int, bytes]] = field(default_factory=list[tuple[int, bytes]], init=False)
+    after_press: tuple[int, bytes] | None = field(default=None, init=False)
+    network_info: bytes | None = field(default=None, init=False)
 
 
 class FakeStream:

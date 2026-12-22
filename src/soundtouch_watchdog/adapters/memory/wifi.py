@@ -32,7 +32,7 @@ import threading
 import time
 from collections import deque
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass, field
 from typing import TYPE_CHECKING
 
 from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
@@ -149,6 +149,7 @@ class ProbeScript:
     hold: threading.Event | None = None
 
 
+@dataclass(eq=False)
 class ScriptedProber:
     """A :class:`~soundtouch_watchdog.application.ports.WifiProber` whose probes a test scripts.
 
@@ -158,7 +159,7 @@ class ScriptedProber:
     raises the exception ``raise_on`` names for its call number (from 0), or returns the sample its
     speaker's :class:`ProbeScript` describes, and records the speaker in :attr:`ended`.
 
-    Args:
+    Attributes:
         clock: The wall clock each probe's duration moves; ``None`` for probes that take no time.
         scripts: Per device id, how its probes end; a speaker without one is ``ok``.
         durations_s: The wall-clock seconds each probe takes, in call order; 0 once used up.
@@ -166,30 +167,34 @@ class ScriptedProber:
             passes (an NTP step, a resumed host); 0 once used up.
         raise_on: Per call number, the exception that call raises.
         gate: An event every probe waits for before it ends.
+        entered: Set once a probe has started.
+        started: The device id of each probe that started, in order.
+        ended: The device id of each probe that ended with a sample, in order.
     """
 
-    def __init__(
-        self,
-        clock: FakeClock | None = None,
-        *,
-        scripts: Mapping[str, ProbeScript] | None = None,
-        durations_s: Sequence[float] = (),
-        steps_s: Sequence[int] = (),
-        raise_on: Mapping[int, Exception] | None = None,
-        gate: threading.Event | None = None,
-    ) -> None:
-        """Keep the script; nothing probed yet."""
-        self._clock = clock
-        self._scripts = dict(scripts or {})
-        self._durations = deque(durations_s)
-        self._steps = deque(steps_s)
-        self._raise_on = dict(raise_on or {})
-        self._gate = gate
-        self._calls = 0
-        self._lock = threading.Lock()
-        self.entered = threading.Event()
-        self.started: list[str] = []
-        self.ended: list[str] = []
+    clock: FakeClock | None = None
+    _: KW_ONLY
+    scripts: Mapping[str, ProbeScript] | None = None
+    durations_s: Sequence[float] = ()
+    steps_s: Sequence[int] = ()
+    raise_on: Mapping[int, Exception] | None = None
+    gate: threading.Event | None = None
+    entered: threading.Event = field(default_factory=threading.Event, init=False)
+    started: list[str] = field(default_factory=list[str], init=False)
+    ended: list[str] = field(default_factory=list[str], init=False)
+    _scripts: dict[str, ProbeScript] = field(init=False)
+    _raise_on: dict[int, Exception] = field(init=False)
+    _durations: deque[float] = field(init=False)
+    _steps: deque[int] = field(init=False)
+    _calls: int = field(default=0, init=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+
+    def __post_init__(self) -> None:
+        """Keep a copy of the script; nothing probed yet."""
+        self._scripts = dict(self.scripts or {})
+        self._raise_on = dict(self.raise_on or {})
+        self._durations = deque(self.durations_s)
+        self._steps = deque(self.steps_s)
 
     def probe(self, speaker: WifiSpeaker, *, ts: int) -> Sample:
         """Run the scripted probe of ``speaker`` for the grid minute ``ts``."""
@@ -198,8 +203,8 @@ class ScriptedProber:
             self._calls += 1
             self.started.append(speaker.device_id)
         self.entered.set()
-        if self._gate is not None:
-            self._gate.wait(_GATE_LIMIT_S)
+        if self.gate is not None:
+            self.gate.wait(_GATE_LIMIT_S)
         script = self._scripts.get(speaker.device_id, ProbeScript())
         if script.hold is not None:
             script.hold.wait(_GATE_LIMIT_S)
@@ -217,9 +222,9 @@ class ScriptedProber:
         with self._lock:
             seconds = self._durations.popleft() if self._durations else 0.0
             step = self._steps.popleft() if self._steps else 0
-        if self._clock is not None:
-            self._clock.advance(seconds)
-            self._clock.step(step)
+        if self.clock is not None:
+            self.clock.advance(seconds)
+            self.clock.step(step)
 
 
 class JumpingStop:

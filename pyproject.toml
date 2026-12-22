@@ -178,12 +178,12 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel"]
 "src/soundtouch_watchdog/adapters/cli/commands/install_service.py" = ["PLR0913"]
 # ports.py: SendEmail and DeployConfiguration mirror send_email and deploy_configuration, a published API
 # (exported from composition, documented in README "Programmatic Email Usage"); the rest of application/ obeys PLR0913.
-# The adapters below implement those two ports, with the same parameters.
+# The adapters below implement those two ports (production and in-memory), with the same parameters.
 "src/soundtouch_watchdog/application/ports.py" = ["PLR0913"]
 "src/soundtouch_watchdog/adapters/config/deploy.py" = ["PLR0913"]
 "src/soundtouch_watchdog/adapters/email/transport.py" = ["PLR0913"]
-# Memory doubles: several constructors here still need bundling
-"src/soundtouch_watchdog/adapters/memory/*.py" = ["PLR0913"]
+"src/soundtouch_watchdog/adapters/memory/config.py" = ["PLR0913"]
+"src/soundtouch_watchdog/adapters/memory/email.py" = ["PLR0913"]
 
 [tool.pyright]
 typeCheckingMode = "strict"

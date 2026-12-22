@@ -38,6 +38,7 @@ from soundtouch_watchdog.adapters.memory.install import (
     FakeAccounts,
     FakeExecutables,
     FakeTargets,
+    InstallDoubles,
     MemoryFiles,
     RecordingSystemctl,
     ScriptedSelfCheck,
@@ -128,15 +129,17 @@ class Host:
     def ports(self) -> InstallPorts:
         return dataclasses.replace(
             install_ports_in_memory(
-                host=self.host,
-                accounts=self.accounts,
-                targets=self.targets,
-                executables=self.executables,
-                files=self.files,
-                systemctl=self.systemctl,
-                self_check=self.self_check,
-                sleep=self.sleep,
-                homes=self.homes,
+                InstallDoubles(
+                    host=self.host,
+                    accounts=self.accounts,
+                    targets=self.targets,
+                    executables=self.executables,
+                    files=self.files,
+                    systemctl=self.systemctl,
+                    self_check=self.self_check,
+                    sleep=self.sleep,
+                    homes=self.homes,
+                )
             ),
             running_executable=lambda: EXE,
         )
@@ -295,6 +298,31 @@ VERSION = ("--version",)
 ENABLE = ("enable", "soundtouch-watchdog.service")
 #: The start: a restart, so a unit that already ran runs what was just written (a stopped one starts).
 RESTART = ("restart", "soundtouch-watchdog.service")
+
+
+# --- the doubles --------------------------------------------------------------------------------
+
+
+def test_each_double_reaches_its_port_and_by_default_the_caller_is_not_root() -> None:
+    doubles = InstallDoubles(host=AS_ROOT, homes=(PurePosixPath("/opt/homes"),))
+
+    ports = install_ports_in_memory(doubles)
+
+    pairs = [
+        (ports.host, doubles.host),
+        (ports.accounts, doubles.accounts),
+        (ports.resolve_executable, doubles.targets),
+        (ports.inspect_executable, doubles.executables),
+        (ports.files, doubles.files),
+        (ports.systemctl, doubles.systemctl),
+        (ports.self_check, doubles.self_check),
+        (ports.sleep, doubles.sleep),
+    ]
+    assert all(port is double for port, double in pairs)
+    assert ports.home_directories() == (PurePosixPath("/opt/homes"),)
+    doubles.sleep(5.0)
+    assert (ports.monotonic(), ports.clock()) == (5.0, WALL_CLOCK_START + 5.0)
+    assert install_ports_in_memory().host == HostFacts(root=False)
 
 
 # --- --print ------------------------------------------------------------------------------------
