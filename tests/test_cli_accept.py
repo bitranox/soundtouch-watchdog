@@ -421,6 +421,38 @@ def test_a_state_directory_this_user_may_not_reach_exits_78_naming_the_file_befo
         assert str(path) in envelope["error"]["message"]
 
 
+@pytest.mark.skipif(
+    runs_as_root(),
+    reason="needs a file this user may not read: POSIX modes, and root reads any file",
+)
+@pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
+def test_a_state_file_this_user_owns_but_may_not_read_exits_78_naming_it(
+    cli_runner: CliRunner, home_site: FakeSite, tmp_path: Path, as_json: bool
+) -> None:
+    # The directory is reachable and the file is this user's; only its mode forbids reading it.
+    data = _data(tmp_path)
+    _serve_pass(home_site, data, at=NOW)
+    path = state_file(_settings(data).state)
+    home_site.requests.clear()
+    args = ["accept", "--json"] if as_json else ["accept"]
+    path.chmod(0o000)
+    try:
+        result = cli_runner.invoke(cli_mod.cli, args, obj=_factory(home_site, data, at=NOW + STEP))
+    finally:
+        path.chmod(0o600)
+    assert result.exit_code == 78, result.output
+    (error,) = _errors(result)
+    assert error == (
+        f"Error: the user running this command may not read the state file {path} (permission denied): "
+        "run it as the user serve runs as, never through sudo"
+    )
+    assert home_site.requests == []
+    if as_json:
+        envelope = _envelope(result)
+        assert (envelope["ok"], envelope["error"]["kind"]) == (False, "config")
+        assert str(path) in envelope["error"]["message"]
+
+
 @pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])
 def test_a_state_path_that_is_a_directory_exits_78_naming_it_before_locking(
     cli_runner: CliRunner, home_site: FakeSite, tmp_path: Path, as_json: bool

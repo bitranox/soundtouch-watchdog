@@ -1104,6 +1104,43 @@ def test_a_store_that_may_not_create_refuses_a_state_file_it_may_not_reach_befor
     assert store.path.read_bytes() == before
 
 
+@pytest.mark.skipif(
+    runs_as_root(),
+    reason="needs a file this user may not read: POSIX modes, and root reads any file",
+)
+def test_a_store_that_may_not_create_refuses_its_own_file_it_may_not_read_before_it_locks(tmp_path: Path) -> None:
+    # The directory is searchable and the file is this user's, so stat() and the owner check pass:
+    # only the file's mode refuses, and that must stop the store before it makes a lock file.
+    store = _created(tmp_path)
+    store.lock_path.unlink()
+    another = FileStateStore(store.path, clock=FixedClock(EPOCH), create=False)
+    store.path.chmod(0o000)
+    try:
+        with pytest.raises(StateFileUnreadableError) as refused, another.lock():
+            pass
+    finally:
+        store.path.chmod(0o600)
+    assert refused.value.reason is StateUnreadableReason.DENIED
+    assert refused.value.path == store.path
+    assert sorted(p.name for p in store.path.parent.iterdir()) == ["state.json"]
+
+
+@pytest.mark.skipif(
+    runs_as_root(),
+    reason="needs a file this user may not read: POSIX modes, and root reads any file",
+)
+def test_a_store_that_may_not_create_refuses_a_file_that_became_unreadable_after_it_locked(tmp_path: Path) -> None:
+    store = _created(tmp_path)
+    another = FileStateStore(store.path, clock=FixedClock(EPOCH), create=False)
+    try:
+        with pytest.raises(StateFileUnreadableError) as refused, another.lock():
+            store.path.chmod(0o000)
+            another.load()
+    finally:
+        store.path.chmod(0o600)
+    assert refused.value.reason is StateUnreadableReason.DENIED
+
+
 def _name_refused(path: Path) -> os.stat_result:
     # What stat raises on a file system that refuses a character in a name (vfat, a network share).
     raise OSError(errno.EINVAL, "Invalid argument", str(path))

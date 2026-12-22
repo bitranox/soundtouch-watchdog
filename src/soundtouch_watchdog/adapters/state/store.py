@@ -257,6 +257,10 @@ class FileStateStore:
             raise StateFileMissingError(self._path)
         if found.st_uid != self._user:
             raise StateFileForeignOwnerError(self._path, owner=_user_name(found.st_uid))
+        # stat reads the directory, never the file, so a file this user owns but whose mode
+        # forbids reading passes everything above and would fail only at the load, mid-command.
+        if not os.access(self._path, os.R_OK):
+            raise StateFileUnreadableError(self._path)
 
     def _looked_at(self) -> os.stat_result | None:
         """The state file's ``stat``; ``None`` when it (or its directory) is missing.
@@ -450,6 +454,11 @@ class FileStateStore:
             if not self._create:
                 raise StateFileMissingError(self._path) from None
             return None
+        except PermissionError:
+            # The mode changed after check_path looked; refused as check_path would refuse it.
+            if not self._create:
+                raise StateFileUnreadableError(self._path) from None
+            raise
 
     def _replace_corrupt(self, raw: bytes) -> StoredState:
         # Unreadable as schema v1: keep the bytes for a person to look at, and start over. The

@@ -15,6 +15,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   reads `\` as `/` while the configuration display reads it as text, so the two disagreed on the
   host: `https://ntfy.example\base` was accepted, and `http://ntfy.example\@other.example` was
   refused as carrying credentials, which it does not.
+- `accept` (and every other command that reads the state file without creating it) refuses a state
+  file this user owns but whose mode forbids reading it with exit 78, naming the file, as
+  `self-check` does, before it reads the speakers. It used to exit 2 with a raw permission error.
 
 ### Added
 - README.md and INSTALL.md show how to install with a seven-day supply-chain cooldown that still

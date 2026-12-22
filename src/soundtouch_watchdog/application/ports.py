@@ -376,7 +376,7 @@ class StateStore(Protocol):
             StateFileForeignOwnerError: This store may not create the state file and another
                 user owns it (POSIX).
             StateFileUnreadableError: This user may not reach the state file (its directory
-                refuses this user), it is a directory, or the system refuses its name; whichever
+                refuses this user) or read it, it is a directory, or the system refuses its name; whichever
                 store this is, as no store could use it.
         """
         ...
@@ -393,8 +393,8 @@ class StateStore(Protocol):
                 may not create it.
             StateFileForeignOwnerError: This store may not create the state file and another
                 user owns it (POSIX).
-            StateFileUnreadableError: This user may not reach the state file, it is a directory,
-                or the system refuses its name.
+            StateFileUnreadableError: This user may not reach or read the state file, it is a
+                directory, or the system refuses its name.
         """
         ...
 
