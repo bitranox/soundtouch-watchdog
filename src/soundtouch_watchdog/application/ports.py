@@ -174,7 +174,8 @@ class ClockSetter(Protocol):
 
     An attempt never raises for a failure: a server that does not answer, a speaker that cannot be
     reached or a deadline that passes is an attempt with a non-zero exit status and one line
-    saying why.
+    saying why. That line is the setter's to bound: one line, no control characters, short (the
+    ssh setter keeps its last 200 characters), because the clock step logs it unbounded.
     """
 
     @property
@@ -195,7 +196,12 @@ class ClockSetter(Protocol):
         ...
 
     def set_from(self, ip: str, source: str) -> ClockSetAttempt:
-        """Set the clock of the speaker at ``ip`` from ``source`` once, within :attr:`call_budget_s`."""
+        """Set the clock of the speaker at ``ip`` from ``source`` once, within :attr:`call_budget_s`.
+
+        ``source`` must be one :meth:`sources` returned: a setter may put it into a command on the
+        speaker unchecked, and :meth:`sources` returns only names it can stand behind (the ssh
+        setter: the configured servers, checked at load, and a gateway address its own pattern read).
+        """
         ...
 
 

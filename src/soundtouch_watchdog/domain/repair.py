@@ -153,8 +153,9 @@ def plan_repair(
 
     The checks run in this order, each refusing with its own reason: the target answered
     (``NOT_ANSWERING``), is not wedged (``WEDGED``), its radio source is READY
-    (``RADIO_NOT_READY``) and it reports an account (``NO_ACCOUNT``); the kind is repairable and
-    switched on (``KIND_NOT_ENABLED``); the reading still shows a thin button (``PLAN_STALE``)
+    (``RADIO_NOT_READY``) and it reports an account (``NO_ACCOUNT``); the finding is an
+    ``account-short`` and ``settings.kinds`` lists it (``KIND_NOT_ENABLED``; whether repair is
+    enabled at all is the caller's to decide); the reading still shows a thin button (``PLAN_STALE``)
     that is not also a ``disagrees`` button (``BOTH_KINDS``); a last-known-good holds every slot
     (``NO_SOURCE``) with the same station (``SOURCES_DISAGREE``); the location is the relative
     Orion form or the absolute one at the speaker-reachable host, with one ``data`` parameter

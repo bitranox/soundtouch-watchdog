@@ -1207,7 +1207,10 @@ over ssh" below).
   needs (it waits only `settle_s` after its writes); the check stays so that an existing
   configuration loads, or is refused, as before. A speaker the budget
   can no longer reach in a pass gets no record and is tried on the next pass; the step logs one
-  warning naming it.
+  warning naming it. Each further source of a speaker is tried only while the budget still covers
+  one more ssh call and the verify read, so a budget just above that minimum tries one source per
+  speaker in a pass: a speaker stopped so after ssh got in ends `no-time` and waits `window_s`,
+  one ssh never got in to is tried again on the next pass.
 - A site replacing the old soundtouch-clock keeper sets `clock_tolerance_s = 60` in `[watchdog]`,
   which matches that keeper; the default `3600` reports only a clock far off.
 - Each speaker is tried at most once per `[watchdog.repair] window_s` (6 hours by default), a dry
@@ -1233,9 +1236,13 @@ Switching it on, step by step:
 2. Start with a dry run: `enabled = true` and `kinds = ["clock-reset"]` in `[watchdog.repair]`,
    `dry_run` left `true`, and `intervals.pass_deadline_s` raised to cover the repair phase (the
    example below). A dry run reads and plans as a live run would and reports "would run ntpd -q
-   -n over ssh", but runs no ssh.
+   -n over ssh", but runs no ssh. On the systemd route, run `install-service` again after raising
+   the deadline: the unit's `TimeoutStopSec` is sized from it, and a unit sized for the old one
+   cuts short a stop that comes during a pass.
 3. Watch the dry-run reports for a week, then set `dry_run = false`. The dry-run week shows
-   which clocks the watchdog would set, and nothing about ssh: a dry run never runs it.
+   which clocks the watchdog would set, and nothing about ssh: a dry run never runs it. A dry run
+   starts the speaker's `window_s` too, so a speaker a dry run reported is tried live only once
+   `window_s` (6 hours by default) has passed since that dry run.
 4. Run `self-check` as the user `serve` runs as: while the clock repair is live it reports an
    `ssh-missing` problem (exit 1) when that user finds no program by the `[watchdog.ssh] binary` name.
    When it finds that program but not the `ssh-keygen` that goes with it (beside `binary` when that

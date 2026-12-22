@@ -45,7 +45,7 @@ touches one speaker only. The budget bounds the step: it is wall time from the s
 each read, lookup and call is started only while what is left covers it at its own bound, so the
 step ends inside its budget as long as each ends inside its own bound. The per-speaker window is
 the brake. A live run needs a :class:`~.ports.ClockSetter`; a pass given none (the read-only
-commands never give one) runs dry runs only and never writes ahead.
+commands never give one) plans only dry runs, never a live one, and never writes ahead.
 """
 
 from __future__ import annotations
@@ -115,7 +115,8 @@ class ClockRepairRun:
         read_budget_s: The longest one clock read takes (the speaker budget ``reader`` reads in).
         reader: Re-reads and verifies a speaker's clock.
         clock: The watchdog's wall time, for each record's start.
-        ports: The setter and the budget's clock; ``None`` allows dry runs only.
+        ports: The setter and the budget's clock; ``None`` plans only dry runs: a live plan has
+            nothing to run through, so it is not planned.
         save: Saves the state with these records; called with the ``in-progress`` record before
             each speaker's first ssh call.
     """

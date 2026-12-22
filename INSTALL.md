@@ -499,7 +499,11 @@ sudo apt-get install openssh-client iproute2
 
 Then `self-check`, run as the run user as in step 6, reports an `ssh-missing` problem (exit 1)
 while the clock repair is live and that user finds no ssh. The speakers' host keys are kept in
-`known_hosts` in the state directory, `/var/lib/soundtouch-watchdog/known_hosts`.
+`known_hosts` in the state directory, `/var/lib/soundtouch-watchdog/known_hosts`. Switching the
+repair on raises `intervals.pass_deadline_s` (CONFIG.md, "Repair: the speaker clock", step 2):
+run `install-service` again after that change, as after any change to the pass deadline. It
+sizes the unit's `TimeoutStopSec` from the deadline, and a unit sized for the old one cuts short
+a stop that comes during a pass.
 
 **A host that runs the old per-site clock keeper** (a `soundtouch-clock.service` that sets the
 speakers' clocks on its own): leave it running while the watchdog's clock repair runs as a dry run
@@ -509,7 +513,8 @@ about whether ssh works from the service (its run user, its `PATH`, its sandbox)
 only looks ssh up. Then set `dry_run = false` and keep the keeper running until one live report
 from the service itself says `held`: power-cycle one speaker and read the report of the next site
 pass. If the keeper set that clock first, the watchdog finds it right and makes no attempt, so no
-report comes; power-cycle it again, or stop the keeper for the few minutes the test takes. Retire
+report comes; power-cycle it again, or stop the keeper until that report comes (the next site pass
+after the speaker is back, up to `intervals.site_pass_s`, 10 minutes by default). Retire
 `soundtouch-clock.service` only after that `held` report. Until then the keeper and the watchdog
 may both set a clock, which is harmless: both set it to the right time.
 
@@ -645,9 +650,11 @@ non-root `user:` and the named volumes it owns do that job instead, as the compo
 comments explain.
 
 The clock repair is supported on the systemd route in this release: the image has no ssh client
-and no `ip`, and its UID 10001 has no passwd entry, so a live clock repair under Compose reports
-`ssh-missing` in `self-check`. `compose.yaml`'s header carries a recipe for a derived image that
-adds all three.
+and no `ip`, and its UID 10001 has no passwd entry, without which ssh refuses to run. A live clock
+repair under Compose reports `ssh-missing` in `self-check` because the image has no ssh; `self-check`
+only looks the program up, so an image that adds ssh but no passwd entry passes it, and every
+attempt then ends with ssh's exit 255 ("No user exists for uid 10001"). `compose.yaml`'s header
+carries a recipe for a derived image that adds all three.
 
 ---
 

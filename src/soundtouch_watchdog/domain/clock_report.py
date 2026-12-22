@@ -172,7 +172,7 @@ def _repair(report: ClockReport, tz: tzinfo | None) -> Repair:
         fix=None if record.fix is None else clip(strip_control_characters(record.fix), _FIX_LIMIT),
         source="none" if record.source is None else clean_field(record.source),
         clock_after=_NOT_READ if record.clock_after is None else _utc(record.clock_after),
-        next_attempt=_next_attempt(report.window_ends_at, tz),
+        next_attempt=_next_attempt(report.window_ends_at, tz, held=record.result is ClockRepairResult.HELD),
     )
 
 
@@ -186,12 +186,14 @@ def _before(record: ClockRepairRecord) -> str:
     return f"{_utc(record.clock_before)}, {_span(abs(offset))} {direction} the watchdog's time"
 
 
-def _next_attempt(window_ends_at: int | None, tz: tzinfo | None) -> str:
+def _next_attempt(window_ends_at: int | None, tz: tzinfo | None, *, held: bool) -> str:
     if window_ends_at is None:
         return "on the next pass"
     # A message shows whole minutes: the minute the window ends in is still inside it unless the
     # window ends on its first second, so the next whole minute is shown, never one too early.
-    return f"not before {shown_at(-(-window_ends_at // 60) * 60, tz)}"
+    when = f"not before {shown_at(-(-window_ends_at // 60) * 60, tz)}"
+    # A clock that held needs no further attempt: the window only says when a new reset may be tried.
+    return f"only if the clock is reset again, {when}" if held else when
 
 
 def _utc(epoch: int) -> str:

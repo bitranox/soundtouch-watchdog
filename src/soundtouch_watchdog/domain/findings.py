@@ -141,8 +141,8 @@ _FIXES: dict[FindingKind, str] = {
     ),
     FindingKind.FELL_OFF: "Re-run the soundtouch-decloud migration step named in the detail.",
     FindingKind.CLOCK_RESET: (
-        "The watchdog sets the clock over ssh when [watchdog.repair] kinds lists clock-reset; by hand: the "
-        "soundtouch-decloud clock step. HTTPS stations fail until then."
+        "The watchdog sets the clock over ssh while [watchdog.repair] is enabled, lists clock-reset in kinds "
+        "and no dry_run holds it; by hand: the soundtouch-decloud clock step. HTTPS stations fail until then."
     ),
     FindingKind.STATION_DEAD: (
         "Find the station's current stream (soundtouch-decloud validate). Probed from the watchdog's "

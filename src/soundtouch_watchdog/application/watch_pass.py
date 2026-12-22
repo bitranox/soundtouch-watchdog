@@ -299,11 +299,13 @@ class PassPorts:
     Attributes:
         guard: How ``serve`` bounds the lock wait and the pass's working time; ``None`` waits for
             the lock as long as it takes and runs no deadline.
-        clock_repair: The clock setter ``serve`` repairs through; ``None`` runs dry runs only.
+        clock_repair: The clock setter ``serve`` repairs through; ``None`` plans only dry runs: a
+            live plan has no setter to run through, so it is not planned.
         account_repair: The writer ``serve`` adopts presets through and the storer it stores a
-            speaker's button through, with the settle's wait; ``None`` runs dry runs only.
+            speaker's button through, with the settle's wait; ``None`` runs every plan as a dry run.
         wedge_repair: The presser ``serve`` presses POWER through, with the settle's wait (a dry
-            run waits its settle too); ``None`` runs dry runs only, waiting with ``time.sleep``.
+            run waits its settle too); ``None`` runs every plan as a dry run, waiting with
+            ``time.sleep``.
         wifi_set: What writes the set of Wi-Fi speakers; ``None`` while sampling is off.
     """
 

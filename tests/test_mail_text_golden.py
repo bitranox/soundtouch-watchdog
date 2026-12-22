@@ -281,8 +281,9 @@ EVERYTHING = (
             "No account (firmware 20)",
             "  clock-reset",
             "    Old one: clock reads 2015-01-01 (since 2026-09-21 13:40 UTC)",
-            "    Fix: The watchdog sets the clock over ssh when [watchdog.repair] kinds lists clock-reset; "
-            "by hand: the soundtouch-decloud clock step. HTTPS stations fail until then.",
+            "    Fix: The watchdog sets the clock over ssh while [watchdog.repair] is enabled, lists clock-reset "
+            "in kinds and no dry_run holds it; by hand: the soundtouch-decloud clock step. HTTPS stations fail "
+            "until then.",
             "Account not known",
             "  wedged",
             "    Lost: stuck in setup (since 2026-09-21 13:40 UTC)",
@@ -312,7 +313,7 @@ EVERYTHING = (
             "    Tried: ntp.example rc 0",
             "    Source used: ntp.example",
             "    Clock after: 2026-09-21 13:40:25 UTC",
-            "    Next attempt: not before 2026-09-21 19:40 UTC",
+            "    Next attempt: only if the clock is reset again, not before 2026-09-21 19:40 UTC",
         ]
     ),
 )
@@ -381,7 +382,7 @@ DIGEST_THEN_REPAIRS = (
     "    Tried: ntp.example rc 0\n"
     "    Source used: ntp.example\n"
     "    Clock after: 2026-09-21 13:40:25 UTC\n"
-    "    Next attempt: not before 2026-09-21 19:40 UTC",
+    "    Next attempt: only if the clock is reset again, not before 2026-09-21 19:40 UTC",
 )
 
 # The four below were recorded from main 9fb0aad, before it was merged into this branch.
@@ -439,8 +440,9 @@ WIDER_ACCOUNT_ENDING = (
             "No account (firmware 20)",
             "  clock-reset",
             "    Old one: clock reads 2015-01-01 (since 2026-09-21 13:40 UTC)",
-            "    Fix: The watchdog sets the clock over ssh when [watchdog.repair] kinds lists clock-reset; by "
-            "hand: the soundtouch-decloud clock step. HTTPS stations fail until then.",
+            "    Fix: The watchdog sets the clock over ssh while [watchdog.repair] is enabled, lists clock-reset "
+            "in kinds and no dry_run holds it; by hand: the soundtouch-decloud clock step. HTTPS stations fail "
+            "until then.",
             "Account not known",
             "  wedged",
             "    Lost: stuck in setup (since 2026-09-21 13:40 UTC)",
@@ -538,7 +540,7 @@ HELD_NOTE_AHEAD = (
             "    Tried: ntp.example rc 0",
             "    Source used: ntp.example",
             "    Clock after: 2026-09-21 13:40:25 UTC",
-            "    Next attempt: not before 2026-09-21 19:40 UTC",
+            "    Next attempt: only if the clock is reset again, not before 2026-09-21 19:40 UTC",
         ]
     ),
 )

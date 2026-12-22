@@ -60,8 +60,15 @@ def test_the_report_says_every_part_of_the_attempt() -> None:
         "    Tried: 192.0.2.1 rc 1: ntpd: no reply; ntp.example rc 0",
         "    Source used: ntp.example",
         "    Clock after: 2026-09-27 14:25:45 UTC",
-        "    Next attempt: not before 2026-09-27 20:26 UTC",
+        "    Next attempt: only if the clock is reset again, not before 2026-09-27 20:26 UTC",
     ]
+
+
+@pytest.mark.parametrize("result", [R.DID_NOT_HOLD, R.NOT_VERIFIED, R.NO_TIME, R.DRY_RUN])
+def test_a_result_that_did_not_set_the_clock_for_good_names_its_next_attempt(result: ClockRepairResult) -> None:
+    # Only a clock that held needs no further attempt; every other result is tried again after its window.
+    lines = _body(_report(replace(HELD, result=result))).splitlines()
+    assert lines[-1] == "    Next attempt: not before 2026-09-27 20:26 UTC"
 
 
 def test_a_result_that_starts_no_window_says_it_is_retried_on_the_next_pass() -> None:
@@ -152,7 +159,7 @@ def test_a_clock_read_at_the_watchdog_s_own_time_is_not_called_ahead() -> None:
     ],
 )
 def test_the_next_attempt_is_never_shown_before_the_window_ends(at: int, shown: str) -> None:
-    lines = _body(_report(replace(HELD, at=at))).splitlines()
+    lines = _body(_report(replace(HELD, at=at, result=R.DID_NOT_HOLD))).splitlines()
     assert lines[-1] == f"    Next attempt: not before {shown} UTC"
 
 

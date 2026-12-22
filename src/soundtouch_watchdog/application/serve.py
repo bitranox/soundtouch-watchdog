@@ -105,8 +105,10 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
   (a start that could not read the state, with nothing read since) the loop decides on this
   process's own count and mark: the report may come late by the stored streak, never early, and
   a streak reported before the restart may be reported again.
-* Every clock repair attempt is reported (:mod:`~..domain.clock_report`): each record not yet
-  reported rides every pass's message where a notifier carries ``repairs``, until one that
+* Every clock repair attempt is reported (:mod:`~..domain.clock_report`) but a ``not-connected``
+  repeat inside the window of the last one reported, which is only logged
+  (:func:`~..domain.clock_repair.quiet_repeat`): each record not yet reported rides every pass's
+  message where a notifier carries ``repairs``, until one that
   carried it took it, and the record then marks it reported by compare and mark, so an attempt
   made since stays owed. A report is sent twice when its record could not be saved, never lost.
   A report no notifier carries is settled at once and logged as a warning, the only place left
@@ -323,14 +325,14 @@ class ServePorts:
             test's loop).
         instance_check: Refuses what taking ``instance`` would refuse, making nothing on disk
             (:meth:`ServeLoop.check_instance`); ``None`` checks nothing (a test's loop).
-        clock_setter: Sets a reset speaker's clock inside every pass (:mod:`.clock_repair`);
-            ``None`` unless the clock repair is live (enabled, not a dry run, ``clock-reset`` in
-            its kinds), and then each pass runs dry runs only.
+        clock_setter: Sets a reset speaker's clock inside every pass (:mod:`.clock_repair`) while
+            the clock repair is live (enabled, not a dry run, ``clock-reset`` in its kinds);
+            ``None`` while it is not, so each pass runs it as a dry run.
         repair_writer: Adopts a speaker's preset into its account's copy inside a pass
-            (:mod:`.account_repair`); ``None`` unless the account repair is live, and then each
-            pass runs dry runs only.
-        key_presser: Presses POWER on a wedged speaker inside a pass (:mod:`.wedge_repair`);
-            ``None`` unless the wedge repair is live, and then each pass runs dry runs only.
+            (:mod:`.account_repair`) while the account repair is live; ``None`` while it is not,
+            so each pass runs it as a dry run.
+        key_presser: Presses POWER on a wedged speaker inside a pass (:mod:`.wedge_repair`) while
+            the wedge repair is live; ``None`` while it is not, so each pass runs it as a dry run.
         preset_storer: Stores a preset on a speaker's own button inside a pass (a ``short`` plan,
             :mod:`.account_repair`); ``None`` unless the short repair is live, and then each pass
             stores nothing.

@@ -13,12 +13,13 @@
 # whether it held. A short (a button a speaker lost) is stored back on the speaker itself, in the
 # same step after any account-short repair, as [watchdog.repair.short] says. A clock-reset is set
 # right over ssh on the first pass that finds it (a fresh re-read confirms it first), as
-# [watchdog.repair.clock] says, logged in as [watchdog.ssh] says. A wedged speaker is pressed POWER once, as [watchdog.repair.wedged]
-# says. Each kind has its own dry_run beside the one below and runs live only when neither says dry
-# run: no clock is set unless enabled = true AND dry_run = false (and [watchdog.repair.clock]
-# dry_run is false, its default); no preset is adopted into the account's copy unless enabled =
-# true AND dry_run = false AND [watchdog.repair.account] dry_run = false, and none is stored on a
-# speaker unless enabled = true AND dry_run = false AND [watchdog.repair.short] dry_run = false.
+# [watchdog.repair.clock] says, logged in as [watchdog.ssh] says. A wedged speaker is pressed POWER
+# once, as [watchdog.repair.wedged] says. Each kind has its own dry_run beside the one below and
+# runs live only when neither says dry run: no clock is set unless enabled = true AND dry_run =
+# false (and [watchdog.repair.clock] dry_run is false, its default); no preset is adopted into the
+# account's copy unless enabled = true AND dry_run = false AND [watchdog.repair.account] dry_run =
+# false, and none is stored on a speaker unless enabled = true AND dry_run = false AND
+# [watchdog.repair.short] dry_run = false.
 # serve names each listed kind as live or dry run in its start line and its start message, and
 # self-check lists them too. A preset repair that did not hold, spread to another speaker or was
 # interrupted latches automatic account repair off until `soundtouch-watchdog repair-reset`;
@@ -42,16 +43,20 @@ dry_run = true
 #          accepted: disagrees is a person's choice that a wrong write would spread account-wide.
 #          List "clock-reset" for the clock repair, "wedged" for the POWER press
 #          ([watchdog.repair.wedged]) and "short" for the store to a speaker's own button
-#          ([watchdog.repair.short]), which needs "account-short" listed too. A list without account-short
-#          (a clock-only repair) needs no speaker_service_url and no alerts.confirm_hold_s above 0;
+#          ([watchdog.repair.short]), which needs "account-short" listed too. A list without
+#          account-short (a clock-only repair) needs no speaker_service_url and no
+#          alerts.confirm_hold_s above 0;
 #          with account-short listed, repair enabled requires both, and one configured notifier
 #          that carries both the account-short alert and the repair reports (a dry run included).
 #          An empty list is refused while enabled is true: such a repair repairs nothing.
 # Type: list of strings, each "account-short", "clock-reset", "short" or "wedged"
 kinds = ["account-short"]
 
-# Purpose: The clock repair tries each speaker at most once in this many seconds, a dry run
-#          included; an attempt where ssh never got in starts no window
+# Purpose: Every repair kind tries a speaker (account-short and short: an account) at most once
+#          in this many seconds; CONFIG.md says per kind what starts the window. For the clock
+#          repair a dry run starts it too, so after dry_run = false a speaker a dry run reported
+#          waits up to this long for its first live attempt; an attempt where ssh never got in
+#          starts no window.
 # Type: integer, 3600..604800
 window_s = 21600
 
