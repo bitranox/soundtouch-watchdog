@@ -78,6 +78,12 @@ env -u VIRTUAL_ENV python3 $TOOLBOX/mutation_arm.py \
   --battery docs/plans/2026-12-22-backlog-sweep/T<NN>-battery.json --python .venv/bin/python --timeout 600
 ```
 
+How the patches were proven before this plan was committed: a replay applied them in order onto a fresh clone of
+`0940629` (each task's tests first, then the rest), and after every task the tree equalled that task's build commit;
+ruff check, ruff format check, pyright and lint-imports passed at every task's state, and each RED and GREEN figure
+quoted below is that replay's. Every battery ran against the finished build with every arm KILLED. With all thirteen
+patches applied, `make test` (through the gate wrapper) passed: `{"result":"pass","stages":6,"scripts":15}`.
+
 ## Premises checked against `0940629`
 
 Every finding id the items name was re-checked against the current code before planning. Closed without a task:
@@ -732,7 +738,9 @@ Each needs its own backlog line, worded as below:
 - m9's side effect: an enabled repair with empty `kinds` also gets a misleading "speaker_service_url is required"
   error (Task 5's out-of-scope note).
 - `LOG_SCRUB_PATTERNS` from the environment is merged by lib_log_rich after the configuration and can replace a
-  traceback field's pattern (Task 4); decide whether the secret patterns must survive an operator override.
+  traceback field's pattern (Task 4; read from lib_log_rich's `resolve_scrub_patterns`, not exercised); decide
+  whether the secret patterns must survive an operator override.
+- README has no plugin install line (`claude plugin validate --strict .` passes and advises one after Task 12).
 
 Accepted with reason: m28 (the classifier runs with repair off; it is pure and its result discarded, so the mutant is
 equivalent). Decided: B M11 (no rollback below 0.4.0 is supported; nothing to build).
