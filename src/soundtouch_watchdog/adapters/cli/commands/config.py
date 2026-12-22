@@ -514,12 +514,10 @@ def _report_deployment_result(
 @option("--force", is_flag=True, default=False, help="Overwrite existing files")
 @click.pass_context
 def cli_config_generate_examples(ctx: click.Context, destination: str, force: bool) -> None:
-    """Generate example configuration files in a target directory.
+    """Generate generic example files that show where each configuration layer's file goes.
 
-    Creates example TOML configuration files showing all available options
-    with their default values and documentation comments. Useful for learning
-    the configuration structure, creating initial configuration files, or
-    documenting available settings.
+    The files hold a made-up [service] table and none of this tool's settings.
+    For every setting with its default and an explanation, use config-deploy.
 
     By default, existing files are not overwritten. Use --force to overwrite.
 

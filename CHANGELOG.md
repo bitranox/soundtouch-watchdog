@@ -25,6 +25,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   every line after it out of an ntfy message.
 - `[watchdog.repair] enabled = true` with an empty `kinds` is refused with one message, without the
   second one that asked for a `speaker_service_url` because of an `account-short` nobody listed.
+- `config-generate-examples --help` no longer promises every setting: the files are generic and hold
+  none of this tool's.
+- The skill's steps for a deleted station that comes back hold every repair as a dry run, since a live
+  `short` repair could store the button back.
+- Both install routes run `check` before the first `serve`, and link uv's install page instead of
+  piping its installer into a shell. README.md lists every command, and CONFIG.md says what `serve`
+  does with a state file it cannot read and what budget the wedge repair needs beside a dry-run clock
+  repair.
 
 ## [0.4.4] - 2026-12-22
 
