@@ -169,7 +169,8 @@ def cli_repair(ctx: click.Context, speaker: str, dry_run: bool, as_json: bool) -
     not run (try again later), 78 configuration (account repair off,
     a live repair asked for while neither preset writer is live, or while the writer of the kind
     it planned runs dry: it names that writer's switch and writes and saves nothing; no state
-    file, a state file another user owns, a state directory this user may not reach).
+    file, a state file another user owns or this user may not read, a state directory this user
+    may not reach).
     """
     cli_ctx = get_cli_context(ctx)
     state = StateFileCheck(cli_ctx, command=_COMMAND)

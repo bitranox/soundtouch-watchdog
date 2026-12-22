@@ -9,10 +9,16 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+from click.testing import CliRunner
 
-from soundtouch_watchdog.adapters.cli.commands.repair import REPAIR_OFF, repair_not_live
+from soundtouch_watchdog.adapters.cli.commands.accept import cli_accept
+from soundtouch_watchdog.adapters.cli.commands.release_speaker import cli_release_speaker
+from soundtouch_watchdog.adapters.cli.commands.repair import REPAIR_OFF, cli_repair, repair_not_live
+from soundtouch_watchdog.adapters.cli.commands.repair_reset import cli_repair_reset
+from soundtouch_watchdog.adapters.cli.commands.self_check import cli_self_check
 from soundtouch_watchdog.adapters.cli.notifier_config import ACCOUNT_SHORT_UNROUTED
 from soundtouch_watchdog.adapters.cli.state_file import say_waiting
 from soundtouch_watchdog.adapters.config.watchdog import (
@@ -22,6 +28,9 @@ from soundtouch_watchdog.adapters.config.watchdog import (
     repair_warnings,
 )
 from soundtouch_watchdog.domain.findings import FindingKind
+
+if TYPE_CHECKING:
+    import click
 
 _ROOT = Path(__file__).resolve().parent.parent
 _DEFAULTS = _ROOT / "src" / "soundtouch_watchdog" / "adapters" / "config" / "defaultconfig.d"
@@ -289,3 +298,15 @@ def test_the_documents_state_what_a_press_and_a_live_account_repair_need_togethe
         f"{clock_budget} s ({clock_deadline} s, {clock_site_pass} s)"
     )
     assert said in _flat(document.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [cli_accept, cli_self_check, cli_repair, cli_repair_reset, cli_release_speaker],
+    ids=["accept", "self-check", "repair", "repair-reset", "release-speaker"],
+)
+def test_the_help_of_every_state_command_names_a_state_file_this_user_may_not_read(command: click.Command) -> None:
+    # Each refuses it with exit 78 by the same check, so each help says so in the same words.
+    result = CliRunner().invoke(command, ["--help"])
+    assert result.exit_code == 0, result.output
+    assert "a state file another user owns or this user may not read" in _flat(result.output)
