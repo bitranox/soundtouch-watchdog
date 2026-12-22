@@ -925,6 +925,19 @@ repair off: every message and the start message say so, and `self-check` shows i
 from planning the same account again. Every outcome, a dry run's "would adopt" included, is sent
 as the account's preset repair report under the `repairs` message switch.
 
+A host clock that goes back does not stretch these waits by the length of the jump, and one that is
+behind for a while (a host that starts before its time is set) does not end them early. A repair
+dated later than the host's clock counts from the first pass that sees it so: its window, its
+judgement and the hour a silent speaker is waited for end that much after that pass, or later by the
+time between two passes when the clock walks past the repair's own time meanwhile. Once the clock is
+set right, the repair's own time counts. `quiet_s`, each button's wait for its confirm hold, a store
+of the `short` repair and a POWER press follow the same rule. What the watchdog cannot see is a jump
+forward of a clock that starts to run ahead, was already behind when the repair was made, or passed
+the repair's own time while it was behind: the next repair can then come too early, by at most the
+size of the jump. The moment an alert is confirmed (`alerts.confirm_hold_s`) is not covered: a clock
+that is behind by more than that hold while a fault is new confirms it as soon as the clock is right
+again, and a first POWER press waits for nothing else.
+
 What it needs, each refused at load or at start (exit 78) otherwise:
 
 - `speaker_service_url` set, and `alerts.confirm_hold_s` above 0.
