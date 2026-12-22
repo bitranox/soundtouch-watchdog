@@ -53,8 +53,8 @@ class RecordTextFilter(logging.Filter, ABC):
     def filter(self, record: logging.LogRecord) -> logging.LogRecord:
         """The record to handle in place of ``record``; never a refusal, and it never raises.
 
-        A record whose message does not render keeps its arguments, so it fails where it would have
-        failed without the filter.
+        A record whose message does not render keeps its template and arguments apart, each changed on
+        its own, so it still fails where it would have failed without the filter.
         """
         changes = self._message_changes(record)
         extras: dict[str, object] = {
@@ -68,16 +68,15 @@ class RecordTextFilter(logging.Filter, ABC):
 
     def _message_changes(self, record: logging.LogRecord) -> dict[str, object]:
         """The changed message as record fields; empty when the message stays as it is."""
-        args: object = ()
+        change = self.change_for(None)
         try:
             message = record.getMessage()
         except Exception:
-            # Its template is still shown beside the formatting failure, so that is changed instead.
-            if not isinstance(record.msg, str):
-                return {}
-            message, args = record.msg, record.args
-        changed = self.change_for(None)(message)
-        return {} if changed is message else {"msg": changed, "args": args}
+            # Both can still be shown beside the formatting failure.
+            msg, args = _changed_field(record.msg, change), _changed_field(record.args, change)
+            return {} if msg is record.msg and args is record.args else {"msg": msg, "args": args}
+        changed = change(message)
+        return {} if changed is message else {"msg": changed, "args": ()}
 
 
 class _TooManyValuesError(Exception):

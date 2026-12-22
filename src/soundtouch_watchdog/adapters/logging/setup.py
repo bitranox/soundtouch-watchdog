@@ -8,8 +8,8 @@ Contents:
     * :func:`init_logging` - idempotent logging initialization from the ``[lib_log_rich]``
       section and the ``LOG_*`` variables (the environment, plus the ``LOG_*`` lines of a ``.env``).
     * :func:`_build_runtime_config` - constructs RuntimeConfig from layered sources.
-    * :func:`_filter_records` - puts the control character filter and the configured secrets'
-      filter in front of every sink.
+    * :func:`_filter_records` - puts the filters for control characters, the configured secrets
+      and line breaks in front of every sink.
 
 System Role:
     Lives in the adapters/platform layer. All entry points (module execution,
@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict
 
 from soundtouch_watchdog import __init__conf__
 
-from .control_filter import ControlCharacterFilter
+from .control_filter import ControlCharacterFilter, LineBreakFilter
 from .secret_filter import SecretFilter, secret_forms
 
 if TYPE_CHECKING:
@@ -254,19 +254,21 @@ def check_logging_config(config: Config) -> None:
 
 
 def _filter_records(handler: logging.Handler, config: Config) -> None:
-    """Give ``handler`` the control character filter and the one for ``config``'s secrets, in that order.
+    """Give ``handler`` the filters for control characters, ``config``'s secrets and line breaks, in that order.
 
     The handler outlives the runtime: after a shutdown, ``attach_std_logging`` returns the one it
     attached before, still carrying the filter of the configuration logging was started with then.
     """
     for entry in list(handler.filters):
-        if isinstance(entry, ControlCharacterFilter | SecretFilter):
+        if isinstance(entry, ControlCharacterFilter | SecretFilter | LineBreakFilter):
             handler.removeFilter(entry)
     # First, since a control character inside an echoed secret would hide it from the secret filter.
     handler.addFilter(ControlCharacterFilter())
     forms = secret_forms(config)
     if forms:
         handler.addFilter(SecretFilter(forms))
+    # Last, since the secret filter has to see where a secret was broken over two lines.
+    handler.addFilter(LineBreakFilter())
 
 
 def _floor_http_client_loggers() -> None:

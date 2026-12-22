@@ -16,6 +16,7 @@ from types import MappingProxyType
 from typing import Any, get_args
 from urllib.parse import quote
 
+import httpx2
 import lib_log_rich.runtime
 import pytest
 from lib_layered_config import Config
@@ -166,9 +167,40 @@ def test_the_heartbeat_url_is_masked_whole_and_by_its_path_alone(shown: str) -> 
     assert _logged("404 for %s", shown)["message"] == "404 for ***"
 
 
-def test_a_heartbeat_url_that_cannot_be_parsed_is_still_masked_as_written() -> None:
-    _start_logging(_HEARTBEAT, "http://[fake-3c7a19e5/ping")
-    assert _logged("bad url http://[fake-3c7a19e5/ping")["message"] == "bad url ***"
+@pytest.mark.parametrize(
+    ("configured", "whole", "target"),
+    [
+        (
+            "https://hc.example/ping/k\u00fc/fake-3c7a 19",
+            "https://hc.example/ping/k%C3%BC/fake-3c7a%2019",
+            "/ping/k%C3%BC/fake-3c7a%2019",
+        ),
+        (
+            "https://HC.example/p(1)/fake?k=\u00e4 b",
+            "https://hc.example/p(1)/fake?k=%C3%A4%20b",
+            "/p(1)/fake?k=%C3%A4%20b",
+        ),
+    ],
+    ids=["path", "query"],
+)
+def test_the_heartbeat_url_is_masked_as_the_http_client_sends_it(configured: str, whole: str, target: str) -> None:
+    sent = httpx2.URL(configured)
+    assert (str(sent), sent.raw_path.decode()) == (whole, target), "what the client really sends"
+    _start_logging(_HEARTBEAT, configured)
+    assert _logged("404 for %s", whole, error=f"404 for {target}!")["message"] == "404 for ***"
+    lib_log_rich.runtime.shutdown()
+    _start_logging(_HEARTBEAT, configured)
+    assert _logged("404", error=f"404 for {target}!")["extra"]["error"] == "404 for ***!"
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://[fake-3c7a19e5/ping", "http://hc.example:abc/fake-3c7a19e5"],
+    ids=["refused by the standard library", "refused by the HTTP client"],
+)
+def test_a_heartbeat_url_that_cannot_be_parsed_is_still_masked_as_written(url: str) -> None:
+    _start_logging(_HEARTBEAT, url)
+    assert _logged(f"bad url {url}")["message"] == "bad url ***"
 
 
 def test_a_secret_that_starts_another_does_not_leave_the_rest_of_the_longer_one() -> None:
@@ -184,8 +216,14 @@ def test_a_filter_given_its_texts_in_any_order_masks_the_longest_first() -> None
 
 @pytest.mark.parametrize(
     "echoed",
-    [f"{_SECRET[:9]}\x00{_SECRET[9:]}", f"{_SECRET[:9]}\n{_SECRET[9:]}", "\u200b".join(_SECRET)],
-    ids=["NUL", "line break", "zero-width spaces"],
+    [
+        f"{_SECRET[:9]}\x00{_SECRET[9:]}",
+        f"{_SECRET[:9]}\n{_SECRET[9:]}",
+        f"{_SECRET[:9]}\r\n\x1b\t{_SECRET[9:]}",
+        "\u200b".join(_SECRET),
+        "\n".join(_SECRET),
+    ],
+    ids=["NUL", "line break", "run of breaks", "zero-width spaces", "a line break after every character"],
 )
 def test_a_control_character_inside_an_echoed_secret_does_not_hide_it(echoed: str) -> None:
     _start_logging()
@@ -275,6 +313,11 @@ def test_a_secret_that_is_not_valid_unicode_does_not_stop_logging_from_starting(
     assert repr(secret)[1:-1] in secret_forms(Config(_nested(_PASSWORD, secret), {}))
 
 
+def test_a_heartbeat_url_that_is_not_valid_unicode_does_not_stop_logging_from_starting() -> None:
+    url = "http://hc.example/fake-3c7a19e5\udce9"
+    assert url in secret_forms(Config(_nested(_HEARTBEAT, url), {}))
+
+
 def test_an_operators_scrub_pattern_for_a_field_stays_in_force(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LOG_SCRUB_PATTERNS", "pass_traceback=relay")
     _start_logging()
@@ -313,6 +356,19 @@ def test_another_handler_still_sees_the_record_as_it_was_logged() -> None:
     assert details == {"error": _SECRET}
 
 
+def test_a_secret_broken_over_two_lines_of_a_traceback_is_masked_and_the_other_lines_kept() -> None:
+    _start_logging()
+    text = f"Traceback:\n  line 1\nrefused {_SECRET[:9]}\n{_SECRET[9:]}\nend"
+    assert _logged("failure", pass_traceback=text)["extra"]["pass_traceback"] == (
+        "Traceback:\n  line 1\nrefused ***\nend"
+    )
+
+
+def test_the_line_breaks_around_a_secret_still_part_the_words() -> None:
+    _start_logging()
+    assert _logged(f"refused\n{_SECRET}\nby the relay")["message"] == "refused *** by the relay"
+
+
 def test_a_percent_sign_beside_a_masked_secret_is_not_read_as_a_format() -> None:
     _start_logging()
     assert _logged("100%% of %s", f"{_SECRET} %s")["message"] == "100% of *** %s"
@@ -340,6 +396,14 @@ def test_a_secret_beside_a_message_that_does_not_render_is_masked() -> None:
     [event] = _events()
     assert event["message"].startswith("*** %d [formatting failed:")
     assert event["extra"]["error"] == "***"
+
+
+def test_the_arguments_of_a_message_that_does_not_render_are_masked_and_it_fails_as_before() -> None:
+    record = logging.makeLogRecord({"msg": "%d speakers", "args": (_SECRET,)})
+    masked = SecretFilter((_SECRET,)).filter(record)
+    assert (masked.msg, masked.args) == ("%d speakers", ("***",))
+    with pytest.raises(TypeError, match="%d"):
+        masked.getMessage()
 
 
 def test_a_field_that_cannot_be_walked_is_masked_whole_and_the_record_kept() -> None:

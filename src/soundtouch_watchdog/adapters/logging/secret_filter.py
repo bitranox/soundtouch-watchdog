@@ -13,13 +13,14 @@ Contents:
     * :func:`masked_line` - replaces them in a line a command prints itself.
     * :class:`SecretFilter` - the handler filter that replaces them in a record.
 
-The filter runs after :class:`~.control_filter.ControlCharacterFilter` on the same handler, so that a
-control character a server put into an echoed secret is gone before the secret is looked for.
+The filter runs between two others on the same handler. :class:`~.control_filter.ControlCharacterFilter`
+goes first, so that no invisible character hides a secret; the line breaks and tabs it leaves are
+looked past here, and :class:`~.control_filter.LineBreakFilter` makes spaces of them afterwards.
 
 Limits:
     * A form shorter than :data:`MIN_FORM_LENGTH` characters is not replaced: it would blank
       unrelated text all over the log. Neither is a blank value.
-    * A secret written in base64, cut short, or broken over two lines of a traceback is not found.
+    * A secret written in base64 or cut short is not found.
     * Only a configured secret is known here. A password given as ``send-email --smtp-password`` is
       not in the configuration, and neither is a secret of a profile loaded after logging started
       (``config --profile``).
@@ -35,7 +36,10 @@ import re
 from typing import TYPE_CHECKING, Final
 from urllib.parse import quote, urlsplit
 
-from .control_filter import many_lines, one_line
+import httpx2
+
+from ...domain.text import strip_control_characters
+from .control_filter import BREAK, one_line, without_breaks, without_invisible
 from .record_text import UNSEARCHED, RecordTextFilter
 
 if TYPE_CHECKING:
@@ -74,9 +78,8 @@ def secret_forms(config: Config) -> frozenset[str]:
     A library quotes a secret as it was written, without the blanks around it, escaped inside a
     ``repr`` (of the text or of its bytes) or in JSON, or percent-encoded in either case. A heartbeat
     URL also shows up as its path and query alone, where an HTTP client names the target without the
-    host. Each of these is given as :func:`~.control_filter.one_line` and
-    :func:`~.control_filter.many_lines` leave it too: they take characters out one by one, so a text
-    they cleaned holds the secret in just that form, also where a control character stood inside it.
+    host, and as the client sends it, with only the characters encoded that must be. Each is given
+    without its control characters and line breaks, as :meth:`SecretMasker.masked` looks for it.
 
     Args:
         config: The loaded configuration.
@@ -95,8 +98,7 @@ def secret_forms(config: Config) -> frozenset[str]:
         cleaned
         for setting in SECRET_SETTINGS
         for form in _forms_of(setting, config.get(setting))
-        for cleaned in (form, one_line(form), many_lines(form))
-        if len(cleaned) >= MIN_FORM_LENGTH
+        if len(cleaned := strip_control_characters(form)) >= MIN_FORM_LENGTH
     )
 
 
@@ -109,6 +111,8 @@ class SecretMasker:
     Examples:
         >>> SecretMasker({"fake", "fake-token"}).masked("refused fake-token")
         'refused ***'
+        >>> SecretMasker({"fake-token"}).masked("refused\\nfake-\\ntoken")
+        'refused\\n***'
     """
 
     def __init__(self, forms: Iterable[str]) -> None:
@@ -116,10 +120,12 @@ class SecretMasker:
         self._forms = tuple(sorted(forms, key=lambda form: (-len(form), form)))
 
     def masked(self, text: str) -> str:
-        """``text`` with every form replaced; the same object when it holds none."""
+        """``text`` with every form replaced, line breaks and tabs inside it too; the same object when it holds none."""
+        joined = without_breaks(text)
         for form in self._forms:
-            if form in text:
-                text = text.replace(form, MASK)
+            if form in joined:
+                text = _across_breaks(form).sub(MASK, text)
+                joined = without_breaks(text)
         return text
 
 
@@ -140,7 +146,7 @@ def masked_line(text: str, config: Config) -> str:
         >>> masked_line("refused fake-\\x00token", Config({"watchdog": {"ntfy": {"token": "fake-token"}}}, {}))
         'refused ***'
     """
-    return SecretMasker(secret_forms(config)).masked(one_line(text))
+    return one_line(SecretMasker(secret_forms(config)).masked(without_invisible(text)))
 
 
 class SecretFilter(RecordTextFilter):
@@ -190,6 +196,7 @@ def _forms_of(setting: str, value: object) -> Iterator[str]:
     yield _PERCENT_ESCAPE.sub(lambda escape: escape[0].lower(), percent_encoded)
     if setting == _HEARTBEAT_URL:
         yield _path_with_query(secret)
+        yield from _as_sent(secret)
 
 
 def _in_json(secret: str) -> Iterator[str]:
@@ -199,6 +206,21 @@ def _in_json(secret: str) -> Iterator[str]:
     yield unicode_kept
     # Go's encoder, which the AfterTouch service and ntfy answer with, escapes these three as well.
     yield unicode_kept.translate(_GO_JSON_ESCAPES)
+
+
+def _as_sent(url: str) -> Iterator[str]:
+    """``url`` and its request target as the HTTP client writes them; none for one it refuses."""
+    try:
+        parsed = httpx2.URL(url)
+    except httpx2.InvalidURL, ValueError:
+        return
+    yield str(parsed)
+    yield parsed.raw_path.decode("ascii")
+
+
+def _across_breaks(form: str) -> re.Pattern[str]:
+    """``form`` with any line breaks and tabs between its characters; it holds none itself."""
+    return re.compile(f"{BREAK}*".join(re.escape(character) for character in form))
 
 
 def _path_with_query(url: str) -> str:
