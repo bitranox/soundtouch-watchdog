@@ -27,8 +27,10 @@ anything about a notifier. Every pass writes one structured log line (decision 1
 Every clock repair record not yet reported rides in the pass's messages where a notifier carries
 ``repairs`` (:mod:`~soundtouch_watchdog.domain.clock_report`), its own pass's attempts included:
 :attr:`PassOutcome.clock_reports` names them, and the delivery record marks the ones a carrier took.
-Account repair reports ride the same way (:attr:`PassOutcome.account_reports`), and so do the
-wedge repair reports (:attr:`PassOutcome.wedge_reports`).
+A record of a speaker the pass did not read goes once it is reported and its window has ended
+(:func:`~soundtouch_watchdog.domain.clock_repair.kept_records`). Account repair reports ride the
+same way (:attr:`PassOutcome.account_reports`), and so do the wedge repair reports
+(:attr:`PassOutcome.wedge_reports`).
 
 After the clock step, every regular pass judges the speakers an account repair left pending and
 every press awaiting its verdict with its own readings, before either repair step chooses: a latch
@@ -65,7 +67,7 @@ from ..domain.account_report import latch_line, owed_account_reports, repair_not
 from ..domain.account_view import RepairInputs, account_of, account_readings, observe_accounts
 from ..domain.baseline import account_ending_width, baseline_findings, merge_findings, promote
 from ..domain.classify import classify_site, nothing_to_watch
-from ..domain.clock_repair import clock_candidates, interrupt_stale
+from ..domain.clock_repair import clock_candidates, interrupt_stale, kept_records
 from ..domain.clock_report import owed_reports
 from ..domain.digest import DigestContext, VersionChange
 from ..domain.findings import FindingKind
@@ -499,6 +501,15 @@ class _Clocked:
 
 
 def _repaired(site: SiteReading, prior: StoredState, *, this: _Pass, run: ClockRepairRun) -> _Clocked:
+    clocked = _clocks_set(site, prior, this=this, run=run)
+    # Every pass, the step's or not: a speaker the pass read keeps its record (read_site reads every
+    # speaker with a last-known-good too), a departed one's goes once nothing needs it.
+    known = {reading.device.device_id for reading in site.speakers}
+    records = kept_records(clocked.state.clock_repairs, known=known, now=this.now, window_s=run.policy.window_s)
+    return dataclasses.replace(clocked, state=dataclasses.replace(clocked.state, clock_repairs=records))
+
+
+def _clocks_set(site: SiteReading, prior: StoredState, *, this: _Pass, run: ClockRepairRun) -> _Clocked:
     # A preliminary classification finds the reset clocks; the judgement then sees each repaired
     # clock as its verify read found it.
     preliminary = classify_site(site, now=this.now, clock_tolerance_s=this.config.clock_tolerance_s)

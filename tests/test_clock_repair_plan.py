@@ -17,6 +17,7 @@ from soundtouch_watchdog.domain.clock_repair import (
     interrupt_stale,
     judge_budget_stop,
     judge_clock,
+    kept_records,
     plan_clock_repair,
     precondition,
     quiet_repeat,
@@ -346,3 +347,59 @@ def test_a_not_connected_attempt_after_any_other_result_is_reported_at_once(resu
     prior = replace(_record(result, at=NOW - 600, reported=True), not_connected_reported_at=NOW - 600)
     record = quiet_repeat(_record(NC, at=NOW), prior=prior, window_s=WINDOW)
     assert (record.reported, record.not_connected_reported_at) == (False, NOW)
+
+
+# --- only a clock reset, and a record's age as it reads --------------------------------------------
+
+
+def test_a_finding_of_another_kind_is_never_planned_as_a_clock_repair() -> None:
+    # The policy's kinds are the whole repair's: one switched on for the account repair must not
+    # make a clock repair of its finding.
+    other = Finding(FindingKind.ACCOUNT_SHORT, FINDING.subject, "Speaker 1", "d")
+    policy = replace(POLICY, kinds=frozenset({FindingKind.CLOCK_RESET, FindingKind.ACCOUNT_SHORT}))
+    assert _reason(_plan(policy=policy, finding=other)) is RefusalReason.KIND_NOT_ENABLED
+
+
+def test_a_record_dated_after_now_holds_the_speaker_and_says_so_without_a_negative_age() -> None:
+    refusal = _plan(record=_record(ClockRepairResult.HELD, at=NOW + 90, reported=True))
+    assert _reason(refusal) is RefusalReason.IN_WINDOW
+    assert isinstance(refusal, Refusal)
+    assert refusal.detail == "the last attempt is dated 90 s after this host's time (its clock went back)"
+
+
+def test_a_record_dated_now_is_zero_seconds_ago() -> None:
+    refusal = _plan(record=_record(ClockRepairResult.HELD, at=NOW, reported=True))
+    assert isinstance(refusal, Refusal)
+    assert refusal.detail == "the last attempt was 0 s ago"
+
+
+# --- which records the state keeps -----------------------------------------------------------------
+
+GONE = "F0F0000000FF"
+
+
+@pytest.mark.parametrize(
+    ("record", "kept"),
+    [
+        # Reported and its window over: nothing needs it once its speaker is gone.
+        (_record(ClockRepairResult.HELD, at=NOW - WINDOW, reported=True), False),
+        # not-connected starts no window: reported, it is needed by nobody either.
+        (_record(ClockRepairResult.NOT_CONNECTED, at=NOW, reported=True), False),
+        # Its report is still owed: kept until a notifier took it.
+        (_record(ClockRepairResult.HELD, at=NOW - 2 * WINDOW), True),
+        # A step may still be running it.
+        (_record(ClockRepairResult.IN_PROGRESS, at=NOW - 2 * WINDOW), True),
+        # Its window is still open, one second before its end.
+        (_record(ClockRepairResult.HELD, at=NOW - WINDOW + 1, reported=True), True),
+    ],
+)
+def test_a_departed_speaker_s_record_goes_once_nothing_needs_it(record: ClockRepairRecord, kept: bool) -> None:
+    records = {GONE: record}
+    assert (GONE in kept_records(records, known=frozenset(), now=NOW, window_s=WINDOW)) is kept
+
+
+def test_a_known_speaker_keeps_its_record_whatever_it_holds() -> None:
+    # Its not-connected row needs the last report's time, whatever the record's age.
+    old = _record(ClockRepairResult.NOT_CONNECTED, at=NOW - 10 * WINDOW, reported=True)
+    records = {FINDING.subject: old, GONE: old}
+    assert kept_records(records, known=frozenset({FINDING.subject}), now=NOW, window_s=WINDOW) == {FINDING.subject: old}

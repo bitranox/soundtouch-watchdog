@@ -1049,3 +1049,101 @@ def test_a_changed_host_key_s_fix_is_whole_in_the_report_at_eleven_long_sources(
 def _fix_sentence(ip: str, state_dir: Path) -> str:
     forget = f"ssh-keygen -R {ip} -f {state_dir / 'known_hosts'}"
     return f"the speaker's ssh host key changed; if it was reset, run: {forget}"
+
+
+# --- what the log says, a setter with no source, departed speakers -----------------------------------
+
+GONE = "F0F0000000FF"
+
+
+def _refusals(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
+    return [
+        (r.__dict__["clock_repair_device"], r.__dict__["clock_repair_refused"])
+        for r in caplog.records
+        if r.name == REPAIR_LOGGER and "clock_repair_refused" in r.__dict__
+    ]
+
+
+def test_a_speaker_held_back_by_its_window_or_its_owed_report_says_so_in_the_log(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Not delivered: inside the window it is the window that holds the speakers, after it the report.
+    rig = _rig(home_site, _settings(tmp_path))
+    rig.run(rig.setter())
+    rig.reset_every_clock()
+    with caplog.at_level(logging.INFO, logger=REPAIR_LOGGER):
+        rig.run(rig.setter(), at=NOW + STEP_S)
+        rig.run(rig.setter(), at=NOW + WINDOW_S)
+    assert _refusals(caplog) == [
+        (ONE, "in-window"),
+        (TWO, "in-window"),
+        (ONE, "report-owed"),
+        (TWO, "report-owed"),
+    ]
+
+
+def test_a_clock_right_on_the_re_read_says_so_in_the_log(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = _rig(home_site, _settings(tmp_path))
+    inner = home_site.transport()
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        response = inner.handle_request(request)
+        if request.url.path == "/clockTime":
+            home_site.speakers[request.url.host].clock_time = _clock_body(NOW)
+        return response
+
+    with caplog.at_level(logging.INFO, logger=REPAIR_LOGGER):
+        rig.run(rig.setter(), transport=httpx2.MockTransport(handle))
+    assert _refusals(caplog) == [(ONE, "state-moved"), (TWO, "state-moved")]
+
+
+@pytest.mark.parametrize(
+    ("enabled", "kinds"),
+    [(False, (K.CLOCK_RESET,)), (True, OTHER_KIND)],
+    ids=["repair disabled", "clock-reset not in kinds"],
+)
+def test_a_repair_switched_off_logs_no_refusal(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture, enabled: bool, kinds: tuple[FindingKind, ...]
+) -> None:
+    hold = 1 if kinds == OTHER_KIND else 0
+    rig = _rig(home_site, _settings(tmp_path, enabled=enabled, kinds=kinds, confirm_hold_s=hold))
+    with caplog.at_level(logging.INFO, logger=REPAIR_LOGGER):
+        rig.run(rig.setter())
+    assert [r for r in caplog.records if r.name == REPAIR_LOGGER] == []
+
+
+def test_a_setter_with_no_source_leaves_no_record_and_the_pass_completes(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = _rig(home_site, _settings(tmp_path))
+    setter = rig.setter(sources=())
+    with caplog.at_level(logging.WARNING, logger=REPAIR_LOGGER):
+        outcome = rig.run(setter)
+    assert setter.calls == []
+    assert rig.records() == {}
+    assert _clock_alerts(outcome) == {ONE, TWO}
+    warned = [r.__dict__.get("clock_repair_device") for r in caplog.records if r.name == REPAIR_LOGGER]
+    assert warned == [ONE, TWO]
+
+
+def test_a_departed_speaker_s_reported_record_goes_once_its_window_ended(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, _settings(tmp_path))
+    old = ClockRepairRecord(
+        at=NOW - WINDOW_S,
+        result=R.HELD,
+        clock_before=RESET,
+        source="pool.ntp.org",
+        clock_after=NOW - WINDOW_S,
+        detail="pool.ntp.org rc 0",
+        reported=True,
+    )
+    store = rig.store()
+    with store.lock():
+        store.save(replace(store.load(), clock_repairs={GONE: old, ONE: old}))
+    # No clock is reset, so the step itself has nothing to do: the records go all the same.
+    for speaker in rig.site.speakers.values():
+        speaker.clock_time = _clock_body(NOW)
+    rig.run(rig.setter())
+    assert rig.records() == {ONE: old}

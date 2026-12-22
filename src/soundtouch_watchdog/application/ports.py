@@ -188,7 +188,10 @@ class ClockSetter(Protocol):
         ...
 
     def sources(self) -> tuple[str, ...]:
-        """The time servers to try, in order, each once, within :attr:`sources_budget_s`."""
+        """The time servers to try, in order, each once, within :attr:`sources_budget_s`.
+
+        Empty when there is none to try: the repair step then sends nothing and keeps no record.
+        """
         ...
 
     def set_from(self, ip: str, source: str) -> ClockSetAttempt:

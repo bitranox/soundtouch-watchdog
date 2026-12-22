@@ -8,7 +8,7 @@ keeps one record per speaker, and a new attempt would replace the report before 
 speaker ssh keeps failing to reach is retried every pass but reported at most once per window
 (:func:`quiet_repeat`): every attempt is logged, every result reported.
 The adapter that runs ssh and the pass step that records results are elsewhere; this module only
-plans, checks the re-read and judges the outcome.
+plans, checks the re-read, judges the outcome and says which records the state still needs.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from .repair_types import Refusal, RefusalReason
 from .shell import SSH_FAILED, RunEnd
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping, Sequence
 
     from .findings import Finding
 
@@ -37,6 +37,7 @@ __all__ = [
     "interrupt_stale",
     "judge_budget_stop",
     "judge_clock",
+    "kept_records",
     "plan_clock_repair",
     "precondition",
     "quiet_repeat",
@@ -194,7 +195,8 @@ def plan_clock_repair(
 ) -> ClockPlan | Refusal:
     """Plan a clock repair, or say why there is none.
 
-    The checks run in order: ``DISABLED``, ``KIND_NOT_ENABLED``, ``IN_WINDOW``, ``REPORT_OWED``.
+    The checks run in order: ``DISABLED``, ``KIND_NOT_ENABLED`` (also for a finding that is no
+    clock reset), ``IN_WINDOW``, ``REPORT_OWED``.
     An attempt whose ssh never got in (``not-connected``) starts no window. An attempt whose report
     is still owed (:func:`report_owed`) holds the speaker back until a notifier took the report; it
     is judged last, so ``report-owed`` names a speaker that only the owed report holds back.
@@ -211,10 +213,11 @@ def plan_clock_repair(
     """
     if not policy.enabled:
         return _refuse(RefusalReason.DISABLED, finding, "repair is switched off")
-    if finding.kind not in policy.kinds:
+    # The policy's kinds are the whole repair's: one switched on for another repair is no clock reset.
+    if finding.kind is not FindingKind.CLOCK_RESET or finding.kind not in policy.kinds:
         return _refuse(RefusalReason.KIND_NOT_ENABLED, finding, f"{finding.kind.value} is not repaired")
     if record is not None and starts_window(record) and record.at + policy.window_s > now:
-        return _refuse(RefusalReason.IN_WINDOW, finding, f"the last attempt was {now - record.at} s ago")
+        return _refuse(RefusalReason.IN_WINDOW, finding, _age(record, now=now))
     if record is not None and report_owed(record):
         return _refuse(RefusalReason.REPORT_OWED, finding, f"the {record.result.value} attempt is not reported yet")
     return ClockPlan(finding=finding, dry_run=policy.dry_run, clock_before=reading)
@@ -300,6 +303,31 @@ def interrupt_stale(records: Mapping[str, ClockRepairRecord]) -> dict[str, Clock
     }
 
 
+def kept_records(
+    records: Mapping[str, ClockRepairRecord], *, known: Collection[str], now: int, window_s: int
+) -> dict[str, ClockRepairRecord]:
+    """The records the state still needs: a known speaker's, and a departed one's until nothing needs it.
+
+    A speaker in ``known`` keeps its record whatever it holds (its ``not-connected`` row reads the
+    last report's time). A speaker that is not keeps its record while a report of it is owed or a
+    step may still be running it (not yet reported), and while the window it started is open.
+
+    Args:
+        records: The records by device id.
+        known: Every device id the pass read.
+        now: The watchdog's wall time in epoch seconds.
+        window_s: Seconds after an attempt before the same speaker is tried again.
+
+    Returns:
+        A new mapping without the records nothing needs; the input is untouched.
+    """
+    return {
+        device_id: record
+        for device_id, record in records.items()
+        if device_id in known or not record.reported or (starts_window(record) and record.at + window_s > now)
+    }
+
+
 def starts_window(record: ClockRepairRecord) -> bool:
     """Whether ``record`` starts its speaker's window: every attempt but one where ssh never got in.
 
@@ -373,6 +401,14 @@ def _judge_verify(verify: ClockReading, tolerance_s: int) -> ClockRepairResult:
 
 def _within(reading: ClockReading, tolerance_s: int) -> bool:
     return reading.epoch is not None and abs(reading.epoch - reading.read_at) <= tolerance_s
+
+
+def _age(record: ClockRepairRecord, *, now: int) -> str:
+    # A record dated after now (this host's clock went back) holds the speaker until its window
+    # ends all the same; only the wording differs, never a negative age.
+    if record.at > now:
+        return f"the last attempt is dated {record.at - now} s after this host's time (its clock went back)"
+    return f"the last attempt was {now - record.at} s ago"
 
 
 def _refuse(reason: RefusalReason, finding: Finding, detail: str) -> Refusal:

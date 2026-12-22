@@ -7,13 +7,16 @@ preliminary classification in subject order and, for each speaker:
 1. plans the repair (:func:`~..domain.clock_repair.plan_clock_repair`: switched on, the kind on,
    outside the speaker's window, and no report of its last attempt still owed);
 2. checks the step's budget still covers one clock read, then re-reads the clock and checks the
-   re-read still calls for it (:func:`~..domain.clock_repair.precondition`);
+   re-read still calls for it (:func:`~..domain.clock_repair.precondition`). Every refusal of
+   these two steps is logged, apart from those that only say the repair is switched off;
 3. on a dry run, records ``dry-run`` and sets nothing (its window starts too);
 4. on a live run, checks the step's budget still covers finding the sources (the gateway lookup),
    one call and the verify read. Whenever a check before a speaker's first call fails, the speaker
    gets no record at all, the step logs one warning and stops, so it and the speakers after it are
-   planned again on the next pass. Otherwise it saves an ``in-progress`` record BEFORE the first
-   ssh call, so a kill mid-way leaves a record the next pass turns into ``interrupted``;
+   planned again on the next pass. It then finds the sources; a setter that names none leaves the
+   speaker with no record and a warning, and the step goes on. Otherwise it saves an
+   ``in-progress`` record BEFORE the first ssh call, so a kill mid-way leaves a record the next
+   pass turns into ``interrupted``;
 5. tries the setter's sources in order, the first that succeeds winning, and checks before each
    further try that the budget still covers one more call and the verify read; once it does not,
    the step stops after recording the speaker as the domain judges the stop
@@ -63,7 +66,7 @@ from ..domain.clock_repair import (
     quiet_repeat,
 )
 from ..domain.digest import FIELD_LIMIT
-from ..domain.repair_types import Refusal
+from ..domain.repair_types import Refusal, RefusalReason
 from .repair_budget import RepairBudget
 
 if TYPE_CHECKING:
@@ -83,6 +86,9 @@ _SEPARATOR = "; "
 _SAID = ": "
 #: The shortest cut of what a source said that is still shown: "..." and a few characters.
 _SHORTEST_CUT = 8
+#: Refusals that say only that the owner switched the clock repair off: never logged, as every
+#: pass would repeat them for every reset clock.
+_SWITCHED_OFF = frozenset({RefusalReason.DISABLED, RefusalReason.KIND_NOT_ENABLED})
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -190,7 +196,9 @@ class _Step:
         if not self._budget.covers(self._run.read_budget_s):
             return self._stopped(device, "a clock read")
         fresh = self._run.reader.read_clock(device)
-        if precondition(plan, fresh, tolerance_s=self._run.policy.tolerance_s) is not None:
+        refusal = precondition(plan, fresh, tolerance_s=self._run.policy.tolerance_s)
+        if refusal is not None:
+            _log_refusal(device, refusal)
             return True
         ports = self._run.ports
         if ports is None or plan.dry_run:
@@ -224,6 +232,8 @@ class _Step:
         record = self.records.get(reading.device.device_id)
         plan = plan_clock_repair(finding, before, record=record, policy=self._run.policy, now=now)
         if isinstance(plan, Refusal):
+            if plan.reason not in _SWITCHED_OFF:
+                _log_refusal(reading.device, plan)
             return None
         # A live plan without a setter is the read path's: nothing it could run, so nothing is planned.
         return plan if plan.dry_run or self._run.ports is not None else None
@@ -232,30 +242,31 @@ class _Step:
         return _record(self._run.clock.now(), ClockRepairResult.DRY_RUN, fresh, detail="would run ntpd -q -n over ssh")
 
     def _live(self, device: DeviceRef, fresh: ClockReading, setter: ClockSetter) -> bool:
+        # Found before the write-ahead: a setter with no source sends nothing, so it leaves no
+        # record and no window, and the speaker is planned again on the next pass.
+        sources = setter.sources()
+        if not sources:
+            _no_source(device)
+            return True
         # Taken before the write-ahead replaces it: whether this attempt is reported depends on it.
         prior = self.records.get(device.device_id)
         at = self._run.clock.now()
         self.records[device.device_id] = _record(at, ClockRepairResult.IN_PROGRESS, fresh, detail=_IN_PROGRESS_DETAIL)
         self._run.save(self.records)
-        attempts, in_time = self._attempts(setter, device.ip)
+        attempts, in_time = self._attempts(setter, sources, device.ip)
         if not in_time:
-            spent = f"the repair budget of {self._run.budget_s:g} s ran out"
-            detail = _joined(spent, attempts, limit=FIELD_LIMIT)
-            record = replace(_record(at, judge_budget_stop(attempts), fresh, detail=detail), fix=_fix(attempts))
-            self._keep_live(device, record, prior=prior, said=_joined(spent, attempts))
+            told = _told(f"the repair budget of {self._run.budget_s:g} s ran out", attempts)
+            record = told.on(_record(at, judge_budget_stop(attempts), fresh, detail=""))
+            self._keep_live(device, record, prior=prior, said=told.said)
             return False
         verify = self._run.reader.read_clock(device)
         result = judge_clock(attempts, verify, tolerance_s=self._run.policy.tolerance_s)
         if result is ClockRepairResult.HELD:
             self.held[device.device_id] = verify
         source = next((a.source for a in attempts if a.ok), None)
-        record = replace(
-            _record(at, result, fresh, detail=_joined("", attempts, limit=FIELD_LIMIT)),
-            source=source,
-            clock_after=verify.epoch,
-            fix=_fix(attempts),
-        )
-        self._keep_live(device, record, prior=prior, said=_joined("", attempts))
+        told = _told("", attempts)
+        record = replace(told.on(_record(at, result, fresh, detail="")), source=source, clock_after=verify.epoch)
+        self._keep_live(device, record, prior=prior, said=told.said)
         return True
 
     def _keep_live(
@@ -264,9 +275,9 @@ class _Step:
         # Every way out of a live attempt comes here, so no attempt skips the not-connected rule.
         self._keep(device, quiet_repeat(record, prior=prior, window_s=self._run.policy.window_s), said=said)
 
-    def _attempts(self, setter: ClockSetter, ip: str) -> tuple[list[ClockSetAttempt], bool]:
+    def _attempts(self, setter: ClockSetter, sources: Sequence[str], ip: str) -> tuple[list[ClockSetAttempt], bool]:
         attempts: list[ClockSetAttempt] = []
-        for source in setter.sources():
+        for source in sources:
             # The first try's budget was checked before the write-ahead, so a budget stop always
             # follows at least one attempt and never records a speaker nothing was sent to. Each
             # further try keeps the verify read inside the budget too.
@@ -311,6 +322,53 @@ def _record(at: int, result: ClockRepairResult, fresh: ClockReading, *, detail: 
         clock_after=None,
         detail=detail,
         reported=False,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Told:
+    """What a record and its log line say of an attempt's sources, derived together.
+
+    Attributes:
+        detail: Every source with its exit status and what it said, bounded to one report field.
+        fix: The first fix an attempt named, ``None`` when none did.
+        said: The detail unbounded, for the log line.
+    """
+
+    detail: str
+    fix: str | None
+    said: str
+
+    def on(self, record: ClockRepairRecord) -> ClockRepairRecord:
+        """``record`` with this detail and fix."""
+        return replace(record, detail=self.detail, fix=self.fix)
+
+
+def _told(lead: str, attempts: Sequence[ClockSetAttempt]) -> _Told:
+    # The one place a record's detail, its fix and the log line's detail come from, so no way out
+    # of an attempt can pair a bounded detail with another attempt list's fix.
+    return _Told(detail=_joined(lead, attempts, limit=FIELD_LIMIT), fix=_fix(attempts), said=_joined(lead, attempts))
+
+
+def _log_refusal(device: DeviceRef, refusal: Refusal) -> None:
+    # The one sign of a reset clock the step left alone: a window, an owed report, a re-read.
+    logger.info(
+        "clock repair refused (%s) for %s (%s): %s",
+        refusal.reason.value,
+        device.name,
+        device.device_id,
+        refusal.detail,
+        extra={"clock_repair_device": device.device_id, "clock_repair_refused": refusal.reason.value},
+    )
+
+
+def _no_source(device: DeviceRef) -> None:
+    logger.warning(
+        "clock repair of %s (%s) not tried: the clock setter named no time source; it is planned again on "
+        "the next pass",
+        device.name,
+        device.device_id,
+        extra={"clock_repair_device": device.device_id, "clock_repair_stopped_before": "a time source"},
     )
 
 
