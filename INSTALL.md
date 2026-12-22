@@ -29,8 +29,11 @@ written in Rust, compatible with PEP 621 (`pyproject.toml`)
 
 ## Install uv (if not already installed)
 
+Install uv first, as [uv's own install page](https://docs.astral.sh/uv/getting-started/installation/)
+describes for your system, then check that it runs:
+
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
+uv --version
 ```
 
 ## One-shot run via uvx (no install needed)

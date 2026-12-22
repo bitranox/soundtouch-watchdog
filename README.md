@@ -156,16 +156,13 @@ for one watchdog command, such as `check` or `accept`, is in its `--help`.
 
 [uv](https://docs.astral.sh/uv/) is an ultrafast Python package manager written in Rust (10-20x faster than pip/poetry).
 
-### Install uv (if not already installed) 
+### Install uv (if not already installed)
+
+Install uv first, as [uv's own install page](https://docs.astral.sh/uv/getting-started/installation/)
+describes for your system, then check that it runs:
+
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Copy the actual binaries
-cp /root/.local/bin/uv /usr/local/bin/uv
-cp /root/.local/bin/uvx /usr/local/bin/uvx
-
-# Ensure world-executable
-chmod 755 /usr/local/bin/uv /usr/local/bin/uvx
+uv --version
 ```
 
 ### One-shot run (no install needed)
