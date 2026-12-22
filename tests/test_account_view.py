@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 from soundtouch_watchdog.adapters.memory.account_fixtures import (
     ACCOUNT,
     NOW,
@@ -25,7 +27,13 @@ from soundtouch_watchdog.adapters.memory.account_fixtures import (
     with_slot_times,
 )
 from soundtouch_watchdog.domain.account_repair import AccountRepairs
-from soundtouch_watchdog.domain.account_view import RepairInputs, account_devices, account_of, observe_accounts
+from soundtouch_watchdog.domain.account_view import (
+    RepairInputs,
+    account_devices,
+    account_of,
+    merged_view,
+    observe_accounts,
+)
 from soundtouch_watchdog.domain.findings import Finding, FindingKind
 from soundtouch_watchdog.domain.readings import (
     DeviceRef,
@@ -253,3 +261,22 @@ def test_a_view_read_in_part_keeps_the_note() -> None:
     view = _passes(_passes(OLD, first), first + 600, readings=(_reading(TARGET), SILENT_PEER))
     assert view.quiet_since == first
     assert _passes(view, first + 1200).quiet_since == first
+
+
+# --- two takes of one account ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("noted_first", [True, False], ids=["read-first", "stored-first"])
+def test_a_take_s_note_never_ages_a_time_the_other_take_took_later(noted_first: bool) -> None:
+    # One take saw the button's time ahead for an hour, by a clock that reads right again by now;
+    # the other holds a later time of its own, taken since.
+    noted = with_slot_times(OLD, {TARGET.device_id: {3: NOW - 200}}).noted(now=NOW - 4000).noted(now=NOW - 400)
+    fresh = with_slot_times(OLD, {TARGET.device_id: {3: NOW - 60}})
+    seen, stored = (noted, fresh) if noted_first else (fresh, noted)
+    assert merged_view(seen, stored, now=NOW).slot_since(TARGET.device_id) == {3: NOW - 60}
+
+
+def test_two_takes_dated_ahead_wait_from_the_later_note() -> None:
+    early, late = OLD.noted(now=OLD.at - 4000), OLD.noted(now=OLD.at - 3000)
+    for seen, stored in ((early, late), (late, early)):
+        assert merged_view(seen, stored, now=OLD.at - 2000).quiet_since == OLD.at - 3000

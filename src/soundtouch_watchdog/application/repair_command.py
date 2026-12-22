@@ -465,7 +465,7 @@ def _ready_at(
     alerts = config.passes.policy
     hold_s = alerts.confirm_hold_s
     since = view.slot_since(device_id).values()
-    base = max((view.quiet_since + config.passes.account_repair.quiet_s, *(at + hold_s for at in since)))
+    base = max((view.at + config.passes.account_repair.quiet_s, *(at + hold_s for at in since)))
     findings = [
         finding
         for finding in inputs.findings
@@ -631,13 +631,11 @@ class _Held:
         state = dataclasses.replace(
             loaded, account_repairs=loaded.account_repairs.interrupted(now=now, ending_chars=width)
         )
-        # Noted before the two takes of the account are compared; a repair saves the notes with its record.
-        noted = state.account_repairs.with_times_ahead_noted(now=now)
-        views = dict(noted.views)
+        views = dict(state.account_repairs.views)
         if first.view is not None and first.account is not None:
             # Merged, never replaced: a pass that saw the account during the wait saved a later view.
-            views[first.account] = merged_view(first.view.noted(now=now), views.get(first.account))
-        repairs = dataclasses.replace(noted, views=views)
+            views[first.account] = merged_view(first.view, views.get(first.account), now=now)
+        repairs = dataclasses.replace(state.account_repairs, views=views)
         inputs = _inputs(site, loaded.watch, repairs, config=self.config, now=now)
         return _UnderLock(state=state, inputs=inputs, width=width)
 

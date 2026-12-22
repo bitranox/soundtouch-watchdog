@@ -80,6 +80,15 @@ def test_a_view_dated_ahead_is_quiet_one_period_after_the_pass_that_saw_it_so(af
     assert (precondition(plan, _fresh(), now=NOW + after_s, quiet_s=QUIET_S) is not None) is refused
 
 
+def test_a_clock_set_right_between_the_pass_and_the_re_read_ends_no_quiet_period() -> None:
+    # The pass read a clock two hours behind; the re-read, a minute later, the right one.
+    plan = account_plan(quiet_since=NOW)
+    plan = replace(plan, quiet_view=plan.quiet_view.noted(now=NOW - 7200))
+    refusal = precondition(plan, _fresh(), now=NOW + 60, quiet_s=QUIET_S)
+    assert refusal is not None
+    assert refusal.reason is RefusalReason.NOT_QUIET
+
+
 def test_an_account_as_planned_and_quiet_passes() -> None:
     assert _refused(_fresh()) is None
 

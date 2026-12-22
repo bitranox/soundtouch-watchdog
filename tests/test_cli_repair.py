@@ -339,6 +339,21 @@ def _armed_until(at: int, kind: FindingKind = FindingKind.ACCOUNT_SHORT) -> Call
     return change
 
 
+def _dated(at: int, *passes: int) -> Callable[[StoredState], StoredState]:
+    """The account's view with every time at ``at``, as passes at ``passes`` noted it."""
+
+    def change(state: StoredState) -> StoredState:
+        view = state.account_repairs.views[ACCOUNT]
+        view = with_slot_times(
+            replace(view, at=at, ahead=None), {device.device_id: {3: at} for device in (TARGET, PEER)}
+        )
+        for now in passes:
+            view = view.noted(now=now)
+        return replace(state, account_repairs=replace(state.account_repairs, views={ACCOUNT: view}))
+
+    return change
+
+
 def test_a_confirm_hold_that_ends_after_the_quiet_period_is_waited_out(rig: Rig) -> None:
     rig.change(_armed_until(NOW + 250))
     outcome = rig.command()
@@ -359,17 +374,35 @@ def test_a_fault_dated_ahead_of_the_clock_waits_from_the_pass_that_saw_it_so(rig
     # The host's clock was two hours ahead when the button went, and a pass 100 s ago, the first at
     # the right time, noted it: the confirm hold ends one hold after that pass.
     rig.change(_armed_until(NOW - 1))
-
-    def ahead(state: StoredState) -> StoredState:
-        view = state.account_repairs.views[ACCOUNT]
-        times = {device.device_id: {3: NOW + 7200} for device in (TARGET, PEER)}
-        view = with_slot_times(replace(view, at=NOW + 7200), times).noted(now=NOW - 100)
-        return replace(state, account_repairs=replace(state.account_repairs, views={ACCOUNT: view}))
-
-    rig.change(ahead)
+    rig.change(_dated(NOW + 7200, NOW - 100))
     outcome = rig.command()
     assert outcome.waited_s == HOLD_S - 100
     assert rig.site.adopted == [(TARGET.ip, 3)]
+
+
+def test_a_clock_that_reaches_the_fault_s_time_during_the_wait_starts_no_second_hold(rig: Rig) -> None:
+    # Two passes saw the button's time ahead, 390 s apart, so its hold is over; the clock reaches
+    # that time while the command waits its quiet period.
+    rig.change(_armed_until(NOW - 1))
+    rig.change(_dated(NOW + 50, NOW - 400, NOW - 10))
+    outcome = rig.command()
+    assert outcome.waited_s == QUIET_S
+    assert rig.site.adopted == [(TARGET.ip, 3)]
+
+
+def test_a_button_lost_again_during_the_wait_is_not_aged_by_the_first_read_s_note(rig: Rig) -> None:
+    # The first read saw the button's time ahead, long waited for; while the command waits, a pass
+    # sees the button healthy and lost again, so its time is that pass's own.
+    rig.change(_armed_until(NOW - 1))
+    rig.change(_dated(NOW + 50, NOW - 400, NOW - 10))
+
+    def wait(seconds: float) -> None:
+        rig.change(_dated(NOW + 100))
+        rig.clock.advance(seconds)
+
+    outcome = rig.command(wait=wait)
+    assert rig.site.adopted == []
+    assert set(_reasons(outcome)) == {RefusalReason.SLOT_NOT_CONFIRMED}
 
 
 def test_a_fault_of_another_speaker_the_choice_can_confirm_keeps_the_quiet_wait(rig: Rig) -> None:

@@ -453,6 +453,14 @@ def test_a_repair_dated_ahead_holds_its_account_for_one_window_from_the_first_lo
     assert (refusal is not None) is refused
 
 
+@pytest.mark.parametrize(("after_s", "kept"), [(WINDOW_S - 1, True), (WINDOW_S, False)])
+def test_a_repair_dated_ahead_of_an_account_gone_is_dropped_with_its_hold(after_s: int, kept: bool) -> None:
+    seen_at = NOW - 10 * WINDOW_S
+    repairs = _behind(_record(RepairResult.HELD, at=NOW), first=seen_at, last=seen_at + after_s)
+    pruned = repairs.pruned(accounts=frozenset(), now=seen_at + after_s, window_s=WINDOW_S)
+    assert (ACCOUNT in pruned.records) is kept
+
+
 @pytest.mark.parametrize(("after_s", "pending"), [(GIVE_UP_AFTER_S - 1, True), (GIVE_UP_AFTER_S, False)])
 def test_a_repair_dated_ahead_waits_an_hour_for_its_speakers_from_the_first_look(after_s: int, pending: bool) -> None:
     seen_at = NOW - 10 * WINDOW_S

@@ -212,7 +212,7 @@ def observe_accounts(inputs: RepairInputs) -> AccountRepairs:
     return replace(repairs, views=views)
 
 
-def merged_view(seen: AccountView, stored: AccountView | None) -> AccountView:
+def merged_view(seen: AccountView, stored: AccountView | None, *, now: int) -> AccountView:
     """One account's view from two takes of it: the later view, each slot with the later of its two times.
 
     The ``repair`` command takes the account's view at its lock-free first read and then waits; a
@@ -220,12 +220,14 @@ def merged_view(seen: AccountView, stored: AccountView | None) -> AccountView:
     like (the stored one when both have one time), so its ``at`` and its speakers stand: a pass
     that saw a button healthy during the wait has dropped its time, and a read that finds it faulty
     again differs from that view, which restarts the quiet period. A slot both takes hold keeps the
-    later time, so a slot that turned faulty again waits its own confirm hold. Both takes come noted
-    at one time (:meth:`.AccountView.noted`), and of their two notes the later start stands.
+    later time, so a slot that turned faulty again waits its own confirm hold. Both takes are noted
+    at ``now`` first (:meth:`.AccountView.noted`), so the note of one never ages a time the other
+    took later; of their two notes the later start stands.
 
     Args:
         seen: The view as the first read took it.
         stored: The view the state holds under the lock; ``None`` when it holds none.
+        now: Epoch seconds of the read under the lock.
 
     Returns:
         The view the read under the lock is compared with.
@@ -235,17 +237,19 @@ def merged_view(seen: AccountView, stored: AccountView | None) -> AccountView:
         >>> def view(at: int, slots: dict[int, int]) -> AccountView:
         ...     speaker = SpeakerView(presets=(), stored=(), slot_since=slots)
         ...     return AccountView(at=at, speakers={"F0F000000001": speaker})
-        >>> merged = merged_view(view(900, {3: 100, 5: 100}), view(950, {5: 400}))
+        >>> merged = merged_view(view(900, {3: 100, 5: 100}), view(950, {5: 400}), now=960)
         >>> merged.at, dict(merged.slot_since("F0F000000001"))
         (950, {5: 400})
-        >>> merged = merged_view(view(900, {5: 800}), view(950, {5: 400}))
+        >>> merged = merged_view(view(900, {5: 800}), view(950, {5: 400}), now=960)
         >>> merged.at, dict(merged.slot_since("F0F000000001"))
         (950, {5: 800})
-        >>> merged_view(view(900, {}), None).at
+        >>> merged_view(view(900, {}), None, now=960).at
         900
     """
+    seen = seen.noted(now=now)
     if stored is None:
         return seen
+    stored = stored.noted(now=now)
     later, earlier = (stored, seen) if stored.at >= seen.at else (seen, stored)
     known = {device_id: speaker.slot_since for device_id, speaker in earlier.speakers.items()}
     notes = [note for note in (seen.ahead, stored.ahead) if note is not None]

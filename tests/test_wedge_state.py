@@ -308,6 +308,13 @@ def test_a_press_dated_ahead_holds_its_speaker_once_from_the_first_look(
     assert noted.kept(now=first + LIVE.window_s - 1, window_s=LIVE.window_s)
 
 
+def test_an_ended_press_dated_ahead_is_dropped_one_window_after_the_first_look() -> None:
+    first = NOW - 10 * LIVE.window_s
+    ended = replace(PRESSED, result=WedgeResult.HELD, reported=True)
+    noted = _behind(ended, first=first, last=first + LIVE.window_s)
+    assert not noted.kept(now=first + LIVE.window_s, window_s=LIVE.window_s)
+
+
 @pytest.mark.parametrize(
     ("record", "said"),
     [
