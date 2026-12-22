@@ -23,6 +23,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   is wrong, and it did not run. They used to say "nothing else is wrong", though a problem only
   the run finds (a service that does not answer, a corrupt state file) waits for the retry.
 
+### Changed
+- The unit `install-service` writes orders `serve` after `postfix.service` and `exim4.service`
+  (ordering only; a mail server that is not installed is ignored). After a boot the start message
+  used to reach a local mail server before it listened now and then: `serve` exited 75 and
+  systemd started it again a minute later. A site gets the new unit when `install-service` runs.
+
 ### Added
 - README.md and INSTALL.md show how to install with a seven-day supply-chain cooldown that still
   takes this tool's and its own libraries' newest releases.

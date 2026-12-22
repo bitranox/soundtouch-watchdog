@@ -106,6 +106,7 @@ def test_the_unit_sets_every_directive_the_install_relies_on() -> None:
         "Documentation=https://github.com/bitranox/soundtouch-watchdog",
         "Wants=network-online.target",
         "After=network-online.target",
+        "After=postfix.service exim4.service",
         "[Service]",
         "Type=simple",
         "User=soundtouch-watchdog",

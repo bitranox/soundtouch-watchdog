@@ -297,6 +297,9 @@ Description=soundtouch-watchdog: watches Bose SoundTouch speakers and alerts whe
 Documentation=https://github.com/bitranox/soundtouch-watchdog
 Wants=network-online.target
 After=network-online.target
+# The start message goes out at once, often through a mail server on this host: after a
+# boot, wait for one that is installed (ordering only; one that is not is ignored).
+After=postfix.service exim4.service
 
 [Service]
 Type=simple
