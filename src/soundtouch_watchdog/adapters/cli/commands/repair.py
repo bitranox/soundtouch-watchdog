@@ -13,7 +13,7 @@ from soundtouch_watchdog.adapters.config.watchdog import account_repair_policy
 from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.application.repair_command import RepairCommandRequest, RepairEnd, SpeakerQuery
 from soundtouch_watchdog.domain.baseline import shortened_account
-from soundtouch_watchdog.domain.digest import shown_at
+from soundtouch_watchdog.domain.digest import shown_not_before
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.repair_types import RefusalReason, RepairResult
 
@@ -293,7 +293,7 @@ def _text(outcome: RepairCommandOutcome, *, speaker: SpeakerQuery, tz: tzinfo | 
     lines.append(f"result: {_verdict(outcome)}")
     lines.extend(_refused_line(outcome, refusal) for refusal in outcome.refused)
     if outcome.judged_from is not None:
-        judged = shown_at(outcome.judged_from, tz)
+        judged = shown_not_before(outcome.judged_from, tz)
         lines.append(f"state file saved: the next regular pass at or after {judged} judges this repair and reports it")
     elif outcome.saved:
         lines.append("state file saved")

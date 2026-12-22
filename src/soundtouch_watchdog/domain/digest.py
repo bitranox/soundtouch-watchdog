@@ -53,6 +53,7 @@ __all__ = [
     "clean_field",
     "compose_digest",
     "shown_at",
+    "shown_not_before",
 ]
 
 #: The watchdog's name, as every message's subject starts after the site: ``[site] soundtouch-watchdog: ...``.
@@ -361,3 +362,17 @@ def shown_at(epoch: int, tz: tzinfo | None) -> str:
     """
     moment = datetime.fromtimestamp(epoch, tz=tz) if tz is not None else datetime.fromtimestamp(epoch).astimezone()
     return moment.strftime("%Y-%m-%d %H:%M %Z")
+
+
+def shown_not_before(epoch: int, tz: tzinfo | None) -> str:
+    """:func:`shown_at` of the first whole minute at or after ``epoch``, for a time nothing happens before.
+
+    A message shows whole minutes, and the minute ``epoch`` lies in begins before it: shown, that
+    minute would promise something up to 59 s too early.
+
+    Examples:
+        >>> from datetime import timezone
+        >>> shown_not_before(60, timezone.utc), shown_not_before(61, timezone.utc)
+        ('1970-01-01 00:01 UTC', '1970-01-01 00:02 UTC')
+    """
+    return shown_at(-(-epoch // 60) * 60, tz)

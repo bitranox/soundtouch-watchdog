@@ -163,7 +163,7 @@ def test_a_held_repair_reads_as_one_report() -> None:
             "    Outcome: every speaker of the account holds the written buttons",
             f"    {TARGET.name}: before {', '.join(f'{p.slot} {p.name}' for p in SIX)}; after unchanged",
             f"    {PEER.name}: before {', '.join(f'{p.slot} {p.name}' for p in SIX)}; after unchanged",
-            "    Next repair of this account: not before 2026-09-27 20:15 UTC",
+            "    Next repair of this account: not before 2026-09-27 20:16 UTC",
             "    Preset repair: on",
         ]
     )
@@ -249,7 +249,7 @@ def test_a_dry_run_says_its_window_holds_back_a_dry_run_and_never_a_live_repair(
     # A dry-run record keeps only another dry run of the account from planning in the window; a site
     # switched live inside it repairs the account at once.
     assert (
-        "    Next repair of this account: not before 2026-09-27 20:15 UTC for a dry run; a live repair does not "
+        "    Next repair of this account: not before 2026-09-27 20:16 UTC for a dry run; a live repair does not "
         "wait for this one"
     ) in _text(ENDED["dry-run"]).body
 

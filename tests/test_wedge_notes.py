@@ -33,8 +33,8 @@ DETAIL = "read 2 before the press did not read wedged"
 
 #: When each kept-back speaker may be read for a press again: a dry run's press after its window,
 #: a step that sent no key after one judging age (``back_off_s``).
-UNTIL = "; it may be read for a press again after 2026-09-27 20:25 UTC"
-BACK_OFF_UNTIL = "; it may be read for a press again after 2026-09-27 14:26 UTC"
+UNTIL = "; it may be read for a press again after 2026-09-27 20:26 UTC"
+BACK_OFF_UNTIL = "; it may be read for a press again after 2026-09-27 14:27 UTC"
 RELEASE = (
     "the watchdog will not press it again (POWER is a toggle); restart the speaker (pull its power plug, then "
     f"plug it back in), then run `soundtouch-watchdog release-speaker {TARGET}`"

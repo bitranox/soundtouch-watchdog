@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, NamedTuple
 
 from .clock_repair import ClockRepairResult, report_owed, starts_window
-from .digest import FIELD_LIMIT, Message, clean_field, shown_at
+from .digest import FIELD_LIMIT, Message, clean_field, shown_not_before
 from .mail_document import Repair, Repairs
 from .repair_message import ReportSection, with_report_section
 from .text import clip, strip_control_characters
@@ -190,9 +190,7 @@ def _before(record: ClockRepairRecord) -> str:
 def _next_attempt(window_ends_at: int | None, tz: tzinfo | None, *, held: bool) -> str:
     if window_ends_at is None:
         return "on the next pass"
-    # A message shows whole minutes: the minute the window ends in is still inside it unless the
-    # window ends on its first second, so the next whole minute is shown, never one too early.
-    when = f"not before {shown_at(-(-window_ends_at // 60) * 60, tz)}"
+    when = f"not before {shown_not_before(window_ends_at, tz)}"
     # A clock that held needs no further attempt: the window only says when a new reset may be tried.
     return f"only if the clock is reset again, {when}" if held else when
 

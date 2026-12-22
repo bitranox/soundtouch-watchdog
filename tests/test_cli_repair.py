@@ -70,7 +70,7 @@ from soundtouch_watchdog.application.repair_command import (
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
 from soundtouch_watchdog.composition import AppServices, build_testing, preset_storer_for, repair_runner, writer_for
 from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, AccountRepairs, LatchReason, RepairLatch
-from soundtouch_watchdog.domain.digest import shown_at
+from soundtouch_watchdog.domain.digest import shown_not_before
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.policy import record_delivery
 from soundtouch_watchdog.domain.readings import DeviceRef
@@ -1171,10 +1171,9 @@ def test_a_live_repair_says_from_when_the_next_pass_judges_it(cli_runner: CliRun
     rig = _armed(tmp_path, data)
     result = _cli(cli_runner, rig, data, "repair", "--speaker", TARGET.ip)
     assert result.exit_code == 0, result.output
-    judged = NOW + QUIET_S + rig.judged_after_s()
+    judged = shown_not_before(NOW + QUIET_S + rig.judged_after_s(), ZoneInfo("Europe/Vienna"))
     assert result.stdout.splitlines()[-1] == (
-        f"state file saved: the next regular pass at or after {shown_at(judged, ZoneInfo('Europe/Vienna'))} judges "
-        "this repair and reports it"
+        f"state file saved: the next regular pass at or after {judged} judges this repair and reports it"
     )
 
 

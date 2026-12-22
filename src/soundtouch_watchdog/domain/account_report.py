@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 
 from .account_repair import LatchReason, latches, outcome_line
 from .baseline import shortened_account
-from .digest import TOOL, Message, clean_field, shown_at
+from .digest import TOOL, Message, clean_field, shown_at, shown_not_before
 from .findings import FindingKind
 from .mail_document import PresetRepair, PresetRepairs, SpeakerPresets
 from .repair_message import ReportSection, with_report_section
@@ -356,7 +356,7 @@ def _sharing(report: AccountReport) -> str:
 
 
 def _next_repair(report: AccountReport, tz: tzinfo | None) -> str:
-    when = f"not before {shown_at(report.window_ends_at, tz)}"
+    when = f"not before {shown_not_before(report.window_ends_at, tz)}"
     if report.record.result is RepairResult.DRY_RUN:
         # A dry run's window holds back another dry run only: a live repair never waits for it.
         return f"{when} for a dry run; a live repair does not wait for this one"

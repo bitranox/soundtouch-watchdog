@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from .digest import shown_at
+from .digest import shown_at, shown_not_before
 from .wedge_repair import WedgeResult, release_step, wedge_alert_key
 
 if TYPE_CHECKING:
@@ -58,7 +58,7 @@ def wedge_notes(repairs: AccountRepairs, *, now: int, policy: WedgePolicy, tz: t
         >>> repairs = AccountRepairs.empty().wedge_recorded("F0F000000001", cleared)
         >>> list(wedge_notes(repairs, now=10, policy=policy, tz=UTC).values())  # doctest: +NORMALIZE_WHITESPACE
         ['not pressed: at 1970-01-01 00:00 UTC read 2 before the press did not read wedged, so no key was sent;
-          it may be read for a press again after 1970-01-01 00:01 UTC']
+          it may be read for a press again after 1970-01-01 00:02 UTC']
         >>> wedge_notes(repairs, now=70, policy=policy, tz=UTC)
         {}
     """
@@ -89,4 +89,5 @@ def _note(device_id: str, record: WedgeRecord, *, now: int, policy: WedgePolicy,
     else:
         return ""
     at = shown_at(record.at, tz)
-    return f"{said.format(at=at, detail=record.detail)}; it may be read for a press again after {shown_at(until, tz)}"
+    again = shown_not_before(until, tz)
+    return f"{said.format(at=at, detail=record.detail)}; it may be read for a press again after {again}"
