@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-22
+
 ### Fixed
 - After a host clock that ran ahead is corrected, a clock repair made meanwhile holds its speaker for
   `window_s` from the first pass after the correction (one pass more at most), not for the whole time
