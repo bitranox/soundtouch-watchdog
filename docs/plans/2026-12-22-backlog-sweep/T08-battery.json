@@ -1,0 +1,106 @@
+{
+ "tests": [
+  "tests/test_clock_repair_pass.py"
+ ],
+ "arms": [
+  {
+   "label": "V-CM7-read_clock-deadline",
+   "file": "src/soundtouch_watchdog/adapters/speaker/reader.py",
+   "old": "        deadline = Deadline.after(self._budget_s, clock=self._monotonic)\n        try:\n            epoch = parse_clock(",
+   "new": "        deadline = Deadline.after(1e9, clock=self._monotonic)\n        try:\n            epoch = parse_clock(",
+   "tests": [
+    "tests/test_ssh_clock.py::test_read_clock_sends_nothing_once_its_own_deadline_passed_and_reads_no_epoch"
+   ]
+  },
+  {
+   "label": "V-m29-attempts-and",
+   "file": "src/soundtouch_watchdog/application/clock_repair.py",
+   "old": "            if attempts and not self._budget.covers(",
+   "new": "            if not self._budget.covers(",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_a_gateway_lookup_that_overran_its_bound_still_leaves_the_speaker_its_first_try"
+   ]
+  },
+  {
+   "label": "V-CM6-dryrun-no-window",
+   "file": "src/soundtouch_watchdog/domain/clock_repair.py",
+   "old": "    return record.result is not ClockRepairResult.NOT_CONNECTED\n",
+   "new": "    return record.result not in {ClockRepairResult.NOT_CONNECTED, ClockRepairResult.DRY_RUN}\n",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_a_dry_run_sends_nothing_and_records_once_per_window"
+   ]
+  },
+  {
+   "label": "V-CM6m40-interrupted-no-window",
+   "file": "src/soundtouch_watchdog/domain/clock_repair.py",
+   "old": "    return record.result is not ClockRepairResult.NOT_CONNECTED\n",
+   "new": "    return record.result not in {ClockRepairResult.NOT_CONNECTED, ClockRepairResult.INTERRUPTED}\n",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_a_killed_attempt_is_interrupted_reported_held_for_its_window_and_then_tried_again"
+   ]
+  },
+  {
+   "label": "V-m40-interrupted-never-marked",
+   "file": "src/soundtouch_watchdog/domain/clock_report.py",
+   "old": "record.result is not ClockRepairResult.IN_PROGRESS\n\n\ndef _repair(",
+   "new": "record.result not in {ClockRepairResult.IN_PROGRESS, ClockRepairResult.INTERRUPTED}\n\n\ndef _repair(",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_a_killed_attempt_is_interrupted_reported_held_for_its_window_and_then_tried_again"
+   ]
+  },
+  {
+   "label": "V-CM12-selfcheck-ignores-enabled",
+   "file": "src/soundtouch_watchdog/adapters/cli/commands/self_check.py",
+   "old": "            (SshNeed.CLOCK_REPAIR, settings.repair.sets_clocks),",
+   "new": "            (SshNeed.CLOCK_REPAIR, settings.repair.sets_clocks or not (settings.repair.enabled or settings.repair.dry_run)),",
+   "tests": [
+    "tests/test_cli_self_check.py::test_a_clock_repair_that_is_not_live_reports_no_missing_ssh"
+   ]
+  },
+  {
+   "label": "V-m21-reported-lax-bool",
+   "file": "src/soundtouch_watchdog/adapters/state/document.py",
+   "old": "    reported: StrictBool\n    # A record saved before a fix",
+   "new": "    reported: bool\n    # A record saved before a fix",
+   "tests": [
+    "tests/test_state_store.py::test_a_clock_repair_record_the_watchdog_never_writes_is_corrupt"
+   ]
+  },
+  {
+   "label": "V-m34-recovered-note-rule-dropped",
+   "file": "src/soundtouch_watchdog/domain/routing.py",
+   "old": "        if part is MessagePart.PASSES_COMPLETE_AGAIN:\n            return self.carries_recovered_note()\n",
+   "new": "",
+   "tests": [
+    "tests/test_routing.py::test_every_part_counts_toward_a_notifier_carrying_something_by_its_own_rule"
+   ]
+  },
+  {
+   "label": "V-m43-lead-two-longer",
+   "file": "src/soundtouch_watchdog/application/clock_repair.py",
+   "old": "            told = _told(f\"the repair budget of {self._run.budget_s:g} s ran out\", attempts)",
+   "new": "            told = _told(f\"the repair budget of {self._run.budget_s:g} s ran out!!\", attempts)",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_eleven_sources_keep_every_exit_status_after_a_budget_stop"
+   ]
+  },
+  {
+   "label": "V-m19-no-whitespace-collapse",
+   "file": "src/soundtouch_watchdog/adapters/speaker/ssh.py",
+   "old": "    line = strip_control_characters(\" \".join(text.split()))",
+   "new": "    line = strip_control_characters(text)",
+   "tests": [
+    "tests/test_ssh_clock.py::test_the_detail_of_an_unstartable_ssh_stays_one_bounded_line"
+   ]
+  },
+  {
+   "label": "V-m16-end-dropped",
+   "file": "src/soundtouch_watchdog/adapters/speaker/ssh_clock.py",
+   "old": "detail=done.detail, fix=fix, end=done.end)",
+   "new": "detail=done.detail, fix=fix)",
+   "tests": [
+    "tests/test_ssh_clock.py::test_a_call_the_runner_timed_out_keeps_its_end_its_exit_code_and_its_line"
+   ]
+  }
+ ]
+}

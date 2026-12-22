@@ -1,0 +1,456 @@
+diff --git a/.claude-plugin/marketplace.json b/.claude-plugin/marketplace.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..010f41a383fc4e44a5e22f291a337fe3b8f5b8b8
+--- /dev/null
++++ b/.claude-plugin/marketplace.json
+@@ -0,0 +1,16 @@
++{
++  "name": "soundtouch-watchdog",
++  "owner": {
++    "name": "bitranox"
++  },
++  "metadata": {
++    "description": "The soundtouch-watchdog skill delivered as a single Claude Code plugin: keep de-clouded Bose SoundTouch speakers working."
++  },
++  "plugins": [
++    {
++      "name": "soundtouch-watchdog",
++      "source": ".",
++      "description": "Watch Bose SoundTouch speakers on a self-hosted AfterTouch service: install and configure soundtouch-watchdog, read its alerts and do the named fix, accept a deliberate change, and switch its preset, wedge and clock repairs on safely."
++    }
++  ]
++}
+diff --git a/.claude-plugin/plugin.json b/.claude-plugin/plugin.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..2a420064381504e0e25c0c5f3d9995486b613c76
+--- /dev/null
++++ b/.claude-plugin/plugin.json
+@@ -0,0 +1,11 @@
++{
++  "name": "soundtouch-watchdog",
++  "description": "Watch Bose SoundTouch speakers on a self-hosted AfterTouch service: install and configure soundtouch-watchdog, read its alerts and do the named fix, accept a deliberate change, and switch its preset, wedge and clock repairs on safely.",
++  "version": "0.4.3",
++  "author": {
++    "name": "bitranox"
++  },
++  "homepage": "https://github.com/bitranox/soundtouch-watchdog",
++  "repository": "https://github.com/bitranox/soundtouch-watchdog",
++  "license": "MIT"
++}
+diff --git a/skills/soundtouch-watchdog/SKILL.md b/skills/soundtouch-watchdog/SKILL.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..814e32c4658a99672a2c4e9a7b7c14d128d36bd6
+--- /dev/null
++++ b/skills/soundtouch-watchdog/SKILL.md
+@@ -0,0 +1,251 @@
++---
++name: soundtouch-watchdog
++description: Use when Bose SoundTouch speakers already run on a self-hosted AfterTouch service and need watching - installing or configuring soundtouch-watchdog (systemd install-service or Docker Compose), email or ntfy alerts and a dead-man heartbeat, reading an alert such as short, account-short, disagrees, wedged, unreachable, fell-off, clock-reset or station-dead, accepting a deliberate preset change, switching on the preset, wedge or clock repair, a speaker listed under "repair held", repair latched off, or a watchdog command that exits 75 or 78.
++---
++
++# Watching de-clouded SoundTouch speakers with soundtouch-watchdog
++
++> This repo is itself a Claude Code plugin/marketplace. Install this skill in any
++> project with `/plugin marketplace add bitranox/soundtouch-watchdog` then
++> `/plugin install soundtouch-watchdog`.
++
++`soundtouch-watchdog` watches Bose SoundTouch speakers that already run on a self-hosted
++AfterTouch service and alerts by email, ntfy or both when presets, stations, clocks or the
++migration break. Getting speakers onto AfterTouch in the first place is the job of the
++`soundtouch-decloud` skill, not this one.
++
++When a detail is not here, ask the tool: `soundtouch-watchdog --help`,
++`soundtouch-watchdog <command> --help` (each lists its exit codes), and
++`soundtouch-watchdog config --section watchdog`, which shows every key, its value and where it
++came from. Never invent a configuration key: a `[watchdog]` key that does not exist is refused
++(exit 78), not ignored.
++
++## Three rules that decide the outcome
++
++**Run every command that touches the state as the user `serve` runs as, never as root.**
++That is `accept`, `self-check`, `repair`, `repair-reset` and `release-speaker`. As root (a plain
++`sudo`) they exit 78 (the state file belongs to the service user), and a `sudo accept` can leave
++a root-owned state or lock file that `serve` can no longer use. On the systemd route
++`sudo -u soundtouch-watchdog` runs a command as that user, for example
++`sudo -u soundtouch-watchdog soundtouch-watchdog self-check`; the state directory there is
++`/var/lib/soundtouch-watchdog` (`/var/lib/<unit name without .service>`), and every file in it
++belongs to the run user. Only `install-service` runs as root. `test-alert`, `check` and
++`mail-preview` touch no state and run as any user who can read the configuration.
++
++**Out of the box it never writes.** Every alert says what is wrong and what fixes it, and the
++owner makes the fix. The four repairs are opt-in and each starts as a dry run (see "Repairs").
++
++**The first run should be a good one.** See "Make the first run a good one" before the first
++`serve`.
++
++## Install: pick the route
++
++It runs on Linux only and needs Python 3.15 (uv downloads it: every install line passes
++`--python 3.15`). There is no Windows or macOS install and no Windows service. A Windows or Mac
++owner runs it on a Linux host or in a Linux container.
++
++| The host                                            | Route                                                       |
++|-----------------------------------------------------|-------------------------------------------------------------|
++| Linux with systemd 242 or newer                     | A: `install-service` (the primary route)                    |
++| Linux without systemd, a NAS, a Docker host         | B: the Docker Compose example, `docs/examples/compose.yaml` |
++| Windows or macOS (for example AfterTouch in Docker) | B, on a Linux Docker engine; or a small Linux box with A    |
++
++Route B needs Docker Compose v2.23.1 or newer. The clock repair is supported on route A only:
++the container has no ssh client and no `ip`.
++
++**Route A (systemd), in order.** The full walk-through is INSTALL.md, "Route A".
++
++1. Install as root with every directory outside any home directory: the unit has
++   `ProtectHome=tmpfs`, and `install-service` refuses (exit 78) an executable or Python under
++   `/home` or `/root`.
++
++   ```bash
++   sudo env UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools \
++     UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_MANAGED_PYTHON=1 \
++     "$(command -v uv)" tool install --python 3.15 soundtouch-watchdog
++   ```
++
++2. Create the run user and group (`install-service` prints these lines and never runs them):
++
++   ```bash
++   sudo groupadd --system soundtouch-watchdog
++   sudo useradd --system --no-create-home --shell /usr/sbin/nologin --gid soundtouch-watchdog soundtouch-watchdog
++   ```
++
++3. Write `/etc/xdg/soundtouch-watchdog/config.toml` (the app layer), secrets included, owned
++   `root:soundtouch-watchdog`, mode `0640`. The unit reads no environment file.
++4. `sudo soundtouch-watchdog install-service --print` previews the unit and changes nothing.
++5. `sudo soundtouch-watchdog install-service` (add `--wait 900` to wait for the first pass).
++   "installed, not yet run (first pass pending)" is exit 0, not a failure: run `self-check` as
++   the run user a few minutes later.
++6. As the run user: `test-alert`, then `self-check` (both must exit 0).
++
++A second site on the same host needs its own `--profile` and `--unit-name`.
++
++**Route B (Compose).** Copy `docs/examples/compose.yaml` and
++`docs/examples/soundtouch-watchdog.env.example` into a deployment directory outside the checkout
++(INSTALL.md uses `/opt/soundtouch-watchdog`). Secrets go in `soundtouch-watchdog.env` (mode
++`0600`), settings without secrets in `config/config.toml` (mode `0644`, the container runs as
++UID 10001). Create the two external volumes `soundtouch-watchdog-state` and
++`soundtouch-watchdog-uv-cache` and `chown` them to `10001:10001`, as INSTALL.md shows. Then
++`sudo docker compose config -q`, `sudo docker compose up -d --force-recreate` (`compose.yaml`
++sets the restart policy, so the container comes back by itself), and run commands
++through `uvx` inside the container:
++`sudo docker compose exec soundtouch-watchdog uvx soundtouch-watchdog==<version> self-check`,
++where `<version>` is the one `compose.yaml` pins. `service_url` must be an address the container
++can reach.
++
++## Configure the site and the notifiers
++
++The minimum is the AfterTouch URL and one notifier; `serve` refuses to start with none.
++
++```toml
++[watchdog]
++service_url = "http://192.0.2.10:8000"   # AfterTouch as THIS host reaches it
++
++[watchdog.ntfy]
++topic = "replace-with-a-long-random-topic"
++token = "replace-with-your-ntfy-token"
++
++[email]
++smtp_hosts = ["smtp.example.com:587"]
++from_address = "watchdog@example.com"
++recipients = ["you@example.com"]
++smtp_username = "watchdog@example.com"
++smtp_password = "replace-with-your-smtp-password"
++```
++
++- **A topic on a public ntfy server is readable by anyone who guesses it.** A short name such
++  as `soundtouch` is a bad topic. Choose a long random one, protect it with `token` (sent as a
++  bearer token), or run your own ntfy server (`[watchdog.ntfy] server`, default
++  `https://ntfy.sh`). Alerts name speakers and stations.
++- **Prove delivery with `test-alert`**, not by waiting for a real fault: it sends one labelled
++  test message through each notifier and says what each did (exit 0 all took it, 1 any failed).
++  `--notifier ntfy` tries one; `--heartbeat` also pings the heartbeat URL.
++- **Dead-man heartbeat:** `[watchdog.heartbeat] secret_url` is fetched after every completed pass,
++  so a service such as healthchecks.io notices when the watchdog stops or cannot alert.
++- ntfy and the heartbeat ignore `HTTPS_PROXY`/`HTTP_PROXY`: a host that reaches the internet only
++  through a proxy can alert by email only.
++- Which notifier gets which message: `[watchdog.messages.email]` and `[watchdog.messages.ntfy]`
++  (CONFIG.md, "Messages"). Each notifier gets at most one message an hour
++  (`[watchdog.alerts] min_interval_s`); what the floor holds back is sent later, not lost.
++
++## Make the first run a good one
++
++The watchdog compares each speaker with the service's copy of its presets and with its
++*last-known-good*, the last reading in which everything agreed. A last-known-good is taken only
++from a complete, clean reading: the speaker answered, its radio source is READY, it is not wedged,
++the service's copy was read, and nothing about it reached the owner.
++
++That has two consequences for the first run:
++
++- A speaker that is short against the service's copy alerts on the first pass and gets no
++  last-known-good until it is fixed. The first-pass summary lists what is held so far, until every
++  speaker has one.
++- **A button gone from BOTH the speaker and the service before the first pass is never seen:**
++  the two sides agree, and there is no earlier last-known-good to remember it.
++
++So before the first `serve`: refill every preset the way it should be (in the AfterTouch player
++or on the speaker), then run `soundtouch-watchdog check` until it exits 0 (`--stations` also
++probes every stream). Already started on a broken site? Refill the presets; the next clean pass
++of each speaker becomes its last-known-good. A button lost on both sides before the start stays
++invisible until it is refilled.
++
++## Read an alert and do the named fix
++
++`check` prints the same findings once, read-only (exit 0 fine, 1 findings, 2 could not tell).
++A finding alerts only after it lasted its threshold and a five-minute recheck still finds it;
++`unreachable` waits 18 passes (three hours), since a sleeping Wi-Fi speaker looks dead.
++
++| Finding                                                                | What it means                                                                                                    | What the owner does                                                                                       |
++|------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------|
++| `short`                                                                | a button the service's copy holds is missing on the speaker, or a button is gone from both since last-known-good | restore the preset, or "Keep ours" in the player; `accept` if it was deliberate                           |
++| `account-short`                                                        | the service's copy lost a button the speaker still holds                                                         | restore the service's copy before the next account sync empties the speaker                               |
++| `disagrees`                                                            | the service's copy and the speaker hold different stations on a button                                           | settle each button in the player: "Keep ours" or "Take the speaker's"                                     |
++| `wedged`                                                               | the speaker answers but is stuck in setup                                                                        | press POWER once, or switch on the wedge repair                                                           |
++| `unreachable`                                                          | the speaker did not answer                                                                                       | check its power and network                                                                               |
++| `fell-off`                                                             | it points at Bose again, its radio source is not ready, or its account changed or is gone                        | re-run the soundtouch-decloud step the alert names; `accept` a deliberate account move or retired speaker |
++| `clock-reset`                                                          | the clock is far off (a power cut resets it; HTTPS stations then fail)                                           | switch on the clock repair, or soundtouch-decloud's clock step                                            |
++| `station-dead`                                                         | a preset's stream is gone or not audio (checked daily)                                                           | find the station's current stream (soundtouch-decloud `validate`)                                         |
++| `service-down`, `no-speakers`, `registry-*`, `device-entry-unreadable` | the AfterTouch service or its configuration                                                                      | look at the AfterTouch container; check `service_url`                                                     |
++| `notifier-failing`                                                     | the watchdog's own alerts cannot be delivered                                                                    | check that notifier's settings and server; `test-alert`                                                   |
++| `unregistered`, `absolute-location`                                    | reported, never alerted                                                                                          | nothing needed                                                                                            |
++
++**A deliberate change: `accept`.** After a preset change made on purpose, a speaker moved to
++another account, or a speaker retired, the alert ends with "If a change above was deliberate, run
++`soundtouch-watchdog accept`". Run `accept --dry-run` first (the old last-known-good is not kept),
++then `accept`, as the run user. It takes every completely read speaker as its new last-known-good
++and clears only the alerts that are a difference against the old one. It does not clear
++`account-short`, `disagrees`, `unreachable` or a clock: those are not differences against
++last-known-good.
++
++**A station deleted in the player on purpose** first shows as `account-short` on every speaker of
++the account: the service's copy lost the button while the speakers still hold it. That is not
++settled by `accept` and is not a setting to edit or mute. Wait until the account sync has removed
++the button from the speakers too (`check` no longer lists `account-short`); the watchdog then
++reports a `short` "gone from the speaker and the service since last-known-good", which `accept`
++settles. With the account repair live, it waits `quiet_s` (180 s) of an unchanged account so a
++delete still on its way to the speakers is not reverted; a button every speaker of the account
++still holds after that is copied back into the account.
++
++## Repairs: opt-in, and each starts as a dry run
++
++All are off by default (`[watchdog.repair] enabled = false`, `dry_run = true`); `kinds` picks
++which (default `["account-short"]`). A dry run reports what it would do and writes nothing: read
++its reports on a healthy site before switching a kind live. `self-check` and the start message
++name each kind as live or dry run.
++
++| Kind            | What a repair does                                                                 | Live needs, beside `enabled = true` and the kind in `kinds`                    |
++|-----------------|------------------------------------------------------------------------------------|--------------------------------------------------------------------------------|
++| `account-short` | copies the speakers' own preset back into the account's copy, one account per pass | `dry_run = false`, `[watchdog.repair.account] dry_run = false`                 |
++| `short`         | stores a lost button back on the speaker (listed only beside `account-short`)      | `dry_run = false`, `[watchdog.repair.short] dry_run = false`                   |
++| `wedged`        | presses POWER once on a confirmed wedged speaker, one speaker per pass             | `dry_run = false`, `[watchdog.repair.wedged] dry_run = false`                  |
++| `clock-reset`   | sets the clock over ssh through the speaker's own ntpd (route A only)              | `dry_run = false` (its own `[watchdog.repair.clock] dry_run` is false already) |
++
++- `disagrees` is never repaired: which station is right is the owner's choice.
++- Enabling repair at all, a dry run included, is refused (exit 78) until
++  `[watchdog.intervals] pass_deadline_s` (default 300) is longer than one slow pass plus
++  `repair_budget_s` (default 150): at least 346 at the defaults. The refusal names the figure.
++  A live account, short or wedge repair needs a bigger `repair_budget_s` and deadline again; the
++  refusal and the comments in `66-watchdog-repair.toml` give those figures too.
++- With `account-short` listed, repair also needs `[watchdog.repair] speaker_service_url` (the
++  service as the SPEAKERS reach it, never loopback) and `alerts.confirm_hold_s` above 0. Each
++  preset or POWER kind needs one notifier that carries both its alert and the repair reports.
++- `repair --speaker <device id or address> --dry-run` judges one speaker's account now, as a pass
++  would; without `--dry-run` it repairs. A fault no `serve` pass has confirmed yet is refused
++  `not-confirmed`: run it after a pass.
++- A preset repair that did not hold, spread to another speaker, or was interrupted latches
++  automatic account repair off; every message and `self-check` say so. Read the repair's report,
++  then run `repair-reset` to turn it back on.
++- **"repair held" in `self-check`:** a POWER press did not clear that speaker, and since POWER is
++  a toggle the watchdog never presses it again. Restart the speaker by pulling its power plug and
++  plugging it back in, then `release-speaker <device id>` (the id `self-check` lists), as the run
++  user, so the wedge repair may press it again. `repair-reset` does not release it.
++
++## Exit codes that need an action
++
++| Code | Meaning                                                                                                                       |
++|------|-------------------------------------------------------------------------------------------------------------------------------|
++| 70   | a pass ran past its deadline; the service manager restarts `serve`                                                            |
++| 75   | try again later: the name in `repair.speaker_service_url` did not resolve now, or `serve`'s start message reached no notifier |
++| 78   | configuration, or run as the wrong user: no notifier, an unknown key, a state file another user owns. Read the line it prints |
++
++## Common mistakes
++
++| Mistake                                                                | Instead                                                               |
++|------------------------------------------------------------------------|-----------------------------------------------------------------------|
++| `sudo soundtouch-watchdog accept` or `self-check`                      | run it as the user `serve` runs as; only `install-service` takes root |
++| a Windows install with Task Scheduler or a Windows service             | Linux only: route A on a Linux host, or route B in a Linux container  |
++| a public ntfy topic such as `soundtouch`                               | a long random topic plus `token`, or your own ntfy server             |
++| waiting for a real fault to see whether alerts arrive                  | `test-alert` (with `--heartbeat` when a heartbeat URL is set)         |
++| starting `serve` on a site with empty buttons                          | refill first, `check` until it exits 0, then start                    |
++| muting or "configuring away" `account-short` after a deliberate delete | let the delete reach the speakers, then `accept`                      |
++| switching a repair straight to live                                    | run it as a dry run first and read its reports                        |
++| pressing POWER again on a speaker listed under "repair held"           | restart it by its plug, then `release-speaker <device id>`            |
++
++## When to use soundtouch-decloud instead
++
++Moving speakers off the Bose cloud, finding or verifying a station's stream URL, writing presets,
++rooting a speaker or enabling its ssh, and a `fell-off` speaker that points at Bose again all
++belong to the `soundtouch-decloud` skill. This skill starts once the speakers play from
++AfterTouch.
+diff --git a/tests/test_release_metadata.py b/tests/test_release_metadata.py
+index 96a38e0c6a7ab0c08ae304a2a0941e401f618aff..4970e019ddd21e5deafa6d3a969f3c44bb0adaf6 100644
+--- a/tests/test_release_metadata.py
++++ b/tests/test_release_metadata.py
+@@ -11,10 +11,15 @@ name's. That keeps links to sibling repositories under the same owner (``bitrano
+ and install lines for other tools (``pip install uv``) out of the check.
+ 
+ The licence is stated the same way everywhere: ``LICENSE``, the ``license`` field and licence
+-classifier of ``pyproject.toml``, the plugin manifest once it exists, and every line of the
+-tracked Markdown and notebooks that states a licence, all say MIT. A line states a licence when
+-it names one (MIT, AGPL or Affero, GPL, Apache, BSD) and also says "licence" or "license"; a
+-publication such as MIT Technology Review is not a licence.
++classifier of ``pyproject.toml``, the plugin manifest, and every line of the tracked Markdown
++and notebooks that states a licence, all say MIT. A line states a licence when it names one (MIT,
++AGPL or Affero, GPL, Apache, BSD) and also says "licence" or "license"; a publication such as
++MIT Technology Review is not a licence.
++
++The repo is its own Claude Code marketplace: ``.claude-plugin/marketplace.json`` lists one
++plugin, this repo (``source`` "."), and ``.claude-plugin/plugin.json`` carries the package's
++version, since an install re-fetches the skill only when that version changes. The skill under
++``skills/<plugin name>/SKILL.md`` is named after the plugin and tells a reader how to install it.
+ """
+ 
+ from __future__ import annotations
+@@ -25,10 +30,13 @@ import tomllib
+ from dataclasses import dataclass
+ from enum import Enum
+ from pathlib import Path
++from typing import Protocol, TextIO, cast
+ 
+ import pytest
+-from pydantic import BaseModel
++from pydantic import BaseModel, ConfigDict
++from ruamel.yaml import YAML
+ 
++from soundtouch_watchdog import __init__conf__
+ from soundtouch_watchdog.adapters.systemd import run_command
+ 
+ _ROOT = Path(__file__).parent.parent
+@@ -131,7 +139,44 @@ class _ProjectLicence(BaseModel):
+ 
+ 
+ class _PluginManifest(BaseModel):
++    """The ``plugin.json`` keys these tests compare; Claude Code reads more, which pass through."""
++
++    name: str
++    version: str
+     license: str
++    homepage: str
++    repository: str
++
++
++class _MarketplacePlugin(BaseModel):
++    name: str
++    source: str
++
++
++class _Marketplace(BaseModel):
++    name: str
++    plugins: list[_MarketplacePlugin]
++
++
++class _SkillFrontMatter(BaseModel):
++    """A SKILL.md front matter: Claude Code needs both keys, and this skill sets no other."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    name: str
++    description: str
++
++
++class _SafeYamlLoader(Protocol):
++    """ruamel.yaml's ``YAML.load`` is typed ``(stream: Unknown) -> Any``: this typed facade is cast
++    onto the real loader once, so the member access is fully typed rather than suppressed."""
++
++    def load(self, stream: TextIO | str) -> object: ...
++
++
++_PLUGIN_DIR = _ROOT / ".claude-plugin"
++# The limit Claude Code puts on a skill's description; a longer one is cut in the skill listing.
++_DESCRIPTION_MAX = 1024
+ 
+ 
+ @dataclass(frozen=True, slots=True)
+@@ -512,11 +557,7 @@ def test_license_file_pyproject_and_plugin_manifest_declare_mit() -> None:
+     licence_classifiers = [c for c in project.classifiers if c.startswith("License ::")]
+     assert licence_classifiers == [f"License :: OSI Approved :: {_PROJECT_LICENCE} License"]
+ 
+-    # The plugin manifest arrives with the skill; until it exists there is nothing to compare.
+-    manifest = _ROOT / ".claude-plugin" / "plugin.json"
+-    if manifest.exists():
+-        plugin = _PluginManifest.model_validate_json(manifest.read_text(encoding="utf-8"))
+-        assert plugin.license == _PROJECT_LICENCE
++    assert _plugin_manifest().license == _PROJECT_LICENCE
+ 
+ 
+ @pytest.mark.os_agnostic
+@@ -542,3 +583,62 @@ def test_ai_stance_citing_mit_technology_review_is_not_a_licence_statement() ->
+     cited = [line for _where, line in _doc_lines("ai-stance.md") if "MIT Technology Review" in line]
+     assert cited, "ai-stance.md no longer cites MIT Technology Review; this pinned case checks nothing"
+     assert [_licences_named(line) for line in cited] == [frozenset()] * len(cited)
++
++
++def _read_text(path: Path) -> str:
++    """``path``'s text; a missing file fails as an assertion that names it, not an OSError."""
++    assert path.is_file(), f"{path.relative_to(_ROOT)} is missing"
++    return path.read_text(encoding="utf-8")
++
++
++def _plugin_manifest() -> _PluginManifest:
++    return _PluginManifest.model_validate_json(_read_text(_PLUGIN_DIR / "plugin.json"))
++
++
++def _skill_text(name: str) -> tuple[_SkillFrontMatter, str]:
++    """The front matter and the body of ``skills/<name>/SKILL.md``."""
++    text = _read_text(_ROOT / "skills" / name / "SKILL.md")
++    match = re.fullmatch(r"---\n(?P<front>.*?)\n---\n(?P<body>.*)", text, flags=re.DOTALL)
++    assert match, f"skills/{name}/SKILL.md does not start with a --- front matter block"
++    yaml = cast("_SafeYamlLoader", YAML(typ="safe"))
++    return _SkillFrontMatter.model_validate(yaml.load(match["front"])), match["body"]
++
++
++@pytest.mark.os_agnostic
++def test_plugin_manifest_carries_the_package_version() -> None:
++    project = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
++    versions = {
++        "pyproject.toml": str(project["version"]),
++        "__init__conf__.version": __init__conf__.version,
++        ".claude-plugin/plugin.json": _plugin_manifest().version,
++    }
++    assert len(set(versions.values())) == 1, f"the versions differ: {versions}"
++
++
++@pytest.mark.os_agnostic
++def test_marketplace_lists_this_repo_as_its_one_plugin() -> None:
++    names = _published_names()
++    marketplace = _Marketplace.model_validate_json(_read_text(_PLUGIN_DIR / "marketplace.json"))
++    plugin = _plugin_manifest()
++    assert marketplace.name == plugin.name == names.distribution
++    assert [(p.name, p.source) for p in marketplace.plugins] == [(plugin.name, ".")]
++
++
++@pytest.mark.os_agnostic
++def test_plugin_manifest_points_at_the_published_repository() -> None:
++    names = _published_names()
++    repository = f"https://github.com/{names.owner}/{names.repo_slug}"
++    plugin = _plugin_manifest()
++    assert (plugin.homepage, plugin.repository) == (repository, repository)
++
++
++@pytest.mark.os_agnostic
++def test_skill_is_named_after_the_plugin_and_tells_how_to_install_it() -> None:
++    names = _published_names()
++    plugin = _plugin_manifest()
++    front, body = _skill_text(plugin.name)
++    assert front.name == plugin.name
++    assert front.description.startswith("Use when "), "a skill description says when to use it"
++    assert len(front.description) <= _DESCRIPTION_MAX
++    assert f"/plugin marketplace add {names.owner}/{names.repo_slug}" in body
++    assert f"/plugin install {plugin.name}" in body

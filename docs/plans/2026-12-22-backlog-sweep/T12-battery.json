@@ -1,0 +1,70 @@
+{
+ "tests": [
+  "tests/test_release_metadata.py::test_plugin_manifest_carries_the_package_version"
+ ],
+ "arms": [
+  {
+   "label": "plugin version drifts",
+   "file": ".claude-plugin/plugin.json",
+   "old": "\"version\": \"0.4.3\"",
+   "new": "\"version\": \"0.4.2\"",
+   "tests": [
+    "tests/test_release_metadata.py::test_plugin_manifest_carries_the_package_version"
+   ]
+  },
+  {
+   "label": "marketplace source not .",
+   "file": ".claude-plugin/marketplace.json",
+   "old": "\"source\": \".\"",
+   "new": "\"source\": \"./\"",
+   "tests": [
+    "tests/test_release_metadata.py::test_marketplace_lists_this_repo_as_its_one_plugin"
+   ]
+  },
+  {
+   "label": "plugin licence not MIT",
+   "file": ".claude-plugin/plugin.json",
+   "old": "\"license\": \"MIT\"",
+   "new": "\"license\": \"Apache-2.0\"",
+   "tests": [
+    "tests/test_release_metadata.py::test_license_file_pyproject_and_plugin_manifest_declare_mit"
+   ]
+  },
+  {
+   "label": "plugin repository elsewhere",
+   "file": ".claude-plugin/plugin.json",
+   "old": "\"repository\": \"https://github.com/bitranox/soundtouch-watchdog\"",
+   "new": "\"repository\": \"https://github.com/bitranox/soundtouch-decloud\"",
+   "tests": [
+    "tests/test_release_metadata.py::test_plugin_manifest_points_at_the_published_repository"
+   ]
+  },
+  {
+   "label": "skill install line names another plugin",
+   "file": "skills/soundtouch-watchdog/SKILL.md",
+   "old": "`/plugin install soundtouch-watchdog`",
+   "new": "`/plugin install soundtouch-decloud`",
+   "tests": [
+    "tests/test_release_metadata.py::test_skill_is_named_after_the_plugin_and_tells_how_to_install_it"
+   ]
+  },
+  {
+   "label": "skill description not Use when",
+   "file": "skills/soundtouch-watchdog/SKILL.md",
+   "old": "description: Use when Bose",
+   "new": "description: Watch Bose",
+   "tests": [
+    "tests/test_release_metadata.py::test_skill_is_named_after_the_plugin_and_tells_how_to_install_it"
+   ]
+  },
+  {
+   "label": "marketplace names a second plugin",
+   "file": ".claude-plugin/marketplace.json",
+   "old": "  \"plugins\": [\n",
+   "new": "  \"plugins\": [\n    {\"name\": \"extra\", \"source\": \".\"},\n",
+   "tests": [
+    "tests/test_release_metadata.py::test_marketplace_lists_this_repo_as_its_one_plugin"
+   ]
+  }
+ ]
+}

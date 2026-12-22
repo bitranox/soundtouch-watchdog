@@ -1,0 +1,380 @@
+diff --git a/src/soundtouch_watchdog/adapters/logging/__init__.py b/src/soundtouch_watchdog/adapters/logging/__init__.py
+index 28f287d40358a392c72fdddcf915e81a0cb503e8..597efe6c8e582826aa6282bfab98803cf72e902b 100644
+--- a/src/soundtouch_watchdog/adapters/logging/__init__.py
++++ b/src/soundtouch_watchdog/adapters/logging/__init__.py
+@@ -5,6 +5,7 @@ Provides centralized logging initialization for all entry points.
+ Contents:
+     * :func:`.setup.init_logging` - Idempotent logging initialization
+     * :func:`.setup.check_logging_config` - Judge logging settings without starting logging
++    * :mod:`.secret_patterns` - Scrub patterns masking a traceback field that quotes a configured secret
+ """
+ 
+ from __future__ import annotations
+diff --git a/src/soundtouch_watchdog/adapters/logging/secret_patterns.py b/src/soundtouch_watchdog/adapters/logging/secret_patterns.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ebccaa096545f918effb903f6f74c2db7e740e34
+--- /dev/null
++++ b/src/soundtouch_watchdog/adapters/logging/secret_patterns.py
+@@ -0,0 +1,113 @@
++"""Scrub patterns that mask a logged traceback quoting one of the configured secrets.
++
++A failure's traceback is logged as a field of its own (:func:`~soundtouch_watchdog.domain.text.scrubbed_traceback`),
++every URL in it cut to its host. A secret quoted outside a URL, such as a password a library put
++into its exception message, still reaches that field and from there the console and the journal.
++The secrets themselves are known only here, at logging start: the configured SMTP password, the
++AfterTouch admin password, the heartbeat's secret URL and the ntfy token. So the field is handed to
++lib_log_rich's scrubber with a pattern matching any of them, and the scrubber replaces the whole
++field when one is quoted. The rule lives in the scrubber's configuration rather than at each call
++site, as every other secret in a log event does.
++
++A secret given only on the command line (``send-email --smtp-password``) is not in the
++configuration and is not covered; the send paths keep their own redaction for the SMTP reply.
++"""
++
++from __future__ import annotations
++
++import re
++from typing import TYPE_CHECKING, Final
++
++if TYPE_CHECKING:
++    from collections.abc import Mapping
++
++    from lib_layered_config import Config
++
++__all__ = ["SECRET_SETTINGS", "TRACEBACK_FIELDS", "configured_secrets", "secret_scrub_patterns", "with_secret_patterns"]
++
++#: Every log field that carries a :func:`~soundtouch_watchdog.domain.text.scrubbed_traceback`;
++#: a test holds this list equal to the fields the code logs.
++TRACEBACK_FIELDS: Final = ("delivery_traceback", "html_traceback", "pass_traceback", "send_traceback", "smtp_traceback")
++
++#: The dotted settings that hold a secret (every ``SecretStr`` setting).
++SECRET_SETTINGS: Final = (
++    "email.smtp_password",
++    "watchdog.admin.password",
++    "watchdog.heartbeat.secret_url",
++    "watchdog.ntfy.token",
++)
++
++
++def configured_secrets(config: Config) -> tuple[str, ...]:
++    """The non-empty values of :data:`SECRET_SETTINGS` in ``config``, longest first.
++
++    A ``.env`` line with an all-digit value loads as an int, so an int counts as its text; a
++    table, a list or a bool is not a secret value and is skipped.
++
++    Args:
++        config: The loaded configuration.
++
++    Returns:
++        Each distinct secret once, the longest first so a longer secret is matched before a
++        shorter one it contains.
++
++    Examples:
++        >>> from lib_layered_config import Config
++        >>> configured_secrets(Config({"email": {"smtp_password": "pw"}, "watchdog": {"ntfy": {"token": 4711}}}, {}))
++        ('4711', 'pw')
++    """
++    found: set[str] = set()
++    for path in SECRET_SETTINGS:
++        value: object = config.get(path, default=None)
++        if isinstance(value, bool) or not isinstance(value, (str, int)):
++            continue
++        if text := str(value):
++            found.add(text)
++    return tuple(sorted(found, key=lambda text: (-len(text), text)))
++
++
++def secret_scrub_patterns(config: Config) -> dict[str, str]:
++    """A scrub pattern per :data:`TRACEBACK_FIELDS` matching any configured secret.
++
++    Args:
++        config: The loaded configuration.
++
++    Returns:
++        ``{field: pattern}`` for every traceback field, or an empty mapping when no secret is set.
++
++    Examples:
++        >>> from lib_layered_config import Config
++        >>> secret_scrub_patterns(Config({"watchdog": {"ntfy": {"token": "tk.1"}}}, {}))["pass_traceback"]
++        'tk\\\\.1'
++        >>> secret_scrub_patterns(Config({}, {}))
++        {}
++    """
++    secrets = configured_secrets(config)
++    if not secrets:
++        return {}
++    pattern = "|".join(re.escape(secret) for secret in secrets)
++    return dict.fromkeys(TRACEBACK_FIELDS, pattern)
++
++
++def with_secret_patterns(configured: Mapping[str, str], secret: Mapping[str, str]) -> dict[str, str]:
++    """``configured`` scrub patterns with each of ``secret`` added beside them.
++
++    A field the configuration already scrubs keeps its own pattern; the secret one is added as
++    an alternative, so the configuration can widen the field's rule but never drop the secrets.
++
++    Args:
++        configured: ``[lib_log_rich].scrub_patterns`` as configured.
++        secret: :func:`secret_scrub_patterns`' result.
++
++    Returns:
++        The merged patterns.
++
++    Examples:
++        >>> with_secret_patterns({"token": ".+", "pass_traceback": "x"}, {"pass_traceback": "pw"})
++        {'token': '.+', 'pass_traceback': '(?:x)|(?:pw)'}
++    """
++    merged = dict(configured)
++    for field, pattern in secret.items():
++        existing = merged.get(field)
++        merged[field] = f"(?:{existing})|(?:{pattern})" if existing else pattern
++    return merged
+diff --git a/src/soundtouch_watchdog/adapters/logging/setup.py b/src/soundtouch_watchdog/adapters/logging/setup.py
+index 1706d81765d5c926a11e5e932f36fbbd2a2b18d5..6f4bedad2ac61c1234bc89e24d59c2952e6ce32c 100644
+--- a/src/soundtouch_watchdog/adapters/logging/setup.py
++++ b/src/soundtouch_watchdog/adapters/logging/setup.py
+@@ -20,7 +20,7 @@ from __future__ import annotations
+ import logging
+ import os
+ from pathlib import Path
+-from typing import TYPE_CHECKING, cast
++from typing import TYPE_CHECKING, Any, cast
+ 
+ import lib_log_rich.runtime
+ from dotenv import dotenv_values
+@@ -29,6 +29,8 @@ from pydantic import BaseModel, ConfigDict
+ 
+ from soundtouch_watchdog import __init__conf__
+ 
++from .secret_patterns import secret_scrub_patterns, with_secret_patterns
++
+ if TYPE_CHECKING:
+     from lib_layered_config import Config
+ 
+@@ -100,6 +102,7 @@ def _build_runtime_config(config: Config) -> lib_log_rich.runtime.RuntimeConfig:
+ 
+     # Get extra fields passed through by Pydantic
+     extra_config = parsed.model_dump(exclude={"service", "environment"}, exclude_none=True)
++    _add_secret_patterns(extra_config, config)
+ 
+     return lib_log_rich.runtime.RuntimeConfig(
+         service=service,
+@@ -108,6 +111,17 @@ def _build_runtime_config(config: Config) -> lib_log_rich.runtime.RuntimeConfig:
+     )
+ 
+ 
++def _add_secret_patterns(extra_config: dict[str, Any], config: Config) -> None:
++    """Add the configured secrets' traceback patterns to ``extra_config``'s ``scrub_patterns``.
++
++    A ``scrub_patterns`` value that is not a table is left for lib_log_rich to refuse.
++    """
++    secret = secret_scrub_patterns(config)
++    configured: object = extra_config.get("scrub_patterns", {})
++    if secret and isinstance(configured, dict):
++        extra_config["scrub_patterns"] = with_secret_patterns(cast("dict[str, str]", configured), secret)
++
++
+ #: The variables lib_log_rich reads itself; the only lines of a ``.env`` logging takes.
+ _LOG_VARIABLE_PREFIX = "LOG_"
+ #: A directory holding one of these is a project root: the upward ``.env`` search stops there.
+diff --git a/src/soundtouch_watchdog/domain/text.py b/src/soundtouch_watchdog/domain/text.py
+index aef17c341ba694226789ebec0c8d458c7e2c4e81..4fecd1b87c141de87df01a5acfd3250480ac15a4 100644
+--- a/src/soundtouch_watchdog/domain/text.py
++++ b/src/soundtouch_watchdog/domain/text.py
+@@ -197,7 +197,9 @@ def scrubbed_traceback(exc: BaseException) -> str:
+ 
+     For whoever debugs a failure, logged as a field of its own: logging's ``exc_info`` would carry
+     the raw exception text, which can quote a secret (a URL's path or query, credentials before
+-    its host), into every handler and structured backend.
++    its host), into every handler and structured backend. A configured secret quoted outside a
++    URL is not found here; where the field is logged, the scrubber masks it whole
++    (``adapters.logging.secret_patterns``).
+ 
+     Accepted exception to the domain layer's no-I/O rule: ``traceback.format_exception`` reads
+     each frame's source line through the standard library's ``linecache``, which opens the
+diff --git a/tests/test_logging_secret_patterns.py b/tests/test_logging_secret_patterns.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c84d123e0dabfeafd80545c637549206a27186c6
+--- /dev/null
++++ b/tests/test_logging_secret_patterns.py
+@@ -0,0 +1,180 @@
++"""A logged traceback that quotes a configured secret never reaches a log sink.
++
++:func:`scrubbed_traceback` cuts every URL to its host, but a secret quoted outside a URL (a
++password a library put into its exception message) passes it. Logging start hands lib_log_rich's
++scrubber a pattern for each traceback field that matches any configured secret, so the field is
++masked whole on every sink. The tests run the real logging path: ``init_logging`` with the shipped
++``[lib_log_rich]`` table, then read lib_log_rich's own ring buffer.
++"""
++
++from __future__ import annotations
++
++import ast
++import logging
++import tomllib
++from pathlib import Path
++from typing import Any, get_args
++
++import lib_log_rich.runtime
++import pytest
++from lib_layered_config import Config
++from pydantic import BaseModel, SecretStr
++
++from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
++from soundtouch_watchdog.adapters.email.config import EmailConfig
++from soundtouch_watchdog.adapters.logging.secret_patterns import SECRET_SETTINGS, TRACEBACK_FIELDS
++from soundtouch_watchdog.adapters.logging.setup import init_logging
++from soundtouch_watchdog.domain.text import scrubbed_traceback
++
++_SRC = Path(__file__).resolve().parent.parent / "src" / "soundtouch_watchdog"
++_LOGGING_TOML = _SRC / "adapters" / "config" / "defaultconfig.d" / "90-logging.toml"
++
++#: Shaped like a credential and found nowhere else in the process, so any hit is this leak.
++_SECRET = "Pw-3c7a19e5d0b8"
++_LOGGER = logging.getLogger("soundtouch_watchdog.test_secret_patterns")
++
++
++def _nested(path: str, value: object) -> dict[str, Any]:
++    """``{"a": {"b": value}}`` for ``"a.b"``."""
++    tree: dict[str, Any] = {}
++    node = tree
++    *parents, leaf = path.split(".")
++    for name in parents:
++        node = node.setdefault(name, {})
++    node[leaf] = value
++    return tree
++
++
++def _start_logging(settings: dict[str, Any]) -> None:
++    table: dict[str, Any] = tomllib.loads(_LOGGING_TOML.read_text(encoding="utf-8"))["lib_log_rich"]
++    # Whole tracebacks: the shipped 512-character cap keeps only a traceback's end.
++    limits = {**table["payload_limits"], "extra_max_value_chars": 16384}
++    init_logging(Config({**settings, "lib_log_rich": {**table, "payload_limits": limits}}, {}))
++
++
++def _traceback_of(message: str) -> str:
++    try:
++        raise RuntimeError(message)
++    except RuntimeError as exc:
++        return scrubbed_traceback(exc)
++
++
++def _logged(field: str, text: str) -> str:
++    _LOGGER.error("failure", extra={field: text})
++    lib_log_rich.runtime.flush()
++    return lib_log_rich.runtime.dump(dump_format="json")
++
++
++#: Spelled out rather than read from SECRET_SETTINGS, so a path dropped there fails here.
++_SECRET_PATHS = (
++    "email.smtp_password",
++    "watchdog.admin.password",
++    "watchdog.heartbeat.secret_url",
++    "watchdog.ntfy.token",
++)
++
++
++def _secret_fields(model: type[BaseModel], prefix: str) -> list[str]:
++    """The dotted path of every ``SecretStr`` setting under ``model``, nested models included."""
++    paths: list[str] = []
++    for name, field in model.model_fields.items():
++        annotation = field.annotation
++        if isinstance(annotation, type) and issubclass(annotation, BaseModel):
++            paths.extend(_secret_fields(annotation, f"{prefix}{name}."))
++        elif SecretStr in (annotation, *get_args(annotation)):
++            paths.append(f"{prefix}{name}")
++    return paths
++
++
++@pytest.mark.os_agnostic
++def test_the_secret_settings_are_every_secret_the_settings_models_hold() -> None:
++    held = _secret_fields(EmailConfig, "email.") + _secret_fields(WatchdogSettings, "watchdog.")
++    assert sorted(held) == sorted(_SECRET_PATHS) == sorted(SECRET_SETTINGS)
++
++
++@pytest.mark.os_agnostic
++@pytest.mark.parametrize("path", _SECRET_PATHS)
++def test_a_traceback_quoting_a_configured_secret_is_masked_whole(path: str) -> None:
++    _start_logging(_nested(path, _SECRET))
++    dumped = _logged("pass_traceback", _traceback_of(f"login refused for {_SECRET}"))
++    assert "failure" in dumped, "control: the dump must hold the record"
++    assert _SECRET not in dumped
++    assert "login refused" not in dumped, "the field is masked whole, not only the secret"
++
++
++@pytest.mark.os_agnostic
++@pytest.mark.parametrize("field", TRACEBACK_FIELDS)
++def test_every_traceback_field_is_scrubbed(field: str) -> None:
++    _start_logging(_nested("email.smtp_password", _SECRET))
++    assert _SECRET not in _logged(field, _traceback_of(f"login refused for {_SECRET}"))
++
++
++@pytest.mark.os_agnostic
++def test_a_secret_a_dotenv_line_loaded_as_a_number_is_scrubbed_too() -> None:
++    _start_logging(_nested("watchdog.ntfy.token", 90817263))
++    assert "90817263" not in _logged("delivery_traceback", _traceback_of("rejected 90817263"))
++
++
++@pytest.mark.os_agnostic
++def test_a_traceback_quoting_no_secret_keeps_its_text() -> None:
++    _start_logging(_nested("email.smtp_password", _SECRET))
++    assert "RuntimeError: the relay hung up" in _logged("pass_traceback", _traceback_of("the relay hung up"))
++
++
++@pytest.mark.os_agnostic
++def test_a_configured_pattern_for_a_traceback_field_does_not_drop_the_secret() -> None:
++    table: dict[str, Any] = tomllib.loads(_LOGGING_TOML.read_text(encoding="utf-8"))["lib_log_rich"]
++    patterns = {**table["scrub_patterns"], "pass_traceback": "never-in-any-traceback"}
++    init_logging(
++        Config(
++            {
++                **_nested("email.smtp_password", _SECRET),
++                "lib_log_rich": {
++                    **table,
++                    "scrub_patterns": patterns,
++                    "payload_limits": {**table["payload_limits"], "extra_max_value_chars": 16384},
++                },
++            },
++            {},
++        )
++    )
++    assert _SECRET not in _logged("pass_traceback", _traceback_of(f"login refused for {_SECRET}"))
++
++
++def _traceback_field_of(call: ast.Call, parents: dict[ast.AST, ast.AST]) -> str | None:
++    """The log field a ``scrubbed_traceback(...)`` call fills: a dict key or a subscript target."""
++    node: ast.AST = call
++    while isinstance(parents.get(node), ast.IfExp):
++        node = parents[node]
++    parent = parents.get(node)
++    if isinstance(parent, ast.Dict):
++        keys = [key for key, value in zip(parent.keys, parent.values, strict=True) if value is node]
++        key = keys[0] if keys else None
++        return key.value if isinstance(key, ast.Constant) and isinstance(key.value, str) else None
++    if isinstance(parent, ast.Assign) and isinstance(parent.targets[0], ast.Subscript):
++        index = parent.targets[0].slice
++        return index.value if isinstance(index, ast.Constant) and isinstance(index.value, str) else None
++    return None
++
++
++def _is_scrubbed_traceback_call(node: ast.AST) -> bool:
++    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "scrubbed_traceback"
++
++
++def _logged_traceback_fields() -> list[tuple[str, str | None]]:
++    """``(file name, log field)`` for every ``scrubbed_traceback(...)`` call in the package."""
++    found: list[tuple[str, str | None]] = []
++    for path in sorted(_SRC.rglob("*.py")):
++        tree = ast.parse(path.read_text(encoding="utf-8"))
++        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
++        calls = [node for node in ast.walk(tree) if _is_scrubbed_traceback_call(node)]
++        found.extend((path.name, _traceback_field_of(call, parents)) for call in calls if isinstance(call, ast.Call))
++    return found
++
++
++@pytest.mark.os_agnostic
++def test_the_scrubbed_fields_are_exactly_the_fields_the_code_logs_a_traceback_in() -> None:
++    found = _logged_traceback_fields()
++    assert len(found) >= len(TRACEBACK_FIELDS), "control: the scan must find the call sites"
++    assert [where for where, field in found if field is None] == [], "a traceback logged under no named field"
++    assert sorted({field for _, field in found if field}) == sorted(TRACEBACK_FIELDS)

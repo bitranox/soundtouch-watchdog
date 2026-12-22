@@ -1,0 +1,13 @@
+{
+ "arms": [
+  {
+   "label": "80-recipients-dropped",
+   "file": "tests/test_mail.py",
+   "old": "    if not config.smtphosts or not config.from_address or not config.recipients:\n",
+   "new": "    if not config.smtphosts or not config.from_address:\n",
+   "tests": [
+    "tests/test_mail.py::test_the_real_send_tests_skip_unless_host_sender_and_recipients_are_all_configured"
+   ]
+  }
+ ]
+}

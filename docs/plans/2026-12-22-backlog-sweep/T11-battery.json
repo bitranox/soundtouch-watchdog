@@ -1,0 +1,31 @@
+{
+ "arms": [
+  {
+   "label": "install-clock-swapped",
+   "file": "src/soundtouch_watchdog/adapters/memory/install.py",
+   "old": "        clock=used.sleep.wall,\n",
+   "new": "        clock=used.sleep.clock,\n",
+   "tests": [
+    "tests/test_cli_install_service.py"
+   ]
+  },
+  {
+   "label": "install-homes-ignored",
+   "file": "src/soundtouch_watchdog/adapters/memory/install.py",
+   "old": "        home_directories=lambda: used.homes,\n",
+   "new": "        home_directories=lambda: HOME_DIRECTORIES,\n",
+   "tests": [
+    "tests/test_cli_install_service.py"
+   ]
+  },
+  {
+   "label": "prober-steps-from-durations",
+   "file": "src/soundtouch_watchdog/adapters/memory/wifi.py",
+   "old": "        self._steps = deque(self.steps_s)\n",
+   "new": "        self._steps = deque(int(d) for d in self.durations_s)\n",
+   "tests": [
+    "tests/test_sampler.py"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,33 @@
+{
+ "arms": [
+  {
+   "label": "m46 helper fix",
+   "file": "src/soundtouch_watchdog/application/clock_repair.py",
+   "old": "fix=_fix(attempts), said=",
+   "new": "fix=None, said=",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_a_changed_host_key_keeps_its_fix_whole_in_the_report",
+    "tests/test_clock_repair_pass.py::test_a_changed_host_key_s_fix_is_whole_in_the_report_at_eleven_long_sources"
+   ]
+  },
+  {
+   "label": "m46 helper said",
+   "file": "src/soundtouch_watchdog/application/clock_repair.py",
+   "old": "said=_joined(lead, attempts))",
+   "new": "said=_joined(lead, attempts, limit=FIELD_LIMIT))",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_eleven_sources_keep_every_exit_status_after_a_budget_stop",
+    "tests/test_clock_repair_pass.py::test_every_source_s_exit_status_survives_in_the_report"
+   ]
+  },
+  {
+   "label": "m47 marker",
+   "file": "src/soundtouch_watchdog/adapters/speaker/ssh.py",
+   "old": "        if _SSH_SAYS_HOST_KEY_CHANGED in result.stderr:",
+   "new": "        if False:",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_a_changed_host_key_keeps_its_fix_whole_in_the_report"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,49 @@
+{
+ "arms": [
+  {
+   "label": "49-wiring-off",
+   "file": "src/soundtouch_watchdog/adapters/logging/setup.py",
+   "old": "    _add_secret_patterns(extra_config, config)\n",
+   "new": "",
+   "tests": [
+    "tests/test_logging_secret_patterns.py::test_a_traceback_quoting_a_configured_secret_is_masked_whole[email.smtp_password]"
+   ]
+  },
+  {
+   "label": "49-one-setting-dropped",
+   "file": "src/soundtouch_watchdog/adapters/logging/secret_patterns.py",
+   "old": "    \"watchdog.admin.password\",\n",
+   "new": "",
+   "tests": [
+    "tests/test_logging_secret_patterns.py::test_the_secret_settings_are_every_secret_the_settings_models_hold"
+   ]
+  },
+  {
+   "label": "49-one-field-dropped",
+   "file": "src/soundtouch_watchdog/adapters/logging/secret_patterns.py",
+   "old": "\"delivery_traceback\", \"html_traceback\"",
+   "new": "\"html_traceback\"",
+   "tests": [
+    "tests/test_logging_secret_patterns.py::test_the_scrubbed_fields_are_exactly_the_fields_the_code_logs_a_traceback_in"
+   ]
+  },
+  {
+   "label": "49-int-secret-skipped",
+   "file": "src/soundtouch_watchdog/adapters/logging/secret_patterns.py",
+   "old": "not isinstance(value, (str, int))",
+   "new": "not isinstance(value, str)",
+   "tests": [
+    "tests/test_logging_secret_patterns.py::test_a_secret_a_dotenv_line_loaded_as_a_number_is_scrubbed_too"
+   ]
+  },
+  {
+   "label": "49-configured-pattern-wins",
+   "file": "src/soundtouch_watchdog/adapters/logging/secret_patterns.py",
+   "old": "f\"(?:{existing})|(?:{pattern})\" if existing else pattern",
+   "new": "existing or pattern",
+   "tests": [
+    "tests/test_logging_secret_patterns.py::test_a_configured_pattern_for_a_traceback_field_does_not_drop_the_secret"
+   ]
+  }
+ ]
+}

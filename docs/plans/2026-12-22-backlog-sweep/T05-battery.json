@@ -1,0 +1,68 @@
+{
+ "tests": [],
+ "arms": [
+  {
+   "label": "m52-relative-guard",
+   "file": "src/soundtouch_watchdog/adapters/config/watchdog.py",
+   "old": "if \"/\" in value and not value.startswith(\"/\"):",
+   "new": "if False:",
+   "tests": [
+    "tests/test_repair_settings.py::test_an_ssh_program_written_as_a_relative_path_is_refused_with_the_rule"
+   ]
+  },
+  {
+   "label": "m9-empty-kinds-guard",
+   "file": "src/soundtouch_watchdog/adapters/config/watchdog.py",
+   "old": "if not value and info.data.get(\"enabled\") is True:",
+   "new": "if False:",
+   "tests": [
+    "tests/test_repair_settings.py::test_an_enabled_repair_that_lists_no_kind_is_refused_by_its_key"
+   ]
+  },
+  {
+   "label": "BM5-lookup-gate",
+   "file": "src/soundtouch_watchdog/adapters/config/watchdog.py",
+   "old": "if not reason and accounts and _literal_address(host)",
+   "new": "if not reason and info.data.get(\"enabled\") is True and _literal_address(host)",
+   "tests": [
+    "tests/test_repair_settings.py::test_a_clock_only_repair_never_resolves_a_leftover_speaker_service_url"
+   ]
+  },
+  {
+   "label": "FWm1-guard-off",
+   "file": "src/soundtouch_watchdog/adapters/config/watchdog.py",
+   "old": "    if repair.repair_budget_s > read_s:\n        return []",
+   "new": "    if True:\n        return []",
+   "tests": [
+    "tests/test_repair_settings.py::test_a_dry_run_clock_repair_s_budget_must_outlast_one_clock_read"
+   ]
+  },
+  {
+   "label": "FWm1-boundary",
+   "file": "src/soundtouch_watchdog/adapters/config/watchdog.py",
+   "old": "    if repair.repair_budget_s > read_s:\n        return []",
+   "new": "    if repair.repair_budget_s >= read_s:\n        return []",
+   "tests": [
+    "tests/test_repair_settings.py::test_a_dry_run_clock_repair_s_budget_must_outlast_one_clock_read"
+   ]
+  },
+  {
+   "label": "FWm1-not-called",
+   "file": "src/soundtouch_watchdog/adapters/config/watchdog.py",
+   "old": "        problems.extend(_one_dry_read_problem(settings, slow_s=slow))",
+   "new": "        pass",
+   "tests": [
+    "tests/test_repair_settings.py::test_a_dry_run_clock_repair_s_budget_must_outlast_one_clock_read"
+   ]
+  },
+  {
+   "label": "m8-helper",
+   "file": "src/soundtouch_watchdog/adapters/config/watchdog.py",
+   "old": "    return enabled and FindingKind.ACCOUNT_SHORT in kinds\n",
+   "new": "    return enabled\n",
+   "tests": [
+    "tests/test_repair_settings.py::test_a_clock_only_repair_needs_no_speaker_service_url"
+   ]
+  }
+ ]
+}

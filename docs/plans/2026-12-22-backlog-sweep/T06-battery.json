@@ -1,0 +1,104 @@
+{
+ "arms": [
+  {
+   "label": "m1 kind guard",
+   "file": "src/soundtouch_watchdog/domain/clock_repair.py",
+   "old": "if finding.kind is not FindingKind.CLOCK_RESET or finding.kind not in policy.kinds:",
+   "new": "if finding.kind not in policy.kinds:",
+   "tests": [
+    "tests/test_clock_repair_plan.py::test_a_finding_of_another_kind_is_never_planned_as_a_clock_repair"
+   ]
+  },
+  {
+   "label": "m6 future wording",
+   "file": "src/soundtouch_watchdog/domain/clock_repair.py",
+   "old": "    if record.at > now:\n",
+   "new": "    if False:\n",
+   "tests": [
+    "tests/test_clock_repair_plan.py::test_a_record_dated_after_now_holds_the_speaker_and_says_so_without_a_negative_age"
+   ]
+  },
+  {
+   "label": "M7c known",
+   "file": "src/soundtouch_watchdog/domain/clock_repair.py",
+   "old": "if device_id in known or not record.reported",
+   "new": "if not record.reported",
+   "tests": [
+    "tests/test_clock_repair_plan.py::test_a_known_speaker_keeps_its_record_whatever_it_holds",
+    "tests/test_clock_repair_pass.py::test_a_departed_speaker_s_reported_record_goes_once_its_window_ended"
+   ]
+  },
+  {
+   "label": "M7c owed",
+   "file": "src/soundtouch_watchdog/domain/clock_repair.py",
+   "old": "if device_id in known or not record.reported or (",
+   "new": "if device_id in known or (",
+   "tests": [
+    "tests/test_clock_repair_plan.py::test_a_departed_speaker_s_record_goes_once_nothing_needs_it"
+   ]
+  },
+  {
+   "label": "M7c window",
+   "file": "src/soundtouch_watchdog/domain/clock_repair.py",
+   "old": " or (starts_window(record) and record.at + window_s > now)\n",
+   "new": "\n",
+   "tests": [
+    "tests/test_clock_repair_plan.py::test_a_departed_speaker_s_record_goes_once_nothing_needs_it"
+   ]
+  },
+  {
+   "label": "M7c starts_window",
+   "file": "src/soundtouch_watchdog/domain/clock_repair.py",
+   "old": " or (starts_window(record) and record.at + window_s > now)\n",
+   "new": " or record.at + window_s > now\n",
+   "tests": [
+    "tests/test_clock_repair_plan.py::test_a_departed_speaker_s_record_goes_once_nothing_needs_it"
+   ]
+  },
+  {
+   "label": "M7c wiring",
+   "file": "src/soundtouch_watchdog/application/watch_pass.py",
+   "old": "    return dataclasses.replace(clocked, state=dataclasses.replace(clocked.state, clock_repairs=records))\n",
+   "new": "    return clocked\n",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_a_departed_speaker_s_reported_record_goes_once_its_window_ended"
+   ]
+  },
+  {
+   "label": "A M3 empty sources",
+   "file": "src/soundtouch_watchdog/application/clock_repair.py",
+   "old": "        if not sources:\n            _no_source(device)\n            return True\n",
+   "new": "",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_a_setter_with_no_source_leaves_no_record_and_the_pass_completes"
+   ]
+  },
+  {
+   "label": "A M6 switched-off skip",
+   "file": "src/soundtouch_watchdog/application/clock_repair.py",
+   "old": "            if plan.reason not in _SWITCHED_OFF:\n                _log_refusal(reading.device, plan)\n",
+   "new": "            _log_refusal(reading.device, plan)\n",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_a_repair_switched_off_logs_no_refusal"
+   ]
+  },
+  {
+   "label": "A M6 plan log",
+   "file": "src/soundtouch_watchdog/application/clock_repair.py",
+   "old": "            if plan.reason not in _SWITCHED_OFF:\n                _log_refusal(reading.device, plan)\n",
+   "new": "            pass\n",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_a_speaker_held_back_by_its_window_or_its_owed_report_says_so_in_the_log"
+   ]
+  },
+  {
+   "label": "A M6 precondition log",
+   "file": "src/soundtouch_watchdog/application/clock_repair.py",
+   "old": "            _log_refusal(device, refusal)\n            return True\n",
+   "new": "            return True\n",
+   "tests": [
+    "tests/test_clock_repair_pass.py::test_a_clock_right_on_the_re_read_says_so_in_the_log"
+   ]
+  }
+ ]
+}

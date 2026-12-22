@@ -1,0 +1,51 @@
+diff --git a/tests/test_mail.py b/tests/test_mail.py
+index 6e86fd21466f4c8f64cd8e91568ac6bbf6afe6ac..1bb15716985a63992d28e7bacaa26d324052b279 100644
+--- a/tests/test_mail.py
++++ b/tests/test_mail.py
+@@ -1483,6 +1483,34 @@ def test_send_email_logs_warning_on_false_result(caplog: pytest.LogCaptureFixtur
+ # ======================== Real SMTP Integration ========================
+ 
+ 
++def _real_send_not_configured(config: EmailConfig) -> str | None:
++    """Why the real-send tests cannot run with ``config``, or None when they can.
++
++    They mail ``[email].recipients``, which the shipped 50-mail.toml leaves empty, so a configured
++    host and sender alone would fail them with "No recipients configured" instead of skipping.
++    """
++    if not config.smtphosts or not config.from_address or not config.recipients:
++        return "Email not configured (no smtp_hosts, from_address or recipients in layered config)"
++    return None
++
++
++@pytest.mark.os_agnostic
++@pytest.mark.parametrize(
++    ("hosts", "sender", "recipients", "runs"),
++    [
++        pytest.param(["smtp.example.com:587"], "watchdog@example.com", ["ops@example.com"], True, id="complete"),
++        pytest.param([], "watchdog@example.com", ["ops@example.com"], False, id="no-host"),
++        pytest.param(["smtp.example.com:587"], None, ["ops@example.com"], False, id="no-sender"),
++        pytest.param(["smtp.example.com:587"], "watchdog@example.com", [], False, id="no-recipient"),
++    ],
++)
++def test_the_real_send_tests_skip_unless_host_sender_and_recipients_are_all_configured(
++    hosts: list[str], sender: str | None, recipients: list[str], runs: bool
++) -> None:
++    config = EmailConfig(smtphosts=hosts, from_address=sender, recipients=recipients)
++    assert (_real_send_not_configured(config) is None) is runs
++
++
+ @pytest.fixture
+ def smtp_config_from_env() -> EmailConfig:
+     """Load SMTP configuration via lib_layered_config for integration tests."""
+@@ -1493,8 +1521,9 @@ def smtp_config_from_env() -> EmailConfig:
+     config = get_config()
+     email_config = load_email_config_from_dict(config.as_dict())
+ 
+-    if not email_config.smtphosts or not email_config.from_address:
+-        pytest.skip("Email not configured (no smtp_hosts or from_address in layered config)")
++    reason = _real_send_not_configured(email_config)
++    if reason is not None:
++        pytest.skip(reason)
+ 
+     return email_config
+ 

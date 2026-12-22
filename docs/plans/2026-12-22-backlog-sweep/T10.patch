@@ -1,0 +1,1221 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index cb776ad8876a31e9ad417ad15045952abe3b4d14..281e22aaebbf09c130c858ea55dde54846952e84 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -169,14 +169,20 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel"]
+ # PLC0415: local/deferred imports are a deliberate test idiom - several tests import inside the test
+ # body to exercise import-time and cache behaviour, so moving them to module top would defeat intent.
+ "tests/*.py" = ["T20", "S101", "S105", "S106", "S108", "FBT001", "FBT003", "PLR0913", "PLR2004", "PLC0415"]
+-# CLI: Click framework injects boolean params; commands have many options
+-"src/soundtouch_watchdog/adapters/cli/**/*.py" = ["FBT001", "FBT002", "PLR0913"]
++# CLI: Click framework injects boolean params
++"src/soundtouch_watchdog/adapters/cli/**/*.py" = ["FBT001", "FBT002"]
++# Click callbacks take one parameter per option; every other function in these files obeys PLR0913.
++"src/soundtouch_watchdog/adapters/cli/commands/config.py" = ["PLR0913"]
++"src/soundtouch_watchdog/adapters/cli/commands/email/send_email.py" = ["PLR0913"]
++"src/soundtouch_watchdog/adapters/cli/commands/email/send_notification.py" = ["PLR0913"]
++"src/soundtouch_watchdog/adapters/cli/commands/install_service.py" = ["PLR0913"]
+ # ports.py: SendEmail and DeployConfiguration mirror send_email and deploy_configuration, a published API
+ # (exported from composition, documented in README "Programmatic Email Usage"); the rest of application/ obeys PLR0913.
++# The adapters below implement those two ports, with the same parameters.
+ "src/soundtouch_watchdog/application/ports.py" = ["PLR0913"]
+-# Adapters: click callbacks take one parameter per option; several helpers here still need bundling
+-"src/soundtouch_watchdog/adapters/config/*.py" = ["PLR0913"]
+-"src/soundtouch_watchdog/adapters/email/*.py" = ["PLR0913"]
++"src/soundtouch_watchdog/adapters/config/deploy.py" = ["PLR0913"]
++"src/soundtouch_watchdog/adapters/email/transport.py" = ["PLR0913"]
++# Memory doubles: several constructors here still need bundling
+ "src/soundtouch_watchdog/adapters/memory/*.py" = ["PLR0913"]
+ 
+ [tool.pyright]
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/accept.py b/src/soundtouch_watchdog/adapters/cli/commands/accept.py
+index eab3de7687402200f3ced609c2ce45639c8ba040..9d48d68ec5e413f382f87a8715573ec3d8e15094 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/accept.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/accept.py
+@@ -16,9 +16,9 @@ from ..constants import CLICK_CONTEXT_SETTINGS
+ from ..context import get_cli_context
+ from ..exit_codes import ExitCode
+ from ..render_accept import render_accept_json, render_accept_text, succeeded
+-from ..state_file import StateFileCheck, logged_and_stoppable, refuse_state, say_waiting
++from ..state_file import StateCommand, StateFileCheck, logged_and_stoppable, refuse_state, say_waiting
+ from ..typed_click import option
+-from ..watchdog_settings import service_url_problems, settings_or_exit
++from ..watchdog_settings import SettingsChecks, service_url_problems, settings_or_exit
+ 
+ if TYPE_CHECKING:
+     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+@@ -58,7 +58,9 @@ def cli_accept(ctx: click.Context, dry_run: bool, as_json: bool) -> None:
+     """
+     cli_ctx = get_cli_context(ctx)
+     state = StateFileCheck(cli_ctx, command="accept")
+-    settings = settings_or_exit(ctx, cli_ctx, command="accept", as_json=as_json, checks=(service_url_problems, state))
++    settings = settings_or_exit(
++        ctx, cli_ctx, command="accept", as_json=as_json, checks=SettingsChecks(refused=(service_url_problems, state))
++    )
+     store = state.opened()
+     if not as_json:
+         # A configured path, so a terminal sees it stripped of control characters.
+@@ -71,15 +73,14 @@ def cli_accept(ctx: click.Context, dry_run: bool, as_json: bool) -> None:
+         raise
+     except Exception as exc:
+         # A refused accept read nothing either, and says so.
+-        refuse_state(
+-            ctx,
+-            exc,
+-            command="accept",
++        refused = StateCommand(
++            name="accept",
+             unchanged="nothing was read or changed",
+             as_json=as_json,
+             show_traceback=cli_ctx.traceback,
+             log=logger,
+         )
++        refuse_state(ctx, exc, command=refused)
+     ending = settings.alerts.account_ending_chars
+     rendered = (
+         render_accept_json(outcome, account_ending_chars=ending)
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/alert_trial.py b/src/soundtouch_watchdog/adapters/cli/commands/alert_trial.py
+index f6c8fbd0b7fe9be587da27bf5da422a1e6eb6d54..28f84e5653896f83e3a0084559e0d62675427f08 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/alert_trial.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/alert_trial.py
+@@ -23,7 +23,7 @@ from ..json_output import terminal_json
+ from ..notifier_config import NO_NOTIFIER, configured_notifiers_or_exit, notifiers_or_problems
+ from ..refusal import refuse
+ from ..typed_click import option
+-from ..watchdog_settings import ERROR_KIND_INTERNAL, settings_or_exit
++from ..watchdog_settings import ERROR_KIND_INTERNAL, SettingsChecks, settings_or_exit
+ 
+ if TYPE_CHECKING:
+     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+@@ -63,7 +63,7 @@ def cli_test_alert(ctx: click.Context, notifier: str | None, heartbeat: bool, as
+     """
+     cli_ctx = get_cli_context(ctx)
+     # It never reads the site, so an unset service_url is no problem of its own.
+-    checks = (partial(_trial_problems, cli_ctx, name=notifier, heartbeat=heartbeat),)
++    checks = SettingsChecks(refused=(partial(_trial_problems, cli_ctx, name=notifier, heartbeat=heartbeat),))
+     settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks)
+     # Cannot refuse now: _trial_problems parsed the same [email] section and found the notifier.
+     configured = configured_notifiers_or_exit(ctx, cli_ctx, settings, command=_COMMAND, as_json=as_json)
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/config.py b/src/soundtouch_watchdog/adapters/cli/commands/config.py
+index 52e4f72384300a17da08735ceaf04e727c300cf7..70cce50eabd332a5f1f3bb61fdcd83e0bc0b26a8 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/config.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/config.py
+@@ -12,6 +12,7 @@ from __future__ import annotations
+ 
+ import logging
+ from collections.abc import Mapping
++from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Final, NoReturn, cast
+ 
+ import lib_log_rich.runtime
+@@ -296,9 +297,7 @@ def cli_config_deploy(
+ 
+     extra = {"command": "config-deploy", "targets": target_values, "force": force, "profile": effective_profile}
+     with lib_log_rich.runtime.bind(job_id="cli-config-deploy", extra=extra):
+-        _execute_deploy(
+-            cli_ctx,
+-            ctx=ctx,
++        options = _DeployOptions(
+             targets=deploy_targets,
+             force=force,
+             profile=effective_profile,
+@@ -306,19 +305,32 @@ def cli_config_deploy(
+             dir_mode=dir_mode,
+             file_mode=file_mode,
+         )
++        _execute_deploy(cli_ctx, ctx=ctx, options=options)
+ 
+ 
+-def _execute_deploy(
+-    cli_ctx: CLIContext,
+-    *,
+-    ctx: click.Context,
+-    targets: tuple[DeployTarget, ...],
+-    force: bool,
+-    profile: str | None,
+-    set_permissions: bool | None,
+-    dir_mode: int | None,
+-    file_mode: int | None,
+-) -> None:
++@dataclass(frozen=True, slots=True, kw_only=True)
++class _DeployOptions:
++    """What the ``config-deploy`` command line asks the deploy for.
++
++    Attributes:
++        targets: Deployment target layers.
++        force: Whether to overwrite existing files.
++        profile: Optional profile name.
++        set_permissions: ``--permissions`` (True), ``--no-permissions`` (False), or neither
++            (None: the configured ``enabled`` decides).
++        dir_mode: Directory mode for every target; None leaves it to the configured setting.
++        file_mode: File mode for every target; None leaves it to the configured setting.
++    """
++
++    targets: tuple[DeployTarget, ...]
++    force: bool
++    profile: str | None
++    set_permissions: bool | None
++    dir_mode: int | None
++    file_mode: int | None
++
++
++def _execute_deploy(cli_ctx: CLIContext, *, ctx: click.Context, options: _DeployOptions) -> None:
+     """Execute configuration deployment with error handling.
+ 
+     The command decides no permission itself: what the command line said goes to
+@@ -330,13 +342,7 @@ def _execute_deploy(
+     Args:
+         cli_ctx: CLI context containing services; only its ``--set`` strings are read.
+         ctx: Click context, used to exit with the right code on failure.
+-        targets: Deployment target layers.
+-        force: Whether to overwrite existing files.
+-        profile: Optional profile name.
+-        set_permissions: ``--permissions`` (True), ``--no-permissions`` (False), or neither
+-            (None: the configured ``enabled`` decides).
+-        dir_mode: Directory mode for every target; None leaves it to the configured setting.
+-        file_mode: File mode for every target; None leaves it to the configured setting.
++        options: What the command line asks the deploy for.
+ 
+     Raises:
+         click.UsageError: A ``--set`` is malformed (exit 2).
+@@ -347,20 +353,24 @@ def _execute_deploy(
+     overrides = _permission_overrides(cli_ctx, ctx=ctx)
+     try:
+         deployed_paths = cli_ctx.services.deploy_configuration(
+-            targets=targets,
+-            force=force,
+-            profile=profile,
+-            set_permissions=set_permissions,
+-            dir_mode=dir_mode,
+-            file_mode=file_mode,
++            targets=options.targets,
++            force=options.force,
++            profile=options.profile,
++            set_permissions=options.set_permissions,
++            dir_mode=options.dir_mode,
++            file_mode=options.file_mode,
+             permission_overrides=overrides,
+         )
+         # Logged after the call, so the line reports what happened rather than an attempt.
+         logger.info(
+             "Deployed configuration",
+-            extra={"targets": tuple(t.value for t in targets), "force": force, "profile": profile},
++            extra={
++                "targets": tuple(t.value for t in options.targets),
++                "force": options.force,
++                "profile": options.profile,
++            },
+         )
+-        _report_deployment_result(deployed_paths, profile, set_permissions, force=force)
++        _report_deployment_result(deployed_paths, options.profile, options.set_permissions, force=options.force)
+     except DeployPermissionsError as exc:
+         # A ValueError subclass, so it comes before the generic branch below: a refused setting
+         # is a configuration error (78), not a failed deploy (1).
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/email/_common.py b/src/soundtouch_watchdog/adapters/cli/commands/email/_common.py
+index 91ef0e4610423858fed456236c29e97b07a7d382..94bcd7a3f8b7f1ff8332e35e9a48ed54f33119ea 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/email/_common.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/email/_common.py
+@@ -27,6 +27,7 @@ from ...typed_click import get_current_context, option
+ if TYPE_CHECKING:
+     from collections.abc import Callable
+ 
++    import rich_click as click
+     from lib_layered_config import Config
+ 
+     from soundtouch_watchdog.application.ports import LoadEmailConfigFromDict
+@@ -54,36 +55,42 @@ class EmailConfigOverrides(SecretSafeModel):
+     raise_on_missing_attachments: bool | None = None
+     raise_on_invalid_recipient: bool | None = None
+ 
+-    @classmethod
+-    def from_cli_options(
+-        cls,
+-        *,
+-        smtp_hosts: tuple[str, ...] = (),
+-        smtp_username: str | None = None,
+-        smtp_password: str | None = None,
+-        use_starttls: bool | None = None,
+-        timeout: float | None = None,
+-        raise_on_missing_attachments: bool | None = None,
+-        raise_on_invalid_recipient: bool | None = None,
+-    ) -> EmailConfigOverrides:
+-        """Build the overrides from the values Click hands a command.
+-
+-        Click reports an option that was not given as ``None``, and a ``multiple=True`` option
+-        that was not given as an empty tuple; both become ``None`` here.
+-
+-        Examples:
+-            >>> EmailConfigOverrides.from_cli_options(smtp_hosts=(), timeout=5.0).model_dump(exclude_none=True)
+-            {'smtp_timeout': 5.0}
+-        """
+-        return cls(
+-            smtphosts=smtp_hosts or None,
+-            smtp_username=smtp_username,
+-            smtp_password=None if smtp_password is None else SecretStr(smtp_password),
+-            smtp_use_starttls=use_starttls,
+-            smtp_timeout=timeout,
+-            raise_on_missing_attachments=raise_on_missing_attachments,
+-            raise_on_invalid_recipient=raise_on_invalid_recipient,
+-        )
++
++def _hosts_or_none(_ctx: click.Context, _param: click.Parameter, value: tuple[str, ...]) -> tuple[str, ...] | None:
++    """``--smtp-host`` as an override: Click hands an option given no time as ``()``, which overrides nothing.
++
++    Args:
++        _ctx: The command's click context (unused).
++        _param: The option (unused).
++        value: Every ``--smtp-host`` given, in order.
++
++    Returns:
++        The hosts, or None when none was given.
++
++    Examples:
++        >>> _hosts_or_none(None, None, ())
++        >>> _hosts_or_none(None, None, ("smtp.example.com:587",))
++        ('smtp.example.com:587',)
++    """
++    return value or None
++
++
++def _secret_or_none(_ctx: click.Context, _param: click.Parameter, value: str | None) -> SecretStr | None:
++    """``--smtp-password`` as a ``SecretStr`` from the moment Click hands it over, so it never renders.
++
++    Args:
++        _ctx: The command's click context (unused).
++        _param: The option (unused).
++        value: The password given, or None.
++
++    Returns:
++        The password as a ``SecretStr``, or None when none was given.
++
++    Examples:
++        >>> _secret_or_none(None, None, "pw")
++        SecretStr('**********')
++    """
++    return None if value is None else SecretStr(value)
+ 
+ 
+ def apply_validated_overrides(base_config: EmailConfig, overrides: EmailConfigOverrides) -> EmailConfig:
+@@ -119,7 +126,8 @@ def smtp_config_options(func: Callable[..., Any]) -> Callable[..., Any]:
+     """Apply shared SMTP configuration override options to a Click command.
+ 
+     Adds CLI flags for the SMTP connection and delivery settings (hosts, credentials,
+-    STARTTLS, timeout, ``raise_on_invalid_recipient``). ``send-email`` adds its own
++    STARTTLS, timeout, ``raise_on_invalid_recipient``), each handed to the command under its
++    :class:`EmailConfigOverrides` field name and type. ``send-email`` adds its own
+     ``--raise-on-missing-attachments`` switch, since only it takes attachments.
+     ``starttls_verify``, ``local_hostname``, ``delivery_deadline``, ``recipient_max_count``
+     and the attachment settings have no flag; set them with ``--set email.<key>=...``.
+@@ -127,15 +135,16 @@ def smtp_config_options(func: Callable[..., Any]) -> Callable[..., Any]:
+     options = [
+         option(
+             "--smtp-host",
+-            "smtp_hosts",
++            "smtphosts",
+             multiple=True,
+             default=(),
++            callback=_hosts_or_none,
+             help="Override SMTP host (can specify multiple; format host:port)",
+         ),
+         option("--smtp-username", default=None, help="Override SMTP authentication username"),
+-        option("--smtp-password", default=None, help="Override SMTP authentication password"),
+-        option("--use-starttls/--no-use-starttls", default=None, help="Override STARTTLS setting"),
+-        option("--timeout", "timeout", type=float, default=None, help="Override socket timeout in seconds"),
++        option("--smtp-password", default=None, callback=_secret_or_none, help="Override SMTP authentication password"),
++        option("--use-starttls/--no-use-starttls", "smtp_use_starttls", default=None, help="Override STARTTLS setting"),
++        option("--timeout", "smtp_timeout", type=float, default=None, help="Override socket timeout in seconds"),
+         option(
+             "--raise-on-invalid-recipient/--no-raise-on-invalid-recipient",
+             default=None,
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/email/send_email.py b/src/soundtouch_watchdog/adapters/cli/commands/email/send_email.py
+index f8791646027b6d0d3df8df9d869d58ab052f83b2..9665f213af1ffc78a612caaeaba026fa0df7ac5f 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/email/send_email.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/email/send_email.py
+@@ -11,7 +11,7 @@ from pathlib import Path
+ 
+ import lib_log_rich.runtime
+ import rich_click as click
+-from pydantic import ValidationError
++from pydantic import SecretStr, ValidationError
+ 
+ from ...config_load import require_config
+ from ...constants import CLICK_CONTEXT_SETTINGS
+@@ -89,11 +89,11 @@ def cli_send_email(
+     body_html: str,
+     from_address: str | None,
+     attachments: tuple[str, ...],
+-    smtp_hosts: tuple[str, ...],
++    smtphosts: tuple[str, ...] | None,
+     smtp_username: str | None,
+-    smtp_password: str | None,
+-    use_starttls: bool | None,
+-    timeout: float | None,
++    smtp_password: SecretStr | None,
++    smtp_use_starttls: bool | None,
++    smtp_timeout: float | None,
+     raise_on_missing_attachments: bool | None,
+     raise_on_invalid_recipient: bool | None,
+ ) -> None:
+@@ -112,12 +112,12 @@ def cli_send_email(
+ 
+     with lib_log_rich.runtime.bind(job_id="cli-send-email", extra=extra):
+         email_config = load_and_validate_email_config(config, cli_ctx.services.load_email_config_from_dict)
+-        overrides = EmailConfigOverrides.from_cli_options(
+-            smtp_hosts=smtp_hosts,
++        overrides = EmailConfigOverrides(
++            smtphosts=smtphosts,
+             smtp_username=smtp_username,
+             smtp_password=smtp_password,
+-            use_starttls=use_starttls,
+-            timeout=timeout,
++            smtp_use_starttls=smtp_use_starttls,
++            smtp_timeout=smtp_timeout,
+             raise_on_missing_attachments=raise_on_missing_attachments,
+             raise_on_invalid_recipient=raise_on_invalid_recipient,
+         )
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/email/send_notification.py b/src/soundtouch_watchdog/adapters/cli/commands/email/send_notification.py
+index 8db61b97e555d2cb870b02fe8449501fd69a63c8..122f4177b848a84f42f743ab0ebf1d0f441d9ace 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/email/send_notification.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/email/send_notification.py
+@@ -10,7 +10,7 @@ import logging
+ 
+ import lib_log_rich.runtime
+ import rich_click as click
+-from pydantic import ValidationError
++from pydantic import SecretStr, ValidationError
+ 
+ from ...config_load import require_config
+ from ...constants import CLICK_CONTEXT_SETTINGS
+@@ -48,11 +48,11 @@ def cli_send_notification(
+     subject: str,
+     message: str,
+     from_address: str | None,
+-    smtp_hosts: tuple[str, ...],
++    smtphosts: tuple[str, ...] | None,
+     smtp_username: str | None,
+-    smtp_password: str | None,
+-    use_starttls: bool | None,
+-    timeout: float | None,
++    smtp_password: SecretStr | None,
++    smtp_use_starttls: bool | None,
++    smtp_timeout: float | None,
+     raise_on_invalid_recipient: bool | None,
+ ) -> None:
+     """Send a simple plain-text notification email.
+@@ -70,12 +70,12 @@ def cli_send_notification(
+ 
+     with lib_log_rich.runtime.bind(job_id="cli-send-notification", extra=extra):
+         email_config = load_and_validate_email_config(config, cli_ctx.services.load_email_config_from_dict)
+-        overrides = EmailConfigOverrides.from_cli_options(
+-            smtp_hosts=smtp_hosts,
++        overrides = EmailConfigOverrides(
++            smtphosts=smtphosts,
+             smtp_username=smtp_username,
+             smtp_password=smtp_password,
+-            use_starttls=use_starttls,
+-            timeout=timeout,
++            smtp_use_starttls=smtp_use_starttls,
++            smtp_timeout=smtp_timeout,
+             raise_on_invalid_recipient=raise_on_invalid_recipient,
+         )
+         try:
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/install_service.py b/src/soundtouch_watchdog/adapters/cli/commands/install_service.py
+index 67dbfb807b28a72fcc6f46ff3fdae57eafce6f42..87ccb78237ca430568533d7dda24da51cd5c168d 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/install_service.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/install_service.py
+@@ -28,7 +28,7 @@ from ..exit_codes import ExitCode
+ from ..refusal import refuse, refuse_crash
+ from ..render_install_service import render_install_json, render_install_text, render_plan_text
+ from ..typed_click import option
+-from ..watchdog_settings import ERROR_KIND_CONFIG, refuse_startup_failure, settings_or_exit
++from ..watchdog_settings import ERROR_KIND_CONFIG, SettingsChecks, refuse_startup_failure, settings_or_exit
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Callable
+@@ -185,7 +185,8 @@ def cli_install_service(
+     cli_ctx = get_cli_context(ctx)
+     refuse_startup_failure(ctx, cli_ctx, command=_COMMAND, as_json=as_json)
+     ports = cli_ctx.services.install_ports()
+-    _check_options(ctx, cli_ctx, ports=ports, no_start=no_start, wait_s=wait_s, as_json=as_json)
++    _refuse_root_overrides(ctx, cli_ctx, ports=ports, as_json=as_json)
++    _refuse_wait_without_start(ctx, no_start=no_start, wait_s=wait_s, as_json=as_json)
+ 
+     def request_for(settings: WatchdogSettings) -> InstallRequest:
+         return InstallRequest(
+@@ -207,7 +208,7 @@ def cli_install_service(
+ 
+     # It never reads the site, so an unset service_url is no problem of its own.
+     preflight = _Preflight(ports, request_for=request_for, print_only=print_only)
+-    settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=(preflight,))
++    settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=SettingsChecks(refused=(preflight,)))
+     with lib_log_rich.runtime.bind(job_id="cli-install-service", extra={"command": _COMMAND}):
+         outcome = _run(ctx, cli_ctx, preflight.passed(), ports=ports, as_json=as_json)
+     if as_json:
+@@ -219,9 +220,7 @@ def cli_install_service(
+     ctx.exit(outcome.exit_code)
+ 
+ 
+-def _check_options(
+-    ctx: click.Context, cli_ctx: CLIContext, *, ports: InstallPorts, no_start: bool, wait_s: float, as_json: bool
+-) -> None:
++def _refuse_root_overrides(ctx: click.Context, cli_ctx: CLIContext, *, ports: InstallPorts, as_json: bool) -> None:
+     # The unit runs serve with the configuration alone: an override on this command line would size
+     # the unit for settings serve never sees. The file named is the app layer's config.toml: the
+     # config.d companions config-deploy writes beside it only show each key commented out.
+@@ -232,6 +231,9 @@ def _check_options(
+             f"in {config_toml} (config-deploy writes it), and run install-service without them"
+         )
+         refuse(ctx, message, kind=ERROR_KIND_CONFIG, code=ExitCode.CONFIG_ERROR, as_json=as_json, command=_COMMAND)
++
++
++def _refuse_wait_without_start(ctx: click.Context, *, no_start: bool, wait_s: float, as_json: bool) -> None:
+     if no_start and wait_s > 0:
+         message = "--wait waits for the started service: it cannot go with --no-start"
+         refuse(ctx, message, kind=ERROR_KIND_USAGE, code=_USAGE, as_json=as_json, command=_COMMAND)
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/mail_preview.py b/src/soundtouch_watchdog/adapters/cli/commands/mail_preview.py
+index d8ec9d34d4b0ba2014af929db0f87f3c41ae03ff..b75ee4afd852c1ef6eb4d30ec3ae7080e99e7d3a 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/mail_preview.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/mail_preview.py
+@@ -26,7 +26,7 @@ from ..json_output import terminal_json
+ from ..notifier_config import configured_notifiers_or_exit, notifiers_or_problems
+ from ..refusal import ERROR_KIND_INTERNAL, refuse
+ from ..typed_click import option
+-from ..watchdog_settings import settings_or_exit
++from ..watchdog_settings import SettingsChecks, settings_or_exit
+ 
+ if TYPE_CHECKING:
+     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+@@ -77,7 +77,7 @@ def cli_mail_preview(ctx: click.Context, out: Path | None, send: bool, as_json:
+         refuse(ctx, _ONE_OF, kind="usage", code=CheckVerdict.UNKNOWN, as_json=as_json, command=_COMMAND)
+     cli_ctx = get_cli_context(ctx)
+     # It never reads the speakers' service, so an unset service_url is no problem of its own.
+-    checks = (partial(_send_problems, cli_ctx, send=send),)
++    checks = SettingsChecks(refused=(partial(_send_problems, cli_ctx, send=send),))
+     settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks)
+     try:
+         with lib_log_rich.runtime.bind(job_id="cli-mail-preview", extra={"command": _COMMAND}):
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/release_speaker.py b/src/soundtouch_watchdog/adapters/cli/commands/release_speaker.py
+index af0c5caeb1ff4d35ecfe8176137cec710e7c9bf5..2213742ecf24fcb951dc9380a517c3e15d3ba684 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/release_speaker.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/release_speaker.py
+@@ -22,7 +22,7 @@ from ..json_output import terminal_json
+ from ..json_records import held_speaker_json
+ from ..state_file import StateFileCheck, logged_and_stoppable, run_or_refuse_state, say_waiting
+ from ..typed_click import argument, option
+-from ..watchdog_settings import settings_or_exit
++from ..watchdog_settings import SettingsChecks, settings_or_exit
+ 
+ if TYPE_CHECKING:
+     from datetime import tzinfo
+@@ -76,7 +76,9 @@ def cli_release_speaker(ctx: click.Context, device_id: str, as_json: bool) -> No
+     """
+     cli_ctx = get_cli_context(ctx)
+     state = StateFileCheck(cli_ctx, command=_COMMAND)
+-    settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=(state,))
++    settings = settings_or_exit(
++        ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=SettingsChecks(refused=(state,))
++    )
+     store = state.opened()
+     outcome = run_or_refuse_state(
+         ctx,
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/repair.py b/src/soundtouch_watchdog/adapters/cli/commands/repair.py
+index 86b1664c15e5cac567d92abf0fcb3077de014f03..89d337ced36d312367e9ba9ec9b247e002846ffe 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/repair.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/repair.py
+@@ -26,7 +26,7 @@ from ..json_records import device_json
+ from ..notifier_config import unrouted_repair_problems
+ from ..state_file import StateFileCheck, logged_and_stoppable, run_or_refuse_state, say_waiting
+ from ..typed_click import option
+-from ..watchdog_settings import service_url_problems, settings_or_exit
++from ..watchdog_settings import SettingsChecks, service_url_problems, settings_or_exit
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Iterable, Mapping
+@@ -171,11 +171,13 @@ def cli_repair(ctx: click.Context, speaker: str, dry_run: bool, as_json: bool) -
+     """
+     cli_ctx = get_cli_context(ctx)
+     state = StateFileCheck(cli_ctx, command=_COMMAND)
+-    checks = (
+-        partial(_mode_problems, dry_run=dry_run),
+-        service_url_problems,
+-        partial(unrouted_repair_problems, cli_ctx),
+-        state,
++    checks = SettingsChecks(
++        refused=(
++            partial(_mode_problems, dry_run=dry_run),
++            service_url_problems,
++            partial(unrouted_repair_problems, cli_ctx),
++            state,
++        )
+     )
+     settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks)
+     store = state.opened()
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/repair_reset.py b/src/soundtouch_watchdog/adapters/cli/commands/repair_reset.py
+index 2800e9b1dba59275c3edd67d933388cd466dcf91..7a477a3f0b83e46e77ad08b93b81459a4717bb11 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/repair_reset.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/repair_reset.py
+@@ -22,7 +22,7 @@ from ..json_output import terminal_json
+ from ..json_records import latch_json, open_press_json, open_repair_json
+ from ..state_file import StateFileCheck, logged_and_stoppable, run_or_refuse_state, say_waiting
+ from ..typed_click import option
+-from ..watchdog_settings import settings_or_exit
++from ..watchdog_settings import SettingsChecks, settings_or_exit
+ 
+ if TYPE_CHECKING:
+     from datetime import tzinfo
+@@ -71,7 +71,9 @@ def cli_repair_reset(ctx: click.Context, as_json: bool) -> None:
+     """
+     cli_ctx = get_cli_context(ctx)
+     state = StateFileCheck(cli_ctx, command=_COMMAND)
+-    settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=(state,))
++    settings = settings_or_exit(
++        ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=SettingsChecks(refused=(state,))
++    )
+     store = state.opened()
+     outcome = run_or_refuse_state(
+         ctx, partial(_run, cli_ctx, settings, store=store), command=_COMMAND, as_json=as_json, log=logger
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/self_check.py b/src/soundtouch_watchdog/adapters/cli/commands/self_check.py
+index 9e0a7d630c9f0ea8240ebf14bb4eab930dc15fb4..64445764a2b38d1fd90422c823a74ee9ae5eead0 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/self_check.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/self_check.py
+@@ -38,7 +38,7 @@ from ..notifier_config import (
+ from ..refusal import RefusalProblem, refuse_crash
+ from ..render_self_check import render_self_check_json, render_self_check_text
+ from ..typed_click import option
+-from ..watchdog_settings import service_url_problems, settings_or_exit
++from ..watchdog_settings import SettingsChecks, service_url_problems, settings_or_exit
+ 
+ if TYPE_CHECKING:
+     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+@@ -116,13 +116,15 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json:
+     # the account-short alert and the repair reports. An [email] section it cannot parse is refused,
+     # judged with the settings. The state is what it reports on: what it would report
+     # as configuration is judged only beside an unanswered lookup, which would hide it behind a 75.
+-    checks = (
+-        service_url_problems,
+-        partial(notifier_problems, cli_ctx, required=False),
+-        partial(unrouted_repair_problems, cli_ctx),
++    checks = SettingsChecks(
++        refused=(
++            service_url_problems,
++            partial(notifier_problems, cli_ctx, required=False),
++            partial(unrouted_repair_problems, cli_ctx),
++        ),
++        reported=(partial(_state_problems, cli_ctx),),
+     )
+-    reported = (partial(_state_problems, cli_ctx),)
+-    settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks, reported=reported)
++    settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks)
+     notifiers = configured_notifiers_or_exit(ctx, cli_ctx, settings, command=_COMMAND, as_json=as_json)
+     services = cli_ctx.services
+     store = services.open_state_store(settings, create=False)
+diff --git a/src/soundtouch_watchdog/adapters/cli/commands/serve.py b/src/soundtouch_watchdog/adapters/cli/commands/serve.py
+index 20596eec9e96f6a4efe1eb201009ac762eb00c3a..0a4e3dc1190bdaa80cdce2fc3ed00283abcaea02 100644
+--- a/src/soundtouch_watchdog/adapters/cli/commands/serve.py
++++ b/src/soundtouch_watchdog/adapters/cli/commands/serve.py
+@@ -24,7 +24,7 @@ from ..exit_codes import ExitCode
+ from ..notifier_config import configured_notifiers_or_exit, notifier_problems, unrouted_repair_problems
+ from ..refusal import refuse
+ from ..state_file import logged_and_stoppable
+-from ..watchdog_settings import ERROR_KIND_CONFIG, service_url_problems, settings_or_exit
++from ..watchdog_settings import ERROR_KIND_CONFIG, SettingsChecks, service_url_problems, settings_or_exit
+ 
+ if TYPE_CHECKING:
+     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+@@ -58,7 +58,7 @@ def cli_serve(ctx: click.Context) -> None:
+     deadline (the service manager restarts it).
+     """
+     cli_ctx = get_cli_context(ctx)
+-    checks = (service_url_problems, partial(_start_problems, cli_ctx))
++    checks = SettingsChecks(refused=(service_url_problems, partial(_start_problems, cli_ctx)))
+     settings = settings_or_exit(ctx, cli_ctx, command="serve", as_json=False, checks=checks)
+     # Cannot refuse now: _start_problems parsed the same [email] section and found a notifier.
+     notifiers = configured_notifiers_or_exit(ctx, cli_ctx, settings, command="serve", as_json=False)
+diff --git a/src/soundtouch_watchdog/adapters/cli/context.py b/src/soundtouch_watchdog/adapters/cli/context.py
+index 8e351a62716c1396ab59359cdd3b0da70cce641c..acf212c049db08343ae6107eeb36dc1aa40f94b4 100644
+--- a/src/soundtouch_watchdog/adapters/cli/context.py
++++ b/src/soundtouch_watchdog/adapters/cli/context.py
+@@ -66,54 +66,24 @@ class CLIContext:
+     startup_failure: StartupFailure | None = None
+ 
+ 
+-def store_cli_context(
+-    ctx: click.Context,
+-    *,
+-    traceback: bool,
+-    config: Config,
+-    services: AppServices,
+-    profile: str | None = None,
+-    set_overrides: tuple[str, ...] = (),
+-    env_file: str | None = None,
+-    config_error: str = "",
+-    startup_failure: StartupFailure | None = None,
+-) -> None:
++def store_cli_context(ctx: click.Context, state: CLIContext) -> None:
+     """Store CLI state in the Click context for subcommand access.
+ 
+     Args:
+         ctx: Click context associated with the current invocation.
+-        traceback: Whether verbose tracebacks were requested.
+-        config: Loaded layered configuration object for all subcommands.
+-        services: All application services from composition layer.
+-        profile: Optional configuration profile name.
+-        set_overrides: Raw ``--set`` override strings for reapplication when
+-            subcommands reload config with a different profile.
+-        env_file: The root's ``--env-file``, for the same reload.
+-        config_error: Why the configuration could not be loaded, ``""`` when it loaded.
+-        startup_failure: A failure the root met for the subcommand to refuse, None when none.
++        state: What the root read and built, for every subcommand.
+ 
+     Example:
+-        >>> from click.testing import CliRunner
+         >>> from unittest.mock import MagicMock
+         >>> from soundtouch_watchdog.composition import build_production
+         >>> ctx = MagicMock()
+         >>> ctx.obj = None
+-        >>> mock_config = MagicMock()
+-        >>> services = build_production()
+-        >>> store_cli_context(ctx, traceback=True, config=mock_config, services=services, profile="test")
++        >>> state = CLIContext(traceback=True, config=MagicMock(), services=build_production(), profile="test")
++        >>> store_cli_context(ctx, state)
+         >>> ctx.obj.traceback
+         True
+     """
+-    ctx.obj = CLIContext(
+-        traceback=traceback,
+-        config=config,
+-        services=services,
+-        profile=profile,
+-        set_overrides=set_overrides,
+-        env_file=env_file,
+-        config_error=config_error,
+-        startup_failure=startup_failure,
+-    )
++    ctx.obj = state
+ 
+ 
+ def get_cli_context(ctx: click.Context) -> CLIContext:
+diff --git a/src/soundtouch_watchdog/adapters/cli/root.py b/src/soundtouch_watchdog/adapters/cli/root.py
+index 1171c40f855f7d3ccd6ec09b1a1a064d2c277560..d9fa6d4e4c7b457f903625fbbf89f880cdc2e9d5 100644
+--- a/src/soundtouch_watchdog/adapters/cli/root.py
++++ b/src/soundtouch_watchdog/adapters/cli/root.py
+@@ -20,7 +20,7 @@ from soundtouch_watchdog import __init__conf__
+ from . import safe_console
+ from .config_load import LoggingUnavailableError, load_config, start_logging
+ from .constants import CLICK_CONTEXT_SETTINGS
+-from .context import StartupFailure, apply_traceback_preferences, get_cli_context, store_cli_context
++from .context import CLIContext, StartupFailure, apply_traceback_preferences, get_cli_context, store_cli_context
+ from .env_file import EnvFilePath
+ from .exit_codes import ExitCode
+ from .refusal import error_line
+@@ -131,8 +131,7 @@ def cli(
+         warning = f"Warning: logging runs on its defaults: {logging_error}"
+         safe_console.echo(safe_console.strip_control_characters(warning), err=True)
+     config_error = config_error or logging_error
+-    store_cli_context(
+-        ctx,
++    state = CLIContext(
+         traceback=traceback,
+         config=config,
+         services=services,
+@@ -142,6 +141,7 @@ def cli(
+         config_error=config_error,
+         startup_failure=startup,
+     )
++    store_cli_context(ctx, state)
+     apply_traceback_preferences(traceback)
+ 
+     if ctx.invoked_subcommand is None:
+diff --git a/src/soundtouch_watchdog/adapters/cli/state_file.py b/src/soundtouch_watchdog/adapters/cli/state_file.py
+index 3a85f06a559cfb57f06ae7b817e732207091bc54..7d1092ef77f67100849efda196b037f54fe3dbc0 100644
+--- a/src/soundtouch_watchdog/adapters/cli/state_file.py
++++ b/src/soundtouch_watchdog/adapters/cli/state_file.py
+@@ -44,6 +44,7 @@ if TYPE_CHECKING:
+ __all__ = [
+     "CONFIG_REFUSALS",
+     "ErrorKind",
++    "StateCommand",
+     "StateFileCheck",
+     "StateRefusal",
+     "logged_and_stoppable",
+@@ -189,16 +190,26 @@ def state_error_refusal(exc: Exception, *, unchanged: str) -> StateRefusal:
+     return StateRefusal(CheckVerdict.UNKNOWN, ErrorKind.INTERNAL, describe_exception(exc))
+ 
+ 
+-def refuse_state(
+-    ctx: click.Context,
+-    exc: Exception,
+-    *,
+-    command: str,
+-    unchanged: str,
+-    as_json: bool,
+-    show_traceback: bool,
+-    log: logging.Logger,
+-) -> NoReturn:
++@dataclass(frozen=True, slots=True, kw_only=True)
++class StateCommand:
++    """A command that writes the state file, as :func:`refuse_state` reports its refusal.
++
++    Attributes:
++        name: The command's name, for the log line and the envelope.
++        unchanged: What the lock refusals add after "; ": what the command left as it was.
++        as_json: Also print the ok:false envelope on stdout.
++        show_traceback: Print a crash's traceback on stderr.
++        log: The command's own logger, which writes the refusal's log line.
++    """
++
++    name: str
++    unchanged: str
++    as_json: bool
++    show_traceback: bool
++    log: logging.Logger
++
++
++def refuse_state(ctx: click.Context, exc: Exception, *, command: StateCommand) -> NoReturn:
+     """Say why a command that writes the state file changed nothing, on stderr (and as an ok:false envelope), and exit.
+ 
+     A failure of the command itself is a crash (:func:`~.refusal.refuse_crash`, exit 2); every
+@@ -207,20 +218,17 @@ def refuse_state(
+     Args:
+         ctx: The command's click context.
+         exc: What stopped the run.
+-        command: The command's name, for the log line and the envelope.
+-        unchanged: What the lock refusals add after "; ": what the command left as it was.
+-        as_json: Also print the ok:false envelope on stdout.
+-        show_traceback: Print a crash's traceback on stderr.
+-        log: The command's own logger, which writes the refusal's log line.
++        command: The refused command: its name, what it left unchanged, and how it reports.
+ 
+     Raises:
+         click.exceptions.Exit: Always; it carries the refusal's exit code.
+     """
+-    refusal = state_error_refusal(exc, unchanged=unchanged)
++    refusal = state_error_refusal(exc, unchanged=command.unchanged)
++    name, as_json = command.name, command.as_json
+     if refusal.kind is ErrorKind.INTERNAL:
+-        refuse_crash(ctx, exc, command=command, as_json=as_json, show_traceback=show_traceback)
+-    log.error("%s refused", command, extra={"error": refusal.message})
+-    refuse(ctx, refusal.message, kind=refusal.kind.value, code=refusal.code, as_json=as_json, command=command)
++        refuse_crash(ctx, exc, command=name, as_json=as_json, show_traceback=command.show_traceback)
++    command.log.error("%s refused", name, extra={"error": refusal.message})
++    refuse(ctx, refusal.message, kind=refusal.kind.value, code=refusal.code, as_json=as_json, command=name)
+ 
+ 
+ def run_or_refuse_state[T](
+@@ -253,12 +261,11 @@ def run_or_refuse_state[T](
+         # from anything run calls and re-report it as a crash.
+         raise
+     except Exception as exc:
+-        refuse_state(
+-            ctx,
+-            exc,
+-            command=command,
++        refused = StateCommand(
++            name=command,
+             unchanged="nothing was changed",
+             as_json=as_json,
+             show_traceback=get_cli_context(ctx).traceback,
+             log=log,
+         )
++        refuse_state(ctx, exc, command=refused)
+diff --git a/src/soundtouch_watchdog/adapters/cli/watchdog_settings.py b/src/soundtouch_watchdog/adapters/cli/watchdog_settings.py
+index e486b644135fe0ff8cfc6539a5352cc0fc5c4253..2e8d2893e5a6817cdeea0c8cf23b6b23a7a3e924 100644
+--- a/src/soundtouch_watchdog/adapters/cli/watchdog_settings.py
++++ b/src/soundtouch_watchdog/adapters/cli/watchdog_settings.py
+@@ -43,9 +43,11 @@ __all__ = [
+     "ERROR_KIND_CONFIG",
+     "ERROR_KIND_INTERNAL",
+     "ERROR_KIND_TEMPORARY",
++    "SITE_CHECKS",
+     "LoadedSettings",
+     "ReportCheck",
+     "RunCheck",
++    "SettingsChecks",
+     "load_settings",
+     "refuse_startup_failure",
+     "service_url_problems",
+@@ -98,24 +100,35 @@ class LoadedSettings:
+     retry_later: bool = False
+ 
+ 
+-def load_settings(
+-    cli_ctx: CLIContext,
+-    *,
+-    checks: Sequence[RunCheck] = (service_url_problems,),
+-    reported: Sequence[ReportCheck] = (),
+-) -> LoadedSettings:
++@dataclass(frozen=True, slots=True, kw_only=True)
++class SettingsChecks:
++    """A command's own checks of settings every value of which passed.
++
++    Attributes:
++        refused: What the command refuses before it runs (:data:`RunCheck`), run whether or not
++            the name lookup answered.
++        reported: What the command reports itself, as configuration (exit 78), once it runs
++            (:data:`ReportCheck`: ``self-check``'s state, each problem with the kind its report
++            would give it). Run only when the lookup did not answer, which would otherwise keep
++            the command from running: what they find then makes the exit 78, named beside the
++            lookup, not 75.
++    """
++
++    refused: Sequence[RunCheck] = (service_url_problems,)
++    reported: Sequence[ReportCheck] = ()
++
++
++#: The checks of a command that talks to the site and reports nothing as configuration itself.
++SITE_CHECKS = SettingsChecks()
++
++
++def load_settings(cli_ctx: CLIContext, *, checks: SettingsChecks = SITE_CHECKS) -> LoadedSettings:
+     """Parse the settings, or list every reason they cannot be used.
+ 
+     Args:
+         cli_ctx: The CLI state; a configuration the root could not load arrives as
+             ``config_error``.
+-        checks: The command's own checks (:data:`RunCheck`), run on settings every value of which
+-            passed, whether or not the name lookup answered.
+-        reported: Checks of what the command reports itself, as configuration (exit 78), once it
+-            runs (:data:`ReportCheck`: ``self-check``'s state, each problem with the kind its
+-            report would give it). Run only when the lookup did not answer, which would otherwise
+-            keep the command from running: what they find then makes the exit 78, named beside
+-            the lookup, not 75.
++        checks: The command's own checks.
+ 
+     Returns:
+         The settings and no problems, or no settings and every problem with its kind.
+@@ -129,9 +142,9 @@ def load_settings(
+     except SettingsTryAgainError as exc:
+         # Every value passed; the command's own checks run on them too before a later start is
+         # asked for, so a problem they find is never hidden behind the unanswered lookup.
+-        problems = (*_problems(exc.settings, checks=checks), *_reported(exc.settings, checks=reported))
++        problems = (*_problems(exc.settings, checks=checks.refused), *_reported(exc.settings, checks=checks.reported))
+         return LoadedSettings(None, (*_rejected(exc.refusal), *problems), retry_later=not problems)
+-    problems = _problems(settings, checks=checks)
++    problems = _problems(settings, checks=checks.refused)
+     return LoadedSettings(None, problems) if problems else LoadedSettings(settings)
+ 
+ 
+@@ -173,14 +186,13 @@ def settings_or_exit(
+     *,
+     command: str,
+     as_json: bool,
+-    checks: Sequence[RunCheck] = (service_url_problems,),
+-    reported: Sequence[ReportCheck] = (),
++    checks: SettingsChecks = SITE_CHECKS,
+ ) -> WatchdogSettings:
+     """Return usable settings, or report every problem and exit with :data:`ExitCode.CONFIG_ERROR`.
+ 
+     A configuration whose only problem is a lookup the resolver could not answer now exits with
+-    :data:`ExitCode.TEMPORARY_FAILURE` instead, which a service manager restarts; ``checks`` and
+-    ``reported`` are run first, so a problem one of them finds makes it 78, named beside the lookup.
++    :data:`ExitCode.TEMPORARY_FAILURE` instead, which a service manager restarts; ``checks`` are
++    run first, so a problem one of them finds makes it 78, named beside the lookup.
+ 
+     The refusal is :func:`~.refusal.refuse`'s: one ``Error:`` line per problem, the envelope under
+     ``--json``, the exit through ``ctx.exit``.
+@@ -190,15 +202,14 @@ def settings_or_exit(
+         cli_ctx: The CLI state.
+         command: The command name the envelope reports.
+         as_json: Also print one ok:false envelope on stdout.
+-        checks: See :func:`load_settings`.
+-        reported: See :func:`load_settings`.
++        checks: The command's own checks (:class:`SettingsChecks`).
+ 
+     Returns:
+         The validated settings.
+     """
+     refuse_startup_failure(ctx, cli_ctx, command=command, as_json=as_json)
+     try:
+-        loaded = load_settings(cli_ctx, checks=checks, reported=reported)
++        loaded = load_settings(cli_ctx, checks=checks)
+     except Exception as exc:
+         # C1 decision 6: a failure of loading, or of a command's own check, that is not a refused
+         # value is "could not tell" (2), reported like any other crash (its traceback under
+diff --git a/tests/test_cli_email.py b/tests/test_cli_email.py
+index 082f5a9a11524c21232028f91a863f2d02180fc5..c8b85197bdc5cd20636085ad537eead7b70680a6 100644
+--- a/tests/test_cli_email.py
++++ b/tests/test_cli_email.py
+@@ -815,3 +815,94 @@ def test_when_send_notification_receives_negative_timeout_it_exits_invalid_argum
+ 
+     assert result.exit_code == 22
+     assert "Invalid option value" in result.output or "timeout must be positive" in result.output
++
++
++# ======================== Each SMTP option lands in its own field ========================
++
++#: Every override at a value distinct from the configuration's and from every other option.
++_EACH_OVERRIDE = [
++    "--smtp-host",
++    "other.example.com:25",
++    "--smtp-host",
++    "third.example.com:25",
++    "--smtp-username",
++    "override-user",
++    "--smtp-password",
++    "override-password-4711",
++    "--no-use-starttls",
++    "--timeout",
++    "7.5",
++    "--no-raise-on-invalid-recipient",
++]
++_CONFIGURED = {"smtp_hosts": ["smtp.test.com:587"], "from_address": "sender@test.com", "smtp_username": "configured"}
++
++
++def _overridden_fields(config: Any) -> dict[str, object]:
++    return {
++        "smtphosts": config.smtphosts,
++        "smtp_username": config.smtp_username,
++        "smtp_password": config.smtp_password.get_secret_value(),
++        "smtp_use_starttls": config.smtp_use_starttls,
++        "smtp_timeout": config.smtp_timeout,
++        "raise_on_invalid_recipient": config.raise_on_invalid_recipient,
++    }
++
++
++_EXPECTED = {
++    "smtphosts": ["other.example.com:25", "third.example.com:25"],
++    "smtp_username": "override-user",
++    "smtp_password": "override-password-4711",
++    "smtp_use_starttls": False,
++    "smtp_timeout": 7.5,
++    "raise_on_invalid_recipient": False,
++}
++
++
++@pytest.mark.os_agnostic
++def test_each_send_email_option_lands_in_its_own_config_field(
++    cli_runner: CliRunner,
++    email_cli_context: Callable[[dict[str, Any]], EmailCliContext],
++) -> None:
++    """Every option is distinct from its neighbours, so a swapped destination shows as a mismatch."""
++    ctx = email_cli_context(_CONFIGURED)
++    command = ["send-email", "--to", "recipient@test.com", "--subject", "S", "--body", "B"]
++
++    result = cli_runner.invoke(
++        cli_mod.cli, [*command, *_EACH_OVERRIDE, "--no-raise-on-missing-attachments"], obj=ctx.factory
++    )
++
++    assert result.exit_code == 0, result.output
++    config = ctx.spy.sent_emails[0].config
++    assert _overridden_fields(config) == _EXPECTED
++    assert config.raise_on_missing_attachments is False
++
++
++@pytest.mark.os_agnostic
++def test_each_send_notification_option_lands_in_its_own_config_field(
++    cli_runner: CliRunner,
++    email_cli_context: Callable[[dict[str, Any]], EmailCliContext],
++) -> None:
++    """The same options through send-notification, which has no attachment switch."""
++    ctx = email_cli_context(_CONFIGURED)
++    command = ["send-notification", "--to", "recipient@test.com", "--subject", "S", "--message", "M"]
++
++    result = cli_runner.invoke(cli_mod.cli, [*command, *_EACH_OVERRIDE], obj=ctx.factory)
++
++    assert result.exit_code == 0, result.output
++    assert _overridden_fields(ctx.spy.sent_notifications[0].config) == _EXPECTED
++
++
++@pytest.mark.os_agnostic
++def test_no_smtp_option_leaves_the_configured_values(
++    cli_runner: CliRunner,
++    email_cli_context: Callable[[dict[str, Any]], EmailCliContext],
++) -> None:
++    """An option not given (``--smtp-host`` reaches the command as an empty tuple) overrides nothing."""
++    ctx = email_cli_context(_CONFIGURED)
++    command = ["send-notification", "--to", "recipient@test.com", "--subject", "S", "--message", "M"]
++
++    result = cli_runner.invoke(cli_mod.cli, command, obj=ctx.factory)
++
++    assert result.exit_code == 0, result.output
++    config = ctx.spy.sent_notifications[0].config
++    assert (config.smtphosts, config.smtp_username, config.smtp_password) == (["smtp.test.com:587"], "configured", None)
+diff --git a/tests/test_mail.py b/tests/test_mail.py
+index 1bb15716985a63992d28e7bacaa26d324052b279..ed63c966216f9678707766dd766ba9715e55b949 100644
+--- a/tests/test_mail.py
++++ b/tests/test_mail.py
+@@ -409,7 +409,7 @@ def test_no_rendering_of_the_email_config_shows_the_password(render: Callable[[E
+ def test_an_override_keeps_the_configured_password() -> None:
+     config = EmailConfig(smtphosts=["smtp.example.com:587"], smtp_username="user", smtp_password=SecretStr(_PASSWORD))
+ 
+-    overridden = apply_validated_overrides(config, EmailConfigOverrides.from_cli_options(timeout=5.0))
++    overridden = apply_validated_overrides(config, EmailConfigOverrides(smtp_timeout=5.0))
+ 
+     assert overridden.smtp_password is not None
+     assert overridden.smtp_password.get_secret_value() == _PASSWORD
+@@ -420,16 +420,16 @@ def test_an_override_keeps_the_configured_password() -> None:
+ def test_no_override_given_returns_the_configuration_itself() -> None:
+     config = EmailConfig(smtphosts=["smtp.example.com:587"])
+ 
+-    assert apply_validated_overrides(config, EmailConfigOverrides.from_cli_options()) is config
++    assert apply_validated_overrides(config, EmailConfigOverrides()) is config
+ 
+ 
+ @pytest.mark.os_agnostic
+ def test_an_unset_host_option_keeps_the_hosts_and_a_set_one_replaces_them() -> None:
+     config = EmailConfig(smtphosts=["smtp.example.com:587"])
+ 
+-    unset = apply_validated_overrides(config, EmailConfigOverrides.from_cli_options(smtp_hosts=()))
++    unset = apply_validated_overrides(config, EmailConfigOverrides(smtphosts=None))
+     replaced = apply_validated_overrides(
+-        config, EmailConfigOverrides.from_cli_options(smtp_hosts=("other.example.com:25", "third.example.com:25"))
++        config, EmailConfigOverrides(smtphosts=("other.example.com:25", "third.example.com:25"))
+     )
+ 
+     assert unset.smtphosts == ["smtp.example.com:587"]
+@@ -438,7 +438,7 @@ def test_an_unset_host_option_keeps_the_hosts_and_a_set_one_replaces_them() -> N
+ 
+ @pytest.mark.os_agnostic
+ def test_a_password_given_on_the_command_line_never_renders_from_the_overrides() -> None:
+-    overrides = EmailConfigOverrides.from_cli_options(smtp_password=_PASSWORD)
++    overrides = EmailConfigOverrides(smtp_password=SecretStr(_PASSWORD))
+ 
+     assert _PASSWORD not in repr(overrides)
+     assert _PASSWORD not in str(overrides.model_dump())
+@@ -453,33 +453,6 @@ def test_an_override_refuses_a_name_that_is_not_an_email_config_field() -> None:
+         EmailConfigOverrides.model_validate({"smtp_hosts": ["smtp.example.com:587"]})
+ 
+ 
+-@pytest.mark.os_agnostic
+-def test_each_command_line_option_lands_in_its_own_field() -> None:
+-    """Every option is distinct from its neighbours, so a swapped parameter shows as a mismatch."""
+-    overrides = EmailConfigOverrides.from_cli_options(
+-        smtp_hosts=("smtp.example.com:587",),
+-        smtp_username="user",
+-        smtp_password=_PASSWORD,
+-        use_starttls=False,
+-        timeout=7.5,
+-        raise_on_missing_attachments=True,
+-        raise_on_invalid_recipient=False,
+-    )
+-
+-    dumped = overrides.model_dump()
+-    secret = dumped.pop("smtp_password")
+-
+-    assert secret.get_secret_value() == _PASSWORD
+-    assert dumped == {
+-        "smtphosts": ("smtp.example.com:587",),
+-        "smtp_username": "user",
+-        "smtp_use_starttls": False,
+-        "smtp_timeout": 7.5,
+-        "raise_on_missing_attachments": True,
+-        "raise_on_invalid_recipient": False,
+-    }
+-
+-
+ @pytest.mark.os_agnostic
+ def test_a_refused_password_value_stays_out_of_the_error_details() -> None:
+     with pytest.raises(PydanticValidationError) as caught:
+diff --git a/tests/test_permission_defaults.py b/tests/test_permission_defaults.py
+index 5ffb81bb8fe6401a16d7d81228c82a113894f22f..6915b51eb696c08bcd5eea191fa973fd88341692 100644
+--- a/tests/test_permission_defaults.py
++++ b/tests/test_permission_defaults.py
+@@ -31,6 +31,7 @@ from soundtouch_watchdog.adapters import cli as cli_mod
+ from soundtouch_watchdog.adapters.config.deploy import deploy_configuration
+ from soundtouch_watchdog.adapters.config.loader import get_default_config_path
+ from soundtouch_watchdog.composition import AppServices, build_production, build_testing
++from soundtouch_watchdog.domain.enums import DeployTarget
+ 
+ if TYPE_CHECKING:
+     from pathlib import Path
+@@ -108,6 +109,30 @@ def test_one_deploy_call_carries_what_the_command_line_said(
+     assert [target.value for target in calls[0]["targets"]] == ["app", "user"]
+ 
+ 
++@pytest.mark.os_agnostic
++def test_each_config_deploy_option_lands_in_its_own_deploy_argument(
++    cli_runner: CliRunner, recorded_deploys: RecordedDeploys
++) -> None:
++    """Every option at a value no other option and no default has, so a swapped one shows as a mismatch."""
++    calls, factory = recorded_deploys({})
++    options = ["--target", "host", "--force", "--profile", "staging", "--permissions"]
++
++    result = cli_runner.invoke(
++        cli_mod.cli, ["config-deploy", *options, "--dir-mode", "700", "--file-mode", "600"], obj=factory
++    )
++
++    assert result.exit_code == 0, result.output
++    (call,) = calls
++    assert {key: value for key, value in call.items() if key != "permission_overrides"} == {
++        "targets": (DeployTarget.HOST,),
++        "force": True,
++        "profile": "staging",
++        "set_permissions": True,
++        "dir_mode": 0o700,
++        "file_mode": 0o600,
++    }
++
++
+ #: Configured sections the command used to read and act on. The library reads the section
+ #: itself now, so none of them reaches the command, valid or not.
+ _CONFIGURED = [
+diff --git a/tests/test_repair_reset.py b/tests/test_repair_reset.py
+index 5672d3200f25d32871117e1679d3f532fbc51e73..0ad67e18d46f2cf59dde1bf20206afb6e716fff7 100644
+--- a/tests/test_repair_reset.py
++++ b/tests/test_repair_reset.py
+@@ -19,10 +19,12 @@ from pathlib import Path
+ from typing import TYPE_CHECKING, Any
+ 
+ import pytest
++import rich_click as click
++from click import exceptions as click_exceptions
+ from lib_layered_config import Config
+ 
+ from soundtouch_watchdog.adapters import cli as cli_mod
+-from soundtouch_watchdog.adapters.cli.state_file import ErrorKind, state_error_refusal
++from soundtouch_watchdog.adapters.cli.state_file import ErrorKind, StateCommand, refuse_state, state_error_refusal
+ from soundtouch_watchdog.adapters.config.watchdog import load_watchdog_settings, pass_budget, state_file
+ from soundtouch_watchdog.adapters.memory.account_fixtures import (
+     ACCOUNT,
+@@ -588,6 +590,51 @@ def test_a_state_refusal_names_its_kind_as_a_member_and_the_envelope_as_its_valu
+     assert refusal.kind.value == word
+ 
+ 
++_PROBE_LOG = logging.getLogger("tests.state-command-probe")
++
++
++def _probe_command(*, show_traceback: bool) -> StateCommand:
++    """A command whose every field differs from the defaults the commands use."""
++    return StateCommand(
++        name="probe-command", unchanged="nothing probed", as_json=True, show_traceback=show_traceback, log=_PROBE_LOG
++    )
++
++
++def test_a_lock_refusal_carries_the_command_s_name_unchanged_words_envelope_and_logger(
++    capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
++) -> None:
++    busy = StateLockBusyError(Path("state.json.lock"), timeout_s=5)
++
++    with caplog.at_level(logging.ERROR, logger=_PROBE_LOG.name), pytest.raises(click_exceptions.Exit) as exited:
++        refuse_state(click.Context(click.Command("probe-command")), busy, command=_probe_command(show_traceback=False))
++
++    out, err = capsys.readouterr()
++    assert exited.value.exit_code == 2
++    assert "Error: the state lock state.json.lock stayed held for 5 s; nothing probed" in err.splitlines()
++    assert out.startswith("{"), "no envelope on stdout"
++    assert json.loads(out)["command"] == "probe-command"
++    assert [(record.name, record.getMessage()) for record in caplog.records] == [
++        (_PROBE_LOG.name, "probe-command refused")
++    ]
++
++
++@pytest.mark.parametrize("show_traceback", [False, True], ids=["no-traceback", "traceback"])
++def test_a_crash_shows_its_traceback_only_when_the_command_says_so(
++    capsys: pytest.CaptureFixture[str], show_traceback: bool
++) -> None:
++    try:
++        raise RuntimeError("boom")
++    except RuntimeError as exc:
++        crash = exc
++
++    with pytest.raises(click_exceptions.Exit):
++        refuse_state(
++            click.Context(click.Command("probe-command")), crash, command=_probe_command(show_traceback=show_traceback)
++        )
++
++    assert ("Traceback (most recent call last)" in capsys.readouterr().err) is show_traceback
++
++
+ def test_a_corrupt_state_file_exits_2_and_is_left_for_serve(cli_runner: CliRunner, tmp_path: Path) -> None:
+     data = _data(tmp_path)
+     path = _saved(data, AccountRepairs.empty())
