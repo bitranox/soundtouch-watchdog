@@ -16,9 +16,9 @@ dependencies = [
     "pydantic>=2.14.4",
     "httpx2>=2.18.1",
     "lxml>=6.2.1",
-    "platformdirs>=4.14.10",
+    "platformdirs>=4.15.1",
     "tzdata>=2026.6",
-    "filelock>=4.5.0",
+    "filelock>=4.6.1",
     "tomlkit>=0.15.3",
     # Imported directly, not only through another dependency: rich (adapters/config/display.py),
     # pydantic-core (adapters/config/watchdog.py, JSON everywhere), httpcore2 (adapters/deadline_transport.py).
@@ -55,7 +55,7 @@ dev = [
   "pytest>=9.2.0",
   "pytest-cov>=7.1.0",
   "pytest-httpserver>=1.2.1",
-  "hypothesis>=6.172.0",
+  "hypothesis>=6.174.1",
   "ruff>=0.17.7",
   "pyright[nodejs]>=1.1.414",
   "types-lxml>=2026.2.16",
@@ -80,8 +80,8 @@ dev = [
   "python-multipart>=0.0.34",    # CVE-2025-24486
   "wheel>=0.48.0",               # CVE-2025-24049
   "pynacl>=1.6.2",               # CVE-2025-69277
-  "urllib3>=2.8.0",              # CVE-2025-66471, CVE-2025-66418
-  "virtualenv>=21.17.3",         # CVE-2025-22702
+  "urllib3>=2.8.1",              # CVE-2025-66471, CVE-2025-66418
+  "virtualenv>=21.18.1",         # CVE-2025-22702
 ]
 
 [project.scripts]
@@ -319,4 +319,4 @@ ignores = ["E003"]
 
 [tool.uv]
 exclude-newer = "7 days"
-exclude-newer-package = {btx-lib-mail = false, lib-cli-exit-tools = false, lib-layered-config = false, lib-log-rich = false}
+exclude-newer-package = {btx-lib-mail = false, lib-cli-exit-tools = false, lib-layered-config = false, lib-log-rich = false, soundtouch-watchdog = false}

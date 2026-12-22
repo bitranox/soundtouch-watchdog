@@ -185,7 +185,7 @@ result
 # Optional lockfiles (for alternative managers)
 poetry.lock
 pdm.lock
-uv.lock
+# uv.lock is committed: it pins the tree CI tests (README, "Why we recommend uv")
 
 # div
 # .devcontainer/ # needed for github codespaces

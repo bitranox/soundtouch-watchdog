@@ -56,6 +56,33 @@ uv venv --python 3.15 && source .venv/bin/activate
 uv pip install soundtouch-watchdog
 ```
 
+## Install with a supply-chain cooldown
+
+A plain install takes the newest release of every dependency at the moment you run it, including
+one that was hijacked an hour earlier. With a cooldown uv skips any release younger than 7 days,
+transitive ones included:
+
+```bash
+cat > cooldown.toml <<'EOF'
+exclude-newer = "7 days"
+
+[exclude-newer-package]
+soundtouch-watchdog = false
+btx-lib-mail = false
+lib-cli-exit-tools = false
+lib-layered-config = false
+lib-log-rich = false
+EOF
+uv tool install --python 3.15 --config-file cooldown.toml soundtouch-watchdog
+```
+
+The `[exclude-newer-package]` table exempts this tool and the four libraries of ours it is built on
+from the cooldown. A new release of the watchdog often needs a new release of one of them, so without
+that table uv quietly installs an old version of the watchdog instead. uv stores these settings with
+the installed tool, so `uv tool upgrade soundtouch-watchdog` keeps them and `cooldown.toml` can be
+deleted afterwards. Why this matters is in the README, section "Why we recommend uv: supply-chain
+protection".
+
 ## Verify installation
 
 After any install method, confirm the CLI is available:

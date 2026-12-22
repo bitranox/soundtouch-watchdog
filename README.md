@@ -169,6 +169,57 @@ For alternative install paths (pip, pipx, source builds, etc.), see
 [INSTALL.md](INSTALL.md). All supported methods register both the
 `soundtouch_watchdog` and `soundtouch-watchdog` commands on your PATH.
 
+### Why we recommend uv: supply-chain protection
+
+This repository commits a `uv.lock`. It pins every package the project needs, transitive
+dependencies included, to an exact version and to the hashes of that version's files. The
+`exclude-newer` setting under `[tool.uv]` in `pyproject.toml` adds a cooldown: uv leaves any
+release younger than that out of the lock. CI installs from the lock, so a hijacked release that
+gets pulled again within the cooldown never reaches our builds, and a file whose hash does not
+match is refused.
+
+That protection stays in this repository. The installable package declares only lower bounds
+(`>=`) for its dependencies, so a plain `pip install` takes the newest release of every transitive
+dependency at the moment you run it. If one of them was hijacked an hour earlier, you get the
+hijacked version. `pipx install` and `uv tool install` without options do the same.
+
+To install the command line tool with a cooldown of your own (uv then skips any release younger
+than 7 days, transitive ones included):
+
+```bash
+cat > cooldown.toml <<'EOF'
+exclude-newer = "7 days"
+
+[exclude-newer-package]
+soundtouch-watchdog = false
+btx-lib-mail = false
+lib-cli-exit-tools = false
+lib-layered-config = false
+lib-log-rich = false
+EOF
+uv tool install --python 3.15 --config-file cooldown.toml soundtouch-watchdog
+```
+
+The `[exclude-newer-package]` table exempts this tool and the four libraries of ours it is built on
+from the cooldown. A new release of the watchdog often needs a new release of one of them, so without
+that table uv quietly installs an old version of the watchdog instead. uv stores these settings with
+the installed tool, so `uv tool upgrade soundtouch-watchdog` keeps them and `cooldown.toml` can be
+deleted afterwards.
+
+To run the exact tree our CI tests:
+
+```bash
+git clone https://github.com/bitranox/soundtouch-watchdog.git && cd soundtouch-watchdog && uv sync --locked && uv run soundtouch-watchdog --help
+```
+
+If you depend on soundtouch-watchdog in your own project, give that project the same cooldown (7
+days here, as an example) and commit the `uv.lock` that `uv add soundtouch-watchdog` writes:
+
+```toml
+[tool.uv]
+exclude-newer = "7 days"
+```
+
 ---
 
 ## Configuration
