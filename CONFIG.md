@@ -604,6 +604,77 @@ SOUNDTOUCH_WATCHDOG___LIB_LOG_RICH__PAYLOAD_LIMITS__EXTRA_MAX_VALUE_CHARS=4096 s
 
 ---
 
+## Email: the `[email]` section
+
+The email notifier and `send-email` read their SMTP settings from `[email]` and
+`[email.attachments]`. Each table below names the file key, the field it fills, its type and
+its default.
+
+### Fields
+
+`EmailConfig` (`adapters/email/config.py`, re-exported by `adapters/email/sender.py`) subclasses
+btx_lib_mail's `ConfMail`: frozen, a name that is not a field is refused, the password is a
+`SecretStr`, and a validation error never shows the password or a host. It adds `from_address` and
+`recipients`. ConfMail checks every SMTP host's syntax (port range, IPv6 brackets, host name
+labels) when it loads, so `EmailConfig` has no host check of its own. In Python the fields use
+the library's names; the configuration file keeps its own keys (fourth column).
+
+| Field                          | Type                | Default | File key (`[email]`)           | Description                                                      |
+|--------------------------------|---------------------|---------|--------------------------------|------------------------------------------------------------------|
+| `smtphosts`                    | `list[str]`         | `[]`    | `smtp_hosts`                   | SMTP servers in `host[:port]` format                             |
+| `from_address`                 | `str \| None`       | `None`  | `from_address`                 | Default sender address                                           |
+| `recipients`                   | `list[str]`         | `[]`    | `recipients`                   | Default recipient addresses                                      |
+| `smtp_username`                | `str \| None`       | `None`  | `smtp_username`                | SMTP authentication username; text only: a number is refused     |
+| `smtp_password`                | `SecretStr \| None` | `None`  | `smtp_password`                | SMTP authentication password; unwrap with `.get_secret_value()`  |
+| `smtp_use_starttls`            | `bool`              | `True`  | `use_starttls`                 | Enable STARTTLS negotiation                                      |
+| `smtp_starttls_verify`         | `bool`              | `True`  | `starttls_verify`              | Verify the server certificate after STARTTLS                     |
+| `smtp_timeout`                 | `float`             | `30.0`  | `timeout`                      | Socket timeout in seconds                                        |
+| `smtp_local_hostname`          | `str \| None`       | `None`  | `local_hostname`               | Host name announced in EHLO; `None` looks it up once per process |
+| `smtp_delivery_deadline`       | `float \| None`     | `None`  | `delivery_deadline`            | Upper bound in seconds for one SMTP session; `None` for none     |
+| `recipient_max_count`          | `int \| None`       | `1000`  | `recipient_max_count`          | Most recipients one send accepts; `None` lifts the limit         |
+| `raise_on_missing_attachments` | `bool`              | `True`  | `raise_on_missing_attachments` | Raise on missing attachment files                                |
+| `raise_on_invalid_recipient`   | `bool`              | `True`  | `raise_on_invalid_recipient`   | Raise on invalid recipient addresses                             |
+
+### Attachment security fields
+
+| Field                                    | Type                      | Default      | File key (`[email.attachments]`) | Description                                             |
+|------------------------------------------|---------------------------|--------------|----------------------------------|---------------------------------------------------------|
+| `attachment_allowed_extensions`          | `frozenset[str] \| None`  | `None`       | `allowed_extensions`             | Whitelist of allowed extensions                         |
+| `attachment_blocked_extensions`          | `frozenset[str]`          | POSIX + Win  | `blocked_extensions`             | Blacklist of blocked extensions (both lists, every OS)  |
+| `attachment_allowed_directories`         | `frozenset[Path] \| None` | `None`       | `allowed_directories`            | Whitelist of allowed source directories                 |
+| `attachment_blocked_directories`         | `frozenset[Path]`         | OS defaults  | `blocked_directories`            | Blacklist of blocked directories                        |
+| `attachment_max_size_bytes`              | `int \| None`             | `26_214_400` | `max_size_bytes`                 | Maximum file size (25 MiB), `None` to disable           |
+| `attachment_max_count`                   | `int \| None`             | `100`        | `max_count`                      | Most attachments one send accepts, `None` to disable    |
+| `attachment_allow_symlinks`              | `bool`                    | `False`      | `allow_symlinks`                 | Whether symlinks are permitted                          |
+| `attachment_raise_on_security_violation` | `bool`                    | `True`       | `raise_on_security_violation`    | Raise or skip on security violation                     |
+| `attachment_allow_empty_blocklists`      | `bool`                    | `False`      | not exposed                      | Allow an empty blocked set (blocks nothing) from Python |
+
+### How the section is read
+
+lib_layered_config is the only reader of configuration: it merges every layer (the shipped
+defaults, the app, host and user files, `.env`, the environment, `--set`) into one mapping.
+`load_email_config_from_dict()` turns that mapping's `[email]` section into an `EmailConfig`:
+
+- the six keys in the fourth column that differ from the field names are mapped;
+- `[email.attachments]` keys become `attachment_<key>`;
+- a key that is not listed is refused (exit 78, `email.<key>: unknown key`), whatever layer it came from;
+- blank text means "not configured"; a single host or address string is a one-entry list;
+- an empty attachment list (`[]` or a blank string) means the library's defaults, and any other
+  value that is not a list, such as a comma-separated string, is refused, as is a blank entry;
+- a limit of 0 (`max_size_bytes`, `max_count`, `recipient_max_count`, `delivery_deadline`) means no limit.
+
+A refused section is reported as one `Error:` line naming every problem as
+`email.<file key>: <reason>`, joined by `; ` (`describe_rejection` in `adapters/cli/config_load.py`),
+never with the refused value.
+
+`adapters/email/config.py` also exports the key tables the loader works from:
+
+| Name                | Content                                                                      |
+|---------------------|------------------------------------------------------------------------------|
+| `SECTION_KEYS`      | Every key `[email]` accepts (the `attachments` table included)               |
+| `ATTACHMENT_KEYS`   | Every key `[email.attachments]` accepts; each names field `attachment_<key>` |
+| `FILE_KEY_TO_FIELD` | File key -> `EmailConfig` field, for the six keys whose names differ         |
+
 ## Alerting through a proxy: ntfy and the heartbeat ignore it
 
 Neither the ntfy notifier nor the dead-man heartbeat GET honours `HTTPS_PROXY`/`HTTP_PROXY` (or

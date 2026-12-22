@@ -111,6 +111,28 @@ There are 17 kinds of finding. Two of them are reported but never alert.
 | `config`          | show the merged configuration and where each value came from                                                                                                                                                                       |
 
 
+### Exit codes
+
+Every command exits with one of these codes (`adapters/cli/exit_codes.py`); the table above
+says which ones each command uses.
+
+| Code | Name                 | Usage                                                                                                                                                                                                    |
+|------|----------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 0    | `SUCCESS`            | Command completed successfully                                                                                                                                                                           |
+| 1    | `GENERAL_ERROR`      | Unhandled exception, general failure                                                                                                                                                                     |
+| 2    | `FILE_NOT_FOUND`     | Attachment or file not found; also click's usage error (bad option value, malformed `--set`, invalid `--profile` name)                                                                                   |
+| 13   | `PERMISSION_DENIED`  | Cannot write to target directory                                                                                                                                                                         |
+| 22   | `INVALID_ARGUMENT`   | Invalid CLI argument or section not found                                                                                                                                                                |
+| 69   | `SMTP_FAILURE`       | SMTP delivery failed                                                                                                                                                                                     |
+| 70   | `PAST_DEADLINE`      | A pass ran past its deadline (`serve`, or `accept` holding the state lock)                                                                                                                               |
+| 75   | `TEMPORARY_FAILURE`  | `serve`'s start message reached no notifier, or the resolver could not answer for `repair.speaker_service_url` and nothing else is wrong (each command's own checks included); a later start may succeed |
+| 77   | `ATTACHMENT_REFUSED` | Attachment refused by btx_lib_mail's security checks (blocked extension or directory, symlink, size, ...)                                                                                                |
+| 78   | `CONFIG_ERROR`       | Configuration missing, not loadable or invalid                                                                                                                                                           |
+| 110  | `TIMEOUT`            | Operation timed out                                                                                                                                                                                      |
+| 130  | `SIGNAL_INT`         | Interrupted (SIGINT/Ctrl+C)                                                                                                                                                                              |
+| 141  | `BROKEN_PIPE`        | Output pipe closed                                                                                                                                                                                       |
+| 143  | `SIGNAL_TERM`        | Terminated (SIGTERM)                                                                                                                                                                                     |
+
 ### Platform: Linux, Python 3.15
 
 - `soundtouch-watchdog` runs on **Linux** only (a systemd service, or the Docker Compose example).
