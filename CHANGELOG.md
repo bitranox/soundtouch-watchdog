@@ -11,11 +11,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   set) no longer ends the `window_s` of an account repair, a store or a POWER press early, nor the
   quiet period and the confirm hold of a button that was just lost: a second repair or press could
   come up to the whole window too soon. After a clock that ran ahead is corrected, each still waits
-  one window from the first pass after the correction, one pass more at most. While a repair, a press
-  or an account's view is dated later than the host's clock, and for a repair or a press until it is
-  `window_s` old, the state file has a key (`ahead`) 0.4.5 does not know there: a rollback then sets
-  the file aside and starts with an empty state, so every last-known-good, repair window and latch is
-  forgotten. A state file without the key loads in 0.4.5.
+  one window from the first pass after the correction, one pass more at most. While a repair, a
+  press, an account's view or a lost button in it is dated later than the host's clock, and for a
+  repair or a press until it is `window_s` old, that entry of the state file has a key (`ahead`)
+  0.4.5 does not know there: a rollback then sets the file aside and starts with an empty state, so
+  every last-known-good, repair window and latch is forgotten. A state file without the key loads in 0.4.5.
 
 ## [0.4.5] - 2026-12-22
 

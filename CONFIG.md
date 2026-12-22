@@ -930,13 +930,15 @@ behind for a while (a host that starts before its time is set) does not end them
 dated later than the host's clock counts from the first pass that sees it so: its window, its
 judgement and the hour a silent speaker is waited for end that much after that pass, or later by the
 time between two passes when the clock walks past the repair's own time meanwhile. Once the clock is
-set right, the repair's own time counts. `quiet_s`, each button's wait for its confirm hold, a store
-of the `short` repair and a POWER press follow the same rule. What the watchdog cannot see is a jump
-forward of a clock that starts to run ahead, was already behind when the repair was made, passed the
-repair's own time while it was behind, or is set forward and still reads before that time: the next
-repair can then come too early, by at most the size of the jump. The moment an alert is confirmed (`alerts.confirm_hold_s`) is not covered: a clock
-that is behind by more than that hold while a fault is new confirms it as soon as the clock is right
-again, and a first POWER press waits for nothing else.
+set right, the repair's own time counts. A store of the `short` repair and a POWER press follow the
+same rule, and so do `quiet_s` and each button's wait for its confirm hold, every one of them by its
+own time: a button lost while another waits is never counted from before the pass that saw it lost.
+What the watchdog cannot see is a jump forward of a clock that starts to run ahead, was already
+behind when the repair was made, passed the repair's own time while it was behind, or is set forward
+and still reads before that time: the next repair can then come too early, by at most the size of the
+jump. The moment an alert is confirmed (`alerts.confirm_hold_s`) is not covered: a clock that is
+behind by more than that hold while a fault is new confirms it as soon as the clock is right again,
+and a first POWER press waits for nothing else.
 
 What it needs, each refused at load or at start (exit 78) otherwise:
 
