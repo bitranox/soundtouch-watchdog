@@ -146,6 +146,7 @@ def test_a_secret_lying_across_the_length_cut_leaves_no_part_of_itself() -> None
         pytest.param("Fake-p/s s&d", "Fake-p%2fs%20s%26d", id="percent-encoded in lower case"),
         pytest.param('Fake-"p\u00e4\\s', json.dumps('Fake-"p\u00e4\\s')[1:-1], id="JSON"),
         pytest.param('Fake-"p\u00e4\\s', 'Fake-\\"p\u00e4\\\\s', id="JSON with its Unicode kept"),
+        pytest.param('Fake-"<p\u00e4>', 'Fake-\\"<p\u00e4>', id="JSON with only its quote escaped"),
         pytest.param("Fake-<p&s>", r"Fake-\u003cp\u0026s\u003e", id="JSON as Go writes it"),
         pytest.param(90817263, "90817263", id="a number"),
     ],
@@ -214,10 +215,14 @@ def test_a_field_of_more_values_than_are_searched_is_masked_whole() -> None:
     assert event["extra"]["error"] == "kept"
 
 
-def test_a_field_of_as_many_values_as_are_searched_is_shown() -> None:
-    record = logging.makeLogRecord({"msg": "x", "found": [_SECRET, *["ok"] * (MAX_VALUES - 2)]})
-    shown = SecretFilter((_SECRET,)).filter(record).__dict__["found"]
-    assert (shown[0], shown[-1], len(shown)) == ("***", "ok", MAX_VALUES - 1)
+def test_a_field_is_searched_up_to_the_bound_and_masked_whole_beyond_it() -> None:
+    def shown(members: int) -> Any:
+        record = logging.makeLogRecord({"msg": "x", "found": [_SECRET, *["ok"] * (members - 1)]})
+        return SecretFilter((_SECRET,)).filter(record).__dict__["found"]
+
+    # The list itself is a value too.
+    assert shown(MAX_VALUES - 1) == ["***", *["ok"] * (MAX_VALUES - 2)]
+    assert shown(MAX_VALUES) == "***"
 
 
 def test_a_secret_nested_in_any_container_is_masked() -> None:

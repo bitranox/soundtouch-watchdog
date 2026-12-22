@@ -1270,8 +1270,12 @@ def test_a_setter_with_no_source_leaves_no_record_and_the_pass_completes(
     assert setter.calls == []
     assert rig.records() == {}
     assert _clock_alerts(outcome) == {ONE, TWO}
-    warned = [r.__dict__.get("clock_repair_device") for r in caplog.records if r.name == REPAIR_LOGGER]
-    assert warned == [ONE, TWO]
+    warned = [
+        (r.__dict__["clock_repair_device"], r.__dict__["clock_repair_stopped_before"])
+        for r in caplog.records
+        if r.name == REPAIR_LOGGER
+    ]
+    assert warned == [(ONE, "a time source"), (TWO, "a time source")]
 
 
 def test_a_departed_speaker_s_reported_record_goes_once_its_window_ended(home_site: FakeSite, tmp_path: Path) -> None:
