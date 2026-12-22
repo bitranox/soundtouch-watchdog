@@ -8,6 +8,7 @@ Contents:
     * :func:`init_logging` - idempotent logging initialization from the ``[lib_log_rich]``
       section and the ``LOG_*`` variables (the environment, plus the ``LOG_*`` lines of a ``.env``).
     * :func:`_build_runtime_config` - constructs RuntimeConfig from layered sources.
+    * :func:`_mask_secrets` - puts the configured secrets' filter in front of every sink.
 
 System Role:
     Lives in the adapters/platform layer. All entry points (module execution,
@@ -28,6 +29,8 @@ from lib_layered_config.adapters.file_loaders.structured import MAX_CONFIG_FILE_
 from pydantic import BaseModel, ConfigDict
 
 from soundtouch_watchdog import __init__conf__
+
+from .secret_filter import SecretFilter, secret_forms
 
 if TYPE_CHECKING:
     from lib_layered_config import Config
@@ -194,6 +197,8 @@ def init_logging(config: Config, *, dotenv_path: str | None = None) -> None:
         invocation; no other line, and no variable that is already set.
         May initialize the global lib_log_rich runtime on first invocation.
         Subsequent calls have no effect.
+        Masks every secret ``config`` holds in each record on its way to the runtime
+        (:mod:`.secret_filter`).
 
     Note:
         This function is safe to call multiple times. The first call loads .env
@@ -214,7 +219,7 @@ def init_logging(config: Config, *, dotenv_path: str | None = None) -> None:
     _load_log_variables(dotenv_path)
     runtime_config = _build_runtime_config(config)
     lib_log_rich.runtime.init(runtime_config)
-    lib_log_rich.runtime.attach_std_logging()
+    _mask_secrets(lib_log_rich.runtime.attach_std_logging(), config)
     _floor_http_client_loggers()
 
 
@@ -244,6 +249,20 @@ def check_logging_config(config: Config) -> None:
         refused
     """
     lib_log_rich.runtime.validate_config(_build_runtime_config(config))
+
+
+def _mask_secrets(handler: logging.Handler, config: Config) -> None:
+    """Give ``handler`` the filter for ``config``'s secrets, and no filter for earlier ones.
+
+    The handler outlives the runtime: after a shutdown, ``attach_std_logging`` returns the one it
+    attached before, still carrying the filter of the configuration logging was started with then.
+    """
+    for entry in list(handler.filters):
+        if isinstance(entry, SecretFilter):
+            handler.removeFilter(entry)
+    forms = secret_forms(config)
+    if forms:
+        handler.addFilter(SecretFilter(forms))
 
 
 def _floor_http_client_loggers() -> None:

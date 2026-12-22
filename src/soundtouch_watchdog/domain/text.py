@@ -197,7 +197,8 @@ def scrubbed_traceback(exc: BaseException) -> str:
 
     For whoever debugs a failure, logged as a field of its own: logging's ``exc_info`` would carry
     the raw exception text, which can quote a secret (a URL's path or query, credentials before
-    its host), into every handler and structured backend.
+    its host), into every handler and structured backend. A secret quoted outside a URL stays in
+    this text; the logging setup's secret filter masks a configured one when the field is logged.
 
     Accepted exception to the domain layer's no-I/O rule: ``traceback.format_exception`` reads
     each frame's source line through the standard library's ``linecache``, which opens the

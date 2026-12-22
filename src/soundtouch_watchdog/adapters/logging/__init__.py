@@ -5,6 +5,7 @@ Provides centralized logging initialization for all entry points.
 Contents:
     * :func:`.setup.init_logging` - Idempotent logging initialization
     * :func:`.setup.check_logging_config` - Judge logging settings without starting logging
+    * :mod:`.secret_filter` - Mask the configured secrets in every log record
 """
 
 from __future__ import annotations
