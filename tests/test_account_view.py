@@ -331,6 +331,16 @@ def test_a_pass_that_saw_the_account_change_outlasts_a_first_read_dated_ahead() 
     assert merged.slot_since(TARGET.device_id) == {3: first + 3720}
 
 
+def test_a_button_a_pass_saw_held_during_the_wait_stays_dropped_beside_an_unchanged_quiet_time() -> None:
+    # A pass that read one speaker saw button 3 held: the account did not change, so both takes hold
+    # one quiet time, noted later by the first read. The pass's take still says which buttons wait.
+    seen = OLD.noted(now=OLD.quiet_since - 3000)
+    stored = with_slot_times(OLD.noted(now=OLD.quiet_since - 4000), {})
+    merged = merged_view(seen, stored, now=OLD.quiet_since - 2000)
+    assert merged.quiet_since == OLD.quiet_since - 3000
+    assert slot_times(merged) == {}
+
+
 def test_two_takes_dated_ahead_wait_from_the_later_note() -> None:
     early, late = OLD.noted(now=OLD.quiet_since - 4000), OLD.noted(now=OLD.quiet_since - 3000)
     for seen, stored in ((early, late), (late, early)):
