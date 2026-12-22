@@ -22,6 +22,7 @@ from soundtouch_watchdog.domain.account_repair import (
     RepairLatch,
     WrittenSlot,
 )
+from soundtouch_watchdog.domain.ahead_note import NotedTime
 from soundtouch_watchdog.domain.findings import Finding, FindingKind
 from soundtouch_watchdog.domain.readings import DeviceRef, Preset, SpeakerReading
 from soundtouch_watchdog.domain.repair import RepairOutcome, RepairPlan
@@ -53,7 +54,7 @@ PLAN = RepairPlan(
     writes=(WRITE,),
     planned_from=SpeakerReading(TARGET, reachable=True),
     account_devices=(TARGET, PEER),
-    quiet_view=AccountView(at=NOW - 600, speakers={}),
+    quiet_view=AccountView(NotedTime(NOW - 600), speakers={}),
 )
 
 
@@ -405,17 +406,20 @@ def test_times_ahead_of_the_clock_are_kept_and_counted_from_now() -> None:
     # in that future would hold the window, the quiet period or the slot for the length of the skew.
     ahead = NOW + 7200
     speakers = {
-        TARGET.device_id: SpeakerView(presets=(PRESET,), stored=(), slot_since={3: ahead}),
-        PEER.device_id: SpeakerView(presets=(PRESET,), stored=(), slot_since={3: NOW - 900}),
+        TARGET.device_id: SpeakerView(presets=(PRESET,), stored=(), slot_since={3: NotedTime(ahead)}),
+        PEER.device_id: SpeakerView(presets=(PRESET,), stored=(), slot_since={3: NotedTime(NOW - 900)}),
     }
     repairs = AccountRepairs(
         records={ACCOUNT: _record(RepairResult.HELD, at=ahead), OTHER_ACCOUNT: _record(RepairResult.HELD, at=NOW - 60)},
-        views={ACCOUNT: AccountView(at=ahead, speakers=speakers), OTHER_ACCOUNT: AccountView(at=NOW - 60, speakers={})},
+        views={
+            ACCOUNT: AccountView(NotedTime(ahead), speakers),
+            OTHER_ACCOUNT: AccountView(NotedTime(NOW - 60), speakers={}),
+        },
     )
     noted = repairs.with_times_ahead_noted(now=NOW)
     assert (noted.records[ACCOUNT].at, noted.records[ACCOUNT].counts_from) == (ahead, NOW)
     assert noted.records[OTHER_ACCOUNT] == repairs.records[OTHER_ACCOUNT]
-    assert (noted.views[ACCOUNT].at, noted.views[ACCOUNT].quiet_since) == (ahead, NOW)
+    assert (noted.views[ACCOUNT].since.own, noted.views[ACCOUNT].quiet_since) == (ahead, NOW)
     assert noted.views[OTHER_ACCOUNT] == repairs.views[OTHER_ACCOUNT]
     assert noted.views[ACCOUNT].slot_since(TARGET.device_id) == {3: NOW}
     assert noted.views[ACCOUNT].slot_since(PEER.device_id) == {3: NOW - 900}

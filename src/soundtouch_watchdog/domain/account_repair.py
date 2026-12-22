@@ -760,9 +760,10 @@ class AccountRepairs:
             Noted twice at one ``now``, they stay as they are.
 
         Examples:
-            >>> repairs = AccountRepairs(records={}, views={"1000001": AccountView(at=900, speakers={})})
+            >>> from soundtouch_watchdog.domain.ahead_note import NotedTime
+            >>> repairs = AccountRepairs(records={}, views={"1000001": AccountView(NotedTime(900), speakers={})})
             >>> view = repairs.with_times_ahead_noted(now=600).views["1000001"]
-            >>> view.at, view.quiet_since
+            >>> view.since.own, view.quiet_since
             (900, 600)
         """
         records = {account: replace(r, ahead=ahead_note(r.at, r.ahead, now=now)) for account, r in self.records.items()}

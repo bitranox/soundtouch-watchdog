@@ -49,6 +49,7 @@ from soundtouch_watchdog.application.account_repair import (
 from soundtouch_watchdog.application.site import read_address
 from soundtouch_watchdog.application.state import StoredState
 from soundtouch_watchdog.domain.account_repair import AccountRepairPolicy, AccountRepairs, judge_repair
+from soundtouch_watchdog.domain.ahead_note import NotedTime
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.repair import RepairPlan
 from soundtouch_watchdog.domain.repair_types import (
@@ -90,7 +91,7 @@ def _store_plan(*slots: int, from_peers: tuple[int, ...] = (), peer: tuple[Prese
         RepairWrite(RepairAction.STORE, TARGET, row.slot, row.location, row.name) for row in FULL if row.slot in lacking
     )
     view = AccountView(
-        at=NOW - 600,
+        NotedTime(NOW - 600),
         speakers={
             TARGET.device_id: SpeakerView(presets=target, stored=FULL, slot_since={}),
             PEER.device_id: SpeakerView(presets=peer, stored=FULL, slot_since={}),
@@ -236,7 +237,7 @@ def test_an_adopt_plan_with_ports_that_carry_only_a_storer_runs_dry(rig: _Rig) -
     rig.short_of()
     row = FULL[2]
     view = AccountView(
-        at=NOW - 600,
+        NotedTime(NOW - 600),
         speakers={
             TARGET.device_id: SpeakerView(presets=SIX, stored=thin, slot_since={}),
             PEER.device_id: SpeakerView(presets=SIX, stored=thin, slot_since={}),

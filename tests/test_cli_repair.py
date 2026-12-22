@@ -71,6 +71,7 @@ from soundtouch_watchdog.application.repair_command import (
 from soundtouch_watchdog.application.watch_pass import PassKind, PassOutcome, run_pass
 from soundtouch_watchdog.composition import AppServices, build_testing, preset_storer_for, repair_runner, writer_for
 from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, AccountRepairs, LatchReason, RepairLatch
+from soundtouch_watchdog.domain.ahead_note import NotedTime
 from soundtouch_watchdog.domain.digest import shown_not_before
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.policy import record_delivery
@@ -345,7 +346,7 @@ def _dated(at: int, *passes: int) -> Callable[[StoredState], StoredState]:
     def change(state: StoredState) -> StoredState:
         view = state.account_repairs.views[ACCOUNT]
         view = with_slot_times(
-            replace(view, at=at, ahead=None), {device.device_id: {3: at} for device in (TARGET, PEER)}
+            replace(view, since=NotedTime(at)), {device.device_id: {3: at} for device in (TARGET, PEER)}
         )
         for now in passes:
             view = view.noted(now=now)
@@ -403,6 +404,18 @@ def test_a_button_lost_again_during_the_wait_is_not_aged_by_the_first_read_s_not
     outcome = rig.command(wait=wait)
     assert rig.site.adopted == []
     assert set(_reasons(outcome)) == {RefusalReason.SLOT_NOT_CONFIRMED}
+
+
+def test_the_quiet_wait_from_the_first_read_is_not_aged_by_an_older_note(rig: Rig) -> None:
+    # The account's times lie ahead and have been waited for since two hours ago. The quiet period
+    # starts at the command's own first read, and the clock steps back by a minute during the wait.
+    rig.change(_armed_until(NOW - 100))
+    rig.change(_dated(NOW + 9999, NOW - 7200))
+    # The wait comes in slices: only the first one meets the step.
+    steps = iter((-60,))
+    outcome = rig.command(wait=lambda _seconds: rig.clock.advance(next(steps, 0)))
+    assert rig.site.adopted == []
+    assert set(_reasons(outcome)) == {RefusalReason.NOT_QUIET}
 
 
 def test_a_fault_of_another_speaker_the_choice_can_confirm_keeps_the_quiet_wait(rig: Rig) -> None:

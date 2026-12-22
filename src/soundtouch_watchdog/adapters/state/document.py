@@ -27,7 +27,7 @@ from soundtouch_watchdog.domain.account_repair import (
     RepairLatch,
     WrittenSlot,
 )
-from soundtouch_watchdog.domain.ahead_note import AheadNote
+from soundtouch_watchdog.domain.ahead_note import AheadNote, NotedTime
 from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
 from soundtouch_watchdog.domain.digest import VersionChange
 from soundtouch_watchdog.domain.findings import FindingKind
@@ -208,6 +208,8 @@ class SlotSinceDoc(_Stored, frozen=True, extra="forbid"):
     device_id: StrictStr
     slot: StrictInt
     since: StrictInt
+    # Left out of the file while None (saved_form).
+    ahead: AheadNoteDoc | None = None
 
 
 class AccountViewDoc(_Stored, frozen=True, extra="forbid"):
@@ -437,9 +439,18 @@ def _repairs_left_out(repairs: AccountRepairsDoc) -> dict[str, Any] | bool:
         key: True for key, held in (("wedges", repairs.wedges), ("presence", repairs.presence)) if not held
     }
     left_out["records"] = {account: _left_out_of(record) for account, record in repairs.records.items()}
-    left_out["views"] = {account: {"ahead"} for account, view in repairs.views.items() if view.ahead is None}
+    left_out["views"] = {account: _left_out_of_view(view) for account, view in repairs.views.items()}
     if repairs.wedges:
         left_out["wedges"] = {device_id: {"ahead"} for device_id, w in repairs.wedges.items() if w.ahead is None}
+    return left_out
+
+
+def _left_out_of_view(view: AccountViewDoc) -> dict[str, Any]:
+    left_out: dict[str, Any] = {
+        "slot_since": {index: {"ahead"} for index, entry in enumerate(view.slot_since) if entry.ahead is None}
+    }
+    if view.ahead is None:
+        left_out["ahead"] = True
     return left_out
 
 
@@ -776,22 +787,22 @@ def _presets(docs: Mapping[str, tuple[PresetDoc, ...]]) -> dict[str, tuple[Prese
 def _view_doc(view: AccountView) -> AccountViewDoc:
     speakers = view.speakers
     return AccountViewDoc(
-        at=view.at,
+        at=view.since.own,
         presets={device_id: tuple(_preset_doc(p) for p in speaker.presets) for device_id, speaker in speakers.items()},
         stored={device_id: tuple(_row_doc(r) for r in speaker.stored) for device_id, speaker in speakers.items()},
         slot_since=tuple(
-            SlotSinceDoc(device_id=device_id, slot=slot, since=since)
+            SlotSinceDoc(device_id=device_id, slot=slot, since=since.own, ahead=_note_doc(since.ahead))
             for device_id, speaker in speakers.items()
             for slot, since in speaker.slot_since.items()
         ),
-        ahead=_note_doc(view.ahead),
+        ahead=_note_doc(view.since.ahead),
     )
 
 
 def _view(doc: AccountViewDoc) -> AccountView:
-    slot_since: dict[str, dict[int, int]] = {}
+    slot_since: dict[str, dict[int, NotedTime]] = {}
     for entry in doc.slot_since:
-        slot_since.setdefault(entry.device_id, {})[entry.slot] = entry.since
+        slot_since.setdefault(entry.device_id, {})[entry.slot] = NotedTime(entry.since, _note(entry.ahead))
     speakers = {
         device_id: SpeakerView(
             presets=tuple(_preset(p) for p in presets),
@@ -800,7 +811,7 @@ def _view(doc: AccountViewDoc) -> AccountView:
         )
         for device_id, presets in doc.presets.items()
     }
-    return AccountView(at=doc.at, speakers=speakers, ahead=_note(doc.ahead))
+    return AccountView(NotedTime(doc.at, _note(doc.ahead)), speakers)
 
 
 def _row_doc(row: StoredRow) -> StoredRowDoc:

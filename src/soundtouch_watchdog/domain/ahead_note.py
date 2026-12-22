@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__ = ["AheadNote", "ahead_note", "counted_from", "note_needed", "said_since", "said_when"]
+__all__ = ["AheadNote", "NotedTime", "ahead_note", "counted_from", "note_needed", "said_since", "said_when"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +76,58 @@ def counted_from(own: int, note: AheadNote | None) -> int:
         (900, 600)
     """
     return own if note is None else note.since
+
+
+@dataclass(frozen=True, slots=True)
+class NotedTime:
+    """A stored time and the note of its own, as one value.
+
+    The two are never apart, so what was noted of one time can never age another that was taken
+    since: a new time is a new value, and holds no note.
+
+    Attributes:
+        own: The stored time, as it was taken.
+        ahead: What the passes noted that saw it lie ahead; ``None`` while it does not.
+    """
+
+    own: int
+    ahead: AheadNote | None = None
+
+    @property
+    def counts_from(self) -> int:
+        """The time a wait that began at ``own`` is counted from."""
+        return counted_from(self.own, self.ahead)
+
+    def noted(self, *, now: int) -> NotedTime:
+        """The time with the note that holds at ``now`` (:func:`ahead_note`).
+
+        One the clock has reached becomes the time its wait is counted from, and needs no note any
+        more; unlike a repair's time, it names nothing that a later pass looks up by it.
+
+        Args:
+            now: Epoch seconds of this pass.
+
+        Returns:
+            The time to store; noted twice at one ``now``, it stays as it is.
+
+        Examples:
+            >>> behind = NotedTime(900).noted(now=600)
+            >>> behind.own, behind.counts_from
+            (900, 600)
+            >>> behind.noted(now=1000)
+            NotedTime(own=900, ahead=None)
+        """
+        note = ahead_note(self.own, self.ahead, now=now)
+        return NotedTime(self.own, note) if self.own > now else NotedTime(counted_from(self.own, note))
+
+    def later(self, other: NotedTime) -> NotedTime:
+        """The one of the two whose wait is counted from later; this one when both count from one time.
+
+        Examples:
+            >>> NotedTime(900, AheadNote(since=600, seen_at=700)).later(NotedTime(650))
+            NotedTime(own=650, ahead=None)
+        """
+        return other if other.counts_from > self.counts_from else self
 
 
 def note_needed(own: int, note: AheadNote | None, *, now: int, window_s: int) -> AheadNote | None:

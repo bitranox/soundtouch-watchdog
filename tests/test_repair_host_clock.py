@@ -106,14 +106,17 @@ class Rig:
             return store.load().account_repairs
 
     def fault(self, *, stands: bool) -> None:
-        if self.kind is ADOPT:
-            body = stored_body(orion_rows(3)) if stands else WHOLE
-            self.site.stored.update(dict.fromkeys(self.site.stored, body))
-        elif self.kind is STORE:
-            held = tuple(p for p in SIX if p.slot != 3) if stands else SIX
-            self.site.speakers[TARGET.ip].presets = presets_body(held)
-        else:
+        if self.kind is PRESS:
             self.site.speakers[TARGET.ip].now_playing = SETUP if stands else STANDBY
+        else:
+            self.lose(*((3,) if stands else ()))
+
+    def lose(self, *slots: int) -> None:
+        """These buttons are missing, for an adopt in the service's copy, for a store on the speaker."""
+        if self.kind is ADOPT:
+            self.site.stored.update(dict.fromkeys(self.site.stored, stored_body(orion_rows(*slots))))
+        else:
+            self.site.speakers[TARGET.ip].presets = presets_body(tuple(p for p in SIX if p.slot not in slots))
 
     @property
     def made(self) -> int:
@@ -253,6 +256,26 @@ def test_a_wrong_host_clock_never_shortens_a_young_fault_s_wait(
 ) -> None:
     # The quiet period (180 s) and each button's confirm hold (300 s) before a first repair.
     assert _repairs_at(_rig(tmp_path, kind), clocks) == [due]
+
+
+@pytest.mark.parametrize("kind", [ADOPT, STORE], ids=["adopt", "store"])
+@pytest.mark.parametrize("back_to", [340, 300, 100], ids=["right", "back by 40 s", "back by 240 s"])
+def test_a_button_lost_beside_one_dated_ahead_waits_its_own_hold(
+    tmp_path: Path, kind: FindingKind, back_to: int
+) -> None:
+    # Button 3 was lost while the clock was ten hours ahead, so its wait counts from 60. Button 5 is
+    # lost at 340, and the clock then steps back below that: its wait is its own, never button 3's.
+    rig = _rig(tmp_path, kind)
+    rig.lose(3)
+    for clock in (36_000, 60, 120, 180, 240):
+        rig.run(at=NOW + clock)
+    rig.lose(3, 5)
+    made: list[int] = []
+    for clock in (340, back_to, *range(400, 701, 60)):
+        before = rig.made
+        rig.run(at=NOW + clock)
+        made.extend([clock] * (rig.made - before))
+    assert made == [640, 640]
 
 
 @KINDS

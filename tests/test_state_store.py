@@ -17,7 +17,7 @@ import pydantic_core
 import pytest
 from conftest import own_user, runs_as_root, try_lock_from_another_thread
 from filelock import FileLock
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, TypeAdapter
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -55,7 +55,7 @@ from soundtouch_watchdog.domain.account_repair import (
     RepairLatch,
     WrittenSlot,
 )
-from soundtouch_watchdog.domain.ahead_note import AheadNote
+from soundtouch_watchdog.domain.ahead_note import AheadNote, NotedTime
 from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
 from soundtouch_watchdog.domain.digest import VersionChange
 from soundtouch_watchdog.domain.errors import (
@@ -92,10 +92,10 @@ HELD_REPAIR = ClockRepairRecord(
 ROW_1 = StoredRow(index=0, slot=1, verdict=RowVerdict.OK, location="http://192.0.2.50/orion/1", name="Station 1")
 #: An account whose copy lost button 2: what every speaker of it reads, and since when.
 ACCOUNT_VIEW = AccountView(
-    at=1700,
+    NotedTime(1700),
     speakers={
-        "F0F000000001": SpeakerView(presets=(PRESET_1, PRESET_2), stored=(ROW_1,), slot_since={2: 1650}),
-        "F0F000000002": SpeakerView(presets=(PRESET_1, PRESET_2), stored=(ROW_1,), slot_since={2: 1660}),
+        "F0F000000001": SpeakerView(presets=(PRESET_1, PRESET_2), stored=(ROW_1,), slot_since={2: NotedTime(1650)}),
+        "F0F000000002": SpeakerView(presets=(PRESET_1, PRESET_2), stored=(ROW_1,), slot_since={2: NotedTime(1660)}),
     },
 )
 ACCOUNT_REPAIRS = AccountRepairs(
@@ -532,8 +532,8 @@ def test_an_account_view_survives_a_reload_with_its_times_unchanged(tmp_path: Pa
         store.save(replace(StoredState.fresh(), account_repairs=ACCOUNT_REPAIRS))
     with store.lock():
         view = store.load().account_repairs.views["ACCOUNT-0001"]
-    assert view.at == 1700
-    assert {d: dict(s.slot_since) for d, s in view.speakers.items()} == {
+    assert view.quiet_since == 1700
+    assert {device_id: view.slot_since(device_id) for device_id in view.speakers} == {
         "F0F000000001": {2: 1650},
         "F0F000000002": {2: 1660},
     }
@@ -620,6 +620,10 @@ def _saved_repairs(store: FileStateStore, repairs: AccountRepairs) -> dict[str, 
     return pydantic_core.from_json(store.path.read_bytes())["account_repairs"]
 
 
+def _saved_slots(saved: dict[str, dict[str, dict[str, object]]]) -> list[dict[str, object]]:
+    return TypeAdapter(list[dict[str, object]]).validate_python(saved["views"]["ACCOUNT-0001"]["slot_since"])
+
+
 _PRESSED = WedgeRecord(
     at=1700, name="Speaker 1", account="ACCOUNT-0001", result=WedgeResult.PRESSED, after=AfterPress.STANDBY
 )
@@ -632,6 +636,7 @@ def test_repairs_not_dated_ahead_are_saved_without_the_key_the_previous_build_re
     store = _created(tmp_path)
     saved = _saved_repairs(store, _WITH_WEDGE)
     assert {part for part, name in _NOTED_PARTS.items() if "ahead" in saved[part][name]} == set()
+    assert [set(entry) for entry in _saved_slots(saved)] == [{"device_id", "slot", "since"}] * 2
     # Such a file, which the previous build writes too, loads with nothing noted.
     with store.lock():
         assert store.load().account_repairs == _WITH_WEDGE
@@ -644,6 +649,25 @@ def test_repairs_dated_ahead_keep_their_notes(tmp_path: Path) -> None:
     saved = _saved_repairs(store, noted)
     for part, name in _NOTED_PARTS.items():
         assert saved[part][name]["ahead"] == {"since": 100, "seen_at": 150}
+    assert [entry["ahead"] for entry in _saved_slots(saved)] == [{"since": 100, "seen_at": 150}] * 2
+    with store.lock():
+        assert store.load().account_repairs == noted
+
+
+@pytest.mark.parametrize(
+    ("now", "view_noted", "slots_noted"),
+    # The view's own time is 1700, its two slot times 1650 and 1660.
+    [(1680, True, [False, False]), (1655, True, [False, True])],
+    ids=["the view's time", "the view's time and one slot's"],
+)
+def test_each_time_of_a_view_is_saved_with_its_own_note(
+    tmp_path: Path, now: int, view_noted: bool, slots_noted: list[bool]
+) -> None:
+    store = _created(tmp_path)
+    noted = ACCOUNT_REPAIRS.with_times_ahead_noted(now=now)
+    saved = _saved_repairs(store, noted)
+    assert ("ahead" in saved["views"]["ACCOUNT-0001"]) is view_noted
+    assert ["ahead" in entry for entry in _saved_slots(saved)] == slots_noted
     with store.lock():
         assert store.load().account_repairs == noted
 

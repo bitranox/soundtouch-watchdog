@@ -13,6 +13,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from soundtouch_watchdog.adapters.memory.site import FakeSite, FakeSpeaker
+from soundtouch_watchdog.domain.ahead_note import NotedTime
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.locations import orion_location
 from soundtouch_watchdog.domain.readings import DeviceRef, Preset, RowVerdict, SpeakerInfo, SpeakerReading, StoredRow
@@ -185,10 +186,14 @@ def account_view(
         True
     """
     speakers = {
-        d.device_id: SpeakerView(presets=presets, stored=rows, slot_since=slot_since.get(d.device_id, {}))
+        d.device_id: SpeakerView(presets=presets, stored=rows, slot_since=_taken(slot_since.get(d.device_id, {})))
         for d in devices
     }
-    return AccountView(at=at, speakers=speakers)
+    return AccountView(NotedTime(at), speakers)
+
+
+def _taken(slot_since: Mapping[int, int]) -> dict[int, NotedTime]:
+    return {slot: NotedTime(at) for slot, at in slot_since.items()}
 
 
 def with_slot_times(view: AccountView, slot_since: Mapping[str, Mapping[int, int]]) -> AccountView:
@@ -199,20 +204,24 @@ def with_slot_times(view: AccountView, slot_since: Mapping[str, Mapping[int, int
         {'F0F000000001': {3: 1790519117}}
     """
     speakers = {
-        device_id: replace(speaker, slot_since=slot_since.get(device_id, {}))
+        device_id: replace(speaker, slot_since=_taken(slot_since.get(device_id, {})))
         for device_id, speaker in view.speakers.items()
     }
     return replace(view, speakers=speakers)
 
 
 def slot_times(view: AccountView) -> dict[str, dict[int, int]]:
-    """Every speaker of ``view`` that has a slot time, with its slot times, as plain dicts to compare.
+    """Every speaker of ``view`` that has a slot time, with its slot times as they were taken, to compare.
 
     Examples:
         >>> slot_times(account_view(at=NOW, slot_since={PEER.device_id: {3: NOW}}))
         {'F0F000000002': {3: 1790519117}}
     """
-    return {device_id: dict(speaker.slot_since) for device_id, speaker in view.speakers.items() if speaker.slot_since}
+    return {
+        device_id: {slot: since.own for slot, since in speaker.slot_since.items()}
+        for device_id, speaker in view.speakers.items()
+        if speaker.slot_since
+    }
 
 
 def adopt_write(slot: int = 3, *, device: DeviceRef = TARGET) -> RepairWrite:

@@ -380,7 +380,7 @@ def test_a_refused_re_read_that_saw_the_account_change_restarts_its_quiet_period
 
     refused = rig.run(at=NOW + HOLD_S, transport=httpx2.MockTransport(handler))
     assert rig.site.adopted == []
-    assert rig.repairs().views[ACCOUNT].at == NOW + HOLD_S
+    assert rig.repairs().views[ACCOUNT].quiet_since == NOW + HOLD_S
     assert KEY in refused.folded.alerts
 
 
