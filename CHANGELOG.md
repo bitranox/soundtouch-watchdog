@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-24
+
 ### Changed
 - INSTALL.md and the skill say what Docker Desktop for Windows does with the Docker Compose route: it
   works while a user is signed in, stops at sign-out, and does not start by itself unless told to.

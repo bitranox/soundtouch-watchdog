@@ -1413,7 +1413,7 @@ wheels = [
 
 [[package]]
 name = "soundtouch-watchdog"
-version = "0.4.5"
+version = "0.4.6"
 source = { editable = "." }
 dependencies = [
     { name = "btx-lib-mail" },
