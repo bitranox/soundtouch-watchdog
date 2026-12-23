@@ -769,3 +769,82 @@ Real modules and seams, no monkeypatching of the watchdog's own internals:
    `wifi-link` does not fire on a sleeping speaker and `thresholds.wifi_link` stays 20.
 5. **The report's delivery record** (section 13, point 5) is one new field in `state.json`, written
    in the same atomic write as the rest.
+
+## 17. Amendment of 2026-12-24: signal graphs, channel graphs, access point names
+
+The owner asked for graphs in the report mail and approved their look on a mock-up drawn from real
+samples. Where this section and section 9.3 differ for the HTML mail, this section holds; the plain
+text of 9.3 and the command of 9.4 stay, with the additions named here.
+
+### 17.1 What the owner decided
+
+- Graphs of the signal strength per speaker, green to orange to red as it gets weaker; errors marked
+  clearly over the time span; an HTML mail that reads well on phone, tablet and desktop.
+- Extra graphs for a channel change.
+- Access point names from the name service where possible, and by hand in the settings. Both are
+  possible at once, and the entry made by hand wins.
+
+### 17.2 The HTML mail
+
+Tables with background colours and inline styles only: no image, SVG, script or web font. Order: a
+summary card (one line per speaker), the legend, one card per speaker. Speakers that lost minutes
+yesterday come first, most lost first, then the weaker signal first. A speaker card holds:
+
+1. Name, badge (DROPOUTS, WEAK SIGNAL or OK, in words), yesterday's median signal in dBm with its
+   level in words, the weakest reading, and the minutes without Wi-Fi yesterday and in the window.
+2. **Yesterday:** one column per local hour, height and colour from the hour's median signal; under it
+   a row of event marks and a row showing the channel and access point of each hour.
+3. **The window (default 7 days):** days as rows, hours as cells, coloured by the hour's median signal;
+   an error replaces the colour with its own mark; the day's median stands at the end of the row.
+4. **Channel and access point:** one lane per link over the whole window, with its share of the time
+   and the count of changes in the heading. A speaker that kept one link gets one line of text.
+5. **What happened:** per day, one line per bad spell (hits at most 10 minutes apart) and one line per
+   link change; from three changes on one day, a single line with the count and the links. A change
+   of access point on the same channel says so. The caps of 9.3 (8 lines a day, then `+N more`) hold.
+
+The day table of 9.3 stays in the plain text and is not in the HTML mail.
+
+| Level     | Default limit  | Colour    |
+|-----------|----------------|-----------|
+| good      | -65 or better  | `#1f8a3b` |
+| fair      | -66 to -70     | `#f5c02c` |
+| weak      | -71 to -76     | `#ee7420` |
+| very weak | -77 or worse   | `#b3202a` |
+
+The limits are config keys, refused at load unless they fall in that order. The four steps were
+checked for colour-blind readers; a scale of five steps failed that check. Marks: a cross on black
+(white in dark mode) for no Wi-Fi, an exclamation mark on violet for on Wi-Fi without an answer, two
+arrows for a changed link, a question mark on grey for no ssh login, a dash on light grey for no
+samples. Colour is never the only carrier: heights, marks and words say the same. Link colours avoid
+the signal colours, belong to the link, and are the same for every speaker of one mail.
+
+### 17.3 Signal in the fold
+
+The hourly and daily medians come from a count per whole dBm value, clamped to a fixed range, never
+from a list of readings, so section 11's bound stands: the counts have a fixed size per open hour and
+day. A lane segment is a run of one link; runs per speaker are capped, and past the cap the lanes are
+drawn per hour (the hour's most used link), so a speaker that hops every minute cannot grow the page.
+
+The page for 8 speakers and 7 days must stay under the size at which a mail service cuts a message;
+the plan names that size with its source and a test holds the worst case under it.
+
+### 17.4 Names for the access points
+
+A sample names the access point by its radio address (BSSID). The name shown is the first of:
+
+1. the entry for that radio address in `[watchdog.wifi.access_points]`;
+2. the reverse DNS name, first label only, of the LAN neighbour that owns the radio address;
+3. the short form (the last byte of the address).
+
+The owner of a radio address is the neighbour whose LAN address shares its first five bytes, or
+all but the local bit of the first, and whose last byte is the nearest at or below it within a small
+distance. This rests on how one make numbers its radios (inferred from one site's addresses and
+bands, not confirmed at the devices). When two neighbours fit equally, or none fits, the short form
+is shown: a missing name is better than a wrong one. `access_point_dns = false` switches step 2 off.
+
+Neighbours come from the host's own neighbour table. When a radio address finds no owner there, the
+report sends one small datagram to each address of the host's own subnet, at most a /24, so the
+kernel learns the neighbours, and reads the table once more; at most once per report. The lookup is
+bounded in time as a whole, runs outside any lock, and its failure leaves the short form and never
+delays or stops a report. A DNS name is untrusted text: control characters are refused, the length
+is capped, and the renderers escape it.

@@ -74,7 +74,7 @@ def _sample(device_id: str = SPEAKER_1, ts: int = MINUTE, **changes: Any) -> Sam
         reachable=True,
         ssh_outcome=SshOutcome.OK,
         connected=True,
-        bssid="f0:f0:00:00:00:5f",
+        bssid="f0:f0:00:00:00:1f",
         ssid="Example-SSID",
         freq_mhz=5300,
         signal_dbm=-61,
