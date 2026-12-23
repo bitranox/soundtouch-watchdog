@@ -34,7 +34,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `domain/{repair,short_repair,repair_choice}`                                   | Plan the preset repair of one account, or say why there is none, and choose the one to make      |
 | `domain/{account_view,presence,account_repair,account_report}`                 | What preset repairs remember between passes (quiet period, windows, latch) and their report      |
 | `domain/{clock_repair,clock_report}`                                           | Plan and judge the clock repair over ssh, and its report                                         |
-| `domain/ahead_note.py`                                                         | How long a repair, a press or a view has held something while the host's clock was wrong          |
+| `domain/ahead_note.py`                                                         | How long a repair, a press or a view has held something while the host's clock was wrong         |
 | `domain/{wedge_choice,wedge_repair,wedge_notes,wedge_report}`                  | Choose, judge, note and report the POWER press of a speaker stuck in setup                       |
 | `domain/wifi.py`                                                               | Pure Wi-Fi rules: the probe command, reading `iw` output, one sample, the set of Wi-Fi speakers  |
 | `domain/{errors,enums,text,shell,repair_types,repair_message}`                 | Shared values: typed errors, enums, cleaning of reported text, how a command ended               |
@@ -42,6 +42,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `application/{watch_pass,site,check,state}.py`                                 | One pass: read the site, classify, fold and save under the state lock; `check` reads only        |
 | `application/{serve,delivery,floor_gate,pass_guard}.py`                        | The serve loop: schedule passes, deliver through every notifier, apply floors and deadlines      |
 | `application/{account_repair,clock_repair,wedge_repair,repair_budget}.py`      | The repair steps a pass runs under the state lock, each inside its own time budget               |
+| `application/confirm_clock.py`                                                 | How much of each alert's confirm hold is left, in the time that passed, however the clock is set |
 | `application/{accept,repair_command,repair_reset,release_speaker}.py`          | The owner's commands that write the state file, under the same lock and deadline as a pass       |
 | `application/{sampler,wifi_set}.py`                                            | The Wi-Fi sampler thread and the set of Wi-Fi speakers each pass records                         |
 | `application/{self_check,install_service,install_refusals,install_verdict}.py` | `self-check`, and `install-service` with its refusals and its verdict on the started unit        |

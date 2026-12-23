@@ -21,6 +21,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   0.4.5 does not know there: a rollback then sets the file aside and starts with an empty state, so
   every last-known-good, repair window and latch is forgotten. A state file without the key loads in
   0.4.5.
+- A host clock that is set while an alert waits out `alerts.confirm_hold_s` no longer ends that wait
+  early: `serve` measures the wait in the time that passed. A fault found while the clock was behind
+  was confirmed as soon as the clock was set right, and a first repair or POWER press could come
+  with it. A wait that began before a restart of `serve` is still taken as the state file has it.
+  The state file does not change.
 
 ## [0.4.5] - 2026-12-22
 

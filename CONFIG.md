@@ -936,9 +936,16 @@ own time: a button lost while another waits is never counted from before the pas
 What the watchdog cannot see is a jump forward of a clock that starts to run ahead, was already
 behind when the repair was made, passed the repair's own time while it was behind, or is set forward
 and still reads before that time: the next repair can then come too early, by at most the size of the
-jump. The moment an alert is confirmed (`alerts.confirm_hold_s`) is not covered: a clock that is
-behind by more than that hold while a fault is new confirms it as soon as the clock is right again,
-and a first POWER press waits for nothing else.
+jump.
+
+An alert's confirm hold (`alerts.confirm_hold_s`), which a first repair or POWER press waits for too,
+is measured by `serve` in the time that passed, so a host clock set forward or back meanwhile
+neither ends it early nor stretches it by more than the time to the next pass. What `serve` measured
+ends with its process: a hold that began before a restart is taken as the state file has it, so a
+clock that was behind before the restart and is right after it can still end that hold early. The
+`repair` command is a process of its own and reads the state file too: run after the clock was set
+right and before the next pass of `serve`, it can take a hold for over that is not. Time the host
+spends suspended does not count, so a hold goes on for what was left of it after the host wakes.
 
 What it needs, each refused at load or at start (exit 78) otherwise:
 

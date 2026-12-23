@@ -171,7 +171,9 @@ class Rig:
         deadline: ProcessDeadline | None = None,
         heartbeat: Heartbeat | None = None,
         store: StateStore | None = None,
+        holds: bool = False,
     ) -> ServeLoop:
+        # ``holds``: the seconds that end a confirm hold pass with the wall clock's.
         config = serve_config(self.settings, notifiers=[n.name for n in notifiers])
         if lock_wait_s is not None:
             config = replace(config, lock_wait_s=lock_wait_s)
@@ -184,7 +186,8 @@ class Rig:
             heartbeat=heartbeat,
         )
         if deadline is None:
-            deadline = ProcessDeadline(timers=self.timers, exit_process=self.exits.append, monotonic=self.monotonic)
+            monotonic = self.clock.monotonic if holds else self.monotonic
+            deadline = ProcessDeadline(timers=self.timers, exit_process=self.exits.append, monotonic=monotonic)
         return ServeLoop(ports, config, seams=ServeSeams(lock=lock, deadline=deadline))
 
     def state(self) -> StoredState:
@@ -308,7 +311,7 @@ def test_a_held_alert_is_rechecked_once_its_hold_ends(
     rig = _rig(home_site, tmp_path, hold_s=300)
     home_site.service_up = False
     ntfy = SpyNotifier("ntfy")
-    rig.loop(ntfy).run(ClockedStop(rig.clock, waits=4))
+    rig.loop(ntfy, holds=True).run(ClockedStop(rig.clock, waits=4))
     # service-down reaches its threshold of 3 at 1200, is held for 300 s, and confirmed at 1500.
     assert _passes(caplog) == [("station", 0), ("site", 600), ("site", 1200), ("recheck", 1500), ("site", 1800)]
     assert [message.urgent for message in ntfy.sent] == [True]
@@ -326,7 +329,7 @@ def test_a_held_notifier_failing_key_is_rechecked_too(
     twice = NotifierHealth.empty().after(failed, configured=names).after(failed, configured=names)
     rig.save(lambda s: replace(s, notifier_health=twice))
     email, ntfy = SpyNotifier("email", fails_with="refused"), SpyNotifier("ntfy")
-    rig.loop(email, ntfy).run(ClockedStop(rig.clock, waits=3))
+    rig.loop(email, ntfy, holds=True).run(ClockedStop(rig.clock, waits=3))
     # The first pass's delivery is email's third failure; the next pass holds notifier-failing,
     # and the recheck at the end of its hold sends it through the notifier that works.
     assert _passes(caplog) == [("station", 0), ("site", 600), ("recheck", 900), ("site", 1200)]
@@ -350,7 +353,7 @@ def test_a_failed_recheck_keeps_the_site_cadence(
             raise RuntimeError("the recheck could not open the site")
         return opener(rig.settings)
 
-    rig.loop(SpyNotifier("ntfy"), open_site=open_site).run(ClockedStop(rig.clock, waits=4))
+    rig.loop(SpyNotifier("ntfy"), open_site=open_site, holds=True).run(ClockedStop(rig.clock, waits=4))
     assert opened == [0, 600, 1200, 1500, 1800]
     assert [r.__dict__["pass_kind"] for r in _failures(caplog)] == ["recheck"]
     assert _passes(caplog) == [("station", 0), ("site", 600), ("site", 1200), ("site", 1800)]

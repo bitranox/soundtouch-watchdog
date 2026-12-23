@@ -39,7 +39,7 @@ from soundtouch_watchdog.adapters.config.watchdog import (
 )
 from soundtouch_watchdog.adapters.memory.account_fixtures import SERVICE, TARGET, account_site
 from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTimers, SpyNotifier
-from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, ManualMonotonic
+from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state import FileStateStore, state_store_opener
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
@@ -257,7 +257,7 @@ class Rig:
             clock=self.clock,
             key_presser=key_presser_for(self.settings, transport=self.site.transport()),
         )
-        deadline = ProcessDeadline(timers=RecordingTimers(), exit_process=_no_exit, monotonic=ManualMonotonic())
+        deadline = ProcessDeadline(timers=RecordingTimers(), exit_process=_no_exit, monotonic=self.clock.monotonic)
         seams = ServeSeams(deadline=deadline, repair_wait=self.waited.append)
         loop = ServeLoop(ports, serve_config(self.settings, notifiers=["ntfy"]), seams=seams)
         loop.run(ClockedStop(self.clock, waits=passes - 1))

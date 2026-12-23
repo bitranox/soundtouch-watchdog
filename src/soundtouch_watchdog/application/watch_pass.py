@@ -107,6 +107,7 @@ if TYPE_CHECKING:
     from ..domain.wedge_report import WedgeReport
     from .account_repair import AccountRepairPorts, AccountRepairResult
     from .clock_repair import ClockRepairPorts
+    from .confirm_clock import ConfirmClock
     from .pass_guard import PassGuard
     from .ports import StateStore
     from .site import SiteAccess
@@ -308,6 +309,8 @@ class PassPorts:
             run waits its settle too); ``None`` runs every plan as a dry run, waiting with
             ``time.sleep``.
         wifi_set: What writes the set of Wi-Fi speakers; ``None`` while sampling is off.
+        confirm_clock: What ``serve`` remembers of each alert's confirm hold from pass to pass, so a
+            host clock set in between neither ends nor stretches it; ``None`` takes a hold as stored.
     """
 
     guard: PassGuard | None = None
@@ -315,6 +318,7 @@ class PassPorts:
     account_repair: AccountRepairPorts | None = None
     wedge_repair: WedgePorts | None = None
     wifi_set: WifiSetRecorder | None = None
+    confirm_clock: ConfirmClock | None = None
 
 
 def run_pass(
@@ -369,7 +373,12 @@ def run_pass(
             interrupt_stale(loaded.clock_repairs), now=now, window_s=config.clock_repair.window_s
         )
         account_repairs = loaded.account_repairs.with_times_ahead_noted(now=now)
-        prior = dataclasses.replace(loaded, clock_repairs=clock_repairs, account_repairs=account_repairs)
+        # Both repair steps and the fold read the holds from here, so none of them sees a jump of the clock.
+        confirm_clock = ports.confirm_clock
+        watch = loaded.watch
+        if confirm_clock is not None:
+            watch = dataclasses.replace(watch, keys=confirm_clock.restated(watch.keys, now=now))
+        prior = dataclasses.replace(loaded, watch=watch, clock_repairs=clock_repairs, account_repairs=account_repairs)
         probe_stations = _probes_stations(kind, prior.watch.keys)
         site = read_site(
             access,
@@ -417,6 +426,8 @@ def run_pass(
         )
         judged = _judge(repaired, findings, this)
         store.save(judged.state)
+        if confirm_clock is not None:
+            confirm_clock.remember(judged.state.watch.keys, now=now)
         duration_s = time.monotonic() - started
     return PassOutcome(
         kind=kind,

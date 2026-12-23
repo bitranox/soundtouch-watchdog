@@ -42,7 +42,7 @@ from soundtouch_watchdog.adapters.memory.account_fixtures import (
     stored_body,
 )
 from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTimers, SimulatedKill, SpyNotifier
-from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, ManualMonotonic
+from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state import FileStateStore, state_store_opener
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
@@ -130,7 +130,7 @@ class Rig:
             clock=self.clock,
             repair_writer=writer_for(self.settings, transport=self.site.transport()),
         )
-        deadline = ProcessDeadline(timers=self.timers, exit_process=self.exits.append, monotonic=ManualMonotonic())
+        deadline = ProcessDeadline(timers=self.timers, exit_process=self.exits.append, monotonic=self.clock.monotonic)
         chosen = None if lock is None else lock(store)
         seams = ServeSeams(lock=chosen, deadline=deadline, repair_wait=wait or self.waited.append)
         return ServeLoop(ports, serve_config(self.settings, notifiers=["ntfy"]), seams=seams)
@@ -353,7 +353,7 @@ def test_the_loop_serve_builds_sleeps_the_settle_out_though_a_stop_came_in_it(tm
         open_site=open_site,
         open_state_store=state_store_opener(clock=rig.clock),
         clock=rig.clock,
-        deadline=ProcessDeadline(timers=rig.timers, exit_process=rig.exits.append, monotonic=ManualMonotonic()),
+        deadline=ProcessDeadline(timers=rig.timers, exit_process=rig.exits.append, monotonic=rig.clock.monotonic),
         makers=ServeMakers(repair_writer=lambda chosen: writer_for(chosen, transport=transport)),
     )
     loop = build(short, notifiers=[SpyNotifier("ntfy")])

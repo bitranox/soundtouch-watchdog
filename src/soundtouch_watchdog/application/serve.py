@@ -183,6 +183,7 @@ from ..domain.text import describe_exception, scrubbed_traceback, without_url_se
 from ..domain.wedge_report import mark_wedge_reported
 from .account_repair import AccountRepairPorts
 from .clock_repair import ClockRepairPorts
+from .confirm_clock import ConfirmClock
 from .delivery import deliver_each
 from .floor_gate import FloorKind, FloorPolicy, Floors, floors_after, gate
 from .pass_guard import LOCK_WAIT_SLICE_S, LockWait, PassGuard, ProcessDeadline, SiteWaves
@@ -368,7 +369,8 @@ class ServeSeams:
 
     Attributes:
         lock: The state lock; ``None`` takes the store's own.
-        deadline: The deadline's timer factory, exit function and working-time clock.
+        deadline: The deadline's timer factory, exit function and working-time clock; each alert's
+            confirm hold is measured on that clock from pass to pass too (:mod:`.confirm_clock`).
         repair_wait: Sleeps an account repair's settle. A plain sleep, never the stop event's
             wait: a stop asked for during the settle must not cut it short.
     """
@@ -666,6 +668,7 @@ class ServeLoop:
         self._lock: StateLock = chosen.lock if chosen.lock is not None else ports.store.lock
         self._deadline = chosen.deadline
         self._repair_wait = chosen.repair_wait
+        self._confirm_clock = ConfirmClock(chosen.deadline.monotonic)
         # Health is watched only where something is sent: a silent notifier's streak never ends.
         self._configured = config.passes.routing.heard_from()
         self._delivery_s = sum(notifier.budget_s for notifier in ports.notifiers)
@@ -1034,6 +1037,7 @@ class ServeLoop:
                     account_repair=accounts,
                     wedge_repair=presses,
                     wifi_set=self._wifi_set,
+                    confirm_clock=self._confirm_clock,
                 ),
             )
 

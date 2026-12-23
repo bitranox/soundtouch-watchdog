@@ -72,7 +72,8 @@ class KeyState:
         last_alert_at: Epoch seconds of the latest delivered alert; ``None`` when there was none.
             Never inferred from 0: a clock that starts at 0 would otherwise lose the first alert.
         confirm_at: Epoch seconds from which a pass that still finds the fault sends its alert;
-            ``None`` while no alert is being held for confirmation.
+            ``None`` while no alert is being held for confirmation. ``serve`` states it anew when
+            the host's clock was set since the pass before (``application/confirm_clock.py``).
         cleared_at: Epoch seconds of the pass that saw an alerted fault gone; the recovery is
             owed until it is delivered. ``None`` while the fault stands.
         due_at: Epoch seconds the alert first fell due while no notifier has taken it yet; ``None``
