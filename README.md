@@ -127,8 +127,8 @@ for one watchdog command, such as `check` or `accept`, is in its `--help`.
 | Code | Name | Usage |
 |---|---|---|
 | 0 | `SUCCESS` | Command completed successfully |
-| 1 | `GENERAL_ERROR` | Unhandled exception, general failure |
-| 2 | `FILE_NOT_FOUND` | Attachment or file not found; also click's usage error (bad option value, malformed `--set`, invalid `--profile` name) |
+| 1 | `GENERAL_ERROR` | The answer is no, such as findings in `check`; for the configuration and mail commands, a general failure |
+| 2 | `FILE_NOT_FOUND` | Attachment or file not found; an unexpected error; also click's usage error (bad option value, malformed `--set`, invalid `--profile` name) |
 | 13 | `PERMISSION_DENIED` | Cannot write to target directory |
 | 22 | `INVALID_ARGUMENT` | Invalid CLI argument or section not found |
 | 69 | `SMTP_FAILURE` | SMTP delivery failed |

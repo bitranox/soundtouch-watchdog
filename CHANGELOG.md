@@ -26,6 +26,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   was confirmed as soon as the clock was set right, and a first repair or POWER press could come
   with it. A wait that began before a restart of `serve` is still taken as the state file has it.
   The state file does not change.
+- An unexpected error (a defect in the program) ends with exit code 2, "could not run", instead of 1. 1 means
+  "findings" or "no" here, so a script reading only the exit code took a crash for a result.
 
 ## [0.4.5] - 2026-12-22
 
