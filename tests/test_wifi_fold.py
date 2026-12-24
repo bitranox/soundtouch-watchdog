@@ -1,0 +1,365 @@
+"""The fold from stored samples to the daily report's records."""
+
+from __future__ import annotations
+
+import tracemalloc
+from datetime import date, timedelta
+from typing import TYPE_CHECKING
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from wifi_samples import (
+    ATTIC_5,
+    DAY,
+    HALL_2,
+    HALL_5,
+    SPEAKER,
+    at,
+    folded,
+    lost,
+    reading,
+    rules,
+    silent,
+)
+
+from soundtouch_watchdog.domain.wifi import SshOutcome
+from soundtouch_watchdog.domain.wifi_fold import RUNS_KEPT, fold_speaker, ranked
+from soundtouch_watchdog.domain.wifi_report import (
+    OTHER_LINKS,
+    HourState,
+    Link,
+    LinkRun,
+    LinkShare,
+    Reading,
+    SignalLevel,
+    SignalLimits,
+    by_clock_hour,
+    coarser_runs,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+SPRING, AUTUMN = date(2026, 3, 29), date(2026, 10, 25)
+DAY_BEFORE = DAY - timedelta(days=1)
+
+
+# --- one hour, one state ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("seen", "state"),
+    [
+        ([], HourState.NO_SAMPLES),
+        ([reading(at("08:00"))], HourState.OK),
+        ([reading(at("08:00")), reading(at("08:01"), outcome=SshOutcome.REFUSED, link=None)], HourState.NO_LOGIN),
+        (
+            [
+                reading(at("08:00")),
+                reading(at("08:01"), outcome=SshOutcome.REFUSED, link=None),
+                reading(at("08:02"), link=ATTIC_5),
+            ],
+            HourState.CHANGED,
+        ),
+        ([reading(at("08:00")), reading(at("08:01"), link=ATTIC_5), silent(at("08:02"))], HourState.SILENT),
+        ([silent(at("08:00")), lost(at("08:01")), reading(at("08:02"))], HourState.LOST),
+    ],
+    ids=["none", "ok", "no-login", "changed", "silent", "lost"],
+)
+def test_a_cell_shows_the_worst_thing_its_hour_held(seen: list[Reading], state: HourState) -> None:
+    # The first sample of the day keeps the speaker in the report when the hour under test has none.
+    cells = folded([reading(at("00:00")), *seen]).last_day.cells
+    assert cells[8].state == state
+    assert (cells[8].hour, cells[7].state, cells[9].state) == (8, HourState.NO_SAMPLES, HourState.NO_SAMPLES)
+
+
+@pytest.mark.parametrize("outcome", [SshOutcome.HOSTKEY, SshOutcome.REFUSED, SshOutcome.UNUSABLE])
+def test_a_login_that_failed_is_never_a_dropout(outcome: SshOutcome) -> None:
+    day = folded([reading(at("08:00"), outcome=outcome, link=None, reachable=False, error="no route")]).last_day
+    assert (day.lost, day.silent, day.no_login) == (0, 0, 1)
+    assert (day.login_error, day.login_error_at) == ("no route", "08:00")
+
+
+def test_the_days_first_login_error_is_kept_whole_and_safe() -> None:
+    fix = "host key changed; run: ssh-keygen -R 192.0.2.21 " + "x" * 340
+    seen = [
+        reading(at("08:00"), outcome=SshOutcome.HOSTKEY, link=None, error=f"{fix}{chr(27)}"),
+        reading(at("08:01"), outcome=SshOutcome.REFUSED, link=None, error="another"),
+    ]
+    assert folded(seen).last_day.login_error == fix
+
+
+def test_a_login_error_without_text_names_its_kind() -> None:
+    assert folded([reading(at("08:00"), outcome=SshOutcome.REFUSED, error=None)]).last_day.login_error == "refused"
+
+
+# --- the signal ---------------------------------------------------------------------------------
+
+
+@given(st.lists(st.integers(min_value=-110, max_value=0), min_size=1, max_size=60))
+def test_the_median_is_the_weaker_middle_reading(signals: list[int]) -> None:
+    seen = [reading(at("08:00") + 60 * i, signal_dbm=dbm) for i, dbm in enumerate(signals)]
+    day = folded(seen).last_day
+    ordered = sorted(signals)
+    assert day.median_dbm == day.cells[8].median_dbm == ordered[(len(ordered) - 1) // 2]
+    assert day.weakest_dbm == ordered[0]
+
+
+def test_a_reading_out_of_range_counts_at_the_nearer_end() -> None:
+    day = folded([reading(at("08:00"), signal_dbm=-4000), reading(at("09:00"), signal_dbm=12)]).last_day
+    assert (day.weakest_dbm, day.cells[8].median_dbm, day.cells[9].median_dbm) == (-110, -110, 0)
+
+
+def test_an_hour_without_a_reading_has_no_median() -> None:
+    day = folded([lost(at("08:00"))]).last_day
+    assert (day.median_dbm, day.weakest_dbm, day.cells[8].median_dbm, day.cells[8].link) == (None, None, None, None)
+
+
+# --- days ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("day", "expected", "hours"),
+    [
+        (DAY, 1440, list(range(24))),
+        (SPRING, 1380, [0, 1, *range(3, 24)]),
+        (AUTUMN, 1500, [0, 1, 2, 2, *range(3, 24)]),
+    ],
+    ids=["plain", "clock-forward", "clock-back"],
+)
+def test_a_day_is_as_long_as_it_really_was(day: date, expected: int, hours: list[int]) -> None:
+    row = folded([reading(at("23:59", day))], last=day).last_day
+    assert (row.expected, [cell.hour for cell in row.cells]) == (expected, hours)
+    assert row.cells[-1].state == HourState.OK
+
+
+def test_the_two_runs_of_an_hour_the_clock_ran_through_twice_share_one_column() -> None:
+    first = at("02:30", AUTUMN)
+    seen = [reading(first, signal_dbm=-60), lost(first + 60), reading(first + 3600, signal_dbm=-72, link=ATTIC_5)]
+    columns = by_clock_hour(folded(seen, last=AUTUMN).last_day.cells)
+    twice = columns[2]
+    assert twice is not None
+    assert (len(columns), twice.state, twice.median_dbm, twice.link) == (24, HourState.LOST, -72, HALL_5)
+
+
+def test_an_hour_the_clock_skipped_has_an_empty_column() -> None:
+    columns = by_clock_hour(folded([reading(at("12:00", SPRING))], last=SPRING).last_day.cells)
+    assert [hour for hour, cell in enumerate(columns) if cell is None] == [2]
+
+
+def test_every_day_of_the_window_gets_a_row_and_midnight_starts_the_next() -> None:
+    seen = [reading(at("23:59", DAY_BEFORE)), reading(at("00:00"))]
+    days = folded(seen, days=3).days
+    assert [(row.window.day.day, row.samples) for row in days] == [(2, 0), (3, 1), (4, 1)]
+
+
+def test_samples_outside_the_window_are_not_counted() -> None:
+    after = at("23:59") + 60
+    assert folded([reading(at("00:00") - 60), reading(at("00:00")), reading(after)]).last_day.samples == 1
+    assert fold_speaker(SPEAKER, [reading(at("00:00") - 60), reading(after)], rules=rules()) is None
+
+
+def test_a_speaker_shows_its_latest_name_and_address() -> None:
+    seen = [reading(at("08:00")), reading(at("09:00"), name=f"Speaker B{chr(27)}", ip="192.0.2.22")]
+    report = folded(seen)
+    assert (report.name, report.address) == ("Speaker B", "192.0.2.22")
+
+
+def test_a_speaker_without_a_printable_name_shows_its_id() -> None:
+    assert folded([reading(at("08:00"), name=chr(27))]).name == SPEAKER
+
+
+# --- spans and spells ---------------------------------------------------------------------------
+
+
+def test_hits_five_minutes_apart_are_one_dropout_and_six_minutes_apart_are_two() -> None:
+    seen = [lost(at("08:00")), lost(at("08:05")), lost(at("08:11"))]
+    day = folded(seen).last_day
+    assert [(span.start, span.end, span.minutes, span.lost) for span in day.lost_spans] == [
+        ("08:00", "08:05", 6, 2),
+        ("08:11", "08:11", 1, 1),
+    ]
+    assert (day.lost, day.lost_span_count) == (3, 2)
+
+
+def test_a_spell_joins_dropouts_and_silence_up_to_ten_minutes_apart() -> None:
+    seen = [lost(at("08:00")), silent(at("08:10")), lost(at("08:21"))]
+    day = folded(seen).last_day
+    assert [(spell.start, spell.end, spell.lost, spell.silent) for spell in day.spells] == [
+        ("08:00", "08:10", 1, 1),
+        ("08:21", "08:21", 1, 0),
+    ]
+    assert [(span.start, span.silent) for span in day.silent_spans] == [("08:10", 1)]
+    assert day.spell_count == 2
+
+
+def test_hits_in_consecutive_samples_join_whatever_the_interval() -> None:
+    seen = [lost(at("08:00")), lost(at("09:00")), lost(at("11:00"))]
+    day = folded(seen, interval_s=3600).last_day
+    assert [(span.start, span.end, span.minutes) for span in day.lost_spans] == [
+        ("08:00", "09:00", 120),
+        ("11:00", "11:00", 60),
+    ]
+
+
+def test_the_first_eight_events_of_a_day_are_kept_and_the_rest_counted() -> None:
+    seen: list[Reading] = []
+    for hour in range(10):
+        link = HALL_2 if hour % 2 else HALL_5
+        seen += [
+            lost(at(f"{hour:02d}:00")),
+            silent(at(f"{hour:02d}:20")),
+            reading(at(f"{hour:02d}:40"), link=link),
+        ]
+    day = folded(seen).last_day
+    kept = (day.lost_spans, day.silent_spans, day.spells, day.changes)
+    assert [len(events) for events in kept] == [8, 8, 8, 8]
+    assert (day.lost_span_count, day.silent_span_count, day.spell_count) == (10, 10, 20)
+    assert day.lost_spans[-1].start == "07:00"
+
+
+# --- the radio ----------------------------------------------------------------------------------
+
+
+def test_a_change_of_channel_or_access_point_is_seen_across_a_dropout_and_midnight() -> None:
+    seen = [
+        reading(at("23:58", DAY_BEFORE), link=HALL_5),
+        lost(at("23:59", DAY_BEFORE)),
+        reading(at("00:00"), link=ATTIC_5),
+        reading(at("00:01"), link=HALL_2),
+        reading(at("00:02"), link=HALL_2),
+    ]
+    before, day = folded(seen, days=2).days
+    assert (before.change_count, before.last_change_at) == (0, "")
+    assert [(change.at, change.before, change.after) for change in day.changes] == [
+        ("00:00", HALL_5, ATTIC_5),
+        ("00:01", ATTIC_5, HALL_2),
+    ]
+    assert (day.change_count, day.last_change_at) == (2, "00:01")
+    assert day.links == (LinkShare(link=HALL_2, samples=2), LinkShare(link=ATTIC_5, samples=1))
+
+
+def test_the_sample_before_the_window_tells_the_first_change() -> None:
+    day = folded([reading(at("00:00") - 60, link=HALL_2), reading(at("00:00"), link=HALL_5)]).last_day
+    assert [(change.at, change.before) for change in day.changes] == [("00:00", HALL_2)]
+    assert day.cells[0].state == HourState.CHANGED
+
+
+def test_failed_transmits_add_up_across_resets_from_the_sample_before_the_window() -> None:
+    counts = [100, 130, None, 140, 5, 7]
+    seen = [reading(at("00:00") + 60 * (i - 1), tx_failed=count) for i, count in enumerate(counts)]
+    day = folded(seen).last_day
+    assert (day.tx_failed, day.resets) == (30 + 10 + 5 + 2, 1)
+
+
+def test_the_first_counter_ever_seen_adds_nothing() -> None:
+    assert folded([reading(at("08:00"), tx_failed=5000)]).last_day.tx_failed == 0
+
+
+def test_radios_past_the_twelfth_count_as_others() -> None:
+    links = [Link(f"00:00:5e:00:53:{i:02x}", 5300) for i in range(15)]
+    seen = [reading(at("08:00") + 60 * i, link=link) for i, link in enumerate(links)]
+    day = folded(seen).last_day
+    assert len(day.links) == 13
+    assert day.links[0] == LinkShare(link=OTHER_LINKS, samples=3)
+    assert day.change_count == 12
+
+
+# --- the lanes ----------------------------------------------------------------------------------
+
+
+def test_the_runs_cover_the_window_and_hold_a_radio_through_a_short_gap() -> None:
+    seen = [
+        reading(at("06:00"), link=HALL_5),
+        reading(at("06:11"), link=HALL_5),
+        reading(at("06:22"), link=HALL_2),
+        reading(at("06:34"), link=HALL_2),
+    ]
+    runs = folded(seen).runs
+    assert runs == (
+        LinkRun(None, 6 * 3600),
+        LinkRun(HALL_5, 22 * 60),
+        LinkRun(HALL_2, 60),
+        LinkRun(None, 11 * 60),
+        LinkRun(HALL_2, 60),
+        LinkRun(None, 24 * 3600 - 6 * 3600 - 35 * 60),
+    )
+
+
+def _hopping(hops: int, *, every_s: int) -> Iterator[Reading]:
+    for hop in range(hops):
+        yield reading(at("00:00") + hop * every_s, link=HALL_2 if hop % 2 else HALL_5)
+
+
+def test_as_many_runs_as_the_cap_are_kept_and_one_more_is_drawn_hour_by_hour() -> None:
+    # The rest of the day after the last sample is one run more.
+    kept = folded(_hopping(RUNS_KEPT - 1, every_s=600))
+    coarse = folded(_hopping(RUNS_KEPT, every_s=600))
+    assert (len(kept.runs), kept.runs[0]) == (RUNS_KEPT, LinkRun(HALL_5, 600))
+    assert all(run.seconds % 3600 == 0 for run in coarse.runs)
+    assert sum(run.seconds for run in kept.runs) == sum(run.seconds for run in coarse.runs) == 24 * 3600
+
+
+def test_lanes_get_coarser_only_as_far_as_the_limit_asks() -> None:
+    # Forty minutes of each hour on its own radio, the rest on the other one: 25 runs, 24 when drawn
+    # by the hour, and one by two hours, where the two tie and the radio used first is shown.
+    tens = [(hour, ten) for hour in range(24) for ten in range(6)]
+    report = folded(
+        reading(at(f"{hour:02d}:{ten}0"), link=HALL_2 if (hour + ten // 4) % 2 else HALL_5) for hour, ten in tens
+    )
+    assert len(report.runs) > 24
+    assert coarser_runs(report, limit=len(report.runs)) == report.runs
+    assert [run.seconds for run in coarser_runs(report, limit=24)] == [3600] * 24
+    assert coarser_runs(report, limit=23) == (LinkRun(HALL_5, 24 * 3600),)
+
+
+# --- order, levels, memory ----------------------------------------------------------------------
+
+
+def test_the_speaker_that_needs_attention_comes_first() -> None:
+    names = {
+        "ok": [reading(at("08:00"), name="ok")],
+        "weak": [reading(at("08:00"), name="weak", signal_dbm=-80)],
+        "gone": [reading(at("08:00", DAY_BEFORE), name="gone")],
+        "lost-1": [lost(at("08:00"))],
+        "lost-2": [lost(at("08:00")), lost(at("08:01"))],
+    }
+    reports = [fold_speaker(name, seen, rules=rules(days=2)) for name, seen in names.items()]
+    order = ranked([report for report in reports if report is not None])
+    assert [report.device_id for report in order] == ["lost-2", "lost-1", "gone", "weak", "ok"]
+
+
+@pytest.mark.parametrize(
+    ("dbm", "level"),
+    [
+        (-65, SignalLevel.GOOD),
+        (-66, SignalLevel.FAIR),
+        (-70, SignalLevel.FAIR),
+        (-71, SignalLevel.WEAK),
+        (-76, SignalLevel.WEAK),
+        (-77, SignalLevel.VERY_WEAK),
+    ],
+)
+def test_a_level_holds_down_to_its_limit(dbm: int, level: SignalLevel) -> None:
+    assert SignalLimits().level(dbm) == level
+
+
+def _worst(samples: int) -> Iterator[Reading]:
+    # Every sample changes the radio and every third one is a dropout, over one day.
+    for i in range(samples):
+        ts = at("00:00") + i * 86_400 // samples
+        yield lost(ts) if i % 3 == 0 else reading(ts, link=Link(f"00:00:5e:00:53:{i % 40:02x}", 5300))
+
+
+def _peak(samples: int) -> int:
+    folded(_worst(samples))
+    tracemalloc.start()
+    folded(_worst(samples))
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    return peak
+
+
+def test_memory_does_not_grow_with_the_samples() -> None:
+    assert _peak(40_000) < _peak(2_000) + 20_000

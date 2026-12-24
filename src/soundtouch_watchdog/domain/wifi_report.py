@@ -1,0 +1,547 @@
+"""The daily Wi-Fi report as data: what one speaker's link did, day by day and hour by hour.
+
+The fold (:mod:`.wifi_fold`) builds these records from the stored samples; the plain text
+(:mod:`.wifi_report_text`) and the HTML mail render the same records, so the two cannot tell
+different stories. Every list in a record is capped where it is built and carries the count of what
+was left out, so a record's size depends on speakers and days alone, never on samples or events.
+
+Pure: no I/O, no clock.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from enum import StrEnum
+from types import MappingProxyType
+from typing import TYPE_CHECKING
+
+from .wifi import HOUR_S, SshOutcome, link_key
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from datetime import tzinfo
+
+__all__ = [
+    "OTHER_LINKS",
+    "DayRow",
+    "DayWindow",
+    "HourCell",
+    "HourState",
+    "Link",
+    "LinkChange",
+    "LinkRun",
+    "LinkShare",
+    "Reading",
+    "SignalLevel",
+    "SignalLimits",
+    "Span",
+    "SpeakerReport",
+    "WifiReport",
+    "by_clock_hour",
+    "coarser_runs",
+    "day_windows",
+]
+
+_CLOCK_HOURS = 24
+#: The MHz a band's channel numbers count from, by the lowest frequency of the band.
+_BANDS = ((5950, 5950, "6 GHz"), (4900, 5000, "5 GHz"), (0, 2407, "2.4 GHz"))
+_CHANNEL_14_MHZ = 2484
+_CHANNEL_WIDTH_MHZ = 5
+#: How many hours one step of a coarser lane covers, tried in this order.
+_COARSER_HOURS = (1, 2, 3, 4, 6, 8, 12, 24)
+
+
+class SignalLevel(StrEnum):
+    """How good a signal is, in words; the best first."""
+
+    GOOD = "good"
+    FAIR = "fair"
+    WEAK = "weak"
+    VERY_WEAK = "very weak"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SignalLimits:
+    """The weakest reading of each level, in dBm; the settings refuse any other order.
+
+    Attributes:
+        good: The weakest good reading.
+        fair: The weakest fair reading.
+        weak: The weakest weak reading; anything below it is very weak.
+    """
+
+    good: int = -65
+    fair: int = -70
+    weak: int = -76
+
+    def level(self, dbm: int) -> SignalLevel:
+        """The level of one reading.
+
+        Examples:
+            >>> [SignalLimits().level(dbm).value for dbm in (-65, -66, -76, -77)]
+            ['good', 'fair', 'weak', 'very weak']
+        """
+        if dbm >= self.good:
+            return SignalLevel.GOOD
+        if dbm >= self.fair:
+            return SignalLevel.FAIR
+        return SignalLevel.WEAK if dbm >= self.weak else SignalLevel.VERY_WEAK
+
+
+class HourState(StrEnum):
+    """The worst thing one hour held, worst first: a cell shows the first of these that happened.
+
+    Attributes:
+        LOST: The Wi-Fi link was gone in at least one sample.
+        SILENT: The link was up and port 8090 did not answer.
+        CHANGED: The access point or the channel changed.
+        NO_LOGIN: ssh was refused or could not run, so nothing is known of the link.
+        OK: Every sample was fine, on one link.
+        NO_SAMPLES: Nothing was recorded.
+    """
+
+    LOST = "lost"
+    SILENT = "silent"
+    CHANGED = "changed"
+    NO_LOGIN = "no login"
+    OK = "ok"
+    NO_SAMPLES = "no samples"
+
+
+_WORST_FIRST = tuple(HourState)
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Link:
+    """One radio a speaker is linked to: the access point's radio address on one frequency.
+
+    Attributes:
+        bssid: The radio address, lower case.
+        freq_mhz: The channel's frequency.
+    """
+
+    bssid: str
+    freq_mhz: int
+
+    @property
+    def key(self) -> str:
+        """The short name the plain text uses.
+
+        Examples:
+            >>> Link("00:00:5e:00:53:1f", 5300).key, OTHER_LINKS.key
+            ('1f@5300', 'others')
+        """
+        return "others" if self == OTHER_LINKS else str(link_key(self.bssid, self.freq_mhz))
+
+    @property
+    def channel(self) -> int:
+        """The channel number.
+
+        Examples:
+            >>> [Link("", mhz).channel for mhz in (2412, 2484, 5300, 5955)]
+            [1, 14, 60, 1]
+        """
+        if self.freq_mhz == _CHANNEL_14_MHZ:
+            return 14
+        base = next(base for lowest, base, _ in _BANDS if self.freq_mhz >= lowest)
+        return (self.freq_mhz - base) // _CHANNEL_WIDTH_MHZ
+
+    @property
+    def band(self) -> str:
+        """The band in words.
+
+        Examples:
+            >>> [Link("", mhz).band for mhz in (2412, 5300, 5955)]
+            ['2.4 GHz', '5 GHz', '6 GHz']
+        """
+        return next(name for lowest, _, name in _BANDS if self.freq_mhz >= lowest)
+
+
+#: Every link past the number the fold tells apart for one speaker.
+OTHER_LINKS = Link("", 0)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Reading:
+    """What the report takes from one stored sample.
+
+    Attributes:
+        ts: The grid minute, epoch seconds.
+        name: The speaker's name at that minute.
+        ip: The address probed.
+        reachable: Whether port 8090 took a connect.
+        outcome: How the ssh call ended.
+        link: The radio, when the sample names both its address and its frequency.
+        signal_dbm: The signal level.
+        tx_failed: The driver's count of failed transmits since association.
+        error: Why the login failed, when it did.
+    """
+
+    ts: int
+    name: str
+    ip: str
+    reachable: bool
+    outcome: SshOutcome
+    link: Link | None
+    signal_dbm: int | None
+    tx_failed: int | None
+    error: str | None
+
+    @property
+    def state(self) -> HourState:
+        """What this one sample says: a changed link is seen only against the sample before it."""
+        if self.outcome == SshOutcome.LOST:
+            return HourState.LOST
+        if self.outcome != SshOutcome.OK:
+            return HourState.NO_LOGIN
+        return HourState.OK if self.reachable else HourState.SILENT
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DayWindow:
+    """One local day, or what of it the report covers.
+
+    Attributes:
+        day: The local date.
+        start: Epoch seconds of its first moment.
+        end: Epoch seconds of the first moment after it.
+    """
+
+    day: date
+    start: int
+    end: int
+
+    @property
+    def hours(self) -> int:
+        """How many hourly cells it has: 23, 24 or 25 for a whole day."""
+        return -((self.start - self.end) // HOUR_S)
+
+
+def _midnight(day: date, tz: tzinfo | None) -> int:
+    # With no zone, a naive moment is read in the host's own zone.
+    return int(datetime(day.year, day.month, day.day, tzinfo=tz).timestamp())
+
+
+def day_windows(last: date, *, days: int, tz: tzinfo | None) -> tuple[DayWindow, ...]:
+    """The ``days`` complete local days up to and including ``last``, oldest first.
+
+    Args:
+        last: The last day.
+        days: How many days.
+        tz: The zone the days are cut in; ``None`` for the host's own.
+
+    Returns:
+        One window per day, each as long as that day really was.
+
+    Examples:
+        >>> from zoneinfo import ZoneInfo
+        >>> [w.hours for w in day_windows(date(2026, 3, 29), days=2, tz=ZoneInfo("Europe/Vienna"))]
+        [24, 23]
+    """
+    dates = [last - timedelta(days=back) for back in range(days - 1, -1, -1)]
+    return tuple(
+        DayWindow(day=day, start=_midnight(day, tz), end=_midnight(day + timedelta(days=1), tz)) for day in dates
+    )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HourCell:
+    """One hour of one speaker.
+
+    Attributes:
+        hour: The local clock hour it starts in, 0 to 23.
+        state: The worst thing it held.
+        median_dbm: The median signal, the weaker of the two middle readings; ``None`` without one.
+        link: The radio most of its samples were on; ``None`` when none names one.
+    """
+
+    hour: int
+    state: HourState
+    median_dbm: int | None = None
+    link: Link | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Span:
+    """A run of bad samples of one day, hits a few minutes apart joined.
+
+    Attributes:
+        ts: Its first minute, epoch seconds.
+        start: Its first minute as local "HH:MM".
+        end: Its last hit's minute as local "HH:MM".
+        minutes: How long it lasted, both ends included.
+        lost: Minutes in it without Wi-Fi.
+        silent: Minutes in it on Wi-Fi without an answer.
+    """
+
+    ts: int
+    start: str
+    end: str
+    minutes: int
+    lost: int = 0
+    silent: int = 0
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LinkChange:
+    """A speaker moved to another radio.
+
+    Attributes:
+        ts: The minute the new radio was first seen, epoch seconds.
+        at: That minute as local "HH:MM".
+        before: The radio before.
+        after: The radio after.
+    """
+
+    ts: int
+    at: str
+    before: Link
+    after: Link
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LinkShare:
+    """How many samples of a day were on one radio."""
+
+    link: Link
+    samples: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DayRow:
+    """One speaker's local day.
+
+    Attributes:
+        window: The day.
+        cells: Its hours, from its first moment.
+        samples: The samples recorded.
+        expected: The samples a day this long should have.
+        lost: Samples without Wi-Fi.
+        silent: Samples on Wi-Fi without an answer (the text calls them slow).
+        no_login: Samples whose ssh login failed.
+        tx_failed: Failed transmits, summed across counter resets.
+        resets: How often that counter started again.
+        median_dbm: The day's median signal.
+        weakest_dbm: Its weakest reading.
+        links: The radios it was on, the most used first.
+        lost_spans: The dropouts, at most the fold's cap, first to last.
+        lost_span_count: How many dropouts there were in all.
+        silent_spans: The spans without an answer, capped the same way.
+        silent_span_count: How many of those there were in all.
+        spells: Dropouts and missing answers together, joined over a longer gap, capped.
+        spell_count: How many spells there were in all.
+        changes: The changes of radio, capped.
+        change_count: How many changes there were in all.
+        last_change_at: The day's last change as local "HH:MM"; empty without one.
+        login_error: Why the day's first failed login failed; ``None`` without one.
+        login_error_at: Its minute as local "HH:MM".
+    """
+
+    window: DayWindow
+    cells: tuple[HourCell, ...]
+    samples: int
+    expected: int
+    lost: int
+    silent: int
+    no_login: int
+    tx_failed: int
+    resets: int
+    median_dbm: int | None
+    weakest_dbm: int | None
+    links: tuple[LinkShare, ...]
+    lost_spans: tuple[Span, ...]
+    lost_span_count: int
+    silent_spans: tuple[Span, ...]
+    silent_span_count: int
+    spells: tuple[Span, ...]
+    spell_count: int
+    changes: tuple[LinkChange, ...]
+    change_count: int
+    last_change_at: str
+    login_error: str | None
+    login_error_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class LinkRun:
+    """A stretch of time on one radio.
+
+    Attributes:
+        link: The radio; ``None`` while none is known.
+        seconds: How long it lasted.
+    """
+
+    link: Link | None
+    seconds: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SpeakerReport:
+    """One speaker over the whole window.
+
+    Attributes:
+        device_id: Its device id.
+        name: Its latest name in the window.
+        address: Its latest address, which says which of this host's networks it is on.
+        days: Its days, oldest first; the last one is the day the report is for.
+        runs: The radios it was on, in order, covering the window without a gap; hour by hour when
+            it changed too often to keep each stretch.
+    """
+
+    device_id: str
+    name: str
+    address: str
+    days: tuple[DayRow, ...]
+    runs: tuple[LinkRun, ...]
+
+    @property
+    def last_day(self) -> DayRow:
+        """The day the report is for."""
+        return self.days[-1]
+
+    @property
+    def lost(self) -> int:
+        """Samples without Wi-Fi in the whole window."""
+        return sum(day.lost for day in self.days)
+
+    @property
+    def change_count(self) -> int:
+        """Changes of radio in the whole window."""
+        return sum(day.change_count for day in self.days)
+
+    @property
+    def links(self) -> tuple[Link, ...]:
+        """The radios of its lanes, in the order they were first used."""
+        return tuple(dict.fromkeys(run.link for run in self.runs if run.link is not None))
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WifiReport:
+    """The daily report, one block of a mail.
+
+    Attributes:
+        site: The site's name.
+        interval_s: Seconds between two samples, which turns samples into minutes.
+        limits: The signal levels' limits.
+        speakers: The speakers, the one that needs attention first (:func:`.wifi_fold.ranked`).
+        access_points: A name per radio address; a radio without one is shown by its last byte.
+        windows: The days covered, oldest first.
+    """
+
+    site: str
+    interval_s: int
+    limits: SignalLimits
+    windows: tuple[DayWindow, ...]
+    speakers: tuple[SpeakerReport, ...] = ()
+    access_points: Mapping[str, str] = MappingProxyType({})
+
+    def __post_init__(self) -> None:
+        """Freeze the names."""
+        object.__setattr__(self, "access_points", MappingProxyType(dict(self.access_points)))
+
+    @property
+    def day(self) -> date:
+        """The day the report is for: the last one it covers."""
+        return self.windows[-1].day
+
+    @property
+    def lost(self) -> int:
+        """Samples without Wi-Fi on that day, over every speaker."""
+        return sum(speaker.last_day.lost for speaker in self.speakers)
+
+    @property
+    def sampled(self) -> bool:
+        """Whether any speaker has a sample on that day."""
+        return any(speaker.last_day.samples for speaker in self.speakers)
+
+    def minutes(self, samples: int) -> int:
+        """How long ``samples`` samples stand for, in minutes, rounded up so a hit never reads as 0.
+
+        Examples:
+            >>> report = WifiReport(site="home", interval_s=30, limits=SignalLimits(), windows=())
+            >>> report.minutes(0), report.minutes(3)
+            (0, 2)
+        """
+        return -(-samples * self.interval_s // 60)
+
+    def access_point(self, link: Link) -> str:
+        """The name shown for a radio's access point: its name, else ``..`` and its last byte.
+
+        Examples:
+            >>> named = {"00:00:5e:00:53:1c": "hall"}
+            >>> report = WifiReport(site="", interval_s=60, limits=SignalLimits(), windows=(), access_points=named)
+            >>> [report.access_point(Link(bssid, 5300)) for bssid in ("00:00:5e:00:53:1c", "00:00:5e:00:53:1f")]
+            ['hall', '..1f']
+        """
+        return self.access_points.get(link.bssid, f"..{link.bssid[-2:]}")
+
+
+def by_clock_hour(cells: Sequence[HourCell]) -> tuple[HourCell | None, ...]:
+    """A day's cells in 24 columns, one per clock hour, whatever the clock did that day.
+
+    An hour the clock ran through twice becomes one column with its worse state and its weaker
+    median; an hour the clock skipped, or one the window leaves out, is ``None``.
+
+    Examples:
+        >>> two = [HourCell(hour=2, state=HourState.OK, median_dbm=m) for m in (-60, -70)]
+        >>> merged = by_clock_hour(two)
+        >>> len(merged), merged[2].median_dbm, merged[3]
+        (24, -70, None)
+    """
+    columns: list[HourCell | None] = [None] * _CLOCK_HOURS
+    for cell in cells:
+        there = columns[cell.hour]
+        columns[cell.hour] = cell if there is None else _merged(there, cell)
+    return tuple(columns)
+
+
+def _merged(first: HourCell, second: HourCell) -> HourCell:
+    medians = [cell.median_dbm for cell in (first, second) if cell.median_dbm is not None]
+    return HourCell(
+        hour=first.hour,
+        state=min(first.state, second.state, key=_WORST_FIRST.index),
+        median_dbm=min(medians, default=None),
+        link=first.link or second.link,
+    )
+
+
+def coarser_runs(speaker: SpeakerReport, *, limit: int) -> tuple[LinkRun, ...]:
+    """The speaker's lanes in at most ``limit`` runs, as fine as that allows.
+
+    The runs as the fold kept them when they fit; else the radio most used in each hour, or in each
+    2, 3, 4, 6, 8, 12 or 24 hours, the finest step that fits.
+
+    Args:
+        speaker: The speaker.
+        limit: The most runs, at least one per day of the window.
+
+    Returns:
+        The runs, covering the same time.
+    """
+    if len(speaker.runs) <= limit:
+        return speaker.runs
+    runs: tuple[LinkRun, ...] = ()
+    for hours in _COARSER_HOURS:
+        runs = _hourly_runs(speaker.days, hours=hours)
+        if len(runs) <= limit:
+            break
+    return runs
+
+
+def _hourly_runs(days: Sequence[DayRow], *, hours: int) -> tuple[LinkRun, ...]:
+    runs: list[LinkRun] = []
+    for day in days:
+        for first in range(0, len(day.cells), hours):
+            seconds = min(day.window.end, day.window.start + (first + hours) * HOUR_S)
+            run = LinkRun(_most_used(day.cells[first : first + hours]), seconds - day.window.start - first * HOUR_S)
+            if runs and runs[-1].link == run.link:
+                run = LinkRun(run.link, runs.pop().seconds + run.seconds)
+            runs.append(run)
+    return tuple(runs)
+
+
+def _most_used(cells: Sequence[HourCell]) -> Link | None:
+    links = [cell.link for cell in cells if cell.link is not None]
+    # max() keeps the first of equals, so a tie goes to the radio used first.
+    return max(links, key=links.count, default=None)
