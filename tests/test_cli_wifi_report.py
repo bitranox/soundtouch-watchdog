@@ -93,8 +93,10 @@ def _state(tmp_path: Path) -> Path:
     return store.path
 
 
-def _services(tmp_path: Path, doubles: ServeDoubles | None = None) -> Callable[[], AppServices]:
-    config = Config(_data(tmp_path), {})
+def _services(
+    tmp_path: Path, doubles: ServeDoubles | None = None, *, data: dict[str, Any] | None = None
+) -> Callable[[], AppServices]:
+    config = Config(_data(tmp_path) if data is None else data, {})
 
     def get_config(**_kwargs: Any) -> Config:
         return config
@@ -142,6 +144,26 @@ def test_the_envelope_holds_each_day_with_its_hours_and_events(cli_runner: CliRu
     link = {"bssid": HALL_5.bssid, "freq_mhz": HALL_5.freq_mhz, "channel": HALL_5.channel, "others": False}
     assert day["hours"][8] == {"hour": 8, "state": "ok", "median_dbm": -61, "link": link}
     assert day["dropouts"] == {"count": 0, "first": []}
+
+
+def test_every_count_of_the_envelope_says_whether_it_counts_minutes_or_samples(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _data(tmp_path)
+    data["watchdog"]["wifi"] = {"sample_interval_s": 300}
+    path = _state(tmp_path).parent / DB_FILE_NAME
+    lost = {"reachable": False, "ssh_outcome": SshOutcome.LOST, "bssid": None, "freq_mhz": None, "signal_dbm": None}
+    with WatchdogDb.open(path) as database:
+        database.write_round([dataclasses.replace(_sample(at("08:00") + 300 * i), **lost) for i in range(3)])
+    result = cli_runner.invoke(
+        cli_mod.cli, ["wifi", "report", "--days", "1", "--json"], obj=_services(tmp_path, data=data)
+    )
+    [speaker] = pydantic_core.from_json(result.stdout)["data"]["speakers"]
+    [day] = speaker["days"]
+    assert day["dropouts"]["first"] == [
+        {"at": at("08:00"), "minutes": 15, "lost_samples": 3, "not_reachable_samples": 0}
+    ]
+    assert (day["lost_samples"], day["not_reachable_samples"], day["no_login_samples"]) == (3, 0, 0)
 
 
 def test_the_envelope_names_no_radio_for_the_ones_past_the_twelfth(cli_runner: CliRunner, tmp_path: Path) -> None:

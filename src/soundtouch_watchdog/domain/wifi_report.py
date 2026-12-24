@@ -321,8 +321,8 @@ class Span:
         start: Its first minute as local "HH:MM".
         end: Its last hit's minute as local "HH:MM".
         minutes: How long it lasted, both ends included.
-        lost: Minutes in it without Wi-Fi.
-        silent: Minutes in it on Wi-Fi without an answer.
+        lost: Samples in it without Wi-Fi.
+        silent: Samples in it on Wi-Fi without an answer.
     """
 
     ts: int
@@ -528,11 +528,6 @@ class WifiReport:
     def day(self) -> date:
         """The day the report is for: the last one it covers."""
         return self.windows[-1].day
-
-    @property
-    def lost(self) -> int:
-        """Samples without Wi-Fi on that day, over every speaker."""
-        return sum(speaker.last_day.lost for speaker in self.speakers)
 
     @property
     def sampled(self) -> bool:

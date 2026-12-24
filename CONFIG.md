@@ -1560,7 +1560,9 @@ up with `wifi report --json` and name it by hand:
 `soundtouch-watchdog wifi report` prints the plain text at any time, run as the user `serve` runs
 as: the last `report_days` days, `--days N` days, or everything from `--since 2026-12-01` or
 `--since 2026-12-01T14:00` on, always up to today's midnight. `--json` prints every hour and the
-first events of each day. It exits 0 when there are samples in these days, 1 when there are none, 2
+first events of each day; a key ending in `_samples` counts samples, `sample_interval_s` apart, and
+`minutes` is a time. A link with `others` true stands for all the radios a speaker used past the
+twelfth and names neither address nor channel. It exits 0 when there are samples in these days, 1 when there are none, 2
 when it could not tell (no database yet, or one it cannot read), 78 for a configuration to fix.
 
 ---

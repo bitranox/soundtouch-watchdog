@@ -22,7 +22,9 @@ __all__ = ["wifi_report_json"]
 
 
 def wifi_report_json(report: WifiReport) -> dict[str, Any]:
-    """The report's data, its counts in samples (``sample_interval_s`` apart), its times epoch seconds.
+    """The report's data; a time of day is epoch seconds.
+
+    What counts samples (``sample_interval_s`` apart) says so in its key; ``minutes`` is a time.
 
     Examples:
         >>> from soundtouch_watchdog.domain.wifi_report import SignalLimits, WifiReport
@@ -52,9 +54,9 @@ def _day(day: DayRow) -> dict[str, Any]:
         "day": str(day.window.day),
         "samples": day.samples,
         "expected": day.expected,
-        "lost": day.lost,
-        "not_reachable": day.silent,
-        "no_login": day.no_login,
+        "lost_samples": day.lost,
+        "not_reachable_samples": day.silent,
+        "no_login_samples": day.no_login,
         "tx_failed": day.tx_failed,
         "counter_resets": day.resets,
         "median_dbm": day.median_dbm,
@@ -90,7 +92,12 @@ def _cell(cell: HourCell) -> dict[str, Any]:
 
 
 def _span(span: Span) -> dict[str, Any]:
-    return {"at": span.ts, "minutes": span.minutes, "lost": span.lost, "not_reachable": span.silent}
+    return {
+        "at": span.ts,
+        "minutes": span.minutes,
+        "lost_samples": span.lost,
+        "not_reachable_samples": span.silent,
+    }
 
 
 def _change(change: LinkChange) -> dict[str, Any]:
