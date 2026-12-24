@@ -74,6 +74,24 @@ _UNKNOWN_BADGES: Final[Mapping[HourState, str]] = MappingProxyType(
         HourState.NO_SAMPLES: "NO SAMPLES",
     }
 )
+_MARKED_BADGES: Final[Mapping[HourState, str]] = MappingProxyType(
+    {HourState.SILENT: "NO ANSWER", HourState.OFF_WIFI: "NOT ON WI-FI"}
+)
+#: What a day without a signal reading is told as; any other such day has an unknown signal.
+_WITHOUT_SIGNAL: Final[Mapping[HourState, str]] = MappingProxyType(
+    {HourState.LOST: "no Wi-Fi", HourState.OFF_WIFI: "not on Wi-Fi"}
+)
+#: Why no channel is known for a time.
+_WITHOUT_CHANNEL: Final[Mapping[HourState, str]] = MappingProxyType(
+    {
+        HourState.LOST: "no Wi-Fi",
+        HourState.OFF_WIFI: "not on Wi-Fi",
+        HourState.NO_LOGIN: "no ssh login",
+        HourState.CHECK_FAILED: "failed checks",
+        HourState.OK: "answers that named no channel",
+        HourState.NO_SAMPLES: "no samples",
+    }
+)
 #: Marks the legend explains only in a report that has them, for they are rare.
 _RARE: Final = (HourState.OFF_WIFI, HourState.CHECK_FAILED)
 _CARD_OPEN = (
@@ -147,9 +165,8 @@ def _swatch(day: DayRow, report: WifiReport) -> str:
         return _mark(day.most_unknown_by)
     if day.median_dbm is not None:
         return chip("", LEVELS[report.limits.level(day.median_dbm)])
-    # As in an hour's cell, the worst sample decides.
-    seen = ((HourState.LOST, day.lost), (HourState.OFF_WIFI, day.off_wifi), (HourState.NO_LOGIN, day.no_login))
-    return next((_mark(state) for state, samples in seen if samples), chip("", NO_READING))
+    state = _without_signal(day)
+    return _mark(state) if state in _WITHOUT_SIGNAL else chip("", NO_READING)
 
 
 def _signal_words(day: DayRow, report: WifiReport) -> str:
@@ -159,9 +176,31 @@ def _signal_words(day: DayRow, report: WifiReport) -> str:
         return "mostly unknown"
     if day.median_dbm is not None:
         return f"{day.median_dbm} dBm, {report.limits.level(day.median_dbm)}"
-    if day.lost == day.samples:
-        return "no Wi-Fi"
-    return "not on Wi-Fi" if day.off_wifi == day.samples else "signal unknown"
+    return _WITHOUT_SIGNAL.get(_without_signal(day), "signal unknown")
+
+
+def _without_signal(day: DayRow) -> HourState:
+    """What a day without a signal reading had in its place, for the words beside its badge.
+
+    The badge's own trouble when that is being on no network; else what took most of the known time,
+    ``OK`` standing for the answers that named no signal.
+    """
+    if _trouble(day) is HourState.OFF_WIFI:
+        return HourState.OFF_WIFI
+    spent = {HourState.LOST: day.time.lost, HourState.OFF_WIFI: day.time.off_wifi}
+    spent[HourState.OK] = day.window.seconds - day.time.unknown - sum(spent.values())
+    return max(spent, key=spent.__getitem__)
+
+
+def _trouble(day: DayRow) -> HourState | None:
+    """The state a day's badge is about, worst first; ``None`` when its signal decides."""
+    if day.lost:
+        return HourState.LOST
+    if day.silent_for_long:
+        return HourState.SILENT
+    if day.mostly_unknown:
+        return day.most_unknown_by
+    return HourState.OFF_WIFI if day.off_wifi_for_long else None
 
 
 def _summary_card(report: WifiReport) -> str:
@@ -244,17 +283,15 @@ def _title(speaker: SpeakerReport, report: WifiReport) -> str:
 
 
 def _badge(day: DayRow, report: WifiReport) -> tuple[str, str, Paint]:
-    if day.lost:
+    state = _trouble(day)
+    if state is None:
+        return _signal_badge(day, report)
+    if state is HourState.LOST:
         return "&#215; ", "DROPOUTS", Paint(INK, "#ffffff")
-    silence = MARKS[HourState.SILENT]
-    if day.silent_for_long and silence.paint is not None:
-        return f"{silence.glyph} ", "NO ANSWER", silence.paint
-    if day.mostly_unknown:
-        return "", _UNKNOWN_BADGES[day.most_unknown_by], _UNKNOWN
-    offline = MARKS[HourState.OFF_WIFI]
-    if day.off_wifi_for_long and offline.paint is not None:
-        return f"{offline.glyph} ", "NOT ON WI-FI", offline.paint
-    return _signal_badge(day, report)
+    if state in _UNKNOWN_BADGES:
+        return "", _UNKNOWN_BADGES[state], _UNKNOWN
+    mark = MARKS[state]
+    return f"{mark.glyph} ", _MARKED_BADGES[state], mark.paint or _UNKNOWN
 
 
 def _signal_badge(day: DayRow, report: WifiReport) -> tuple[str, str, Paint]:
@@ -350,7 +387,8 @@ def _lanes(speaker: SpeakerReport, runs: Sequence[LinkRun], report: WifiReport, 
         notes.append(f"Also used: {', '.join(rest)}.")
     if unknown := _unknown_time(speaker, report):
         # Without this, a reader misses what the shares do not add up to.
-        why = "no Wi-Fi, no ssh login or no samples"
+        *most, last = [_WITHOUT_CHANNEL[state] for state in speaker.radio_unknown]
+        why = f"{', '.join(most)} or {last}" if most else last
         notes.append(f"No channel is known for the other {_share(unknown, report)}: {why}.")
     axis = _day_axis(report) if lanes else ""
     return f"{lanes}{axis}{undrawn}{_muted(' '.join(notes)) if notes else ''}"

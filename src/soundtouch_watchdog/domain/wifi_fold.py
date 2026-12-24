@@ -308,7 +308,8 @@ class _Runs:
 
     def __init__(self, rules: FoldRules) -> None:
         self._held_s = _LINK_HELD_S
-        self._until = rules.windows[0].start
+        self._window_start = rules.windows[0].start
+        self._until = self._window_start
         self._end = rules.windows[-1].end
         self._link: Link | None = None
         self._told_until = self._until
@@ -318,14 +319,24 @@ class _Runs:
         self._hour_end = next(self._hour_ends)
         self._hour: Counter[Link | None] = Counter()
         self._hourly: list[Link | None] = []
+        self._pending: set[HourState] = set()
+        self._unknown: set[HourState] = set()
         self.overflowed = False
 
     def tell(self, sample: PacedReading, link: Link | None) -> None:
         """Say which radio a sample found in use; ``None`` for none."""
         self._settle(sample.reading.ts)
         self._link = link
+        if link is None:
+            self.untold(sample.reading.state, until=sample.reading.ts + sample.stands_s)
         self._told_until = sample.reading.ts + sample.stands_s
         self._held_s = max(_LINK_HELD_S, sample.stands_s)
+
+    def untold(self, state: HourState, *, until: int) -> None:
+        """Say what the time up to ``until`` held when it told no radio in use."""
+        if until > self._window_start:
+            # Whether that time stays with the radio before is known at the next sample that tells one.
+            self._pending.add(HourState.OK if state is HourState.SILENT else state)
 
     def close(self) -> None:
         """Count the time up to the window's end."""
@@ -336,6 +347,9 @@ class _Runs:
             self._credit(self._told_until)
             self._link = None
         self._credit(ts)
+        if self._link is None:
+            self._unknown |= self._pending
+        self._pending.clear()
 
     def _credit(self, ts: int) -> None:
         """Count the time up to ``ts`` for the radio in use, hour by hour."""
@@ -371,6 +385,9 @@ class _Runs:
 
     def hourly(self) -> tuple[Link | None, ...]:
         return tuple(self._hourly)
+
+    def unknown(self) -> tuple[HourState, ...]:
+        return tuple(state for state in HourState if state in self._unknown)
 
 
 def _hour_ends(windows: Sequence[DayWindow]) -> Iterator[int]:
@@ -416,6 +433,8 @@ class _SpeakerFold:
         link = None if offline else self._told_apart(reading.link)
         if link is not None or offline:
             self._runs.tell(sample, link)
+        else:
+            self._runs.untold(reading.state, until=reading.ts + sample.stands_s)
         if inside:
             self._day.add(sample, link=link)
             if link is not None and self._link is not None and link != self._link:
@@ -450,6 +469,7 @@ class _SpeakerFold:
     def _miss(self, until: int, *, interval_s: int) -> None:
         if until > self._covered:
             self._day.missed(until - self._covered, interval_s=interval_s)
+            self._runs.untold(HourState.NO_SAMPLES, until=until)
             self._covered = until
 
     def report(self, device_id: str) -> SpeakerReport | None:
@@ -468,6 +488,7 @@ class _SpeakerFold:
             runs=self._runs.told(),
             radio_time=self._runs.radio_time(),
             hourly=self._runs.hourly(),
+            radio_unknown=self._runs.unknown(),
         )
         # The kept runs end where the fold gave up: only the hours cover the whole window.
         return replace(report, runs=coarser_runs(report, limit=RUNS_KEPT)) if self._runs.overflowed else report

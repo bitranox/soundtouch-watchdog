@@ -590,6 +590,8 @@ class SpeakerReport:
             is on none.
         hourly: The radio of each hour of the window (:func:`leading_link`), one per cell of the
             days; ``None`` where none is known for most of the hour.
+        radio_unknown: The states of the time that is on no radio, worst first; ``OK`` for answers
+            that named none.
     """
 
     device_id: str
@@ -599,6 +601,7 @@ class SpeakerReport:
     runs: tuple[LinkRun, ...]
     radio_time: tuple[LinkRun, ...]
     hourly: tuple[Link | None, ...]
+    radio_unknown: tuple[HourState, ...]
 
     @property
     def last_day(self) -> DayRow:

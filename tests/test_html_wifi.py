@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import replace
 from datetime import date, timedelta
+from itertools import permutations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,7 +33,7 @@ from soundtouch_watchdog.adapters.notifiers import html_wifi, html_wifi_charts
 from soundtouch_watchdog.adapters.notifiers.html_mail import PAGE_BYTES, MailFooter, render_html
 from soundtouch_watchdog.domain.mail_document import Document, Note, Summary, WatchdogNote
 from soundtouch_watchdog.domain.wifi import SshOutcome
-from soundtouch_watchdog.domain.wifi_report import Link, Reading, WifiReport, day_windows
+from soundtouch_watchdog.domain.wifi_report import HourState, Link, Reading, WifiReport, day_windows
 from soundtouch_watchdog.domain.wifi_report_message import with_wifi_report
 
 if TYPE_CHECKING:
@@ -405,16 +406,50 @@ def test_two_days_that_tell_no_channel_count_for_none(untold: Callable[[int], Re
     assert "Channel 60 (5 GHz, ap-hall), all the time it is known: 71% of the 7 days" in card.text
 
 
-@pytest.mark.parametrize("untold", [lost, _no_login], ids=["unplugged", "no-login"])
+def test_the_channel_note_names_every_reason_of_the_speaker_and_no_other() -> None:
+    week = _week(off_wifi, range(3, 4), moves=True)
+    gone = [each for each in week if not 4 * 1440 <= (each.ts - week[0].ts) // 60 < 5 * 1440]
+    # Two minutes without a login stay with the radio around them: no channel is unknown for those.
+    seen = [_no_login(each.ts) if (each.ts - week[0].ts) // 60 in (100, 101) else each for each in gone]
+    text = " ".join(_card(seen, days=7).text.split())
+    assert "No channel is known for the other 29%: not on Wi-Fi or no samples." in text
+
+
+def test_what_came_before_the_days_is_no_reason_for_a_channel_unknown_in_them() -> None:
+    week = _week(off_wifi, range(3, 5), moves=True)
+    text = " ".join(_card([_no_login(week[0].ts - 60), *week], days=7).text.split())
+    assert "No channel is known for the other 29%: not on Wi-Fi." in text
+
+
+def _unnamed(ts: int) -> Reading:
+    return reading(ts, link=None)
+
+
+def _silent_unnamed(ts: int) -> Reading:
+    return replace(silent(ts), link=None)
+
+
+@pytest.mark.parametrize(
+    ("untold", "why"),
+    [
+        (lost, "no Wi-Fi"),
+        (off_wifi, "not on Wi-Fi"),
+        (_no_login, "no ssh login"),
+        (check_failed, "failed checks"),
+        (_unnamed, "answers that named no channel"),
+        (_silent_unnamed, "answers that named no channel"),
+    ],
+    ids=["unplugged", "no-network", "no-login", "check-failed", "unnamed", "silent-unnamed"],
+)
 def test_two_days_that_tell_no_channel_leave_the_lanes_blank_and_the_rest_explained(
-    untold: Callable[[int], Reading],
+    untold: Callable[[int], Reading], why: str
 ) -> None:
     readings = _week(untold, range(3, 5), moves=True)
     card = _card(readings, days=7)
     text = " ".join(card.text.split())
     assert "Channel 60 5 GHz, access point ap-hall, 48% of the 7 days" in text
     assert "Channel 6 2.4 GHz, access point ap-hall, 24% of the 7 days" in text
-    assert "No channel is known for the other 29%: no Wi-Fi, no ssh login or no samples." in text
+    assert f"No channel is known for the other 29%: {why}." in text
     [lane] = _charts(card)[3:]
     cells = [(cell.attrs["width"], _fill(cell, lane.own("tr")[0])) for cell in lane.own("tr")[0].own("td")]
     assert cells == [("42.9%", "#2370cd"), ("28.6%", TRACK), ("28.6%", "#2370cd")]
@@ -608,6 +643,62 @@ def test_a_speaker_that_answers_on_no_network_is_told_as_that_everywhere_on_the_
         "\u25cb 00:00: answered, but not on Wi-Fi, 1440 min in all",
     ]
     assert not [words for words in ("NO LOGIN", "signal unknown", "no ssh login") if words in card.text]
+
+
+def _mix(shares: Mapping[HourState, int]) -> list[Reading]:
+    """A day without a signal reading, its states one after the other for so many minutes each."""
+    each: dict[HourState, Callable[[int], Reading]] = {
+        HourState.LOST: lost,
+        HourState.SILENT: lambda ts: replace(silent(ts), signal_dbm=None),
+        HourState.OFF_WIFI: off_wifi,
+        HourState.OK: lambda ts: reading(ts, signal_dbm=None),
+        HourState.NO_LOGIN: refused,
+        HourState.CHECK_FAILED: check_failed,
+    }
+    states = [state for state, minutes in shares.items() for _ in range(minutes)]
+    start = at("00:00")
+    return [each[state](start + 60 * index) for index, state in enumerate(states) if state in each]
+
+
+_TOLD = [state for state in HourState if state is not HourState.CHANGED]
+#: What may stand beside a badge on a day without a signal reading.
+_WORDS_BESIDE = {
+    "\u00d7 DROPOUTS": {"no Wi-Fi", "not on Wi-Fi", "signal unknown", "mostly unknown"},
+    "! NO ANSWER": {"not on Wi-Fi", "signal unknown", "mostly unknown"},
+    "\u25cb NOT ON WI-FI": {"not on Wi-Fi"},
+    "SIGNAL UNKNOWN": {"signal unknown"},
+    "NO LOGIN": {"mostly unknown"},
+    "CHECK FAILED": {"mostly unknown"},
+    "NO SAMPLES": {"mostly unknown"},
+}
+_SWATCHES = {"no Wi-Fi": "\u00d7", "not on Wi-Fi": "\u25cb", "signal unknown": ""}
+
+
+@pytest.mark.parametrize("minutes", [(1439, 1, 0), (1420, 20, 0), (800, 640, 0), (700, 400, 340), (1405, 20, 15)])
+@pytest.mark.parametrize("last", _TOLD)
+def test_the_words_of_a_day_without_a_signal_never_contradict_its_badge(
+    last: HourState, minutes: tuple[int, int, int]
+) -> None:
+    for first, second in permutations([state for state in _TOLD if state is not last], 2):
+        shares = dict(zip((first, second, last), minutes, strict=True))
+        if not (seen := _mix(shares)):
+            continue
+        summary, _, card = _cards(_page(report_of({A: seen})))
+        [row] = list(summary.all("tr"))[1:]
+        mark, _, words = " ".join(row.text.split()).partition("Speaker A")
+        words, badge = words.partition(",")[0], _badge(card)
+        assert words in _WORDS_BESIDE[badge], shares
+        assert _SWATCHES.get(words, mark.strip()) == mark.strip(), shares
+
+
+def test_one_refused_login_does_not_hide_a_day_on_no_network() -> None:
+    seen = [refused(each.ts) if each.ts == at("10:00") else each for each in _all_day(off_wifi)]
+    summary, _, card = _cards(_page(report_of({A: seen})))
+    [row] = list(summary.all("tr"))[1:]
+    assert (" ".join(row.text.split()), _badge(card)) == (
+        "\u25cb Speaker Anot on Wi-Fi, \u25cb 1439 min not on Wi-Fi",
+        "\u25cb NOT ON WI-FI",
+    )
 
 
 def test_a_few_minutes_on_no_network_stand_in_the_figures_only() -> None:
