@@ -12,7 +12,7 @@ What it shows: a summary line (each count with an icon and a word, the same word
 preview text an inbox shows), then a "Watchdog" card for the watchdog's own notes and what the
 hourly floor held back, a "Site" card for faults that name no speaker, one card per speaker (its
 faults, recoveries and clock repairs), one card per repaired account (its preset repair), the
-remarks, the first-pass summary, and a footer naming the
+remarks, the first-pass summary, the daily Wi-Fi report (:mod:`.html_wifi`), and a footer naming the
 host, the version and the switches that turn these parts off. A status is a badge with an icon and
 a word (ALERT, OK, WATCHING, DRY RUN) and a bar down the card's edge in the same colour; colour
 never carries the meaning alone.
@@ -40,8 +40,14 @@ from soundtouch_watchdog.domain.mail_document import (
 )
 from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.text import plural
+from soundtouch_watchdog.domain.wifi_report import WifiReport
+
+from .html_wifi import wifi_sections
+from .html_wifi_charts import WIFI_STYLE
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from soundtouch_watchdog.domain.mail_document import (
         Document,
         Fault,
@@ -51,7 +57,10 @@ if TYPE_CHECKING:
         Summary,
     )
 
-__all__ = ["MailFooter", "render_html"]
+__all__ = ["PAGE_BYTES", "MailFooter", "render_html"]
+
+#: The size a page with a Wi-Fi report keeps under, well below where Gmail cuts one off (:mod:`.html_wifi`).
+PAGE_BYTES = 80_000
 
 _FONT = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
 _INK = "#1f1e1c"
@@ -79,6 +88,7 @@ _STYLE = (
     ".st-card{background:#262624 !important;}"
     ".st-ink{color:#e8e6e1 !important;}"
     ".st-muted{color:#a8a59e !important;}"
+    f"{WIFI_STYLE}"
     "}"
 )
 
@@ -165,8 +175,24 @@ def render_html(document: Document, *, footer: MailFooter) -> str:
     sections = [_summary_line(document.summary), *(_card(card) for card in _cards(document))]
     sections += [_remark(line) for block in document.blocks if isinstance(block, Note) for line in block.lines]
     sections += [_first_pass_card(b) for b in document.blocks if isinstance(b, FirstPassSummary)]
-    sections.append(_footer(document, footer))
-    return _page(document.title, _preview(document.summary), "".join(_row(section) for section in sections))
+    rows = [_row(section) for section in [*sections, _footer(document, footer)]]
+    rows[-1:-1] = _wifi_rows(document, taken=len(_whole_page(document, rows).encode()))
+    return _whole_page(document, rows)
+
+
+def _whole_page(document: Document, rows: Sequence[str]) -> str:
+    return _page(document.title, _preview(document.summary), "".join(rows))
+
+
+def _wifi_rows(document: Document, *, taken: int) -> list[str]:
+    # The report gets what the rest of the page leaves; a page without one has no size to keep.
+    reports = [block for block in document.blocks if isinstance(block, WifiReport)]
+    return [
+        _row(section)
+        for report in reports
+        # The summary, the legend and the line for speakers left out are sections besides the speakers'.
+        for section in wifi_sections(report, room=PAGE_BYTES - taken - len(_row("")) * (len(report.speakers) + 3))
+    ]
 
 
 def _page(title: str, preview: str, rows: str) -> str:
@@ -219,7 +245,7 @@ def _preview(summary: Summary) -> str:
 
 def _summary_line(summary: Summary) -> str:
     items = [
-        f'<span style="color:{colour};font-weight:bold;">{icon}</span> {escape(words)}'
+        f'<span{_dark(colour)} style="color:{colour};font-weight:bold;">{icon}</span> {escape(words)}'
         for icon, words, colour in _summary_items(summary)
     ]
     items.append(f"site {escape(summary.site)}")
@@ -227,6 +253,11 @@ def _summary_line(summary: Summary) -> str:
         f'<div class="st-body st-ink" style="{_text_style(16)}font-weight:bold;padding:0 4px;">'
         f"{' - '.join(items)}</div>"
     )
+
+
+def _dark(colour: str) -> str:
+    # The neutral grey is too dark for the dark page; the class lightens it there.
+    return ' class="st-muted"' if colour == _NEUTRAL else ""
 
 
 def _cards(document: Document) -> list[tuple[_Card, _Status]]:

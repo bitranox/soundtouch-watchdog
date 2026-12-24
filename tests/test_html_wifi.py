@@ -1,0 +1,436 @@
+"""The daily Wi-Fi report as part of an HTML mail, read back the way a mail app reads it."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from mail_page import Element, contrast, dark_rules, read_page, shown_colours
+from wifi_samples import ATTIC_5, DAY, HALL_2, HALL_5, VIENNA, at, lost, reading, report_of, silent, troubled_report
+
+from soundtouch_watchdog.adapters.notifiers import html_wifi, html_wifi_charts
+from soundtouch_watchdog.adapters.notifiers.html_mail import PAGE_BYTES, MailFooter, render_html
+from soundtouch_watchdog.domain.mail_document import Document, Note, Summary, WatchdogNote
+from soundtouch_watchdog.domain.wifi import SshOutcome
+from soundtouch_watchdog.domain.wifi_report import Link, Reading, WifiReport, day_windows
+from soundtouch_watchdog.domain.wifi_report_message import with_wifi_report
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+A, B, C = "F0F000000001", "F0F000000002", "F0F000000003"
+FOOTER = MailFooter(host="pi", version="9.9.9", notifier="email")
+NAMES = {HALL_5.bssid: "ap-hall", HALL_2.bssid: "ap-hall", ATTIC_5.bssid: "ap-attic"}
+GREEN, YELLOW, ORANGE, RED = "#1f8a3b", "#f5c02c", "#ee7420", "#b3202a"
+BLACK, VIOLET, GREY, LIGHT_GREY = "#1f1e1c", "#6a4ce2", "#9c9890", "#e6e4df"
+TRACK = "#efede8"
+
+
+def _page(report: WifiReport) -> str:
+    message = with_wifi_report(None, report)
+    assert message.document is not None
+    return render_html(message.document, footer=FOOTER)
+
+
+def _cards(page: str) -> list[Element]:
+    return [table for table in read_page(page).all("table") if "st-card" in table.classes]
+
+
+def _card(readings: Sequence[Reading], *, days: int = 1, last: date = DAY, **changed: Any) -> Element:
+    report = report_of({A: readings}, days=days, last=last, **{"access_points": NAMES, **changed})
+    [_, _, card] = _cards(_page(report))
+    return card
+
+
+def _charts(card: Element) -> list[Element]:
+    """The bars, the rows under them, the grid, then whatever lanes there are."""
+    return [table for table in card.all("table") if not table.classes or table.classes == ["i"]][1:]
+
+
+def _fill(cell: Element, row: Element) -> str | None:
+    return cell.fill or row.fill
+
+
+# --- what is on the page ------------------------------------------------------------------------
+
+
+def test_the_page_opens_with_a_line_per_speaker_the_one_in_trouble_first_then_the_legend() -> None:
+    report = report_of(
+        {
+            A: [reading(at("10:00"), signal_dbm=-50)],
+            B: [reading(at("10:00"), name="Speaker B", signal_dbm=-68)],
+            C: [reading(at("10:00"), name="Speaker C"), lost(at("10:01")), reading(at("10:02"), name="Speaker C")],
+        }
+    )
+    summary, legend, *cards = _cards(_page(report))
+    rows = [" ".join(row.text.split()) for row in list(summary.all("tr"))[1:]]
+    assert rows == ["Speaker C-60 dBm, good, 1 min lost", "Speaker B-68 dBm, fair", "Speaker A-50 dBm, good"]
+    assert summary.text.startswith("Wi-Fi report, homeFriday 4 December")
+    said = " ".join(legend.text.split())
+    for words in (
+        "-65 or better",
+        "-66 to -70",
+        "-71 to -76",
+        "-77 or worse",
+        "no Wi-Fi",
+        "no ssh login",
+        "no samples",
+    ):
+        assert words in said
+    titles = [next(card.all("strong")).text for card in cards]
+    badges = [next(span.text for span in card.all("span") if "st-badge" in span.classes) for card in cards]
+    assert list(zip(titles, badges, strict=True)) == [
+        ("Speaker C", "\u00d7 DROPOUTS"), ("Speaker B", "\u2713 OK"), ("Speaker A", "\u2713 OK"),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("seen", "badge"),
+    [
+        ([reading(at("10:00"), signal_dbm=-71)], "WEAK SIGNAL"),
+        ([reading(at("10:00"), signal_dbm=-70)], "\u2713 OK"),
+        ([reading(at("10:00"), outcome=SshOutcome.REFUSED, link=None, signal_dbm=None)], "NO LOGIN"),
+        ([lost(at("10:00")), reading(at("10:01"), signal_dbm=-80)], "\u00d7 DROPOUTS"),
+    ],
+    ids=["weak", "fair", "no-login", "lost-and-weak"],
+)
+def test_the_badge_says_the_worst_of_yesterday_in_words(seen: list[Reading], badge: str) -> None:
+    assert [span.text for span in _card(seen).all("span") if "st-badge" in span.classes] == [badge]
+
+
+def test_a_speaker_without_a_sample_yesterday_says_so() -> None:
+    card = _card([reading(at("10:00", DAY - timedelta(days=1)))], days=2)
+    assert "NO SAMPLES" in card.text
+    assert "No Wi-Fi: 0 min yesterday, 0 min in 2 days." in card.text
+
+
+def test_the_figures_give_minutes_not_samples() -> None:
+    before = DAY - timedelta(days=1)
+    seen = [lost(at("09:00", before)), reading(at("10:00"), signal_dbm=-60), lost(at("11:00")), lost(at("11:01"))]
+    seen.append(reading(at("12:00"), signal_dbm=-74))
+    card = _card(seen, days=2, interval_s=120)
+    assert "Weakest -74 dBm. No Wi-Fi: 4 min yesterday, 6 min in 2 days." in card.text
+
+
+def test_a_window_without_any_sample_asks_whether_sampling_runs() -> None:
+    summary, _legend = _cards(_page(report_of({})))
+    assert "is Wi-Fi sampling running?" in summary.text
+
+
+# --- yesterday ----------------------------------------------------------------------------------
+
+
+def _columns(bars: Element) -> list[list[tuple[int, str | None]]]:
+    """Each hour's parts from the top, as (height in px, colour): rowspans laid out as a browser does."""
+    rows = bars.own("tr")
+    heights = [int(row.attrs["height"]) for row in rows]
+    columns: list[list[tuple[int, str | None]]] = [[] for _ in range(25)]
+    free_from = [0] * 25
+    for index, row in enumerate(rows):
+        cells = iter(row.own("td"))
+        for column in range(25):
+            if free_from[column] == index:
+                cell = next(cells)
+                free_from[column] += int(cell.attrs.get("rowspan", "1"))
+                columns[column].append((sum(heights[index : free_from[column]]), _fill(cell, row)))
+        assert next(cells, None) is None
+    assert set(free_from) == {len(rows)}
+    return columns[1:]
+
+
+def test_each_hour_of_yesterday_is_a_bar_as_high_and_as_coloured_as_its_median() -> None:
+    signals = {0: -30, 1: -65, 2: -66, 3: -71, 4: -77, 5: -100}
+    card = _card([reading(at(f"{hour:02d}:30"), signal_dbm=dbm) for hour, dbm in signals.items()])
+    columns = _columns(_charts(card)[0])
+    assert columns[:7] == [
+        [(72, GREEN)],
+        [(36, TRACK), (36, GREEN)],
+        [(36, TRACK), (36, YELLOW)],
+        [(42, TRACK), (30, ORANGE)],
+        [(54, TRACK), (18, RED)],
+        [(66, TRACK), (6, RED)],
+        [(72, TRACK)],
+    ]
+    assert columns[7:] == [[(72, TRACK)]] * 17
+
+
+def test_under_the_bars_stand_the_hour_s_mark_and_its_channel() -> None:
+    seen = [reading(at(f"{hour:02d}:00")) for hour in range(8)]
+    seen += [reading(at(f"{hour:02d}:00"), link=HALL_2) for hour in range(8, 12)]
+    seen += [lost(at("12:00")), silent(at("13:00")), reading(at("14:00"), outcome=SshOutcome.REFUSED, link=None)]
+    card = _card(seen)
+    events, channels, axis = _charts(card)[1].own("tr")
+    marks = [(cell.text, _fill(cell, events)) for cell in events.own("td")[1:]]
+    assert marks[7:16] == [
+        ("", None), ("\u21c4", None), ("", None), ("", None), ("", None), ("\u00d7", BLACK), ("!", VIOLET), ("?", GREY),
+        ("\u2013", LIGHT_GREY),
+    ]  # fmt: skip
+    stretches = [(cell.text, cell.attrs.get("colspan")) for cell in channels.own("td")[1:]]
+    assert stretches == [("60, ap-hall", "8"), ("6", "4"), ("\u2013", None), ("", None), ("\u2013", "10")]
+    assert [cell.text for cell in axis.own("td")] == ["", "0:00", "6:00", "12:00", "18:00"]
+
+
+# --- the window ---------------------------------------------------------------------------------
+
+
+def test_the_grid_has_a_row_per_day_newest_first_with_marks_over_colours_and_medians() -> None:
+    before = DAY - timedelta(days=1)
+    seen = [reading(at("00:00", before), signal_dbm=-80), lost(at("01:00", before))]
+    seen += [reading(at("00:00")), reading(at("01:00"), signal_dbm=-68, link=ATTIC_5), silent(at("02:00"))]
+    seen += [reading(at("03:00"), outcome=SshOutcome.HOSTKEY, link=None, signal_dbm=None)]
+    grid = _charts(_card(seen, days=2))[2]
+    first, second, axis = grid.own("tr")
+    looks = [[(cell.text, _fill(cell, row)) for cell in row.own("td")] for row in (first, second)]
+    assert [look[0][0] for look in looks] == ["Fri 4", "Thu 3"]
+    assert [len(look) for look in looks] == [26, 26]
+    dash = ("\u2013", LIGHT_GREY)
+    assert looks[0][1:6] == [("", GREEN), ("\u21c4", YELLOW), ("!", VIOLET), ("?", GREY), dash]
+    assert looks[1][1:4] == [("", RED), ("\u00d7", BLACK), dash]
+    assert [look[-1][0] for look in looks] == ["-60", "-80"]
+    assert axis.text.endswith("dBm")
+
+
+@pytest.mark.parametrize(
+    ("last", "hour"), [(date(2026, 3, 29), 2), (date(2026, 10, 25), None)], ids=["clock-forward", "clock-back"]
+)
+def test_a_day_the_clock_changed_keeps_24_columns_under_the_right_hours(last: date, hour: int | None) -> None:
+    start, end = (day_windows(last, days=1, tz=VIENNA)[0].start, day_windows(last, days=1, tz=VIENNA)[0].end)
+    seen = [reading(ts) for ts in range(start, end, 3600)] + [lost(at("18:30", last))]
+    grid = _charts(_card(sorted(seen, key=lambda r: r.ts), last=last))[2]
+    row = grid.own("tr")[0]
+    cells = row.own("td")[1:-1]
+    assert len(cells) == 24
+    assert [index for index, cell in enumerate(cells) if cell.text == "\u00d7"] == [18]
+    assert [index for index, cell in enumerate(cells) if _fill(cell, row) == "#fbfbfa"] == (
+        [] if hour is None else [hour]
+    )
+
+
+def test_the_dark_variant_never_loses_a_day_full_of_dropouts() -> None:
+    # The black of "no Wi-Fi" turns white in the dark: the row's class says so, and marks beside it keep theirs.
+    seen = [lost(at(f"{hour:02d}:00")) for hour in range(20)] + [silent(at("21:00"))]
+    row = _charts(_card(seen))[2].own("tr")[0]
+    assert (row.fill, row.classes) == (BLACK, ["x"])
+    assert row.own("td")[22].attrs["style"] == "color:#fff"
+
+
+# --- channel and access point -------------------------------------------------------------------
+
+
+def _hourly(links: Sequence[Link], **changed: Any) -> list[Reading]:
+    start = day_windows(DAY, days=1, tz=VIENNA)[0].start
+    return [
+        reading(start + hour * 3600 + minute * 60, link=links[hour * len(links) // 24], **changed)
+        for hour in range(24)
+        for minute in range(0, 60, 5)
+    ]
+
+
+def test_a_speaker_that_moved_gets_a_lane_per_radio_with_its_share_and_the_changes_counted() -> None:
+    card = _card(_hourly([HALL_5, HALL_5, HALL_2, ATTIC_5]))
+    text = " ".join(card.text.split())
+    assert "Channel and access point, last 1 day: 2 changes" in text
+    assert "Channel 60 5 GHz, access point ap-hall, 50% of the time" in text
+    assert "Channel 6 2.4 GHz, access point ap-hall, 25% of the time" in text
+    lanes = _charts(card)[3:]
+    widths = [
+        [(cell.attrs["width"], _fill(cell, lane.own("tr")[0])) for cell in lane.own("tr")[0].own("td")]
+        for lane in lanes
+    ]
+    assert widths == [
+        [("50.0%", "#2370cd"), ("50.0%", TRACK)],
+        [("50.0%", TRACK), ("25.0%", "#84b9f3"), ("25.0%", TRACK)],
+        [("75.0%", TRACK), ("25.0%", "#00a888")],
+    ]
+
+
+def test_a_speaker_on_one_radio_gets_a_line_instead_of_a_lane() -> None:
+    card = _card(_hourly([HALL_5]))
+    assert "no changes" in card.text
+    assert "Channel 60 (5 GHz, ap-hall), all the time it is known" in card.text
+    assert len(_charts(card)) == 3
+
+
+def test_a_radio_has_the_same_colour_in_every_card() -> None:
+    report = report_of({A: _hourly([HALL_2, ATTIC_5]), B: _hourly([ATTIC_5, HALL_5], name="Speaker B")})
+    fills = [
+        [cell.fill for lane in _charts(card)[3:] for cell in lane.all("td") if cell.fill]
+        for card in _cards(_page(report))[2:]
+    ]
+    assert sorted(fills) == [["#00a888", "#2370cd"], ["#84b9f3", "#00a888"]]
+
+
+def test_a_radio_without_a_name_is_shown_by_its_last_byte() -> None:
+    assert "Channel 60 (5 GHz, ..1c)" in _card(_hourly([HALL_5]), access_points={}).text
+
+
+def test_past_six_radios_the_least_used_are_counted() -> None:
+    radios = [Link(f"00:00:5e:00:53:{index:02x}", 5180) for index in range(8)]
+    card = _card(_hourly(radios))
+    assert len(_charts(card)[3:]) == 6
+    assert "2 more radios, used less." in card.text
+
+
+# --- what happened ------------------------------------------------------------------------------
+
+
+def _happened(card: Element) -> list[str]:
+    said: list[str] = []
+    for div in card.all("div"):
+        lines = [""]
+        for child in div.children:
+            if isinstance(child, Element) and child.tag == "br":
+                lines.append("")
+            else:
+                lines[-1] += child if isinstance(child, str) else child.text
+        said += [" ".join(line.split()) for line in lines]
+    return said[said.index("What happened") + 1 :]
+
+
+def test_a_day_tells_its_spells_and_changes_in_order_and_names_what_changed() -> None:
+    seen = [
+        reading(at("01:00")), lost(at("02:00")), silent(at("02:05")), lost(at("02:14")), reading(at("02:20")),
+        reading(at("03:00"), link=ATTIC_5), reading(at("04:00"), link=HALL_2),
+        reading(at("05:00"), link=HALL_2, reachable=False),
+        reading(at("06:00"), outcome=SshOutcome.REFUSED, link=None, error="ssh refused <b>"),
+    ]  # fmt: skip
+    assert _happened(_card(seen)) == [
+        "Friday 4 December",
+        "\u00d7 02:00 to 02:14: no Wi-Fi for 2 min, on Wi-Fi but no answer for 1 min",
+        "\u21c4 03:00: changed access point, ap-hall to ap-attic; still channel 60",
+        "\u21c4 04:00: changed from channel 60 (5 GHz, ap-attic) to channel 6 (2.4 GHz, ap-hall)",
+        "! 05:00: on Wi-Fi but no answer for 1 min",
+        "? 06:00: no ssh login, ssh refused <b>",
+    ]
+
+
+def test_three_changes_a_day_are_told_in_one_line() -> None:
+    seen = [reading(at(f"{8 + index:02d}:00"), link=[HALL_5, HALL_2][index % 2]) for index in range(4)]
+    assert _happened(_card(seen))[1] == (
+        "\u21c4 09:00 to 11:00: 3 changes, between channel 60 (5 GHz, ap-hall) and channel 6 (2.4 GHz, ap-hall)"
+    )
+
+
+def test_a_day_tells_eight_lines_and_counts_the_rest() -> None:
+    lines = _happened(_card([lost(at(f"{hour:02d}:00")) for hour in range(11)]))
+    assert len(lines) == 1 + 8 + 1
+    assert lines[-1] == "+3 more"
+
+
+def test_the_same_login_error_is_told_once_and_then_pointed_at() -> None:
+    before = DAY - timedelta(days=1)
+    error = "the host key changed, run: ssh-keygen -R 192.0.2.21"
+    seen = [reading(at("08:00", day), outcome=SshOutcome.HOSTKEY, link=None, error=error) for day in (before, DAY)]
+    lines = _happened(_card(seen, days=2))
+    assert lines[1] == f"? 08:00: no ssh login, {error}"
+    assert lines[3] == "? 08:00: no ssh login, as above"
+
+
+def test_a_quiet_week_says_so() -> None:
+    assert "No errors and no change of access point in 7 days." in _card(_hourly([HALL_5]), days=7).text
+
+
+# --- safe in a mail app -------------------------------------------------------------------------
+
+
+def _eight(trouble: int, *, days: int = 7) -> WifiReport:
+    return troubled_report(range(8), trouble=trouble, days=days, access_points=NAMES)
+
+
+def test_every_text_reads_on_its_background_in_light_and_dark() -> None:
+    page = _page(_eight(50))
+    root = read_page(page)
+    rules = dark_rules(page)
+    assert {"i", "n", "c", "t", "x", "st-card", "st-ink", "st-muted", "st-page"} <= rules.keys()
+    light, dark = shown_colours(root, dark={}), shown_colours(root, dark=rules)
+    assert len(light) > 12
+    assert ("#111111", "#ffffff") in dark
+    poor = {pair: round(contrast(*pair), 2) for pair in light | dark if contrast(*pair) < 4.5}
+    assert poor == {}
+
+
+def test_every_colour_a_chart_can_use_reads_with_its_text() -> None:
+    marks = [mark.paint for mark in html_wifi_charts.MARKS.values() if mark.paint is not None]
+    for paint in (*html_wifi_charts.LEVELS.values(), *html_wifi_charts.LINKS, *marks):
+        assert contrast(paint.fill, paint.text) >= 4.5, paint
+
+
+def test_no_radio_has_a_colour_of_the_signal_or_of_a_mark() -> None:
+    signal = {paint.fill for paint in html_wifi_charts.LEVELS.values()}
+    marks = {mark.paint.fill for mark in html_wifi_charts.MARKS.values() if mark.paint is not None}
+    assert not {paint.fill for paint in html_wifi_charts.LINKS} & (signal | marks)
+
+
+def test_the_report_fetches_nothing_runs_nothing_and_is_ascii() -> None:
+    report = replace(_eight(50), site="M\u00fchle")
+    page = _page(report)
+    for tag in ("<img", "<svg", "<script", "<link", "url("):
+        assert tag not in page
+    assert "M&#252;hle" in page
+    for module in (html_wifi, html_wifi_charts):
+        assert module.__file__ is not None
+        assert Path(module.__file__).read_bytes().isascii()
+
+
+def test_names_from_outside_cannot_add_markup() -> None:
+    hostile = '<img src=x onerror="a">'
+    seen = [*_hourly([HALL_5, ATTIC_5], name=hostile)]
+    names: Mapping[str, str] = {HALL_5.bssid: hostile, ATTIC_5.bssid: hostile}
+    page = _page(report_of({A: seen}, access_points=names, site=hostile))
+    assert "<img" not in page
+    assert list(read_page(page).all("img")) == []
+
+
+# --- the size of the page -----------------------------------------------------------------------
+
+
+def _drawn(page: str) -> int:
+    return page.count("hour by hour")
+
+
+def test_a_usual_week_of_eight_speakers_is_told_in_full() -> None:
+    page = _page(_eight(2))
+    assert len(page.encode()) < PAGE_BYTES
+    assert _drawn(page) == 8
+
+
+def test_a_bad_week_of_eight_speakers_keeps_every_chart_under_the_size() -> None:
+    # A tenth of all hours in trouble, of every kind: seventeen a week for each speaker.
+    page = _page(_eight(10))
+    assert len(page.encode()) < PAGE_BYTES
+    assert _drawn(page) == 8
+
+
+@pytest.mark.parametrize("days", [7, 14])
+def test_the_worst_week_stays_under_the_size_and_every_speaker_keeps_a_card(days: int) -> None:
+    report = _eight(100, days=days)
+    page = _page(report)
+    assert len(page.encode()) < PAGE_BYTES
+    cards = _cards(page)[2:]
+    assert [next(card.all("strong")).text for card in cards] == [speaker.name for speaker in report.speakers]
+    drawn = ["hour by hour" in card.text for card in cards]
+    # The first ones, which need attention most, keep their charts.
+    assert drawn == sorted(drawn, reverse=True)
+    assert 3 <= sum(drawn) < 8
+    assert "its hours are in the plain text of this mail" in cards[-1].text
+
+
+def test_beside_a_huge_digest_the_report_gives_way_and_says_how_many_it_left_out() -> None:
+    lines = tuple(f"note {index} {'x' * 100}" for index in range(450))
+    digest = Document(
+        title="t", summary=Summary(site="home"), blocks=(WatchdogNote(lines=lines, trouble=False), Note(("x",)))
+    )
+    both = with_wifi_report(None, _eight(100)).document
+    assert both is not None
+    page = render_html(digest.followed_by(both, title="t"), footer=FOOTER)
+    assert len(page.encode()) < PAGE_BYTES
+    assert "more speakers left out here" in page
+    assert "To stop these parts reaching email" in page
+
+
+def test_a_page_without_a_report_has_no_size_to_keep() -> None:
+    document = Document(title="t", summary=Summary(site="home"), blocks=(Note(("x" * PAGE_BYTES,)),))
+    assert len(render_html(document, footer=FOOTER)) > PAGE_BYTES

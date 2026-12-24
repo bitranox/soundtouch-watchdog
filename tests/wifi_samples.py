@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime
+from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -18,7 +20,7 @@ from soundtouch_watchdog.domain.wifi_report import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
 VIENNA = ZoneInfo("Europe/Vienna")
 DAY = date(2026, 12, 4)
@@ -85,3 +87,36 @@ def report_of(
         "speakers": ranked([row for row in rows if row is not None]),
     }
     return WifiReport(**{**fields, **changed})
+
+
+def _die(sides: int, *throw: int) -> int:
+    """A number below ``sides`` that looks random and is the same in every run."""
+    return int.from_bytes(sha256(repr(throw).encode()).digest()[:4]) % sides
+
+
+def troubled(speaker: int, *, trouble: int, days: int = 7, every_s: int = 300) -> Iterator[Reading]:
+    """Days in which ``trouble`` per cent of the hours hold a dropout, a silence, a move, a refused login or nothing."""
+    windows = day_windows(DAY, days=days, tz=VIENNA)
+    links = [HALL_5, HALL_2, ATTIC_5, Link(f"00:00:5e:00:53:{speaker:02x}", 5180)]
+    name, link = f"Speaker {speaker} beside the long shelf", links[speaker % 3]
+    for hour in range(windows[0].start, windows[-1].end, 3600):
+        what = _die(5, speaker, hour, 1) if _die(100, speaker, hour, 2) < trouble else 5
+        link = links[_die(4, speaker, hour, 3)] if what == 2 else link
+        for ts in range(hour, hour + 3600, every_s):
+            dbm = -58 - speaker - _die(5, speaker, hour // 21600, 4) - _die(4, speaker, ts, 5)
+            seen = reading(ts, name=name, link=link, signal_dbm=dbm)
+            if what == 0 and ts < hour + 1200:
+                yield replace(lost(ts), name=name)
+            elif what == 1 and ts % 1800 == 0:
+                yield replace(seen, reachable=False)
+            elif what == 3:
+                fix = f"the host key changed; run: ssh-keygen -f /var/lib/x/known_hosts -R 192.0.2.{speaker}"
+                yield replace(seen, outcome=SshOutcome.HOSTKEY, link=None, signal_dbm=None, error=fix)
+            elif what != 4:
+                yield seen
+
+
+def troubled_report(speakers: Iterable[int], *, trouble: int, days: int = 7, **changed: Any) -> WifiReport:
+    """The report of ``speakers`` with that much trouble."""
+    seen = {f"F0F0000000{index:02d}": troubled(index, trouble=trouble, days=days) for index in speakers}
+    return report_of(seen, days=days, **changed)
