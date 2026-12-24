@@ -219,8 +219,8 @@ def test_a_knock_is_one_datagram_and_an_address_the_host_refuses_does_not_stop_i
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
         listener.bind(("127.0.0.1", 0))
         listener.settimeout(5)
-        # A host sends nothing to the broadcast address unless the socket asked for it.
-        knock(["255.255.255.255", "127.0.0.1"], port=listener.getsockname()[1])
+        # An IPv6 address is refused while it is read, so nothing leaves the host for it.
+        knock(["::1", "127.0.0.1"], port=listener.getsockname()[1])
         assert listener.recv(16) == b"\0"
 
 
