@@ -165,14 +165,8 @@ def chip(glyph: str, paint: Paint) -> str:
 
 def link_paints(report: WifiReport) -> Mapping[Link, Paint]:
     """A colour per radio of the report, the same one in every speaker's card."""
-    radios = sorted({link for speaker in report.speakers for link in _radios(speaker)})
+    radios = sorted({link for speaker in report.speakers for link in speaker.links})
     return {link: LINKS[index % len(LINKS)] for index, link in enumerate(radios)}
-
-
-def _radios(speaker: SpeakerReport) -> set[Link]:
-    # The lanes may have been thinned hour by hour, and yesterday's row may name a radio they lost.
-    hours = {cell.link for day in speaker.days for cell in day.cells if cell.link is not None}
-    return hours | set(speaker.links)
 
 
 def _cell_look(cell: HourCell | None, report: WifiReport) -> tuple[str, Paint] | None:

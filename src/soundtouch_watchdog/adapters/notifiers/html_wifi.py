@@ -89,8 +89,12 @@ def wifi_sections(report: WifiReport, *, room: int) -> list[str]:
 
 def _fitting_cards(report: WifiReport, *, room: int) -> list[str]:
     cards: list[str] = []
+    paints = link_paints(report)
     for events, stretches in _DETAIL:
-        cards = [_ascii(_speaker_card(s, report, events=events, stretches=stretches)) for s in report.speakers]
+        cards = [
+            _ascii(_speaker_card(speaker, report, paints, events=events, stretches=stretches))
+            for speaker in report.speakers
+        ]
         if sum(map(len, cards)) <= room:
             return cards
     # The healthiest come last, so theirs are the first charts to go.
@@ -180,8 +184,10 @@ def _legend(report: WifiReport) -> str:
     )
 
 
-def _speaker_card(speaker: SpeakerReport, report: WifiReport, *, events: int, stretches: int) -> str:
-    day, paints = speaker.last_day, link_paints(report)
+def _speaker_card(
+    speaker: SpeakerReport, report: WifiReport, paints: Mapping[Link, Paint], *, events: int, stretches: int
+) -> str:
+    day = speaker.last_day
     days = plural(len(report.windows), "day")
     changes = plural(speaker.change_count, "change") if speaker.change_count else "no changes"
     runs = coarser_runs(speaker, limit=max(stretches, len(report.windows)))
