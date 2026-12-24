@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from dataclasses import replace
 from datetime import date, time
 from pathlib import Path
@@ -13,6 +14,7 @@ from wifi_samples import ATTIC_5, DAY, HALL_2, HALL_5, SPEAKER, VIENNA, StoredSa
 
 from soundtouch_watchdog.adapters.memory.access_points import LookUp, NamedAccessPoints
 from soundtouch_watchdog.adapters.memory.site import ManualMonotonic
+from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
 from soundtouch_watchdog.application.wifi_report import (
     READ_BUDGET_S,
     WifiReportConfig,
@@ -21,6 +23,7 @@ from soundtouch_watchdog.application.wifi_report import (
     build_report,
 )
 from soundtouch_watchdog.domain.errors import (
+    WIFI_STORE_REFUSALS,
     DatabaseMissingError,
     DatabaseNewerError,
     DatabaseOlderError,
@@ -29,12 +32,15 @@ from soundtouch_watchdog.domain.errors import (
     WifiReportTooSlowError,
     WifiStoreError,
 )
+from soundtouch_watchdog.domain.shell import SpeakerAddress
+from soundtouch_watchdog.domain.wifi import Interface, ProbeResult, SshOutcome, WifiSpeaker, build_sample
 from soundtouch_watchdog.domain.wifi_report import SignalLimits, day_windows
 from soundtouch_watchdog.domain.wifi_report_due import ReportDue, ReportTime
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from soundtouch_watchdog.application.ports import OpenSamples
     from soundtouch_watchdog.domain.wifi_report import Reading, WifiReport
 
 pytestmark = pytest.mark.os_agnostic
@@ -130,7 +136,7 @@ def test_a_read_past_its_budget_ends_at_the_next_sample() -> None:
 # --- the reporter -------------------------------------------------------------------------------
 
 
-def _reporter(samples: StoredSamples, *, names: NamedAccessPoints | None = None) -> WifiReporter:
+def _reporter(samples: OpenSamples, *, names: NamedAccessPoints | None = None) -> WifiReporter:
     return WifiReporter(_config(), WifiReportPorts(open_samples=samples, names=names))
 
 
@@ -162,16 +168,19 @@ def test_no_database_yet_is_a_report_that_says_so() -> None:
     assert report.day == DAY
 
 
-@pytest.mark.parametrize(
-    "refusal",
-    [
-        BUSY,
-        DatabaseNewerError(Path("/state/watchdog.sqlite"), stored=2, known=1),
-        DatabaseOlderError(Path("/state/watchdog.sqlite"), stored=0, known=1),
-        SqliteTooOldError((3, 29, 0), floor=(3, 30, 0)),
-    ],
-    ids=["busy", "newer", "older", "sqlite"],
+UNREADABLE = (
+    BUSY,
+    DatabaseNewerError(Path("/state/watchdog.sqlite"), stored=2, known=1),
+    DatabaseOlderError(Path("/state/watchdog.sqlite"), stored=0, known=1),
+    SqliteTooOldError((3, 29, 0), floor=(3, 30, 0)),
 )
+
+
+def test_every_refusal_of_the_store_is_tried_below() -> None:
+    assert {DatabaseMissingError, *map(type, UNREADABLE)} == set(WIFI_STORE_REFUSALS)
+
+
+@pytest.mark.parametrize("refusal", UNREADABLE, ids=["busy", "newer", "older", "sqlite"])
 def test_a_database_that_cannot_be_read_gives_no_report_and_one_warning(
     refusal: Exception, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -186,6 +195,28 @@ def test_a_database_that_cannot_be_read_gives_no_report_and_one_warning(
     ]
     samples.refuses = None
     assert reporter.report(DAY) is not None
+
+
+@pytest.mark.os_linux
+def test_a_damaged_sample_costs_the_report_and_one_warning_a_day_never_the_pass(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / DB_FILE_NAME
+    speaker = WifiSpeaker(
+        device_id=SPEAKER, name="Speaker A", address=SpeakerAddress("192.0.2.21"), interface=Interface("wlan0")
+    )
+    probe = ProbeResult(reachable=False, outcome=SshOutcome.LOST, stdout="", stderr_tail="timed out", took_ms=9)
+    with WatchdogDb.open(path) as database:
+        database.write_round([build_sample(speaker, ts=at("08:00"), probe=probe)])
+    connection = sqlite3.connect(path, autocommit=True)
+    connection.execute("UPDATE sample SET tx_failed = 'many'")
+    connection.close()
+    reporter = _reporter(lambda: WatchdogDb.open(path, read_only=True))
+    with caplog.at_level(logging.WARNING):
+        assert reporter.report(DAY) is None
+        assert reporter.report(DAY) is None
+    [told] = [record.getMessage() for record in caplog.records]
+    assert told.endswith("stays owed: the Wi-Fi store refused (damaged): a stored sample holds no valid tx_failed")
 
 
 def test_a_read_that_takes_too_long_gives_no_report(caplog: pytest.LogCaptureFixture) -> None:

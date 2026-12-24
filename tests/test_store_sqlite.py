@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from soundtouch_watchdog.adapters.store import sqlite as sqlite_store
 from soundtouch_watchdog.adapters.store.sqlite import (
     DB_FILE_NAME,
     MIGRATIONS,
@@ -31,7 +32,9 @@ from soundtouch_watchdog.adapters.store.sqlite import (
     fault_of,
     require_sqlite,
 )
+from soundtouch_watchdog.domain import errors
 from soundtouch_watchdog.domain.errors import (
+    WIFI_STORE_REFUSALS,
     DatabaseMissingError,
     DatabaseNewerError,
     DatabaseOlderError,
@@ -844,6 +847,48 @@ def test_a_refusal_in_the_middle_of_readings_is_the_stores_error(tmp_path: Path)
                 pass
     assert isinstance(refused.value, WifiStoreError)
     assert refused.value.fault is StoreFault.DAMAGED
+
+
+#: Per column the report reads, a write SQLite takes although the column cannot mean it.
+_DAMAGE = {
+    "ts": "UPDATE sample SET ts = ts + 0.5 WHERE ts = ?",
+    "name": "UPDATE sample SET name = x'4142' WHERE ts = ?",
+    "ip": "UPDATE sample SET ip = x'4142' WHERE ts = ?",
+    "reachable": "UPDATE sample SET reachable = 'yes' WHERE ts = ?",
+    "ssh_outcome": "UPDATE sample SET ssh_outcome = 'gone' WHERE ts = ?",
+    "bssid": "UPDATE sample SET bssid = x'4142' WHERE ts = ?",
+    "freq_mhz": "UPDATE sample SET freq_mhz = '5300 MHz' WHERE ts = ?",
+    "signal_dbm": "UPDATE sample SET signal_dbm = 'weak' WHERE ts = ?",
+    "tx_failed": "UPDATE sample SET tx_failed = 'many' WHERE ts = ?",
+    "error": "UPDATE sample SET error = x'4142' WHERE ts = ?",
+}
+
+
+@pytest.mark.parametrize("column", _DAMAGE)
+def test_a_damaged_value_in_any_column_the_report_reads_is_the_stores_error(tmp_path: Path, column: str) -> None:
+    path = _db_path(tmp_path)
+    with _open(path) as db:
+        db.write_round([_sample(ts=MINUTE - 60), _sample()])
+    connection = sqlite3.connect(path, autocommit=True)
+    connection.execute("PRAGMA ignore_check_constraints=1")
+    connection.execute(_DAMAGE[column], (MINUTE,))
+    connection.close()
+    with _open(path, read_only=True) as db:
+        rows = db.readings(SPEAKER_1, since=0, until=NOW * 2)
+        next(rows)
+        with pytest.raises(WifiStoreError) as refused:
+            next(rows)
+    assert refused.value.fault is StoreFault.DAMAGED
+    assert refused.value.detail == f"a stored sample holds no valid {column}"
+
+
+def test_every_refusal_the_store_can_raise_is_one_its_readers_expect() -> None:
+    known = {
+        value
+        for value in vars(sqlite_store).values()
+        if isinstance(value, type) and issubclass(value, Exception) and value.__module__ == errors.__name__
+    }
+    assert known == set(WIFI_STORE_REFUSALS)
 
 
 # ---------------------------------------------------------------------------------------- Wi-Fi set

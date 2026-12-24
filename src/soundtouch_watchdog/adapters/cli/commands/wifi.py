@@ -9,13 +9,7 @@ import lib_log_rich.runtime
 import rich_click as click
 
 from soundtouch_watchdog.application.check import CheckVerdict
-from soundtouch_watchdog.domain.errors import (
-    DatabaseMissingError,
-    DatabaseNewerError,
-    DatabaseOlderError,
-    SqliteTooOldError,
-    WifiStoreError,
-)
+from soundtouch_watchdog.domain.errors import WIFI_STORE_REFUSALS
 from soundtouch_watchdog.domain.text import exception_text
 from soundtouch_watchdog.domain.wifi_report import day_windows
 from soundtouch_watchdog.domain.wifi_report_text import wifi_report_lines
@@ -51,7 +45,6 @@ __all__ = ["cli_wifi"]
 
 _COMMAND = "wifi report"
 _ONE_START = "give --since or --days, not both"
-_STORE_REFUSALS = (DatabaseMissingError, DatabaseNewerError, DatabaseOlderError, SqliteTooOldError, WifiStoreError)
 
 
 @click.group("wifi", context_settings=CLICK_CONTEXT_SETTINGS)
@@ -118,7 +111,7 @@ def _report_or_exit(
     try:
         with lib_log_rich.runtime.bind(job_id="cli-wifi-report", extra={"command": _COMMAND}):
             return cli_ctx.services.build_wifi_report(settings, windows=windows)
-    except _STORE_REFUSALS as exc:
+    except WIFI_STORE_REFUSALS as exc:
         logger.error("%s refused", _COMMAND, extra={"error": exception_text(exc)})
         refuse(ctx, exception_text(exc), kind="store", code=CheckVerdict.UNKNOWN, as_json=as_json, command=_COMMAND)
     except Exception as exc:

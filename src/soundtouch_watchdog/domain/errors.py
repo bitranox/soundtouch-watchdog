@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -618,6 +618,17 @@ class WifiStoreError(Exception):
         self.detail = detail
 
 
+#: Every refusal of the stored samples a reader has to expect. ``serve`` and ``wifi report`` both
+#: catch this tuple, so one added to the store cannot be known to one of them only.
+WIFI_STORE_REFUSALS: Final = (
+    DatabaseMissingError,
+    DatabaseNewerError,
+    DatabaseOlderError,
+    SqliteTooOldError,
+    WifiStoreError,
+)
+
+
 class WifiReportTooSlowError(Exception):
     """The samples of one Wi-Fi report could not be read in the time a pass may spend on it.
 
@@ -636,6 +647,7 @@ class WifiReportTooSlowError(Exception):
 
 
 __all__ = [
+    "WIFI_STORE_REFUSALS",
     "ConfigurationError",
     "DatabaseMissingError",
     "DatabaseNewerError",

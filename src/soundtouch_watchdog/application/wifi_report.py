@@ -19,12 +19,9 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from ..domain.errors import (
+    WIFI_STORE_REFUSALS,
     DatabaseMissingError,
-    DatabaseNewerError,
-    DatabaseOlderError,
-    SqliteTooOldError,
     WifiReportTooSlowError,
-    WifiStoreError,
 )
 from ..domain.text import exception_text
 from ..domain.wifi_fold import FoldRules, fold_speaker, ranked
@@ -115,7 +112,7 @@ def build_report(
         DatabaseOlderError: ``serve`` has not migrated the database yet.
         SqliteTooOldError: The linked SQLite is older than the store's floor.
         WifiReportTooSlowError: The read took longer than ``budget_s``.
-        WifiStoreError: The database refused the open or a read.
+        WifiStoreError: The database refused the open or a read, or a stored sample is damaged.
     """
     limit = _ReadLimit(budget_s, ports.monotonic)
     with ports.open_samples() as reader:
@@ -269,13 +266,7 @@ class WifiReporter:
             return WifiReport(
                 site=self._config.site, interval_s=self._config.interval_s, limits=self._config.limits, windows=windows
             )
-        except (
-            DatabaseNewerError,
-            DatabaseOlderError,
-            SqliteTooOldError,
-            WifiReportTooSlowError,
-            WifiStoreError,
-        ) as exc:
+        except (*WIFI_STORE_REFUSALS, WifiReportTooSlowError) as exc:
             self._warn(day, exception_text(exc))
             return None
 

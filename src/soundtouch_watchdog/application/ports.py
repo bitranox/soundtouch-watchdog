@@ -458,7 +458,7 @@ class SampleReader(Protocol):
         """One speaker's samples from ``since`` up to but not including ``until``, oldest first, one at a time.
 
         Raises:
-            WifiStoreError: The read was refused, at its start or on a later row.
+            WifiStoreError: The read was refused, at its start or on a later row, or a row is damaged.
         """
         ...
 

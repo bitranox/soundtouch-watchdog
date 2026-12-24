@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import sqlite3
 from datetime import date
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pydantic_core
@@ -19,11 +20,19 @@ from soundtouch_watchdog.adapters.memory.site import FixedClock
 from soundtouch_watchdog.adapters.state import FileStateStore
 from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
 from soundtouch_watchdog.composition import AppServices, build_testing
+from soundtouch_watchdog.domain.errors import (
+    WIFI_STORE_REFUSALS,
+    DatabaseMissingError,
+    DatabaseNewerError,
+    DatabaseOlderError,
+    SqliteTooOldError,
+    StoreFault,
+    WifiStoreError,
+)
 from soundtouch_watchdog.domain.wifi import Sample, SshOutcome
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from click.testing import CliRunner, Result
 
@@ -172,6 +181,49 @@ def test_a_file_that_is_no_database_is_exit_2(cli_runner: CliRunner, tmp_path: P
     result = _run(cli_runner, tmp_path)
     assert result.exit_code == 2, result.output
     assert "the Wi-Fi store refused (damaged)" in result.stderr
+
+
+def test_a_damaged_sample_is_exit_2_with_the_envelope(cli_runner: CliRunner, tmp_path: Path) -> None:
+    path = _database(tmp_path, at("08:00"), at("08:01"))
+    connection = sqlite3.connect(path, autocommit=True)
+    connection.execute("UPDATE sample SET signal_dbm = 'weak' WHERE ts = ?", (at("08:01"),))
+    connection.close()
+    result = _run(cli_runner, tmp_path, "--json")
+    assert result.exit_code == 2, result.output
+    assert _refusal(result) == (False, "wifi report", "store")
+    assert "the Wi-Fi store refused (damaged): a stored sample holds no valid signal_dbm" in result.stderr
+
+
+STORE = Path("/state/watchdog.sqlite")
+
+
+REFUSALS = (
+    DatabaseMissingError(STORE),
+    DatabaseNewerError(STORE, stored=2, known=1),
+    DatabaseOlderError(STORE, stored=0, known=1),
+    SqliteTooOldError((3, 29, 0), floor=(3, 30, 0)),
+    WifiStoreError("database is locked", fault=StoreFault.BUSY),
+)
+
+
+def test_every_refusal_of_the_store_is_tried_below() -> None:
+    assert set(map(type, REFUSALS)) == set(WIFI_STORE_REFUSALS)
+
+
+@pytest.mark.parametrize("refusal", REFUSALS, ids=lambda refusal: type(refusal).__name__)
+def test_every_refusal_of_the_store_is_told_as_one(cli_runner: CliRunner, tmp_path: Path, refusal: Exception) -> None:
+    _database(tmp_path, at("08:00"))
+    services = _services(tmp_path)
+
+    def refused() -> AppServices:
+        def build(*_args: Any, **_kwargs: Any) -> Any:
+            raise refusal
+
+        return dataclasses.replace(services(), build_wifi_report=build)
+
+    result = cli_runner.invoke(cli_mod.cli, ["wifi", "report", "--json"], obj=refused)
+    assert result.exit_code == 2, result.output
+    assert _refusal(result) == (False, "wifi report", "store")
 
 
 @pytest.mark.parametrize(

@@ -47,7 +47,7 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager
-from types import MappingProxyType
+from types import MappingProxyType, UnionType
 from typing import TYPE_CHECKING, Any, Final, Self, get_type_hints
 
 from ...domain.errors import (
@@ -177,6 +177,22 @@ _INTEGER_READINGS = frozenset(name for name, hint in get_type_hints(Sample).item
 _READINGS = (
     "SELECT ts, name, ip, reachable, ssh_outcome, bssid, freq_mhz, signal_dbm, tx_failed, error "
     "FROM sample WHERE device_id = ? AND ts >= ? AND ts < ? ORDER BY ts"
+)
+#: What each column of :data:`_READINGS` holds, in its order. SQLite keeps a text in a number column,
+#: so a damaged row is found only by looking.
+_READING_COLUMNS: Final[Mapping[str, type | UnionType]] = MappingProxyType(
+    {
+        "ts": int,
+        "name": str,
+        "ip": str,
+        "reachable": int,
+        "ssh_outcome": str,
+        "bssid": str | None,
+        "freq_mhz": int | None,
+        "signal_dbm": int | None,
+        "tx_failed": int | None,
+        "error": str | None,
+    }
 )
 _INSERT_SAMPLE = "INSERT OR IGNORE INTO sample VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 # seen_at is set on insert only because the column is NOT NULL; _MARK_SEEN stamps every entry's row.
@@ -518,19 +534,38 @@ def _parsed_speaker(row: tuple[object, ...]) -> WifiSpeaker | None:
 
 
 def _reading(row: tuple[Any, ...]) -> Reading:
-    """One row of :data:`_READINGS`; the schema's CHECK keeps the outcome one of the known ones."""
+    """One row of :data:`_READINGS`.
+
+    Raises:
+        WifiStoreError: A value is of another kind than its column's; it names the column alone,
+            since the value is whatever the damage left.
+    """
+    for (column, kind), value in zip(_READING_COLUMNS.items(), row, strict=True):
+        if not isinstance(value, kind):
+            raise _damaged_sample(column)
     ts, name, ip, reachable, outcome, bssid, freq_mhz, signal_dbm, tx_failed, error = row
     return Reading(
         ts=ts,
         name=name,
         ip=ip,
         reachable=bool(reachable),
-        outcome=SshOutcome(outcome),
+        outcome=_outcome(outcome),
         link=radio_link(bssid, freq_mhz),
         signal_dbm=signal_dbm,
         tx_failed=tx_failed,
         error=error,
     )
+
+
+def _outcome(stored: str) -> SshOutcome:
+    try:
+        return SshOutcome(stored)
+    except ValueError:
+        raise _damaged_sample("ssh_outcome") from None
+
+
+def _damaged_sample(column: str) -> WifiStoreError:
+    return WifiStoreError(f"a stored sample holds no valid {column}", fault=StoreFault.DAMAGED)
 
 
 def _record_entry(connection: sqlite3.Connection, entry: WifiSetEntry, *, read_at: int) -> None:
@@ -720,7 +755,7 @@ class WatchdogDb:
             What the daily report takes from each sample.
 
         Raises:
-            WifiStoreError: The read was refused, at its start or on a later row.
+            WifiStoreError: The read was refused, at its start or on a later row, or a row is damaged.
         """
         with _translated():
             for row in self._connection.execute(_READINGS, (device_id, since, until)):
