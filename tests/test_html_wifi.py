@@ -601,6 +601,21 @@ def test_a_login_that_named_no_signal_is_not_told_as_a_failed_one() -> None:
     assert "answered, signal unknown" in legend.text
 
 
+def test_a_login_error_is_pointed_at_only_when_the_page_shows_it_above() -> None:
+    before = DAY - timedelta(days=1)
+    error = "the host key changed, run: ssh-keygen -R 192.0.2.21"
+    drops = {at(f"{hour:02d}:00") for hour in range(10)}
+    newest = [lost(each.ts) if each.ts in drops else each for each in _all_day(reading)]
+    failed = replace(refused(at("11:40")), error=error)
+    seen = [*_all_day(reading, day=before), *newest]
+    seen = [failed if each.ts == failed.ts else each for each in seen]
+    first = replace(failed, ts=at("08:00", before))
+    seen = [first if each.ts == first.ts else each for each in seen]
+    lines = _happened(_card(seen, days=2))
+    assert "+3 more" in lines
+    assert lines[-1] == f"? 08:00: no ssh login, {error}"
+
+
 # --- safe in a mail app -------------------------------------------------------------------------
 
 

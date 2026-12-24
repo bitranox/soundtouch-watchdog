@@ -398,7 +398,9 @@ def _events(speaker: SpeakerReport, report: WifiReport, *, told: int) -> str:
     for day in speaker.days[::-1]:
         same_fix = day.login_error == fix_told
         lines = _day_lines(day, report, same_fix=same_fix)
-        fix_told = day.login_error or fix_told
+        if day.login_error is not None and _login_line(day, same_fix=same_fix) in lines[:told]:
+            # A line cut off here is not above anything.
+            fix_told = day.login_error
         if lines:
             days.append(_day_events(day, lines, told=told))
     if not days:
