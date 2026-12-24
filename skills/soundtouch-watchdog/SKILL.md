@@ -185,10 +185,12 @@ smtp_password = "replace-with-your-smtp-password"
   neither does the daily Wi-Fi report below.
 - With `[watchdog.wifi] enabled` on, a daily Wi-Fi report goes out by email from `report_at` (07:00
   local time) on: signal, dropouts, minutes on Wi-Fi without an answer, channels and access points
-  per speaker, the ones in most trouble first. The badges `NO LOGIN` and `NO SAMPLES` mean that more
-  than half of the day is unknown (for the first, look at the speaker's ssh login and host key),
-  `NOT ON WI-FI` that the speaker answered while its radio was on no network. It names the day it is about: after an outage, a
-  report sent before `report_at` is about the day before yesterday. A channel's share is one of all
+  per speaker, the ones in most trouble first. The badges `NO LOGIN`, `CHECK FAILED` and `NO SAMPLES`
+  mean that more than half of the day is unknown (for the first, look at the speaker's ssh login and
+  host key; for the second, at the error under "What happened": `iw` on the speaker, or no ssh program
+  on the host), `NOT ON WI-FI` that the speaker answered while its radio was on no network, `SIGNAL
+  UNKNOWN` that no check of the day named a signal. The report names the day it is about: after an
+  outage, a report sent before `report_at` is about the day before yesterday. A channel's share is one of all
   the days, so with time off Wi-Fi the shares add up to less than 100%. `wifi report` prints the
   report for any stored days, as the run user. An access point shown as `..1f` has no name the network
   gives: add it to `[watchdog.wifi.access_points]` (CONFIG.md, "The daily Wi-Fi report").

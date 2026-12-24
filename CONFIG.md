@@ -1522,20 +1522,38 @@ signal first. A speaker that did not answer for 15 minutes
 or more in the day has the badge `! NO ANSWER`, unless it also had minutes without Wi-Fi: then the
 badge is `DROPOUTS`. Fewer minutes stand in its figures only, since a healthy speaker misses a few a day.
 
-The report says what it does not know. When for more than half of the day the ssh login failed or
-no sample was taken, the badge is `NO LOGIN` or `NO SAMPLES`, whichever took more of it, never `OK`;
-so it is on the day sampling began, when it began after noon. From 15 such minutes in the day on, the
-subject names them, as in `Speaker A lost 0 slow 0 (no login 1435 min)`. `NOT ON WI-FI` is a speaker
-that let the watchdog log in and said its radio is on no network, for 15 minutes or more: look for a
-network cable. `SIGNAL UNKNOWN` is one whose logins worked and named no signal all day.
+The report says what it does not know. When for more than half of the day the ssh login failed, the
+check failed or no sample was taken, the badge is `NO LOGIN`, `CHECK FAILED` or `NO SAMPLES`, whichever
+took most of it, never `OK`; so it is on the day sampling began, when it began after noon. Minutes
+without Wi-Fi and 15 minutes without an answer win over it. From 15 such minutes in the day on, the
+subject names them, as in `Speaker A lost 0 slow 0 (no login 1435 min)`; up to half of the day the
+badge stays that of the known rest. `CHECK FAILED` is a check that brought no usable answer for another
+reason than a refused login, such as a failing `iw` on the speaker or no ssh program on this host: the
+error stands under "What happened". `NOT ON WI-FI` is a speaker that let the watchdog log in and said
+its radio is on no network, for 15 minutes or more: look for a network cable. `SIGNAL UNKNOWN` is a day
+with none of these troubles in which no check named a signal.
 
-Minutes are right for days sampled at another `sample_interval_s` than today's: the report reads the
-interval off the samples.
+In the plain text a day's `lost`, `slow` and links count checks. When minutes follow them on the line,
+such as `not on Wi-Fi 120 min`, the counts are marked `(in checks)`.
+
+Minutes stay right for days sampled at another `sample_interval_s` than today's: the report reads the
+interval off the samples, up to 12 hours before its days and 3 hours after them. Samples do not say
+when the setting was changed, so some cases stay open:
+
+- Told as minutes without samples, though none was missed: the wait for the first sample after a change
+  to a longer interval, which is less than that interval; a longer interval of which fewer than four
+  samples exist yet; the first samples ever taken, when the setting changed within six of them; and two
+  changes within 12 samples.
+- Not told, though samples are missing: every second one (or every third, and so on) for 12 samples
+  on end, or for most of the first 12 ever taken, which reads as a longer interval; and up to one
+  longer interval right before a change to it.
+- A single sample is taken at today's setting.
 
 Each channel has its share of the whole window beside it, such as "43% of the 7 days". Time without
 Wi-Fi counts for no channel, and neither does a gap of over 10 minutes (or over one
 `sample_interval_s`, when that is longer) in which no sample names the channel, as without an ssh
-login. So the shares can add up to less than 100%, and the report says how much they cover.
+login. So the shares can add up to less than 100%. The report says how much of the days they cover and,
+for a speaker with several channels, the reasons for the rest.
 
 - It comes even when all is well, and says in its subject when the day has no samples.
 - Switching sampling on sends no report about the past: the first one comes at the next `report_at`.

@@ -11,16 +11,21 @@ proves a shorter one. A longer gap proves nothing, because samples go missing; o
 the samples ahead are closer, most are exactly that far apart and they sit on the longer interval's
 own grid, is it a longer interval.
 
-Some cases the samples cannot tell apart. Read as another interval, so that missing time goes
-untold: every second round missing (or every third, and so on) for the whole look-ahead, or for most
-of it at the first samples there are; and the last sample before an outage from which sampling came
-back at a longer interval. Read as missing samples, though the setting was changed: a longer interval
-of which fewer than three gaps follow, or of which most gaps are longer still; the first samples there
-are, when a shorter interval follows within six gaps; and two changes within the look-ahead. A single
-sample is taken at today's setting. In each of them a sample stands for no more than the time up to
-the next one. A change to a longer interval also leaves a stretch without samples that nobody missed,
-from the last of the old ones to the first minute on the new grid: it is told as what it is, time
-without samples, and is shorter than one new interval.
+Some cases the samples cannot tell apart. In each a sample stands for no more than the time up to the
+next one.
+
+* Read as a longer interval, so that missing time goes untold: every second round missing (or every
+  third, and so on) for the whole look-ahead, or for most of it at the first samples there are; and
+  the last sample before a change to a longer interval, when it sits on that one's grid as well,
+  also when an outage lies between.
+* Read as missing samples, though the setting was changed: a longer interval of which fewer than three
+  gaps follow, or most of whose samples ahead are missing; the first samples there are, when the
+  interval changes within six gaps of them; and two changes within the look-ahead.
+* A single sample is taken at today's setting.
+
+A change to a longer interval also leaves a stretch without samples that nobody missed, from the last
+of the old ones to the first minute on the new grid. It is told as what it is, time without samples,
+and is shorter than one new interval.
 
 Pure: no I/O, no clock.
 """

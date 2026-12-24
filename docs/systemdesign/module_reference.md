@@ -38,7 +38,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `domain/{wedge_choice,wedge_repair,wedge_notes,wedge_report}`                  | Choose, judge, note and report the POWER press of a speaker stuck in setup                       |
 | `domain/wifi.py`                                                               | Pure Wi-Fi rules: the probe command, reading `iw` output, one sample, the set of Wi-Fi speakers  |
 | `domain/{wifi_report,wifi_fold,wifi_report_due,wifi_report_window}.py`         | The daily Wi-Fi report: its records, the fold of samples into them, when it is owed, which days  |
-| `domain/wifi_pace.py`                                                          | How long each stored sample stands for: the interval it was taken at, read off the gaps          |
+| `domain/wifi_pace.py`                                                          | How long each stored sample stands for, read off the gaps; how far around the days to read       |
 | `domain/{wifi_report_text,wifi_report_message}.py`, `domain/access_point.py`   | The report as text and as a message; which neighbour owns a radio                                |
 | `domain/{errors,enums,text,shell,repair_types,repair_message}`                 | Shared values: typed errors, enums, cleaning of reported text, how a command ended               |
 | `application/{ports,install_ports}.py`                                         | The ports every use case acts through, as `Protocol` classes                                     |

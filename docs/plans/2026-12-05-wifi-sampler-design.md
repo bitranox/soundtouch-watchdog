@@ -244,8 +244,8 @@ The interface name in the `iw` command comes from `/networkInfo` (today hard-cod
 
 A sample counts **lost** when `ssh_outcome = lost`; **slow** when `ssh_outcome = ok` and
 `reachable = 0`. Lost and slow are never added together (as today). `hostkey` and `unusable` samples
-are **not link-informative**: they count as gaps for the `wifi-link` rule and as "no login" in the
-report.
+are **not link-informative**: they count as gaps for the `wifi-link` rule. The report tells
+a `hostkey` sample as "no login" and an `unusable` one as "check failed" (17.5).
 
 ## 5. The generic speaker-ssh adapter (proposal)
 
@@ -527,19 +527,20 @@ Per speaker, three views of the same days:
   login, tx_failed+, resets, links (`5f@5300:1438 a2@2437:2`).
   Expected samples are computed from the real local day length (1380, 1440 or 1500 at 60 s), not a
   fixed 1440, at the interval the day was sampled at (17.3). A column `offwifi` follows `slow` when a
-  speaker answered while on no Wi-Fi network (17.5).
+  speaker answered while on no Wi-Fi network, and `nocheck` follows `nologin` when a check failed (17.5).
 - **Timeline** (`Timeline` block): one row per day, one cell per local clock hour. A cell shows the
   worst state of its hour, by this precedence, each with a letter, a word and a colour:
 
-  | Letter | Word          | Meaning in the hour                                   |
-  |--------|---------------|-------------------------------------------------------|
-  | `D`    | dropout       | at least one lost sample (the Wi-Fi link was gone)    |
-  | `N`    | not reachable | link up, port 8090 did not answer within 3 s (slow)   |
-  | `W`    | not on Wi-Fi  | the login worked; the radio is on no network          |
-  | `C`    | link change   | the access point or channel (`bssid@MHz`) changed     |
-  | `?`    | no login      | ssh refused (host key) or could not run; link unknown |
-  | `.`    | ok            | every sample fine, one link                           |
-  | `-`    | no samples    | the sampler recorded nothing in that hour             |
+  | Letter | Word          | Meaning in the hour                                 |
+  |--------|---------------|-----------------------------------------------------|
+  | `D`    | dropout       | at least one lost sample (the Wi-Fi link was gone)  |
+  | `N`    | not reachable | link up, port 8090 did not answer within 3 s (slow) |
+  | `W`    | not on Wi-Fi  | the login worked; the radio is on no network        |
+  | `C`    | link change   | the access point or channel (`bssid@MHz`) changed   |
+  | `?`    | no login      | the ssh login failed (host key); link unknown       |
+  | `F`    | check failed  | no usable answer for another reason; link unknown   |
+  | `.`    | ok            | every sample fine, one link                         |
+  | `-`    | no samples    | the sampler recorded nothing in that hour           |
 
 - **Events** (inside the `Timeline` block): text lines per speaker and day, in time order: dropout
   spans with their lost count (`08:12-09:41 dropout, 27 of 90 minutes lost`), link changes
@@ -817,8 +818,9 @@ minutes without Wi-Fi first; then most minutes on Wi-Fi without an answer, from 
 unknown day (17.5); then most minutes on no network, from 15 on; then no signal reading; then the
 weaker signal first. A speaker card holds:
 
-1. Name, badge in words (the first that fits: DROPOUTS, NO ANSWER, NO LOGIN or NO SAMPLES, NOT ON
-   WI-FI, SIGNAL UNKNOWN, WEAK SIGNAL, OK; 17.5 says when the middle ones hold), the day's median signal in dBm with its level in words, the weakest reading, and
+1. Name, badge in words (the first that fits: DROPOUTS, NO ANSWER, one of NO LOGIN, CHECK FAILED and NO
+   SAMPLES, NOT ON WI-FI, SIGNAL UNKNOWN, WEAK SIGNAL, OK; 17.5 says when the middle ones hold), the
+   day's median signal in dBm with its level in words, the weakest reading, and
    the minutes without Wi-Fi and those without an answer, on the day and in the window. NO ANSWER
    needs 15 minutes in the day, about 1% of it: a healthy speaker misses a few. The figures and the
    summary line name every silent minute from the first on.
@@ -834,8 +836,8 @@ weaker signal first. A speaker card holds:
    the lanes and in the shares: from the first sample without Wi-Fi on a speaker is on no link, until
    a sample names one; samples that do not tell the link (no ssh login, no answer, missing) keep the
    link before them for up to 10 minutes, or one sample interval when that is longer, and a longer
-   gap is on none from its start. A line says how much of the window that is, so shares that do not
-   add up to 100% are understood.
+   gap is on none from its start. A line says how much of the window that is, so shares that do not add
+   up to 100% are understood; below lanes it also names the reasons, all that speaker had and no other.
 5. **What happened:** per day, one line per bad spell (hits at most 10 minutes apart) and one line per
    link change; from three changes on one day, a single line with the count and the links. A change
    of access point on the same channel says so. The caps of 9.3 (8 lines a day, then `+N more`) hold.
@@ -853,7 +855,8 @@ The limits are config keys, refused at load unless they fall in that order. The 
 checked for colour-blind readers; a scale of five steps failed that check. Marks: a cross on black
 (white in dark mode) for no Wi-Fi, an exclamation mark on violet for on Wi-Fi without an answer, a
 ring on pale green for a speaker that answered on no network (in the legend only when it occurs), two
-arrows for a changed link, a question mark on grey for no ssh login, a dash on light grey for no
+arrows for a changed link, a question mark on grey for no ssh login, a triangle on pale violet for a
+failed check (in the legend only when it occurs), a dash on light grey for no
 samples. Colour is never the only carrier: heights, marks and words say the same. Link colours avoid
 the signal colours, belong to the link, and are the same for every speaker of one mail.
 
@@ -873,8 +876,25 @@ proves a shorter one, since all samples sit on the interval's grid. A longer one
 no two of the next 12 gaps are closer, at least 3 and at least half of them are exactly that long,
 and the sample sits on the longer grid; otherwise samples are missing. So the fold holds 13 samples
 per speaker, whatever their number. Each sample stands for its interval, or less when the next one
-came sooner. One case cannot be told apart: a sampler that misses every second round for 12 rounds or
-more reads as one that samples half as often. A lone sample is read at today's setting.
+came sooner; the last one before a shorter interval stands until that one's first sample.
+
+The samples from 12 hours before the days (12 gaps at the longest interval, an hour) to 3 hours after
+them (3 such gaps) are read too, for the interval alone; the last one before the days also says which
+link the first day began on. The first samples there are have no interval before them: they tell their
+own when the first 3 gaps or more, and at least half of the 12, are equal. What the samples cannot tell
+apart:
+
+- Missing samples read as a longer interval, and go untold: every second round missing (or every
+  third, and so on) for the whole look-ahead, or for most of it at the first samples there are. The
+  last sample before a change to a longer interval, when it sits on that one's grid too, also when an
+  outage lies between: it then hides less than one longer interval.
+- A changed interval reads as missing samples: a longer one of which fewer than 3 gaps follow, or most
+  of whose samples ahead are missing; the first samples there are, when the interval changes within 6
+  gaps of them; two changes within 12 gaps.
+- A lone sample is read at today's setting.
+
+After a change to a longer interval nothing is sampled until the first minute on its grid. That wait,
+shorter than the interval, is told as time without samples, which it is.
 
 The page for 8 speakers and 7 days must stay under the size at which a mail service cuts a message;
 the plan names that size with its source and a test holds the worst case under it.
@@ -905,14 +925,20 @@ is capped, and the renderers escape it.
 
 ### 17.5 What is not known, and a speaker on no network
 
-- **Unknown time** is time with samples whose ssh login failed and time without samples. A day is
-  mostly unknown when that is more than half of it. Its badge is NO LOGIN or NO SAMPLES, whichever
-  took more, and "mostly unknown" with both figures stands in place of the signal level; dropouts
-  and NO ANSWER win over it. A day sampling began in the middle of counts its earlier hours as
-  without samples.
+- **Unknown time** is time with samples whose ssh login failed, time with samples whose check failed,
+  and time without samples. A day is mostly unknown when that is more than half of it. Its badge is
+  NO LOGIN, CHECK FAILED or NO SAMPLES, whichever took most, and "mostly unknown" with the figures
+  stands in place of the signal level; dropouts and NO ANSWER win over it. A day sampling began in
+  the middle of counts its earlier hours as without samples.
+- **A failed check** is an `unusable` sample. The store does not say whether ssh got in: a failing `iw`
+  on the speaker, no ssh program on this host and an answer over the cap look alike. So the report
+  says that the check failed and quotes the error, and never speaks of a login.
+- **A day with up to half of it unknown** names those minutes in the subject, the headline and the text,
+  from the 15 of the next point on, and keeps the badge of its known rest on the page.
 - **From 15 unknown minutes in the day on** (about 1% of it; an update or one slow round costs a
   healthy site a few) the subject and the text line name them per speaker, and the headline their
-  sum, failed logins and missing samples told apart.
+  sum, failed logins, failed checks and missing samples told apart. In the text line the counts
+  before them are of checks and are marked so, since these are minutes.
 - "No errors and no change of access point" is said of the days that are not mostly unknown, and the
   others are counted beside it.
 - **On no network** is a sample whose login worked and in which the speaker says its radio is not
@@ -920,4 +946,6 @@ is capped, and the renderers escape it.
   happened" and its own minutes, and ends the channel at once. NOT ON WI-FI needs 15 minutes in the
   day. Whether port 8090 answered changes nothing in it.
 - **A login that worked and named no signal** counts as known time. A day without any signal reading
-  that has none of the troubles above is SIGNAL UNKNOWN.
+  that has none of the troubles above is SIGNAL UNKNOWN. The words beside the badge of a day without
+  a signal reading follow the badge: "not on Wi-Fi" beside NOT ON WI-FI; else "no Wi-Fi", "not on
+  Wi-Fi" or "signal unknown", by what took most of the known time.

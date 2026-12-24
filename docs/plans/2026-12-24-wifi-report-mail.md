@@ -193,6 +193,13 @@ Each was taken while planning, with its reason. MEASURED means a run settled it.
     (`domain/wifi_pace.py`, design 17.3); chosen over a stored interval, which needs a schema change,
     and over a second pass. A speaker that answers while on no network is a state of its own, letter
     `W`. A login error is "as above" only when the page shows it above.
+28. **Fourth fix round;** the code is right where it departs from the tasks above. An `unusable` sample
+    is a state of its own, letter `F`, "check failed": the store cannot say whether ssh got in, and
+    telling it apart further needs a schema change. The report reads 12 hours before its days and 3
+    after them, for the interval alone; chosen over a longer look-ahead inside the days, which would
+    not see a change late in the last one. Samples a second reading would settle stay as design 17.3
+    lists them. The words beside a badge follow the badge, and the channel note names the reasons of
+    that speaker (design 17.2, 17.5).
 
 ## What each required behaviour gets when the world differs
 
@@ -217,7 +224,11 @@ Verdicts: HANDLED (test), REFUSED (visible), ASSUMED (who confirms).
 | Hour cell              | the login worked, no signal was named                             | HANDLED: known time; `SIGNAL UNKNOWN` when no sample of the day has one                                             |
 | Day                    | little or nothing known of it                                     | HANDLED: badge, summary, subject and headline say so, text and HTML tests                                           |
 | Interval               | set to another value since, or on that day                        | HANDLED: read off the samples, `test_wifi_pace.py`                                                                  |
+| Hour cell              | the check failed: `iw`, no ssh program, answer over the cap       | HANDLED: a state of its own, never a failed login; fold, text, HTML and JSON tests                                  |
+| Interval               | changed shortly before the days, or late in the last one          | HANDLED: samples around the days are read, `test_wifi_pace.py`                                                      |
+| Interval               | changed within the first 6 gaps ever, or twice within 12          | ASSUMED rare, nobody has measured it: some minutes are told as without samples                                      |
 | Interval               | the sampler misses every second round for 12 rounds or more       | ASSUMED rare, nobody has measured it: such a stretch reads as sampled half as often                                 |
+| Channel note           | several reasons on one speaker, or a gap the radio before keeps   | HANDLED: only the reasons of time on no channel, `test_html_wifi.py`                                                |
 | Day                    | 23 or 25 hours                                                    | HANDLED, fold, text and HTML tests                                                                                  |
 | Samples                | counter reset, change across a gap, a radio changing every minute | HANDLED, fold tests                                                                                                 |
 | Names of speakers      | control characters, markup, 90 characters                         | HANDLED, text and HTML tests                                                                                        |

@@ -11,10 +11,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `[watchdog.alerts] timezone`) each speaker's signal, dropouts, channels and access points of the last
   `report_days` (7) complete days, as charts in the HTML mail and as letters and a table in the plain
   text, the speakers in most trouble first: no Wi-Fi, then on Wi-Fi without an answer. A day the report
-  knows little about, because the ssh login failed or samples are missing, says so and is never `OK`,
-  and a speaker that answers while on no Wi-Fi network is told as that. Minutes stay right for days
-  sampled at another `sample_interval_s`. Each channel has
-  its share of all the days; time without a known channel counts for none.
+  knows little about, because the ssh login or the check failed or samples are missing, says so and is
+  never `OK`, and a speaker that answers while on no Wi-Fi network is told as that. Minutes stay
+  right for days sampled at another `sample_interval_s`. Each channel has its share of all the days;
+  time without a known channel counts for none.
   `[watchdog.messages.<notifier>] wifi_report` switches it, on for email and off for ntfy. It has its
   own limit, one a day, so it never delays an alert. When a mail server refuses only some recipients,
   the report is not sent to the others again. While sampling is off nothing is built or sent.
@@ -22,7 +22,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `[watchdog.wifi.access_points]`, which wins. `access_point_dns = false` switches the look-up off.
 - `soundtouch-watchdog wifi report [--days N | --since DATE] [--json]` prints the report of any stored
   days. In the JSON a key that counts samples ends in `_samples`.
-- `mail-preview` shows the Wi-Fi report: a usual week, the worst one, and one below alerts.
+- `mail-preview` shows the Wi-Fi report: a usual week, the worst one with every state an
+  hour can have, and one below alerts.
 
 ### Changed
 - With Wi-Fi sampling on, a configuration that loaded before is refused (exit 78) in two cases:
