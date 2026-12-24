@@ -285,8 +285,14 @@ class Notifier(Protocol):
         """The longest one :meth:`send` takes, everything included; ``serve`` gives a delivery this much."""
         ...
 
-    def send(self, message: Message) -> SendOutcome:
-        """Send ``message`` once, within the notifier's own deadline, and say what happened."""
+    def send(self, message: Message, *, within_s: float | None = None) -> SendOutcome:
+        """Send ``message`` once, within the notifier's own deadline, and say what happened.
+
+        Args:
+            message: What to send.
+            within_s: The longest this send may take when that is less than :attr:`budget_s`: what
+                an earlier send of the same pass left of it. ``None`` for the whole budget.
+        """
         ...
 
 

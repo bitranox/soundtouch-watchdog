@@ -52,7 +52,9 @@ from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSe
 from soundtouch_watchdog.application.wifi_report import WifiReporter, WifiReportPorts
 from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.errors import StoreFault, WifiReportTooSlowError, WifiStoreError
-from soundtouch_watchdog.domain.notify import SendOutcome
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.floor import MessageFloor
+from soundtouch_watchdog.domain.notify import NotifierStreak, Reached, SendOutcome
 from soundtouch_watchdog.domain.wifi_report import SignalLevel, SignalLimits
 
 if TYPE_CHECKING:
@@ -88,6 +90,7 @@ class Rig:
     timers: RecordingTimers = field(default_factory=RecordingTimers)
     heartbeat: SpyHeartbeat = field(default_factory=SpyHeartbeat)
     limits: SignalLimits | None = None
+    monotonic: ManualMonotonic = field(default_factory=ManualMonotonic)
     reports: list[tuple[datetime, str]] = field(default_factory=list[tuple[datetime, str]])
     taken: list[tuple[datetime, str]] = field(default_factory=list[tuple[datetime, str]])
 
@@ -119,7 +122,7 @@ class Rig:
             heartbeat=self.heartbeat,
             wifi_report=WifiReporter(config, ports) if sampling else None,
         )
-        deadline = ProcessDeadline(timers=self.timers, exit_process=_no_exit, monotonic=ManualMonotonic())
+        deadline = ProcessDeadline(timers=self.timers, exit_process=_no_exit, monotonic=self.monotonic)
         loop = ServeLoop(
             serve_ports,
             serve_config(self.settings, notifiers=[n.name for n in told]),
@@ -364,11 +367,11 @@ def test_samples_that_cannot_be_read_are_a_warning_and_the_report_comes_once_the
     rig.keep(wifi_reported_day=date(2026, 9, 26))
     rig.samples.refuses = WifiStoreError("database is locked", fault=StoreFault.BUSY)
 
-    def readable_from_the_third_open() -> None:
-        if rig.samples.opened == 3:
+    def readable_from_the_second_open() -> None:
+        if rig.samples.opened == 2:
             rig.samples.refuses = None
 
-    rig.samples.on_open = readable_from_the_third_open
+    rig.samples.on_open = readable_from_the_second_open
     with caplog.at_level(logging.WARNING):
         rig.run(passes=4)
     assert rig.hours == ["28 09"]
@@ -418,29 +421,45 @@ def test_with_sampling_on_serve_is_wired_to_the_report_and_without_it_to_none(
 # --- the report never costs an alert ------------------------------------------------------------
 
 REPORT = "Wi-Fi 20"
+SENT = SendOutcome.sent()
+REFUSED = SendOutcome.failed("552 message content rejected")
 #: Speaker B of the site, whose loss is the alert these tests wait for.
 SPEAKER_B = "192.0.2.12"
 
 
 @dataclass
 class _Relay:
-    """A mail relay that answers 552 to every mail with the report in it, and takes the others."""
+    """A mail relay that answers 552 to every mail with the report in it, and takes the others.
+
+    ``refusal`` is what it answers, ``rest`` what it says to a mail sent again without the report,
+    and ``takes_s`` how long each send takes on ``monotonic``.
+    """
 
     clock: FakeClock
     name: str = "email"
-    budget_s: float = 0.0
+    budget_s: float = 60.0
     refusing: bool = True
+    refusal: SendOutcome = REFUSED
+    rest: SendOutcome = SENT
+    takes_s: float = 0.0
+    monotonic: ManualMonotonic | None = None
+    allowed_s: list[float | None] = field(default_factory=list[float | None])
     tried: list[tuple[str, bool]] = field(default_factory=list[tuple[str, bool]])
     taken: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
 
-    def send(self, message: Message) -> SendOutcome:
+    def send(self, message: Message, *, within_s: float | None = None) -> SendOutcome:
+        self.allowed_s.append(within_s)
+        if self.monotonic is not None:
+            self.monotonic.advance(self.takes_s)
         now = f"{datetime.fromtimestamp(self.clock.now(), tz=UTC):%d %H:%M}"
         with_report = REPORT in message.subject
         self.tried.append((now, with_report))
         if with_report and self.refusing:
-            return SendOutcome.failed("552 message content rejected")
+            return self.refusal
+        if within_s is not None and not self.rest.ok:
+            return self.rest
         self.taken.append((now, f"{message.subject}\n{message.body}"))
-        return SendOutcome.sent()
+        return SENT
 
     @property
     def report_tries(self) -> list[str]:
@@ -473,7 +492,7 @@ def _with_an_alert_due(site: FakeSite, tmp_path: Path, **changed: Any) -> Rig:
     return rig
 
 
-def test_a_notifier_that_refuses_the_report_gets_the_alert_with_the_next_pass(
+def test_a_notifier_that_refuses_the_report_gets_the_alert_in_the_same_pass(
     home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig = _with_an_alert_due(home_site, tmp_path)
@@ -481,13 +500,15 @@ def test_a_notifier_that_refuses_the_report_gets_the_alert_with_the_next_pass(
     with caplog.at_level(logging.WARNING):
         rig.run(passes=4, notifier=relay)
     assert relay.report_tries == ["28 10:00", "28 12:00"]
-    assert relay.alerted("unreachable") == ["28 11:00"]
+    assert relay.alerted("unreachable") == ["28 10:00"]
     assert rig.stored().wifi_reported_day == date(2026, 9, 26)
     said = [r.getMessage() for r in caplog.records if "without the report" in r.getMessage()]
-    assert (
-        said
-        == ["pass: email did not take the Wi-Fi report for 2026-09-27; its next message goes without the report"] * 2
-    )
+    refused = "pass: email did not take the Wi-Fi report for 2026-09-27; "
+    # At 12:00 nothing but the report was due, so there was no rest to send.
+    assert said == [
+        refused + "it took the rest of that message without the report",
+        refused + "its next message goes without the report",
+    ]
 
 
 def test_a_notifier_that_took_the_report_is_not_kept_from_it_by_one_that_refuses_it(
@@ -498,11 +519,127 @@ def test_a_notifier_that_took_the_report_is_not_kept_from_it_by_one_that_refuses
     rig.run(passes=24, notifier=relay, others=(other,))
     # The other one settles each day, so each day's report is refused once.
     assert relay.report_tries == ["28 10:00", "29 07:00"]
-    # An alert one notifier took is settled, whatever the message carried; the reminder reaches both.
-    assert relay.alerted("unreachable")[0] == "28 16:00"
+    # Both have the alert at once; the reminder reaches both.
+    assert relay.alerted("unreachable")[:2] == ["28 10:00", "28 16:00"]
     assert other.report_tries == ["28 10:00", "29 07:00"]
     assert other.alerted("unreachable")[0] == "28 10:00"
     assert rig.stored().wifi_reported_day == TODAY
+
+
+def test_the_rest_a_notifier_takes_counts_as_a_delivery_wherever_one_counts(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _with_an_alert_due(home_site, tmp_path)
+    beats = rig.heartbeat.beats
+    rig.run(passes=1, notifier=_Relay(rig.clock))
+    stored = rig.stored()
+    assert stored.message_floors["email"].last_sent_at == _utc(TODAY, 10)
+    assert dict(stored.notifier_health.streaks) == {}
+    assert rig.heartbeat.beats == beats + 1
+    [alert] = [state for key, state in stored.watch.keys.items() if key.kind is FindingKind.UNREACHABLE]
+    assert (alert.alerted, alert.last_alert_at) == (True, _utc(TODAY, 10))
+
+
+def test_the_rest_goes_past_the_floor_the_report_had_opened_and_names_what_was_held(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _with_an_alert_due(home_site, tmp_path)
+    alerts = rig.settings.alerts.model_copy(update={"min_interval_s": 3 * HOUR})
+    rig.settings = rig.settings.model_copy(update={"alerts": alerts})
+    shut = MessageFloor(last_sent_at=_utc(TODAY, 9)).holding("passes fail", at=_utc(TODAY, 9))
+    rig.keep(message_floors={"email": shut})
+    relay = _Relay(rig.clock)
+    rig.run(passes=2, notifier=relay)
+    assert relay.report_tries == ["28 10:00"]
+    assert relay.alerted("unreachable") == ["28 10:00"]
+    assert relay.alerted("passes fail") == ["28 10:00"]
+    assert rig.stored().message_floors["email"] == MessageFloor(last_sent_at=_utc(TODAY, 10))
+
+
+def test_the_rest_gets_what_the_first_send_left_of_the_notifier_s_budget(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _with_an_alert_due(home_site, tmp_path)
+    relay = _Relay(rig.clock, takes_s=45, monotonic=rig.monotonic)
+    rig.run(passes=1, notifier=relay)
+    # The start message, the refused one, the rest.
+    assert relay.allowed_s == [None, None, 15.0]
+    assert relay.alerted("unreachable") == ["28 10:00"]
+
+
+@pytest.mark.parametrize(
+    ("refusal", "takes_s"),
+    [
+        (REFUSED, 60),
+        (SendOutcome.failed("timed out", may_have_arrived=True), 1),
+        (SendOutcome.failed("550 no such user", reached=Reached(count=1, of=2)), 1),
+    ],
+    ids=["budget used up", "may have arrived", "reached some"],
+)
+def test_after_a_send_with_no_time_left_or_that_may_have_arrived_the_alert_waits_for_the_next_pass(
+    home_site: FakeSite, tmp_path: Path, refusal: SendOutcome, takes_s: float
+) -> None:
+    rig = _with_an_alert_due(home_site, tmp_path)
+    relay = _Relay(rig.clock, refusal=refusal, takes_s=takes_s, monotonic=rig.monotonic)
+    rig.run(passes=2, notifier=relay)
+    assert [at for at, _ in relay.tried].count("28 10:00") == 1 + 1  # the start message and one more
+    assert relay.alerted("unreachable") == ["28 11:00"]
+
+
+@pytest.mark.parametrize(
+    ("min_interval_s", "told"), [(5 * HOUR, ["28 16:00"]), (0, [])], ids=["reminder alone", "every reminder with it"]
+)
+def test_without_time_for_the_rest_an_alert_another_notifier_took_waits_for_a_reminder_without_the_report(
+    home_site: FakeSite, tmp_path: Path, min_interval_s: int, told: list[str]
+) -> None:
+    rig = _with_an_alert_due(home_site, tmp_path)
+    alerts = rig.settings.alerts.model_copy(update={"min_interval_s": min_interval_s})
+    rig.settings = rig.settings.model_copy(update={"alerts": alerts})
+    relay = _Relay(rig.clock, takes_s=60, monotonic=rig.monotonic)
+    other = _Relay(rig.clock, name="ntfy")
+    # A reminder every six hours; the report again after five, or with every second pass and so with each of them.
+    rig.run(passes=13, notifier=relay, others=(other,))
+    assert other.alerted("unreachable") == ["28 10:00", "28 16:00", "28 22:00"]
+    assert relay.alerted("unreachable")[:1] == told
+
+
+def test_a_rest_that_reached_some_is_not_told_as_the_report_having_reached_them(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = _with_an_alert_due(home_site, tmp_path, messages=BOTH_CARRY)
+    relay = _Relay(rig.clock, rest=SendOutcome.failed("550 no such user", reached=Reached(count=1, of=2)))
+    other = _Relay(rig.clock, name="ntfy", refusing=False)
+    with caplog.at_level(logging.INFO):
+        rig.run(passes=1, notifier=relay, others=(other,))
+    assert "pass: the Wi-Fi report for 2026-09-27 was delivered" in [r.getMessage() for r in caplog.records]
+    assert dict(rig.stored().notifier_health.streaks) == {
+        "email": NotifierStreak(failures=1, last_reason="550 no such user")
+    }
+
+
+def test_a_notifier_that_refuses_a_message_without_the_report_is_not_sent_it_twice(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _with_an_alert_due(home_site, tmp_path)
+    alerts: list[Message] = []
+    broken = SpyNotifier("ntfy", budget_s=60)
+
+    def fail_the_alert(message: Message) -> None:
+        if "unreachable" in message.body:
+            alerts.append(message)
+            broken.fails_with = "HTTP 500"
+
+    broken.on_send = fail_the_alert
+    rig.run(passes=1, notifier=_Relay(rig.clock), others=(broken,))
+    assert len(alerts) == 1
+
+
+def test_a_refused_report_with_nothing_beside_it_is_followed_by_no_second_send(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 6), min_interval_s=HOUR)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    relay = _Relay(rig.clock)
+    rig.run(passes=2, notifier=relay)
+    assert [with_report for at, with_report in relay.tried if at == "28 07:00"] == [True]
 
 
 def test_a_notifier_that_leaves_the_report_out_gets_its_alert_beside_one_that_is_sent_it(
@@ -532,7 +669,7 @@ def test_each_notifier_that_refuses_the_report_waits_on_its_own(home_site: FakeS
     rig.run(passes=2, notifier=relays[0], others=relays[1:])
     for relay in relays:
         assert relay.report_tries == ["28 10:00"]
-        assert relay.alerted("unreachable") == ["28 11:00"]
+        assert relay.alerted("unreachable") == ["28 10:00"]
 
 
 def test_a_refused_report_is_tried_once_in_the_hourly_interval_and_a_restart_tries_once_more(
@@ -605,14 +742,14 @@ def test_a_relay_whose_reply_is_lost_delivers_one_copy_of_the_report_an_hour(
     assert sum(REPORT in subject for subject in relay.inbox) == 2
 
 
-def test_the_heartbeat_stops_for_the_pass_whose_report_was_refused_and_goes_on_without_it(
+def test_the_heartbeat_stops_for_a_pass_whose_refused_report_was_all_it_sent(
     home_site: FakeSite, tmp_path: Path
 ) -> None:
     rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), min_interval_s=HOUR, pass_s=600)
     rig.keep(wifi_reported_day=date(2026, 9, 26))
     rig.run(passes=7, notifier=_Relay(rig.clock))
-    # Seven passes, of which 07:00 and 08:00 had the report refused.
-    assert rig.heartbeat.beats == 5
+    # Seven passes; 07:00 and 08:00 had the report refused, and 07:00 had the first summary to send as well.
+    assert rig.heartbeat.beats == 6
 
 
 def test_a_notifier_that_takes_nothing_but_the_refused_report_is_reported_as_failing(
@@ -705,3 +842,13 @@ def test_a_report_that_cannot_be_built_is_read_once_in_the_hourly_interval(
     rig.samples.refuses = refusal
     rig.run(passes=10)
     assert rig.samples.opened == 2
+
+
+def test_without_an_hourly_interval_a_report_that_cannot_be_built_is_read_with_every_second_pass(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), pass_s=600)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    rig.samples.refuses = WifiReportTooSlowError(25.0)
+    rig.run(passes=12)
+    assert rig.samples.opened == 6

@@ -500,13 +500,17 @@ unreachable keys, so a wifi-link alert that falls due in the same pass masks at 
   hours behind that is then set right, does not send a day's report twice.
 - A send that failed but reached at least one recipient settles the report, and only the report:
   whatever else the message carried stays owed. The log says how many of how many were reached.
-- The report never costs an alert. A notifier that was sent it and did not take the message gets its
-  next message without it. The report stays owed and is tried again, with whatever is due by then, at
-  most once per `min_interval_s` for that notifier. This is kept in memory, so a restart tries it
-  once more at once.
+- A notifier that refuses the message with the report is sent the rest of it without the report in the
+  same pass, in what the first send left of its budget, and what it then takes counts as delivered to
+  it. After a send that used the whole budget, that ended without an answer or that reached somebody,
+  there is no second one: the notifier's next message goes without the report, and an alert another
+  notifier took by then reaches it only with a reminder that goes out without the report.
+- A refused report stays owed and is tried again, with whatever is due by then, at most once per
+  `min_interval_s` for that notifier, and never in the pass right after. This is kept in memory, so a
+  restart tries it once more at once.
 - A store that cannot be read (locked, damaged or of another version), a read that takes too long and
   any other error while the report is built cost the report only, never the pass: one log line a day
-  per reason, and a new try at most once per `min_interval_s`. One row holding a value its column
+  per reason, and a new try as rarely as after a refusal. One row holding a value its column
   cannot mean, such as a text for the signal, is damage too.
 - No samples at all on the day: the report still goes out, its subject says
   `Wi-Fi 2026-12-04: NO SAMPLES - is sampling running?`, as the old report does.

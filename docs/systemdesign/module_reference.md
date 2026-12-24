@@ -133,18 +133,25 @@ graph LR
   name lookup is outside every HTTP timeout, and a service manager restarts a process that exited,
   never one that hangs. **Trade-off:** a hang costs a restart, which the start message reports.
 - **Decision:** delivered means at least one notifier took the message, and every notifier is tried
-  every time with no retry inside a delivery. **Why:** a notifier's health is learnt only by
+  every time with no retry inside a delivery (what rode with a refused Wi-Fi report is another
+  message, see below). **Why:** a notifier's health is learnt only by
   sending through it; one that keeps failing becomes a `notifier-failing` finding sent through the
   others. **Trade-off:** the next pass, not a retry loop, sends what is still due.
 - **Decision:** the daily Wi-Fi report alone is settled when a send that failed reached at least one
   recipient (`SendOutcome.reached`); alerts and notices in the same message stay owed. **Why:** a
   whole report again every pass is worse for those who have it than none is for the refused one.
   **Trade-off:** a recipient refused for a passing reason does not get that day's report.
-- **Decision:** a notifier that did not take a message with the Wi-Fi report gets its next one without
-  it, and the report is tried again at most once per `min_interval_s`, kept in memory only. **Why:**
-  the report rides with the alerts, so a mail server that refuses it would refuse them on every pass.
-  **Trade-off:** a mail server that was only away delays the report by up to that interval, and a
-  restart sends it once more to one that delivered it but lost the answer.
+- **Decision:** a notifier that refuses a message with the Wi-Fi report is sent the rest of it without
+  the report in the same pass, inside what the first send left of its budget. **Why:** an alert is
+  settled for every notifier once one took it, so a refusal answered with the next pass would cost the
+  refusing one the alert. **Trade-off:** after a send that used its whole budget, that may have arrived
+  (`SendOutcome.may_have_arrived`) or that reached somebody there is no second one, so an alert
+  another notifier took then comes only with a reminder that goes out without the report.
+- **Decision:** the notifier's next message goes without the report as well, and the report is tried
+  again at most once per `min_interval_s`, kept in memory only. **Why:** the report rides with the
+  alerts, and each try can take the notifier's whole budget. **Trade-off:** a mail server that was only
+  away delays the report by up to that interval, and a restart sends it once more to one that
+  delivered it but lost the answer.
 - **Decision:** the refusals of the samples store are one tuple beside the errors
   (`WIFI_STORE_REFUSALS`), caught by the reporter in `serve` and by `wifi report` alike, and a row
   with a value its column cannot mean is one of them. **Why:** a refusal missing in one of the two

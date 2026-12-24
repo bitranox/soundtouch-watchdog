@@ -767,8 +767,8 @@ How serve routes by these switches:
   file's or the Wi-Fi sample database's) is logged as a warning naming where the corrupt file was moved. An alert kind that no notifier carries is still
   found and logged, but never held, alerted or recovered.
 - The daily Wi-Fi report stays owed until a notifier whose `wifi_report` is on took it. With
-  `wifi_report` off everywhere it is neither built nor owed. A notifier that did not take it gets
-  its next message without it, so the report never holds an alert back ("The daily Wi-Fi report").
+  `wifi_report` off everywhere it is neither built nor owed. A notifier that refuses it is sent
+  whatever else was due without it, in the same pass ("The daily Wi-Fi report").
 - The start message goes to each notifier whose `start` is on, and the corrupt-state notice to each
   whose `corrupt_state` is on, alone when `start` is off. While Wi-Fi sampling is on, `serve`'s
   start checks the sample database (`watchdog.sqlite` in the state directory) first and moves a
@@ -836,7 +836,9 @@ floors of that interval:
 
 The daily Wi-Fi report has its own limit, one a day. It does not wait for the message floor, and an
 alert that falls due in the hour after it is sent at once. Whatever else is due when the report goes
-out is in the same message, which then counts against the message floor.
+out is in the same message, which then counts against the message floor. When the notifier refuses
+that message, the rest of it is sent alone in the same pass; it does not wait for the floor either,
+and counts against it once taken.
 
 A message counts against its own floor only: a restart (a deploy, `install-service`) does not
 delay an alert that falls due right after it, and an alert does not delay a start message. `0`
@@ -1573,14 +1575,21 @@ for a speaker with several channels, the reasons for the rest.
   speakers those in the least trouble keep a short card without charts. With the shipped 7 days that
   begins at about 11 speakers in a quiet week, and at about 6 when most hours have trouble; with 14
   days at about 8 and 4. Their figures are in the plain text and in `wifi report`.
-- It never costs an alert. A notifier that was sent the report and did not take the message gets its
-  next message without it, so whatever was due goes out alone. The report stays owed and is tried
-  again, with what is due by then, at most once per `[watchdog.alerts] min_interval_s`: a mail server
-  that delivers the mail but loses its answer delivers one copy an hour, not one a pass. With
-  `min_interval_s = 0` every second pass tries it.
+- A notifier that refuses a message because of the report still gets the alerts in it. It is sent the
+  rest of the message without the report in the same pass, in what the first send left of its time
+  (`email_budget_s`, or ntfy's `timeout_s`), so a pass and a stop take no longer. What it then takes
+  counts as delivered to it.
+- There is no second send after a first one that used all of that time, that ended without an answer
+  (a timeout, a broken connection), or that reached some of its recipients: those who got the message
+  would get the alerts twice. The notifier's next message then goes without the report, with whatever
+  is still due. An alert another notifier took in the meantime is no longer due: the notifier that
+  missed it is told only by a reminder (`cooldown_s`), and only by one that goes out without the report.
+- A refused report stays owed and is tried again, with what is due by then, at most once per
+  `[watchdog.alerts] min_interval_s`: a mail server that delivers the mail but loses its answer
+  delivers one copy an hour, not one a pass. With `min_interval_s = 0` every second pass tries it.
 - A report whose samples cannot be read (a locked or damaged database), or whose reading takes too
-  long, is tried again as rarely, and the alerts of the pass go without it. The log says why, once a
-  day per reason.
+  long, is tried again just as rarely, and the alerts of the pass go without it. The log says why,
+  once a day per reason.
 - These waits are kept in memory: a restart of `serve` tries an owed report once more at once.
 
 **Names of access points.** A speaker reports the radio address (BSSID) of its access point, not its

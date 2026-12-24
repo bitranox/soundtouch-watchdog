@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC
 
 import pytest
@@ -130,6 +131,33 @@ def test_a_report_sent_alone_names_what_both_floors_held_and_restarts_neither() 
     after = floors_after(held, gated, taken=["email"], at=1060, named=False)
     assert dict(after.messages) == {"email": SHUT}
     assert dict(after.starts) == {"email": SHUT}
+
+
+def test_what_rode_with_a_refused_report_goes_past_a_shut_floor_but_a_note_alone_waits_for_it() -> None:
+    floors = Floors(messages=dict.fromkeys(("email", "ntfy"), SHUT.holding("passes fail", at=1010)), starts={})
+    rest = {"email": Routed(message=ALERT), "ntfy": Routed(message=None)}
+    policy = replace(POLICY, past_floor=True)
+    gated = gate(rest, floors, kind=FloorKind.MESSAGE, now=1060, policy=policy)
+    assert list(gated.messages) == ["email"]
+    assert not gated.held
+    assert "passes fail" in gated.messages["email"].body
+
+
+def test_a_second_gating_of_the_same_pass_replaces_what_it_sent_and_leaves_the_others() -> None:
+    first = gate(
+        {"email": Routed(message=ALERT, wifi_report=True), "ntfy": Routed(message=ALERT)},
+        Floors(messages={"ntfy": SHUT}, starts={}),
+        kind=FloorKind.MESSAGE,
+        now=1060,
+        policy=POLICY,
+    )
+    started = Floors(messages={}, starts={"email": MessageFloor().holding("started", at=1010)})
+    note = gate({"email": Routed(message=None)}, started, kind=FloorKind.MESSAGE, now=1060, policy=POLICY)
+    both = first.then(note)
+    assert not both.routed["email"].wifi_report
+    assert both.messages == note.messages
+    assert list(both.messages) == ["email"]
+    assert both.held == {"ntfy"}
 
 
 def test_a_report_not_taken_leaves_the_floors_and_what_they_hold() -> None:

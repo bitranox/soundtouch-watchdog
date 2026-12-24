@@ -37,10 +37,11 @@ from __future__ import annotations
 import contextvars
 import dataclasses
 import logging
+import smtplib
 import socket
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Protocol
 
@@ -159,13 +160,26 @@ def html_renderer(*, host: str | None = None) -> RenderHtml:
     return partial(render_html, footer=footer)
 
 
-class _WithinBudget:
-    """A Transport holding every host attempt to what is left of one send's budget; it notes who got the mail."""
+@dataclass(slots=True)
+class _Progress:
+    """How far one send got, filled as it goes, so a send given up at its budget still says it.
 
-    def __init__(self, inner: Transport, *, deadline: Deadline, reached: set[str]) -> None:
+    Attributes:
+        reached: The recipients a host took the mail for.
+        unanswered: A host attempt ended without an answer, so that host may have taken the mail.
+    """
+
+    reached: set[str] = field(default_factory=set[str])
+    unanswered: bool = False
+
+
+class _WithinBudget:
+    """A Transport holding every host attempt to what is left of one send's budget; it notes how far the send got."""
+
+    def __init__(self, inner: Transport, *, deadline: Deadline, progress: _Progress) -> None:
         self._inner = inner
         self._deadline = deadline
-        self._reached = reached
+        self._progress = progress
 
     def deliver(self, *, host: str, sender: str, recipient: str, message: IO[bytes], delivery: DeliveryOptions) -> None:
         """Deliver through the wrapped transport, its session and each socket step held to what is left.
@@ -177,8 +191,29 @@ class _WithinBudget:
         if remaining <= 0:
             raise TimeoutError(f"the mail's budget of {self._deadline.seconds:g} s is spent")
         narrowed = dataclasses.replace(delivery, timeout=min(delivery.timeout, remaining), deadline=remaining)
-        self._inner.deliver(host=host, sender=sender, recipient=recipient, message=message, delivery=narrowed)
-        self._reached.add(recipient)
+        try:
+            self._inner.deliver(host=host, sender=sender, recipient=recipient, message=message, delivery=narrowed)
+        except OSError as exc:
+            self._progress.unanswered |= _unanswered(exc)
+            raise
+        self._progress.reached.add(recipient)
+
+
+def _unanswered(exc: OSError) -> bool:
+    """Whether the host may have taken the mail although ``exc`` ended the attempt: it broke off without an answer.
+
+    Examples:
+        >>> _unanswered(smtplib.SMTPDataError(552, b"content rejected"))
+        False
+        >>> _unanswered(ConnectionRefusedError("refused")), _unanswered(socket.gaierror("no such host"))
+        (False, False)
+        >>> _unanswered(TimeoutError("timed out")), _unanswered(smtplib.SMTPServerDisconnected("closed"))
+        (True, True)
+    """
+    if isinstance(exc, smtplib.SMTPServerDisconnected):
+        return True
+    # Every other SMTP error is the server's own no; the last two never reached a server.
+    return not isinstance(exc, (smtplib.SMTPException, ConnectionRefusedError, socket.gaierror))
 
 
 class _Claim:
@@ -263,10 +298,14 @@ class EmailNotifier:
         """The longest one :meth:`send` takes: ``watchdog.timeouts.email_budget_s``."""
         return self._budget_s
 
-    def send(self, message: Message) -> SendOutcome:
+    def send(self, message: Message, *, within_s: float | None = None) -> SendOutcome:
         """Mail ``message`` within the budget; a refusal or a spent budget is a failed outcome, never an exception.
 
         A send abandoned at its budget that is still running makes this one fail at once.
+
+        Args:
+            message: What to send.
+            within_s: The longest it may take when that is less than the budget.
         """
         if not self._in_flight.acquire(blocking=False):
             return SendOutcome.failed(
@@ -274,10 +313,12 @@ class EmailNotifier:
                 "no second one is started while it runs"
             )
         claim = _Claim()
-        # Filled by the send as it goes, so a send given up at its budget still says whom it reached.
-        reached: set[str] = set()
+        progress = _Progress()
+        budget_s = self._budget_s if within_s is None else min(self._budget_s, within_s)
         try:
-            outcome = self._timing.run_within(self._claimed(message, claim, reached), within_s=self._budget_s)
+            outcome = self._timing.run_within(
+                self._claimed(message, claim, progress, budget_s=budget_s), within_s=budget_s
+            )
         finally:
             # Taking the claim here means the send never started: the bounded wait raised (no
             # thread), returned without running it, or gave up before the worker was scheduled.
@@ -285,8 +326,8 @@ class EmailNotifier:
             if claim.take():
                 self._in_flight.release()
         if outcome is None:
-            reason = f"no SMTP host took the mail within its budget of {self._budget_s:g} s"
-            return SendOutcome.failed(reason, reached=self._how_many(reached))
+            reason = f"no SMTP host took the mail within its budget of {budget_s:g} s"
+            return SendOutcome.failed(reason, reached=self._how_many(progress.reached), may_have_arrived=True)
         return outcome
 
     def _how_many(self, reached: Collection[str]) -> Reached | None:
@@ -294,29 +335,33 @@ class EmailNotifier:
         everybody = {recipient.strip().casefold() for recipient in self._config.recipients}
         return Reached(count=len(reached), of=len(everybody)) if reached else None
 
-    def _claimed(self, message: Message, claim: _Claim, reached: set[str]) -> Callable[[], SendOutcome]:
+    def _claimed(
+        self, message: Message, claim: _Claim, progress: _Progress, *, budget_s: float
+    ) -> Callable[[], SendOutcome]:
         """The send, run once by whoever takes ``claim`` first; it gives the in-flight place back when it ends."""
 
         def send() -> SendOutcome:
             if not claim.take():
                 return SendOutcome.failed("the send was given up before it started")
             try:
-                deadline = Deadline.after(self._budget_s, clock=self._timing.monotonic)
+                deadline = Deadline.after(budget_s, clock=self._timing.monotonic)
                 inner = self._transport if self._transport is not None else SmtplibTransport()
-                return self._send(message, _WithinBudget(inner, deadline=deadline, reached=reached), reached)
+                return self._send(message, _WithinBudget(inner, deadline=deadline, progress=progress), progress)
             finally:
                 self._in_flight.release()
 
         return send
 
-    def _send(self, message: Message, transport: Transport, reached: Collection[str]) -> SendOutcome:
+    def _send(self, message: Message, transport: Transport, progress: _Progress) -> SendOutcome:
         html = self._html(message)
         try:
             sent = send_email(
                 config=self._config, subject=message.subject, body=message.body, body_html=html, transport=transport
             )
         except DeliveryError as exc:
-            return SendOutcome.failed(_refusal(exc), reached=self._how_many(reached))
+            return SendOutcome.failed(
+                _refusal(exc), reached=self._how_many(progress.reached), may_have_arrived=progress.unanswered
+            )
         return SendOutcome.sent() if sent else SendOutcome.failed("the mail library reported the send as failed")
 
     def _html(self, message: Message) -> str:

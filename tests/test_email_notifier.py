@@ -336,7 +336,9 @@ def test_a_send_that_does_not_finish_within_its_budget_is_a_failed_outcome() -> 
     finally:
         hanging.release.set()
     assert hanging.entered.is_set()
-    assert outcomes == [SendOutcome.failed("no SMTP host took the mail within its budget of 0.05 s")]
+    assert outcomes == [
+        SendOutcome.failed("no SMTP host took the mail within its budget of 0.05 s", may_have_arrived=True)
+    ]
 
 
 #: What a send says while the one before it, abandoned at its budget, still holds its relay.
@@ -356,7 +358,7 @@ def test_a_send_while_an_abandoned_one_still_runs_fails_at_once_and_starts_no_ot
         second = notifier.send(MESSAGE)
     finally:
         hanging.release.set()
-    assert first == SendOutcome.failed("no SMTP host took the mail within its budget of 0.05 s")
+    assert first == SendOutcome.failed("no SMTP host took the mail within its budget of 0.05 s", may_have_arrived=True)
     assert second == IN_FLIGHT
     assert hanging.entries == 1
 
@@ -529,6 +531,45 @@ def test_each_host_session_is_cut_at_what_is_left_of_the_budget() -> None:
     )
     notifier.send(MESSAGE)
     assert transport.deadlines == [("a.example", 60.0), ("b.example", 10.0)]
+
+
+def test_a_send_given_less_than_the_budget_is_held_to_that() -> None:
+    clock = ManualMonotonic()
+    waited: list[float] = []
+
+    def to_the_end(send: Callable[[], SendOutcome], *, within_s: float) -> SendOutcome | None:
+        waited.append(within_s)
+        return send()
+
+    transport = SlowRefusingTransport(clock, {"a.example": 5})
+    config = _changed({"smtphosts": ["a.example"], "recipients": ["o@example.com"]})
+    timing = SendTiming(run_within=to_the_end, monotonic=clock)
+    notifier = EmailNotifier(config, budget_s=60, transport=transport, timing=timing)
+    notifier.send(MESSAGE, within_s=8)
+    notifier.send(MESSAGE, within_s=90)
+    assert waited == [8, 60]
+    assert transport.deadlines == [("a.example", 8), ("a.example", 60)]
+
+
+@pytest.mark.parametrize(
+    ("failure", "unanswered"),
+    [
+        (TimeoutError("timed out"), True),
+        (smtplib.SMTPServerDisconnected("Connection unexpectedly closed"), True),
+        (ConnectionResetError(104, "Connection reset by peer"), True),
+        (smtplib.SMTPDataError(552, b"content rejected"), False),
+        (smtplib.SMTPAuthenticationError(535, b"no"), False),
+        (ConnectionRefusedError(111, "Connection refused"), False),
+        (socket.gaierror(-2, "Name or service not known"), False),
+        (ValueError("no such option"), False),
+    ],
+    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else str(value),
+)
+def test_a_failed_send_says_whether_the_mail_may_have_arrived(failure: Exception, unanswered: bool) -> None:
+    transport = RecordingTransport(failure=failure)
+    outcome = EmailNotifier(CONFIG, budget_s=BUDGET_S, transport=transport).send(MESSAGE)
+    assert not outcome.ok
+    assert outcome.may_have_arrived is unanswered
 
 
 #: Seconds between greeting bytes, and how many the relay sends before giving up: 6 s in all,

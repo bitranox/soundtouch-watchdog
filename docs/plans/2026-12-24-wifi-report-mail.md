@@ -171,9 +171,9 @@ Each was taken while planning, with its reason. MEASURED means a run settled it.
 22. **The page keeps its 600 px frame** (the mock-up had 640), because every other mail uses it.
 23. **The report has its own limit, one a day,** which `wifi_reported_day` already keeps, so it needs
     no floor and no further state field. It passes a shut message floor; what else is due goes with
-    it and that message restarts the floor, the report alone does not. A notifier that did not take it
-    gets its next message without it, and the report is tried again at most once per `min_interval_s`
-    (`application/wifi_report_retry.py`); so is one that could not be built. Both waits are in memory
+    it and that message restarts the floor, the report alone does not. A notifier that refuses it is
+    sent the rest of its message without the report in the same pass, and the report is tried again at
+    most once per `min_interval_s` (`application/wifi_report_retry.py`); so is one that could not be built. Both waits are in memory
     alone, a restart tries once more at once. Built as a commit of its own
     after Task 13: the code of Tasks 8, 9 and 13 below still shows the report behind the message
     floor, and that commit replaces it.
@@ -207,8 +207,8 @@ Each was taken while planning, with its reason. MEASURED means a run settled it.
     lists them. The words beside a badge follow the badge, and the channel note names the reasons of
     that speaker (design 17.2, 17.5).
 29. **Fix round after the full review;** the code is right where it departs from the tasks above. The
-    report never costs an alert (decision 23), whatever goes wrong while it is built or put into a
-    message. `wifi report --json` names an hour's state with words of its own, `not_on_wifi` and not
+    report costs no alert (decision 23): not when anything goes wrong while it is built or put into a
+    message, and not when a notifier refuses it. `wifi report --json` names an hour's state with words of its own, `not_on_wifi` and not
     the words of the page, so the page can be reworded without breaking a reader. A device id that
     stands in for a missing name is cleaned like a name. `knock` takes its port, so its test needs
     neither root nor a skip.
@@ -227,7 +227,8 @@ Verdicts: HANDLED (test), REFUSED (visible), ASSUMED (who confirms).
 | One report a day       | sampling switched on again after weeks                            | HANDLED: one report at once, which may say `NO SAMPLES`                                                             |
 | One report a day       | delivered, then the state could not be written                    | HANDLED, `test_wifi_report_build.py`                                                                                |
 | One report a day       | a message went out shortly before                                 | HANDLED: the report does not wait, `test_serve_wifi_report.py`                                                      |
-| Delivery               | a notifier fails, or refuses the message because of the report    | HANDLED: its next message goes without the report, which stays owed                                                 |
+| Delivery               | a notifier refuses the message because of the report              | HANDLED: it is sent the rest in the same pass; the report stays owed                                                |
+| Delivery               | such a send used its whole budget, or may have arrived            | HANDLED: its next message goes without the report; an alert another took comes with a reminder                      |
 | Read                   | database locked, damaged, newer                                   | REFUSED: one warning a day, tried once per `min_interval_s`; `wifi report` exits 2                                  |
 | Read                   | no database, no sample                                            | HANDLED: the report says so                                                                                         |
 | Read                   | too slow                                                          | REFUSED: one warning a day, tried once per `min_interval_s`                                                         |

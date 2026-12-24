@@ -55,6 +55,8 @@ _MAX_MESSAGE_BYTES = 4096 - _MAX_TITLE_BYTES
 #: ntfy's limit on a JSON publish's whole request body, escaping included.
 _MAX_REQUEST_BYTES = 8192
 _CUT = "..."
+#: A proxy in front of ntfy answers these when the server's own answer did not come: it may have published.
+_GATEWAY_LOST_THE_ANSWER = frozenset({HTTPStatus.BAD_GATEWAY, HTTPStatus.GATEWAY_TIMEOUT})
 
 
 class NtfyNotifier:
@@ -88,30 +90,44 @@ class NtfyNotifier:
         """``timeout_s``: one publish, connecting and the reply included (a name lookup is not cut)."""
         return self._settings.timeout_s
 
-    def send(self, message: Message) -> SendOutcome:
-        """Publish ``message``; any failure is a failed outcome, never an exception."""
+    def send(self, message: Message, *, within_s: float | None = None) -> SendOutcome:
+        """Publish ``message``; any failure is a failed outcome, never an exception.
+
+        Args:
+            message: What to publish.
+            within_s: The longest it may take when that is less than ``timeout_s``.
+        """
         settings = self._settings
-        deadline = Deadline.after(settings.timeout_s)
+        timeout_s = settings.timeout_s if within_s is None else min(settings.timeout_s, within_s)
+        deadline = Deadline.after(timeout_s)
         try:
             with (
-                httpx2.Client(
-                    transport=self._transport(), timeout=settings.timeout_s, follow_redirects=False
-                ) as client,
+                httpx2.Client(transport=self._transport(), timeout=timeout_s, follow_redirects=False) as client,
                 bounded_by(deadline),
                 client.stream(
                     "POST", f"{settings.server}/", content=_payload(message, settings), headers=_headers(settings)
                 ) as response,
             ):
                 if not HTTPStatus.OK <= response.status_code < HTTPStatus.MULTIPLE_CHOICES:
-                    return SendOutcome.failed(f"the ntfy server answered HTTP {response.status_code}")
+                    return SendOutcome.failed(
+                        f"the ntfy server answered HTTP {response.status_code}",
+                        may_have_arrived=response.status_code in _GATEWAY_LOST_THE_ANSWER,
+                    )
                 read_capped(response, limit=_MAX_REPLY_BYTES, deadline=deadline)
         except httpx2.TimeoutException, BodyDeadlineError:
-            return SendOutcome.failed(f"no answer from the ntfy server within the deadline of {settings.timeout_s:g} s")
+            return SendOutcome.failed(
+                f"no answer from the ntfy server within the deadline of {timeout_s:g} s", may_have_arrived=True
+            )
         except BodyRefusedError as exc:
-            return SendOutcome.failed(f"the ntfy server's reply was refused: {exception_text(exc)}")
+            return SendOutcome.failed(
+                f"the ntfy server's reply was refused: {exception_text(exc)}", may_have_arrived=True
+            )
         except httpx2.HTTPError as exc:
             # httpx's own message may name the URL; the exception type says enough.
-            return SendOutcome.failed(f"could not reach the ntfy server ({type(exc).__name__})")
+            return SendOutcome.failed(
+                f"could not reach the ntfy server ({type(exc).__name__})",
+                may_have_arrived=not isinstance(exc, httpx2.ConnectError),
+            )
         return SendOutcome.sent()
 
 

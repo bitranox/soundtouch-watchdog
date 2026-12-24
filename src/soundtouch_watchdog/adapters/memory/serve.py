@@ -69,8 +69,9 @@ class SpyNotifier:
     on_send: Callable[[Message], None] | None = None
     budget_s: float = 0.0
 
-    def send(self, message: Message) -> SendOutcome:
-        """Record ``message`` and answer as scripted."""
+    def send(self, message: Message, *, within_s: float | None = None) -> SendOutcome:
+        """Record ``message`` and answer as scripted, at once whatever ``within_s``."""
+        del within_s
         self.sent.append(message)
         if self.on_send is not None:
             self.on_send(message)

@@ -14,6 +14,7 @@ from email import policy
 from email.parser import BytesParser
 from typing import IO, TYPE_CHECKING, cast
 
+import httpx2
 import pydantic_core
 import pytest
 from pydantic import SecretStr
@@ -26,6 +27,7 @@ from soundtouch_watchdog.application.delivery import deliver
 from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
 from soundtouch_watchdog.domain.clock_report import owed_reports, with_clock_reports
 from soundtouch_watchdog.domain.digest import Message
+from soundtouch_watchdog.domain.notify import SendOutcome
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -383,6 +385,50 @@ def test_a_reply_too_large_to_be_ntfys_is_a_failed_outcome(httpserver: HTTPServe
     outcome = NtfyNotifier(_settings(httpserver)).send(ALERT)
     assert not outcome.ok
     _secret_free(outcome.reason, httpserver)
+
+
+@pytest.mark.parametrize(("status", "unanswered"), [(413, False), (500, False), (502, True), (504, True)])
+def test_a_status_says_whether_the_message_may_have_been_published(
+    httpserver: HTTPServer, status: int, unanswered: bool
+) -> None:
+    httpserver.expect_request("/", method="POST").respond_with_data("", status=status)
+    outcome = NtfyNotifier(_settings(httpserver)).send(ALERT)
+    assert not outcome.ok
+    assert outcome.may_have_arrived is unanswered
+
+
+def test_a_reply_cut_off_or_refused_may_have_been_published_and_a_refused_connection_not(
+    httpserver: HTTPServer,
+) -> None:
+    httpserver.expect_ordered_request("/", method="POST").respond_with_data(b"x" * 100_000)
+    assert NtfyNotifier(_settings(httpserver)).send(ALERT).may_have_arrived
+    settings = NtfySettings(server=f"http://127.0.0.1:{_closed_port()}", topic=TOPIC, timeout_s=5.0)
+    assert not NtfyNotifier(settings).send(ALERT).may_have_arrived
+
+
+class _HangsUp(httpx2.BaseTransport):
+    def handle_request(self, request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.RemoteProtocolError("the server closed the connection without a reply", request=request)
+
+
+def test_a_connection_closed_without_a_reply_may_have_been_published() -> None:
+    outcome = NtfyNotifier(NtfySettings(topic=TOPIC), transport=_HangsUp).send(ALERT)
+    assert not outcome.ok
+    assert outcome.may_have_arrived
+
+
+@pytest.mark.parametrize(("timeout_s", "within_s"), [(30, 0.5), (0.5, 30)])
+def test_a_publish_is_held_to_the_shorter_of_its_timeout_and_what_it_is_given(
+    httpserver: HTTPServer, timeout_s: float, within_s: float
+) -> None:
+    def handler(_request: Request) -> Response:
+        return Response(_trickle(), status=200, mimetype="application/json", direct_passthrough=True)
+
+    httpserver.expect_request("/", method="POST").respond_with_handler(handler)
+    outcome = NtfyNotifier(_settings(httpserver, timeout_s=timeout_s)).send(ALERT, within_s=within_s)
+    assert outcome == SendOutcome.failed(
+        "no answer from the ntfy server within the deadline of 0.5 s", may_have_arrived=True
+    )
 
 
 def test_the_notifier_is_named_ntfy() -> None:

@@ -5,7 +5,10 @@ Every notifier is tried every time, even after one took the message, because a n
 is learnt only by sending through it, and a notifier that keeps failing is itself a finding
 (:func:`~soundtouch_watchdog.domain.notify.notifier_findings`), sent through the ones that work.
 There is no retry inside a delivery: the next pass sends what is still due, and the
-``notifier-failing`` streak is what reports a notifier that never recovers.
+``notifier-failing`` streak is what reports a notifier that never recovers. The one second send of
+a pass is not a retry of the same message: a notifier that refused a message with the daily Wi-Fi
+report is sent the rest of it alone (:mod:`.wifi_report_retry`), in what its first send left of its
+budget, and :meth:`Delivery.then` makes the two one delivery with one outcome per notifier.
 
 A notifier that raises (which the port forbids: only a programming error does) is a failed
 outcome naming the exception's type alone, since its text may quote a URL or a secret; it is
@@ -22,6 +25,7 @@ A :class:`Delivery` carries only the outcomes, so that is the one way to record 
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -30,7 +34,7 @@ from ..domain.notify import SendOutcome
 from ..domain.text import scrubbed_traceback
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from ..domain.digest import Message
     from .ports import Notifier
@@ -50,13 +54,29 @@ class Delivery:
     Attributes:
         outcomes: Each notifier's outcome, by notifier name, in the order they were sent through.
             The delivery keeps its own read-only copy.
+        spent_s: How long each notifier's send took, by notifier name; read-only as well.
     """
 
     outcomes: Mapping[str, SendOutcome]
+    spent_s: Mapping[str, float] = MappingProxyType({})
 
     def __post_init__(self) -> None:
         """Freeze the outcomes, so what was recorded is what was sent."""
         object.__setattr__(self, "outcomes", MappingProxyType(dict(self.outcomes)))
+        object.__setattr__(self, "spent_s", MappingProxyType(dict(self.spent_s)))
+
+    def then(self, later: Delivery) -> Delivery:
+        """This delivery and a ``later`` one of the same pass as one: the later outcome of a notifier counts.
+
+        Examples:
+            >>> refused = {"email": SendOutcome.failed("552"), "ntfy": SendOutcome.sent()}
+            >>> first = Delivery(outcomes=refused, spent_s={"email": 2.0, "ntfy": 1.0})
+            >>> both = first.then(Delivery(outcomes={"email": SendOutcome.sent()}, spent_s={"email": 0.5}))
+            >>> list(both.outcomes), both.all_delivered, dict(both.spent_s)
+            (['email', 'ntfy'], True, {'email': 2.5, 'ntfy': 1.0})
+        """
+        spent = {name: self.spent_s.get(name, 0.0) + s for name, s in later.spent_s.items()}
+        return Delivery(outcomes={**self.outcomes, **later.outcomes}, spent_s={**self.spent_s, **spent})
 
     @property
     def delivered(self) -> bool:
@@ -69,23 +89,40 @@ class Delivery:
         return bool(self.outcomes) and all(outcome.ok for outcome in self.outcomes.values())
 
 
-def deliver_each(messages: Mapping[str, Message], notifiers: Sequence[Notifier]) -> Delivery:
+def deliver_each(
+    messages: Mapping[str, Message],
+    notifiers: Sequence[Notifier],
+    *,
+    within_s: Mapping[str, float] = MappingProxyType({}),
+    monotonic: Callable[[], float] = time.monotonic,
+) -> Delivery:
     """Send each notifier named in ``messages`` its own message; the others are not tried.
 
     Args:
         messages: The message for each notifier that is sent one, by notifier name.
         notifiers: Every configured notifier; their names must be unique.
+        within_s: The longest a notifier's send may take where that is less than its budget, by
+            notifier name.
+        monotonic: The clock each send is timed on.
 
     Returns:
-        Each tried notifier's outcome, in configuration order.
+        Each tried notifier's outcome and how long it took, in configuration order.
 
     Raises:
         ValueError: Two notifiers share a name: the name keys the health and names the
             ``notifier-failing`` subject, so they would share both.
     """
     _check_unique(notifiers)
-    outcomes = {n.name: _sent(n, messages[n.name]) for n in notifiers if n.name in messages}
-    delivery = Delivery(outcomes=outcomes)
+    outcomes: dict[str, SendOutcome] = {}
+    spent_s: dict[str, float] = {}
+    for notifier in notifiers:
+        name = notifier.name
+        if name not in messages:
+            continue
+        started = monotonic()
+        outcomes[name] = _sent(notifier, messages[name], within_s=within_s.get(name))
+        spent_s[name] = monotonic() - started
+    delivery = Delivery(outcomes=outcomes, spent_s=spent_s)
     _log(delivery)
     return delivery
 
@@ -113,10 +150,10 @@ def _check_unique(notifiers: Sequence[Notifier]) -> None:
         raise ValueError(f"notifier names must be unique: {', '.join(shared)}")
 
 
-def _sent(notifier: Notifier, message: Message) -> SendOutcome:
+def _sent(notifier: Notifier, message: Message, *, within_s: float | None) -> SendOutcome:
     # One notifier that raises must not keep the message from the ones after it.
     try:
-        return notifier.send(message)
+        return notifier.send(message, within_s=within_s)
     except Exception as exc:
         raised = type(exc).__name__
         logger.error(

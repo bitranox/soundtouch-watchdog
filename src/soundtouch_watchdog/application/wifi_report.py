@@ -203,6 +203,11 @@ class WifiOwed:
     offered_to: frozenset[str] = frozenset()
     after: date | None = None
 
+    @property
+    def unbuilt(self) -> bool:
+        """It was to be sent to somebody and could not be built."""
+        return self.due.day is not None and bool(self.offered_to) and self.report is None
+
     def settled(self, *, delivered: bool) -> WifiSettled | None:
         """What to record: the day delivered, or the day settled without a report; ``None`` for nothing."""
         day = self.due.day if delivered and self.report is not None else self.due.settle

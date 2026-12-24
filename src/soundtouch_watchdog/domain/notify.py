@@ -53,12 +53,16 @@ class SendOutcome:
     Attributes:
         reason: Why the send failed, in one bounded line with no secret; ``None`` when it went
             through.
-        reached: The recipients a failed send reached all the same; ``None`` when it reached
-            nobody, or went through.
+        reached: The recipients a failed send is known to have reached all the same; ``None`` when
+            it is known of none, or went through.
+        may_have_arrived: A failed send that ended without an answer after the message may have
+            been handed over (a timeout, a connection that broke), so the owner may have it. What
+            is sent again to such a notifier may come twice.
     """
 
     reason: str | None = None
     reached: Reached | None = None
+    may_have_arrived: bool = False
 
     @property
     def ok(self) -> bool:
@@ -76,7 +80,7 @@ class SendOutcome:
         return cls()
 
     @classmethod
-    def failed(cls, reason: str, *, reached: Reached | None = None) -> SendOutcome:
+    def failed(cls, reason: str, *, reached: Reached | None = None, may_have_arrived: bool = False) -> SendOutcome:
         """The notifier could not deliver the message, for ``reason``.
 
         Args:
@@ -84,6 +88,7 @@ class SendOutcome:
                 bounded, so a peer's text inside it cannot forge a line; an empty one still says
                 it failed.
             reached: The recipients that have the message although the send failed.
+            may_have_arrived: Nobody answered whether the message was taken.
 
         Examples:
             >>> SendOutcome.failed("timed out\\r\\n").reason
@@ -92,7 +97,7 @@ class SendOutcome:
             'failed'
         """
         cleaned = clip(" ".join(strip_control_characters(reason.replace("\n", " ")).split()), _REASON_LIMIT)
-        return cls(reason=cleaned or _NO_REASON, reached=reached)
+        return cls(reason=cleaned or _NO_REASON, reached=reached, may_have_arrived=may_have_arrived)
 
 
 @dataclass(frozen=True, slots=True)

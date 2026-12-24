@@ -9,7 +9,9 @@ one start message an hour.
 The daily Wi-Fi report passes a shut message floor: its own limit is the day the state keeps, one
 report each day. What else is due goes out with it, since a message goes out anyway, and that
 message then restarts the floor as any other; the report alone does not, so an alert that falls
-due in the hour after it is sent at once.
+due in the hour after it is sent at once. What rode with a report that the notifier refused goes
+past the floor the same way when it is sent alone in that pass (:attr:`FloorPolicy.past_floor`):
+the owner is told as often as if the report had been taken.
 
 A notifier whose own floor is shut is sent nothing of that kind: its
 routed message is kept, so :func:`~..domain.routing.settle` knows the parts it carries are owed
@@ -100,11 +102,14 @@ class FloorPolicy:
             both floors off.
         site: The site's name, for the subject of a note sent on its own.
         tz: The zone the note's times are shown in; ``None`` for the host's own.
+        past_floor: The messages go out whatever the floor: they rode with a Wi-Fi report that was
+            refused. A note of what was held, with no message to ride, still waits for its floor.
     """
 
     interval_s: int
     site: str
     tz: tzinfo | None
+    past_floor: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +144,11 @@ class Gated:
     def messages(self) -> dict[str, Message]:
         """Everything each notifier is sent now: its message of this kind, else the other floor's note."""
         return {**self.notes, **self.own}
+
+    def then(self, later: Gated) -> Gated:
+        """This and what ``later`` sent of the same pass as one: a notifier sent something later counts by that."""
+        again = {name: later.routed[name] for name in later.messages}
+        return replace(self, routed={**self.routed, **again}, notes={**self.notes, **later.notes})
 
 
 def gate(routed: Mapping[str, Routed], floors: Floors, *, kind: FloorKind, now: int, policy: FloorPolicy) -> Gated:
@@ -175,7 +185,8 @@ def gate(routed: Mapping[str, Routed], floors: Floors, *, kind: FloorKind, now: 
     for name, r in routed.items():
         own = floors.of(kind).get(name, MessageFloor())
         other = floors.of(kind.other).get(name, MessageFloor())
-        may_go = r.wifi_report or own.is_open(now, interval_s=policy.interval_s)
+        let_past = r.wifi_report or (policy.past_floor and r.message is not None)
+        may_go = let_past or own.is_open(now, interval_s=policy.interval_s)
         if may_go and (r.message is not None or own.held_count):
             gated[name] = replace(r, message=_noted(r.message, own.joined(other), policy=policy))
             continue

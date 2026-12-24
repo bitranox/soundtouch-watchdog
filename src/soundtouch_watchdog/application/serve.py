@@ -18,10 +18,11 @@ which is when a cooldown starts. Only then is the pass's one log line written (d
 
 Before a message is sent, the pass deadline is extended by the sum of the notifiers' budgets
 (:attr:`~.ports.Notifier.budget_s`; the settings check the pass still ends inside its interval).
-Each notifier is held to its own budget, so a slow or hanging one spends its own share and never
-the read's or another notifier's: the deadline cannot end the process before every notifier was
-tried. While the Wi-Fi speakers are sampled the extension also holds the time the daily report
-may take (:attr:`~.wifi_report.WifiReporter.budget_s`), which is built after the pass released the
+Each notifier is held to its own budget, the second send after a refused Wi-Fi report included, so
+a slow or hanging one spends its own share and never the read's or another notifier's: the
+deadline cannot end the process before every notifier was tried. While the Wi-Fi speakers are
+sampled the extension also holds the time the daily report may take
+(:attr:`~.wifi_report.WifiReporter.budget_s`), which is built after the pass released the
 state lock. A pass is extended for delivery once: a pass that sent its message and then failed (its
 record could not be saved) sends its failing-pass report inside what that extension and its
 deadline have left, so no pass works longer than the figure below. What is left is at least the
@@ -117,11 +118,12 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
   that says the attempt happened.
 * The daily Wi-Fi report (:mod:`.wifi_report`) is settled by a notifier that took it, and by one
   whose send failed after some of its recipients had it (:class:`~..domain.notify.Reached`): the
-  log then says how many. Every other part of that message stays owed. The report never costs an
-  alert: an error while it is built or composed leaves the pass's message as it was, and a notifier
-  that was sent the report and did not take it gets its next message without it
-  (:mod:`.wifi_report_retry`). The day stays owed either way; a report that was refused or could
-  not be built is tried again at most once per ``min_interval_s``.
+  log then says how many. Every other part of that message stays owed. An error while the
+  report is built or composed leaves the pass's message as it was. A notifier that refuses the
+  message with the report is sent the rest of it alone in the same pass, inside what is left of its
+  budget, and what it then takes counts as delivered to it (:mod:`.wifi_report_retry`, also for the
+  two failures after which there is no second send). The day stays owed either way; a report that
+  was refused or could not be built is tried again at most once per ``min_interval_s``.
 * After a completed pass whose message, if it had one, was delivered (by at least one notifier,
   decision 9) and recorded, the dead-man heartbeat is pinged. Never after a failing pass, an
   undelivered message or a delivery not recorded: a watchdog that cannot alert stops pinging.
@@ -211,7 +213,7 @@ from .state import CorruptNotice, CorruptNotices, FailingPasses
 from .watch_pass import PassKind, PassPorts, fallback_devices, log_pass, run_pass
 from .wedge_repair import WedgePorts
 from .wifi_report import WifiOwed
-from .wifi_report_retry import ReportRetry
+from .wifi_report_retry import ReportRetry, rest_within
 from .wifi_set import WifiSetRecorder
 
 if TYPE_CHECKING:
@@ -446,6 +448,13 @@ class SendRecord:
     configured: Collection[str]
     floors: Floors | None = None
     wifi: WifiSettled | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Sending:
+    # What a pass let through, and what became of it; no delivery when nothing went out.
+    gated: Gated
+    delivery: Delivery | None = None
 
 
 def _taken(delivery: Delivery | None) -> frozenset[str]:
@@ -1087,16 +1096,14 @@ class ServeLoop:
         self._join(outcome.state.failing_passes)
         carried = self._owed(outcome)
         wifi = self._wifi_owed(outcome, guard)
-        routed = self._with_wifi_report(self._with_notes(outcome.routed, carried), wifi)
+        plain = self._with_notes(outcome.routed, carried)
         self._log_uncarried_corrupt(carried, where="pass")
         self._log_uncarried_repairs(outcome)
-        gated = self._gate(routed, kind=FloorKind.MESSAGE)
-        messages = gated.messages
-        delivery = None
-        if messages:
-            # Every notifier may take its whole budget: the deadline grows by their sum first.
-            self._for_delivery(guard)
-            delivery = deliver_each(messages, self._ports.notifiers)
+        first = self._send(self._gate(self._with_wifi_report(plain, wifi), kind=FloorKind.MESSAGE), guard)
+        # What a refused report kept from its notifier goes out now; everything below but the
+        # report's own bookkeeping counts what each notifier has in the end.
+        sending = self._send_the_rest(plain, first)
+        gated, delivery = sending.gated, sending.delivery
         settled = settle(
             gated.routed,
             taken=_taken(delivery),
@@ -1105,7 +1112,7 @@ class ServeLoop:
             reached=_reached(delivery),
         )
         self._sent(gated, delivery, where="pass", named=False)
-        self._learn_who_refused(wifi, gated, delivery)
+        self._learn_who_refused(wifi, first, sending)
         if carried.recovery and settled.recovered:
             # The owner was told passes complete again (or no notifier is to say it): every streak
             # so far is settled, whether the record below is saved or not (the state's copy then
@@ -1117,9 +1124,32 @@ class ServeLoop:
             notices=carried.notices,
             configured=self._configured,
             floors=self._floors,
-            wifi=self._wifi_settled(wifi, delivery, delivered=settled.wifi_report),
+            wifi=self._wifi_settled(wifi, first.delivery, delivered=settled.wifi_report),
         )
         self._record_and_beat(outcome, sent, guard=guard, held=bool(gated.held))
+
+    def _send(self, gated: Gated, guard: PassGuard) -> _Sending:
+        messages = gated.messages
+        if not messages:
+            return _Sending(gated=gated)
+        # Every notifier may take its whole budget: the deadline grows by their sum first.
+        self._for_delivery(guard)
+        delivery = deliver_each(messages, self._ports.notifiers, monotonic=self._deadline.monotonic)
+        return _Sending(gated=gated, delivery=delivery)
+
+    def _send_the_rest(self, plain: Mapping[str, Routed], first: _Sending) -> _Sending:
+        # Inside what the first send left of the same budgets, so the pass takes no longer for it.
+        if first.delivery is None:
+            return first
+        budgets = {n.name: n.budget_s for n in self._ports.notifiers}
+        within_s = rest_within(first.gated, first.delivery, budgets=budgets)
+        rest = self._gate({name: plain[name] for name in within_s}, kind=FloorKind.MESSAGE, past_floor=True)
+        if not rest.messages:
+            return first
+        again = deliver_each(
+            rest.messages, self._ports.notifiers, within_s=within_s, monotonic=self._deadline.monotonic
+        )
+        return _Sending(gated=first.gated.then(rest), delivery=first.delivery.then(again))
 
     def _wifi_owed(self, outcome: PassOutcome, guard: PassGuard) -> WifiOwed:
         # Owed only while sampling is on and somebody would be sent it: with neither, the state
@@ -1134,10 +1164,7 @@ class ServeLoop:
         if due.day is None or not offered_to:
             return WifiOwed(due=due, after=after)
         self._for_delivery(guard)
-        report = reporter.report(due.day)
-        if report is None:
-            self._wifi_retry.not_built(at=self._ports.clock.now())
-        return WifiOwed(due=due, report=report, offered_to=offered_to, after=after)
+        return WifiOwed(due=due, report=reporter.report(due.day), offered_to=offered_to, after=after)
 
     def _with_wifi_report(self, routed: Mapping[str, Routed], wifi: WifiOwed) -> Mapping[str, Routed]:
         reporter, day = self._ports.wifi_report, wifi.due.day
@@ -1157,15 +1184,19 @@ class ServeLoop:
             return routed
         return {**routed, **with_report}
 
-    def _learn_who_refused(self, wifi: WifiOwed, gated: Gated, delivery: Delivery | None) -> None:
-        had_it = {name for name, r in gated.routed.items() if r.wifi_report}
-        refused_by = sorted(had_it - _taken(delivery) - _reached(delivery).keys())
-        self._wifi_retry.after_pass(refused_by=refused_by, at=self._ports.clock.now())
+    def _learn_who_refused(self, wifi: WifiOwed, first: _Sending, sending: _Sending) -> None:
+        had_it = {name for name, r in first.gated.routed.items() if r.wifi_report}
+        refused_by = sorted(had_it - _taken(first.delivery) - _reached(first.delivery).keys())
+        self._wifi_retry.after_pass(refused_by=refused_by, unbuilt=wifi.unbuilt, at=self._ports.clock.now())
+        has_the_rest = _taken(sending.delivery)
         for name in refused_by:
             logger.warning(
-                "pass: %s did not take the Wi-Fi report for %s; its next message goes without the report",
+                "pass: %s did not take the Wi-Fi report for %s; %s",
                 name,
                 wifi.due.day,
+                "it took the rest of that message without the report"
+                if name in has_the_rest
+                else "its next message goes without the report",
                 extra={"wifi_report_refused_by": name},
             )
 
@@ -1193,10 +1224,12 @@ class ServeLoop:
         if not partly:
             logger.info("pass: the Wi-Fi report for %s was delivered", day, extra={"wifi_report_day": day.isoformat()})
 
-    def _gate(self, routed: Mapping[str, Routed], *, kind: FloorKind) -> Gated:
+    def _gate(self, routed: Mapping[str, Routed], *, kind: FloorKind, past_floor: bool = False) -> Gated:
         # The hourly floor of kind, decided on the clock as the messages would go out.
         passes = self._config.passes
-        policy = FloorPolicy(interval_s=self._config.min_interval_s, site=passes.site, tz=passes.tz)
+        policy = FloorPolicy(
+            interval_s=self._config.min_interval_s, site=passes.site, tz=passes.tz, past_floor=past_floor
+        )
         return gate(routed, self._floors, kind=kind, now=self._ports.clock.now(), policy=policy)
 
     def _sent(self, gated: Gated, delivery: Delivery | None, *, where: str, named: bool) -> None:

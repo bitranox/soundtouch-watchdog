@@ -92,10 +92,10 @@ def test_two_notifiers_of_one_name_are_refused() -> None:
         deliver(MESSAGE, (SpyNotifier("ntfy"), SpyNotifier("ntfy")))
 
 
-def test_a_delivery_carries_only_the_outcomes_so_the_health_has_one_way_to_be_recorded() -> None:
+def test_a_delivery_carries_no_health_so_the_health_has_one_way_to_be_recorded() -> None:
     # The caller records the health over the state as it loads under the lock taken again; a
     # health computed here from an earlier copy would be a second, stale answer to record.
-    assert [f.name for f in fields(Delivery)] == ["outcomes"]
+    assert [f.name for f in fields(Delivery)] == ["outcomes", "spent_s"]
     before = NotifierHealth.empty().after(
         {"email": SendOutcome.failed("refused"), "ntfy": SendOutcome.sent()}, configured=NAMES
     )
