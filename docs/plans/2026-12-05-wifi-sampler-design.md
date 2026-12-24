@@ -500,7 +500,10 @@ unreachable keys, so a wifi-link alert that falls due in the same pass masks at 
   hours behind that is then set right, does not send a day's report twice.
 - A send that failed but reached at least one recipient settles the report, and only the report:
   whatever else the message carried stays owed. The log says how many of how many were reached.
-- No samples at all yesterday: the report still goes out, its subject says
+- A store that cannot be read (locked, damaged or of another version) costs the
+  report only, never the pass: one warning a day, and a new try with every pass. One row holding a
+  value its column cannot mean, such as a text for the signal, is damage too.
+- No samples at all on the day: the report still goes out, its subject says
   `Wi-Fi 2026-12-04: NO SAMPLES - is sampling running?`, as the old report does.
 
 ### 9.2 Subject and summary

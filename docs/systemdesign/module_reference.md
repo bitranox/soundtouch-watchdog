@@ -138,6 +138,11 @@ graph LR
   recipient (`SendOutcome.reached`); alerts and notices in the same message stay owed. **Why:** a
   whole report again every pass is worse for those who have it than none is for the refused one.
   **Trade-off:** a recipient refused for a passing reason does not get that day's report.
+- **Decision:** the refusals of the samples store are one tuple beside the errors
+  (`WIFI_STORE_REFUSALS`), caught by the reporter in `serve` and by `wifi report` alike, and a row
+  with a value its column cannot mean is one of them. **Why:** a refusal missing in one of the two
+  would end as a crash there, in `serve` with the pass and its alerts. **Trade-off:** one damaged row
+  costs the reports of every day whose window holds it.
 - **Decision:** each notifier has an hourly floor for the start message and another for every other
   message but the daily Wi-Fi report, which the day kept in the state limits to one a day; a held
   message's parts stay owed in the state. **Why:** a fault that loops or a service

@@ -180,6 +180,13 @@ Each was taken while planning, with its reason. MEASURED means a run settled it.
     counted beside the stretches of decision 14, and the radios past the sixth lane of decision 15
     are named with their share. Signal and column legend in the plain text. The subject follows the
     page's order, in minutes.
+26. **Second fix round, after four dedicated reviews;** the code is right where it departs from the
+    tasks above. Time without a known radio counts for none, in lanes and shares, and a share is one
+    of the whole window (design 17.2, item 4). The report names its day and never says "yesterday".
+    A damaged sample is a refusal of the store, and the store's refusals are one tuple,
+    `WIFI_STORE_REFUSALS`. The radios past the twelfth are `others` in `--json`, which names what
+    counts samples `..._samples`, and they are never looked up. A day without Wi-Fi has that mark in
+    the summary line.
 
 ## What each required behaviour gets when the world differs
 

@@ -185,8 +185,10 @@ smtp_password = "replace-with-your-smtp-password"
   neither does the daily Wi-Fi report below.
 - With `[watchdog.wifi] enabled` on, a daily Wi-Fi report goes out by email from `report_at` (07:00
   local time) on: signal, dropouts, minutes on Wi-Fi without an answer, channels and access points
-  per speaker, the ones in most trouble first. `wifi report` prints it
-  for any stored days, as the run user. An access point shown as `..1f` has no name the network
+  per speaker, the ones in most trouble first. It names the day it is about: after an outage, a
+  report sent before `report_at` is about the day before yesterday. A channel's share is one of all
+  the days, so with time off Wi-Fi the shares add up to less than 100%. `wifi report` prints the
+  report for any stored days, as the run user. An access point shown as `..1f` has no name the network
   gives: add it to `[watchdog.wifi.access_points]` (CONFIG.md, "The daily Wi-Fi report").
 
 ## Make the first run a good one

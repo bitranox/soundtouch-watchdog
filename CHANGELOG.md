@@ -10,13 +10,15 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - A daily Wi-Fi report while `[watchdog.wifi] enabled` is on: from `report_at` (07:00 in
   `[watchdog.alerts] timezone`) each speaker's signal, dropouts, channels and access points of the last
   `report_days` (7) complete days, as charts in the HTML mail and as letters and a table in the plain
-  text, the speakers in most trouble first: no Wi-Fi, then on Wi-Fi without an answer. `[watchdog.messages.<notifier>] wifi_report` switches it, on for email and off for ntfy. It
-  has its own limit, one a day, so it never delays an alert. When a mail server refuses only some
-  recipients, the report is not sent to the others again. While sampling is off nothing is built or sent.
+  text, the speakers in most trouble first: no Wi-Fi, then on Wi-Fi without an answer. Each channel has
+  its share of all the days; time without a known channel counts for none.
+  `[watchdog.messages.<notifier>] wifi_report` switches it, on for email and off for ntfy. It has its
+  own limit, one a day, so it never delays an alert. When a mail server refuses only some recipients,
+  the report is not sent to the others again. While sampling is off nothing is built or sent.
 - Access points in the report have the name the network gives their address, or the one you set in
   `[watchdog.wifi.access_points]`, which wins. `access_point_dns = false` switches the look-up off.
 - `soundtouch-watchdog wifi report [--days N | --since DATE] [--json]` prints the report of any stored
-  days.
+  days. In the JSON a key that counts samples ends in `_samples`.
 - `mail-preview` shows the Wi-Fi report: a usual week, the worst one, and one below alerts.
 
 ### Changed
