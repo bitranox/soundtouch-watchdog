@@ -68,11 +68,14 @@ class NotifierSwitches:
             repair reports; while none is, the ``repairs`` switch alone does not keep this notifier
             from being silent (owner 2026-10-21). A report left from before the repair was switched
             off is still carried where the switch is on.
+        wifi_on: The Wi-Fi speakers are sampled, so there is a daily Wi-Fi report; while they are
+            not, the ``wifi_report`` switch alone does not keep this notifier from being silent.
     """
 
     parts: frozenset[MessagePart] = frozenset(MessagePart)
     muted_kinds: frozenset[FindingKind] = frozenset()
     repair_on: bool = True
+    wifi_on: bool = True
 
     def carries(self, part: MessagePart) -> bool:
         """Whether this notifier's switch for ``part`` is on."""
@@ -82,11 +85,13 @@ class NotifierSwitches:
         """Whether ``part`` can reach this notifier at all, by the rule that carries it.
 
         A recovery needs its alert and the recovered note needs the failing report, so neither
-        counts on its own; a repair report needs a repair switched on; every other part goes where
-        its switch is on.
+        counts on its own; a repair report needs a repair switched on and the Wi-Fi report needs
+        sampling switched on; every other part goes where its switch is on.
         """
         if part is MessagePart.REPAIRS:
             return self.repair_on and self.carries(part)
+        if part is MessagePart.WIFI_REPORT:
+            return self.wifi_on and self.carries(part)
         if part is MessagePart.ALERTS:
             return any(self.carries_alert(kind) for kind in FindingKind)
         if part is MessagePart.RECOVERIES:

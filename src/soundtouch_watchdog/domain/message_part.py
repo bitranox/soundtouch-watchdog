@@ -23,3 +23,4 @@ class MessagePart(StrEnum):
     FAILING_PASSES = "failing_passes"
     PASSES_COMPLETE_AGAIN = "passes_complete_again"
     REPAIRS = "repairs"
+    WIFI_REPORT = "wifi_report"

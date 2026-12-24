@@ -1354,6 +1354,7 @@ ALL_OFF: dict[str, object] = dict.fromkeys(
         "failing_passes",
         "passes_complete_again",
         "repairs",
+        "wifi_report",
     ),
     False,
 )

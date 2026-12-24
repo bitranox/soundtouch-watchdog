@@ -36,7 +36,7 @@ REACHABILITY_FILE = (
     / "68-watchdog-reachability.toml"
 )
 #: The defaults as the design's section 10 states them, for the keys this release ships.
-DEFAULTS = {
+DEFAULTS: dict[str, object] = {
     "enabled": False,
     "exclude": (),
     "sample_interval_s": 60,
@@ -44,6 +44,13 @@ DEFAULTS = {
     "ssh_timeout_s": 30,
     "max_parallel": 8,
     "retention_days": 14,
+    "report_at": "07:00",
+    "report_days": 7,
+    "good_dbm": -65,
+    "fair_dbm": -70,
+    "weak_dbm": -76,
+    "access_point_dns": True,
+    "access_points": {},
 }
 #: Budgets small enough that a 30 s pass deadline outlasts one slow pass (five service calls, a
 #: speaker read and a stream probe: 20 s), so the deadline check is the only one that decides.
@@ -98,6 +105,10 @@ def test_the_shipped_reachability_file_carries_the_wifi_table_with_the_models_de
         ("max_parallel", 65),
         ("retention_days", 0),
         ("retention_days", 366),
+        ("report_days", 0),
+        ("report_days", 15),
+        ("good_dbm", 1),
+        ("weak_dbm", -111),
     ],
 )
 def test_a_wifi_value_out_of_range_is_refused_by_its_key(key: str, value: float) -> None:
@@ -117,6 +128,10 @@ def test_a_wifi_value_out_of_range_is_refused_by_its_key(key: str, value: float)
         {"max_parallel": 64},
         {"retention_days": 1},
         {"retention_days": 365},
+        {"report_days": 1},
+        {"report_days": 14},
+        {"good_dbm": 0},
+        {"weak_dbm": -110},
     ],
     ids=repr,
 )
@@ -274,3 +289,73 @@ def test_a_state_directory_ssh_would_misread_names_both_users_while_both_are_on(
 
 def test_a_state_directory_ssh_would_misread_loads_while_nothing_runs_ssh(tmp_path: Path) -> None:
     assert _settings(state=_state_ssh_misreads(tmp_path), wifi={"enabled": False}).state.directory.endswith("100%")
+
+
+# --- the daily report ---------------------------------------------------------------------------
+
+RADIO = "00:00:5e:00:53:1c"
+
+
+@pytest.mark.parametrize("at", ["24:00", "07:60", "7:00", "07:00\n", "0700", "", f"{chr(0x0660)}7:00"], ids=ascii)
+def test_a_report_time_that_is_no_time_of_day_is_refused(at: str) -> None:
+    problems = _problems(wifi={"report_at": at})
+    assert "wifi.report_at" in problems
+    assert 'must be a time of day as "HH:MM", 00:00 to 23:59' in problems
+
+
+@pytest.mark.parametrize("at", ["00:00", "19:59", "23:59"])
+def test_a_time_of_day_loads(at: str) -> None:
+    assert _wifi(report_at=at).report_at == at
+
+
+def test_a_report_as_long_as_the_retention_is_refused_while_sampling_is_on() -> None:
+    problems = _problems(wifi={**WIFI_ON, "report_days": 7, "retention_days": 7})
+    assert "report_days (7) must be below retention_days (7)" in problems
+
+
+def test_a_report_a_day_shorter_than_the_retention_loads() -> None:
+    assert _wifi(**WIFI_ON, report_days=7, retention_days=8).retention_days == 8
+
+
+def test_a_short_retention_loads_while_sampling_is_off() -> None:
+    # The shipped file always sets report_days, so a site that keeps two days and samples nothing must still start.
+    assert _wifi(retention_days=2).report_days == 7
+
+
+@pytest.mark.parametrize(
+    "levels",
+    [{"good_dbm": -70}, {"fair_dbm": -65}, {"fair_dbm": -76}, {"weak_dbm": -60}],
+    ids=["good-equals-fair", "fair-equals-good", "fair-equals-weak", "weak-above-both"],
+)
+def test_signal_levels_out_of_order_are_refused(levels: dict[str, int]) -> None:
+    assert "must fall in that order" in _problems(wifi=levels)
+
+
+def test_an_access_point_is_named_by_its_radio_address_in_any_spelling() -> None:
+    named = _wifi(access_points={"00-00-5E-00-53-1C": " hall ", "00:00:5e:00:53:1f": "attic"}).access_points
+    assert named == {RADIO: "hall", "00:00:5e:00:53:1f": "attic"}
+
+
+@pytest.mark.parametrize(
+    ("access_points", "problem"),
+    [
+        ({"00:00:5e:00:53": "hall"}, "entry 1: its key must be a radio address of six hex pairs"),
+        ({f"{RADIO}\n:": "hall"}, "entry 1: its key must be a radio address of six hex pairs"),
+        ({RADIO: "hall", "1c": "attic"}, "entry 2: its key must be a radio address of six hex pairs"),
+        ({RADIO: "hall", RADIO.upper(): "attic"}, "entry 2 names a radio address an entry before it names already"),
+        ({RADIO: "  "}, "entry 1: its name must have 1 to 32 characters"),
+        ({RADIO: "h" * 33}, "entry 1: its name must have 1 to 32 characters"),
+        ({RADIO: f"ha{chr(0x202E)}ll"}, "entry 1: its name must have 1 to 32 characters"),
+    ],
+    ids=["too-short", "newline", "second", "twice", "blank", "long", "bidi"],
+)
+def test_a_bad_access_point_entry_is_refused_by_its_position(access_points: dict[str, str], problem: str) -> None:
+    problems = _problems(wifi={"access_points": access_points})
+    assert "wifi.access_points" in problems
+    assert problem in problems
+
+
+def test_more_access_points_than_a_site_has_are_refused() -> None:
+    entries = {f"00:00:1e:00:{high:02x}:{low:02x}": "hall" for high in range(2) for low in range(256)}
+    assert "wifi.access_points" in _problems(wifi={"access_points": dict(list(entries.items())[:257])})
+    assert len(_wifi(access_points=dict(list(entries.items())[:256])).access_points) == 256

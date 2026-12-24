@@ -17,11 +17,24 @@ def _refused(section: dict[str, object]) -> tuple[str, ...]:
     return rejection_problems(caught.value, section="watchdog")
 
 
-def test_every_switch_is_on_by_default() -> None:
+def test_every_switch_is_on_by_default_but_ntfys_wifi_report() -> None:
     routing = message_routing(WatchdogSettings(), notifiers=("email", "ntfy"))
-    # The clock repair is off by default, so its reports count for nothing yet.
-    off = NotifierSwitches(repair_on=False)
-    assert routing.by_notifier == {"email": off, "ntfy": off}
+    # The clock repair and the sampling are off by default, so their reports count for nothing yet.
+    email = NotifierSwitches(repair_on=False, wifi_on=False)
+    ntfy = NotifierSwitches(parts=frozenset(MessagePart) - {MessagePart.WIFI_REPORT}, repair_on=False, wifi_on=False)
+    assert routing.by_notifier == {"email": email, "ntfy": ntfy}
+
+
+@pytest.mark.parametrize("section", [{}, {"alerts": True}], ids=["no-table", "a-table-without-the-key"])
+def test_ntfy_gets_the_wifi_report_only_when_its_own_key_says_so(section: dict[str, bool]) -> None:
+    # The shipped file is not the only source: a site's own ntfy table must not switch it on by leaving it out.
+    unsaid = WatchdogSettings.model_validate({"messages": {"ntfy": section}})
+    said = WatchdogSettings.model_validate({"messages": {"ntfy": {**section, "wifi_report": True}}})
+    carried = [
+        message_routing(settings, notifiers=("ntfy",)).by_notifier["ntfy"].carries(MessagePart.WIFI_REPORT)
+        for settings in (unsaid, said)
+    ]
+    assert carried == [False, True]
 
 
 def test_a_switch_turned_off_reaches_only_its_notifier() -> None:
@@ -33,8 +46,8 @@ def test_a_switch_turned_off_reaches_only_its_notifier() -> None:
 
 @pytest.mark.parametrize("part", list(MessagePart))
 def test_each_key_switches_its_own_part(part: MessagePart) -> None:
-    settings = WatchdogSettings.model_validate({"messages": {"ntfy": {part.value: False}}})
-    switches = message_routing(settings, notifiers=("ntfy",)).by_notifier["ntfy"]
+    settings = WatchdogSettings.model_validate({"messages": {"email": {part.value: False}}})
+    switches = message_routing(settings, notifiers=("email",)).by_notifier["email"]
     assert switches.parts == frozenset(MessagePart) - {part}
 
 
@@ -100,3 +113,16 @@ def test_a_notifier_with_the_seven_older_switches_off_is_silent_unless_a_repair_
     assert routing.by_notifier["ntfy"].silent is silent
     assert routing.sends_nothing is silent
     assert routing.heard_from() == (() if silent else ("ntfy",))
+
+
+@pytest.mark.parametrize(("enabled", "silent"), [(False, True), (True, False)], ids=["sampling-off", "sampling-on"])
+def test_the_wifi_report_switch_keeps_a_notifier_from_silence_only_while_sampling_is_on(
+    *, enabled: bool, silent: bool
+) -> None:
+    settings = WatchdogSettings.model_validate(
+        {"messages": {"email": {**SEVEN_OFF, "repairs": False}}, "wifi": {"enabled": enabled}}
+    )
+    routing = message_routing(settings, notifiers=("email",))
+    assert routing.by_notifier["email"].carries(MessagePart.WIFI_REPORT)
+    assert routing.by_notifier["email"].silent is silent
+    assert routing.sends_nothing is silent

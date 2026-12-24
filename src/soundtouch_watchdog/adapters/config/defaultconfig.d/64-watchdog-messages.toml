@@ -51,6 +51,13 @@ passes_complete_again = true
 # Type: boolean
 repairs = true
 
+# Purpose: The daily report on the Wi-Fi speakers' link (signal, dropouts, access points), owed
+#          from [watchdog.wifi] report_at. It stays owed until a notifier that carries it takes it.
+#          Nothing is owed while [watchdog.wifi] enabled is false, and then this switch alone does
+#          not count: a notifier with every other switch off is silent.
+# Type: boolean
+wifi_report = true
+
 # Purpose: Alert kinds this notifier never sends, nor their recoveries. notifier-failing is
 #          reported through the OTHER notifiers; muting it on the only working one silences it.
 # Type: list of finding kinds such as "unreachable", "clock-reset"; not unregistered or
@@ -58,7 +65,8 @@ repairs = true
 muted_kinds = []
 
 [watchdog.messages.ntfy]
-# The same switches for ntfy; see [watchdog.messages.email] above.
+# The same switches for ntfy; see [watchdog.messages.email] above. The daily Wi-Fi report is off
+# here: its text is far longer than a push message.
 start = true
 corrupt_state = true
 alerts = true
@@ -67,4 +75,5 @@ first_pass_summary = true
 failing_passes = true
 passes_complete_again = true
 repairs = true
+wifi_report = false
 muted_kinds = []

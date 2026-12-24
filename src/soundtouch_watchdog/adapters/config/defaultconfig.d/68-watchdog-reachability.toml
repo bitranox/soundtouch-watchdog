@@ -56,3 +56,34 @@ max_parallel = 8
 # Purpose: Days of samples kept
 # Type: integer, 1..365
 retention_days = 14
+
+# Purpose: Local time of day the daily Wi-Fi report is owed from (in [watchdog.alerts] timezone,
+#          else this host's zone: a container without TZ runs in UTC, so name the zone there). It
+#          goes out with the first message after it that the hourly floor lets through; which
+#          notifier gets it, [watchdog.messages.<notifier>] wifi_report says.
+# Type: string "HH:MM", 00:00 to 23:59
+report_at = "07:00"
+
+# Purpose: Complete local days the report covers, the last one yesterday
+# Type: integer, 1..14, below retention_days while enabled
+report_days = 7
+
+# Purpose: The weakest signal of each level, in dBm (closer to 0 is stronger); a weaker one than
+#          weak_dbm is "very weak"
+# Type: integers, -110..0, each below the one before it
+good_dbm = -65
+fair_dbm = -70
+weak_dbm = -76
+
+# Purpose: Look up the access points' names in the name service (DNS). The report finds the access
+#          point among this host's neighbours by its address, asks for the name of that address, and
+#          shows the end of the radio address when it finds none
+# Type: boolean
+access_point_dns = true
+
+# Purpose: Names given by hand, by radio address (BSSID, as "iw dev" prints it); a name here wins
+#          over the name service. One access point has one radio address per band
+# Type: table of "radio address" = "name", names of 1 to 32 characters; at most 256 entries. Set it
+#       in a TOML file (a variable's name cannot hold the address)
+[watchdog.wifi.access_points]
+# "00:00:5e:00:53:1c" = "hall"

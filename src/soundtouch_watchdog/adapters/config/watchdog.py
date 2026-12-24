@@ -399,6 +399,7 @@ class MessageSwitchSettings(BaseModel, frozen=True, extra="forbid"):
     failing_passes: bool = True
     passes_complete_again: bool = True
     repairs: bool = True
+    wifi_report: bool = True
     muted_kinds: tuple[FindingKind, ...] = ()
 
     @field_validator("muted_kinds")
@@ -410,13 +411,14 @@ class MessageSwitchSettings(BaseModel, frozen=True, extra="forbid"):
             raise ValueError(f"{', '.join(silent)} never alert, so there is nothing to mute")
         return value
 
-    def switches(self, *, repair_on: bool) -> NotifierSwitches:
+    def switches(self, *, repair_on: bool, wifi_on: bool) -> NotifierSwitches:
         """These settings as the domain's switches.
 
         Args:
             repair_on: A repair is switched on for any repairable kind (:attr:`RepairSettings.reports_clocks`
                 or :attr:`RepairSettings.repairs_accounts`), so the ``repairs`` switch counts toward
                 whether this notifier is silent.
+            wifi_on: The Wi-Fi speakers are sampled, so the ``wifi_report`` switch counts the same way.
         """
         on = {
             MessagePart.START: self.start,
@@ -427,19 +429,27 @@ class MessageSwitchSettings(BaseModel, frozen=True, extra="forbid"):
             MessagePart.FAILING_PASSES: self.failing_passes,
             MessagePart.PASSES_COMPLETE_AGAIN: self.passes_complete_again,
             MessagePart.REPAIRS: self.repairs,
+            MessagePart.WIFI_REPORT: self.wifi_report,
         }
         return NotifierSwitches(
             parts=frozenset(part for part, is_on in on.items() if is_on),
             muted_kinds=frozenset(self.muted_kinds),
             repair_on=repair_on,
+            wifi_on=wifi_on,
         )
+
+
+class NtfyMessageSwitchSettings(MessageSwitchSettings, frozen=True, extra="forbid"):
+    """ntfy's switches: as email's, but without the daily Wi-Fi report, which is too long for a phone's push."""
+
+    wifi_report: bool = False
 
 
 class MessagesSettings(BaseModel, frozen=True, extra="forbid"):
     """The message switches, one table per notifier."""
 
     email: MessageSwitchSettings = Field(default_factory=MessageSwitchSettings)
-    ntfy: MessageSwitchSettings = Field(default_factory=MessageSwitchSettings)
+    ntfy: NtfyMessageSwitchSettings = Field(default_factory=NtfyMessageSwitchSettings)
 
 
 class NtfySettings(BaseModel, frozen=True, extra="forbid", hide_input_in_errors=True):
@@ -580,6 +590,13 @@ class SshSettings(BaseModel, frozen=True, extra="forbid"):
         return value
 
 
+_TIME_OF_DAY = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
+_RADIO_ADDRESS = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}")
+#: The longest access point name a report shows, and the most radios a site names.
+_ACCESS_POINT_NAME_MOST = 32
+_ACCESS_POINTS_MOST = 256
+
+
 class WifiSettings(BaseModel, frozen=True, extra="forbid"):
     """Whether ``serve`` samples the Wi-Fi speakers' link, and how: ``[watchdog.wifi]``.
 
@@ -594,11 +611,21 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
     or invisible formatting character, is refused by its position (its text may not print safely).
     The whole list is held, one string per entry, as the configuration writes it.
 
+    ``report_at`` and ``report_days`` say when the daily report is owed and how many complete local
+    days it covers. While sampling is on, ``report_days`` must be below ``retention_days``: retention
+    counts back from now and the report from the last midnight, so with the two equal the oldest day
+    would already have lost its first hours. ``good_dbm``, ``fair_dbm`` and ``weak_dbm`` are the
+    weakest reading of each level (a weaker one is "very weak"), refused unless they fall in that
+    order. ``access_points`` names an access point by its radio address (the BSSID, six hex pairs);
+    a name written there wins over the one from the name service, which ``access_point_dns`` turns off.
+
     Examples:
         >>> WifiSettings().enabled, WifiSettings().sample_interval_s
         (False, 60)
         >>> WifiSettings(exclude=(" Speaker 1 ",)).exclude
         ('Speaker 1',)
+        >>> WifiSettings(access_points={"00-00-5E-00-53-1C": "hall"}).access_points
+        {'00:00:5e:00:53:1c': 'hall'}
     """
 
     enabled: bool = False
@@ -608,6 +635,13 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
     ssh_timeout_s: int = Field(default=30, ge=5, le=120)
     max_parallel: int = Field(default=8, ge=1, le=64)
     retention_days: int = Field(default=14, ge=1, le=365)
+    report_at: str = "07:00"
+    report_days: int = Field(default=7, ge=1, le=14)
+    good_dbm: int = Field(default=-65, ge=-110, le=0)
+    fair_dbm: int = Field(default=-70, ge=-110, le=0)
+    weak_dbm: int = Field(default=-76, ge=-110, le=0)
+    access_point_dns: bool = True
+    access_points: dict[str, str] = Field(default_factory=dict, max_length=_ACCESS_POINTS_MOST)
 
     @field_validator("exclude")
     @classmethod
@@ -620,6 +654,32 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
             if any(is_control_character(character) for character in entry):
                 raise ValueError(f"entry {position} holds a control character or an invisible formatting character")
         return cleaned
+
+    @field_validator("report_at")
+    @classmethod
+    def _a_time_of_day(cls, value: str) -> str:
+        if _TIME_OF_DAY.fullmatch(value) is None:
+            raise ValueError('must be a time of day as "HH:MM", 00:00 to 23:59')
+        return value
+
+    @field_validator("access_points")
+    @classmethod
+    def _named_radios(cls, value: dict[str, str]) -> dict[str, str]:
+        named: dict[str, str] = {}
+        for position, (address, name) in enumerate(value.items(), start=1):
+            # The position, never the text: a refused entry is what may not print safely.
+            radio, shown = address.strip().lower().replace("-", ":"), name.strip()
+            if _RADIO_ADDRESS.fullmatch(radio) is None:
+                raise ValueError(f"entry {position}: its key must be a radio address of six hex pairs")
+            if radio in named:
+                raise ValueError(f"entry {position} names a radio address an entry before it names already")
+            if not 1 <= len(shown) <= _ACCESS_POINT_NAME_MOST or any(is_control_character(c) for c in shown):
+                raise ValueError(
+                    f"entry {position}: its name must have 1 to {_ACCESS_POINT_NAME_MOST} characters, none of them "
+                    "a control or invisible formatting character"
+                )
+            named[radio] = shown
+        return named
 
     @field_validator("sample_interval_s")
     @classmethod
@@ -634,6 +694,24 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
             raise ValueError(
                 f"tcp_timeout_s ({self.tcp_timeout_s:g}) plus ssh_timeout_s ({self.ssh_timeout_s}) must be shorter "
                 f"than sample_interval_s ({self.sample_interval_s}): one speaker's probe must fit in one interval"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _levels_fall_in_order(self) -> WifiSettings:
+        if not self.good_dbm > self.fair_dbm > self.weak_dbm:
+            raise ValueError(
+                f"good_dbm ({self.good_dbm}), fair_dbm ({self.fair_dbm}) and weak_dbm ({self.weak_dbm}) must fall in "
+                "that order: each level's limit is weaker than the one before it"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _report_days_are_kept(self) -> WifiSettings:
+        if self.enabled and self.report_days >= self.retention_days:
+            raise ValueError(
+                f"report_days ({self.report_days}) must be below retention_days ({self.retention_days}): the report "
+                "counts whole days back from midnight, retention from now, so the oldest day would be cut"
             )
         return self
 
@@ -1829,13 +1907,16 @@ def message_routing(settings: WatchdogSettings, *, notifiers: Collection[str]) -
         >>> sorted(message_routing(WatchdogSettings(), notifiers=("email",)).by_notifier)
         ['email']
     """
-    tables = {"email": settings.messages.email, "ntfy": settings.messages.ntfy}
+    tables: dict[str, MessageSwitchSettings] = {"email": settings.messages.email, "ntfy": settings.messages.ntfy}
     unknown = [name for name in notifiers if name not in tables]
     if unknown:
         raise ValueError(f"no [watchdog.messages] table for notifier(s) {', '.join(unknown)}")
     # "Repairs on" means any repair kind is: either makes repair reports.
     on = settings.repair.reports_clocks or settings.repair.repairs_accounts or settings.repair.repairs_wedges
-    return MessageRouting(by_notifier={name: tables[name].switches(repair_on=on) for name in notifiers})
+    wifi_on = settings.wifi.enabled
+    return MessageRouting(
+        by_notifier={name: tables[name].switches(repair_on=on, wifi_on=wifi_on) for name in notifiers}
+    )
 
 
 def pass_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> PassConfig:
