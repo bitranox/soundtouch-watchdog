@@ -273,6 +273,7 @@ def _settled(*, alerts: bool = False, recoveries: bool = False, **parts: bool) -
         clock_repairs=frozenset({_REPAIR}) if parts.get("repairs", False) else frozenset(),
         account_repairs=frozenset(),
         complete=True,
+        wifi_report=parts.get("wifi_report", False),
     )
 
 
@@ -289,8 +290,9 @@ def test_a_delivery_that_settled_nothing_settled_nothing_even_when_complete() ->
         _settled(corrupt=True),
         _settled(recovered=True),
         _settled(repairs=True),
+        _settled(wifi_report=True),
     ],
-    ids=["alerts", "recoveries", "first_pass", "corrupt", "recovered", "repairs"],
+    ids=["alerts", "recoveries", "first_pass", "corrupt", "recovered", "repairs", "wifi_report"],
 )
 def test_any_one_settled_part_counts_as_something(settled: Settled) -> None:
     assert settled.anything

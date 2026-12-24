@@ -14,6 +14,9 @@ repair's (:mod:`.clock_report`), each named by its attempt (device id, start tim
 account repair's (:mod:`.account_report`), each named by its repair (account, start time), and the
 wedge repair's (:mod:`.wedge_report`), each named by its press (device id, start time), so a
 delivery settles exactly the reports it carried.
+
+The daily Wi-Fi report (:mod:`.wifi_report_message`) comes last, where the ``wifi_report`` switch
+is on. It is one part, not one per speaker: a carrier that took the message settles its day.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from .findings import FindingKind
 from .message_part import MessagePart
 from .self_report import SelfNotes, Start, compose_start, with_self_notes
 from .wedge_report import with_wedge_reports
+from .wifi_report_message import with_wifi_report
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping
@@ -40,6 +44,7 @@ if TYPE_CHECKING:
     from .policy import Folded
     from .watch import AlertKey, Baseline
     from .wedge_report import WedgeRepairKey, WedgeReport
+    from .wifi_report import WifiReport
 
 __all__ = [
     "DueParts",
@@ -54,6 +59,7 @@ __all__ = [
     "settle",
     "with_routed_notes",
     "with_routed_repairs",
+    "with_routed_wifi_report",
 ]
 
 
@@ -181,6 +187,7 @@ class Routed:
         clock_repairs: The clock repair reports in it, by attempt.
         account_repairs: The account repair reports in it, by repair.
         wedge_repairs: The wedge repair reports in it, by press.
+        wifi_report: It carries the daily Wi-Fi report.
     """
 
     message: Message | None
@@ -192,6 +199,7 @@ class Routed:
     clock_repairs: tuple[RepairKey, ...] = ()
     account_repairs: tuple[AccountRepairKey, ...] = ()
     wedge_repairs: tuple[WedgeRepairKey, ...] = ()
+    wifi_report: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -208,6 +216,7 @@ class DueParts:
         clock_repairs: The owed clock repair reports, by attempt.
         account_repairs: The owed account repair reports, by repair.
         wedge_repairs: The owed wedge repair reports, by press.
+        wifi_report: The daily Wi-Fi report was due.
     """
 
     recoveries: frozenset[AlertKey] = frozenset()
@@ -217,6 +226,7 @@ class DueParts:
     clock_repairs: frozenset[RepairKey] = frozenset()
     account_repairs: frozenset[AccountRepairKey] = frozenset()
     wedge_repairs: frozenset[WedgeRepairKey] = frozenset()
+    wifi_report: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -233,6 +243,7 @@ class Settled:
         account_repairs: Account repair reports one carrier took, and those no notifier carries.
         wedge_repairs: Wedge repair reports one carrier took, and those no notifier carries.
         complete: Every part that was sent reached at least one notifier.
+        wifi_report: The daily Wi-Fi report is settled.
     """
 
     alerts: frozenset[AlertKey]
@@ -244,6 +255,7 @@ class Settled:
     account_repairs: frozenset[AccountRepairKey]
     complete: bool
     wedge_repairs: frozenset[WedgeRepairKey] = frozenset()
+    wifi_report: bool = False
 
     @property
     def anything(self) -> bool:
@@ -253,7 +265,7 @@ class Settled:
 
         Returns:
             ``True`` when at least one alert, recovery, first-pass summary, corrupt notice,
-            "passes complete again" or repair report is settled.
+            "passes complete again", repair report or Wi-Fi report is settled.
         """
         return bool(
             self.alerts
@@ -264,6 +276,7 @@ class Settled:
             or self.clock_repairs
             or self.account_repairs
             or self.wedge_repairs
+            or self.wifi_report
         )
 
 
@@ -386,6 +399,22 @@ def with_routed_repairs(
     )
 
 
+def with_routed_wifi_report(routed: Routed, *, switches: NotifierSwitches, report: WifiReport | None) -> Routed:
+    """``routed`` with the daily Wi-Fi report after everything else, where this notifier carries it.
+
+    Args:
+        routed: The notifier's message so far.
+        switches: The notifier's switches.
+        report: The report owed; ``None`` when none is.
+
+    Returns:
+        The notifier's message, and whether the report is in it.
+    """
+    if report is None or not switches.carries(MessagePart.WIFI_REPORT):
+        return routed
+    return replace(routed, message=with_wifi_report(routed.message, report), wifi_report=True)
+
+
 def settle(
     routed: Mapping[str, Routed], *, taken: Collection[str], due: DueParts, held: Collection[str] = ()
 ) -> Settled:
@@ -416,7 +445,9 @@ def settle(
     first_pass = sides.part(lambda r: r.first_pass, was_due=due.first_pass)
     corrupt = sides.part(lambda r: r.corrupt, was_due=due.corrupt)
     recovered = sides.part(lambda r: r.recovered, was_due=due.recovered)
-    parts = (alerts, recoveries, clock_repairs, account_repairs, wedge_repairs, first_pass, corrupt, recovered)
+    wifi_report = sides.part(lambda r: r.wifi_report, was_due=due.wifi_report)
+    keyed = (alerts, recoveries, clock_repairs, account_repairs, wedge_repairs)
+    single = (first_pass, corrupt, recovered, wifi_report)
     return Settled(
         alerts=alerts.settled,
         recoveries=recoveries.settled,
@@ -425,8 +456,9 @@ def settle(
         recovered=recovered.settled,
         clock_repairs=clock_repairs.settled,
         account_repairs=account_repairs.settled,
-        complete=all(part.reached for part in parts),
+        complete=all(part.reached for part in (*keyed, *single)),
         wedge_repairs=wedge_repairs.settled,
+        wifi_report=wifi_report.settled,
     )
 
 
