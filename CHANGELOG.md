@@ -10,7 +10,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - A daily Wi-Fi report while `[watchdog.wifi] enabled` is on: from `report_at` (07:00 in
   `[watchdog.alerts] timezone`) each speaker's signal, dropouts, channels and access points of the last
   `report_days` (7) complete days, as charts in the HTML mail and as letters and a table in the plain
-  text, the speakers in most trouble first: no Wi-Fi, then on Wi-Fi without an answer. Each channel has
+  text, the speakers in most trouble first: no Wi-Fi, then on Wi-Fi without an answer. A day the report
+  knows little about, because the ssh login failed or samples are missing, says so and is never `OK`,
+  and a speaker that answers while on no Wi-Fi network is told as that. Minutes stay right for days
+  sampled at another `sample_interval_s`. Each channel has
   its share of all the days; time without a known channel counts for none.
   `[watchdog.messages.<notifier>] wifi_report` switches it, on for email and off for ntfy. It has its
   own limit, one a day, so it never delays an alert. When a mail server refuses only some recipients,

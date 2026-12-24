@@ -1516,10 +1516,21 @@ as a grid, the channels and access points it was on, and what happened; the plai
 as letters and a table, with each day's median and weakest signal in dBm.
 
 The speakers in most trouble on the last day come first, in the page and in the subject: those with
-minutes without Wi-Fi, then those on Wi-Fi that did not answer, then those without samples or
-without a signal reading, then the weaker signal first. A speaker that did not answer for 15 minutes
+minutes without Wi-Fi, then those on Wi-Fi that did not answer, then those little is known of, then
+those that answered while on no Wi-Fi network, then those without a signal reading, then the weaker
+signal first. A speaker that did not answer for 15 minutes
 or more in the day has the badge `! NO ANSWER`, unless it also had minutes without Wi-Fi: then the
 badge is `DROPOUTS`. Fewer minutes stand in its figures only, since a healthy speaker misses a few a day.
+
+The report says what it does not know. When for more than half of the day the ssh login failed or
+no sample was taken, the badge is `NO LOGIN` or `NO SAMPLES`, whichever took more of it, never `OK`;
+so it is on the day sampling began, when it began after noon. From 15 such minutes in the day on, the
+subject names them, as in `Speaker A lost 0 slow 0 (no login 1435 min)`. `NOT ON WI-FI` is a speaker
+that let the watchdog log in and said its radio is on no network, for 15 minutes or more: look for a
+network cable. `SIGNAL UNKNOWN` is one whose logins worked and named no signal all day.
+
+Minutes are right for days sampled at another `sample_interval_s` than today's: the report reads the
+interval off the samples.
 
 Each channel has its share of the whole window beside it, such as "43% of the 7 days". Time without
 Wi-Fi counts for no channel, and neither does a gap of over 10 minutes (or over one
@@ -1567,9 +1578,10 @@ up with `wifi report --json` and name it by hand:
 `soundtouch-watchdog wifi report` prints the plain text at any time, run as the user `serve` runs
 as: the last `report_days` days, `--days N` days, or everything from `--since 2026-12-01` or
 `--since 2026-12-01T14:00` on, always up to today's midnight. `--json` prints every hour and the
-first events of each day; a key ending in `_samples` counts samples, `sample_interval_s` apart, and
-`minutes` is a time. A link with `others` true stands for all the radios a speaker used past the
-twelfth and names neither address nor channel. It exits 0 when there are samples in these days, 1 when there are none, 2
+first events of each day; a key ending in `_samples` counts samples, and `minutes` is a time.
+`sample_interval_s` is today's setting, and `sample_intervals_s` of a day names those it was sampled
+at. A link with `others` true stands for all the radios a speaker used past the twelfth and names
+neither address nor channel. It exits 0 when there are samples in these days, 1 when there are none, 2
 when it could not tell (no database yet, or one it cannot read), 78 for a configuration to fix.
 
 ---

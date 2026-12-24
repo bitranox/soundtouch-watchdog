@@ -187,6 +187,12 @@ Each was taken while planning, with its reason. MEASURED means a run settled it.
     `WIFI_STORE_REFUSALS`. The radios past the twelfth are `others` in `--json`, which names what
     counts samples `..._samples`, and they are never looked up. A day without Wi-Fi has that mark in
     the summary line.
+27. **Third fix round;** the code is right where it departs from the tasks above. What is not known
+    is told as that, from 15 minutes a day on, and a day mostly unknown is never `OK` (design 17.5).
+    Minutes and expected counts follow the interval the samples were taken at, read off their gaps
+    (`domain/wifi_pace.py`, design 17.3); chosen over a stored interval, which needs a schema change,
+    and over a second pass. A speaker that answers while on no network is a state of its own, letter
+    `W`. A login error is "as above" only when the page shows it above.
 
 ## What each required behaviour gets when the world differs
 
@@ -207,6 +213,11 @@ Verdicts: HANDLED (test), REFUSED (visible), ASSUMED (who confirms).
 | Read                   | no database, no sample                                            | HANDLED: the report says so                                                                                         |
 | Read                   | too slow                                                          | REFUSED: warning, owed again                                                                                        |
 | Hour cell              | one sample in the hour                                            | HANDLED: it decides the cell; the text shows samples of expected                                                    |
+| Hour cell              | the login worked, the radio is on no network                      | HANDLED: a state of its own, fold, text and HTML tests                                                              |
+| Hour cell              | the login worked, no signal was named                             | HANDLED: known time; `SIGNAL UNKNOWN` when no sample of the day has one                                             |
+| Day                    | little or nothing known of it                                     | HANDLED: badge, summary, subject and headline say so, text and HTML tests                                           |
+| Interval               | set to another value since, or on that day                        | HANDLED: read off the samples, `test_wifi_pace.py`                                                                  |
+| Interval               | the sampler misses every second round for 12 rounds or more       | ASSUMED rare, nobody has measured it: such a stretch reads as sampled half as often                                 |
 | Day                    | 23 or 25 hours                                                    | HANDLED, fold, text and HTML tests                                                                                  |
 | Samples                | counter reset, change across a gap, a radio changing every minute | HANDLED, fold tests                                                                                                 |
 | Names of speakers      | control characters, markup, 90 characters                         | HANDLED, text and HTML tests                                                                                        |

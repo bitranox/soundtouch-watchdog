@@ -510,6 +510,7 @@ unreachable keys, so a wifi-link alert that falls due in the same pass masks at 
 
 - Alone: `[Home] soundtouch-watchdog: Wi-Fi 2026-12-04: Speaker B lost 1 slow 0, Speaker A lost 0 slow
   2, Speaker C no samples`: in the order of 17.2, in minutes, eight speakers at most, then `+N more`.
+  What "lost" and "slow" leave out follows in brackets, as in 17.5.
 - With a pass digest: the digest's subject first, then `; Wi-Fi 2026-12-04: ...`, joined by
   `Message.followed_by` as other parts are. The summary line gets the words `Wi-Fi report` and the
   day's dropout count, with the minutes without an answer when there were any, and the date; the hidden
@@ -525,7 +526,8 @@ Per speaker, three views of the same days:
   the day's expected count), median and weakest reading in dBm (`-` where unknown), lost, slow, no
   login, tx_failed+, resets, links (`5f@5300:1438 a2@2437:2`).
   Expected samples are computed from the real local day length (1380, 1440 or 1500 at 60 s), not a
-  fixed 1440.
+  fixed 1440, at the interval the day was sampled at (17.3). A column `offwifi` follows `slow` when a
+  speaker answered while on no Wi-Fi network (17.5).
 - **Timeline** (`Timeline` block): one row per day, one cell per local clock hour. A cell shows the
   worst state of its hour, by this precedence, each with a letter, a word and a colour:
 
@@ -533,6 +535,7 @@ Per speaker, three views of the same days:
   |--------|---------------|-------------------------------------------------------|
   | `D`    | dropout       | at least one lost sample (the Wi-Fi link was gone)    |
   | `N`    | not reachable | link up, port 8090 did not answer within 3 s (slow)   |
+  | `W`    | not on Wi-Fi  | the login worked; the radio is on no network          |
   | `C`    | link change   | the access point or channel (`bssid@MHz`) changed     |
   | `?`    | no login      | ssh refused (host key) or could not run; link unknown |
   | `.`    | ok            | every sample fine, one link                           |
@@ -542,8 +545,8 @@ Per speaker, three views of the same days:
   spans with their lost count (`08:12-09:41 dropout, 27 of 90 minutes lost`), link changes
   (`09:44 link 5f@5300 -> a2@2437`), not-reachable spans, a changed host key with its fix. A span is a
   run of minutes with at most 5 minutes between two hits.
-- A `Legend` block once, above the first speaker: the six letters with word and meaning, and the
-  table columns.
+- A `Legend` block once, above the first speaker: the letters with word and meaning, and the
+  table columns; `W` and its column only when the report has them.
 
 **The bound.** Per speaker and day: one table row, at most 25 timeline cells (one per local hour; 24,
 or 23 and 25 on the daylight saving days), and at most 8 event lines plus one `+N more events` line.
@@ -810,11 +813,12 @@ text of 9.3 and the command of 9.4 stay, with the additions named here.
 Tables with background colours and inline styles only: no image, SVG, script or web font. Order: a
 summary card (one line per speaker), the legend, one card per speaker. The day below is the last one the
 report covers, named by its date (9.2). The order, by that day: most
-minutes without Wi-Fi first; then most minutes on Wi-Fi without an answer, from 15 on; then no
-sample; then no signal reading; then the weaker signal first. A speaker card holds:
+minutes without Wi-Fi first; then most minutes on Wi-Fi without an answer, from 15 on; then a mostly
+unknown day (17.5); then most minutes on no network, from 15 on; then no signal reading; then the
+weaker signal first. A speaker card holds:
 
-1. Name, badge in words (the first that fits: DROPOUTS, NO ANSWER, NO LOGIN or NO SAMPLES, WEAK
-   SIGNAL, OK), the day's median signal in dBm with its level in words, the weakest reading, and
+1. Name, badge in words (the first that fits: DROPOUTS, NO ANSWER, NO LOGIN or NO SAMPLES, NOT ON
+   WI-FI, SIGNAL UNKNOWN, WEAK SIGNAL, OK; 17.5 says when the middle ones hold), the day's median signal in dBm with its level in words, the weakest reading, and
    the minutes without Wi-Fi and those without an answer, on the day and in the window. NO ANSWER
    needs 15 minutes in the day, about 1% of it: a healthy speaker misses a few. The figures and the
    summary line name every silent minute from the first on.
@@ -847,7 +851,8 @@ The day table of 9.3 stays in the plain text and is not in the HTML mail.
 
 The limits are config keys, refused at load unless they fall in that order. The four steps were
 checked for colour-blind readers; a scale of five steps failed that check. Marks: a cross on black
-(white in dark mode) for no Wi-Fi, an exclamation mark on violet for on Wi-Fi without an answer, two
+(white in dark mode) for no Wi-Fi, an exclamation mark on violet for on Wi-Fi without an answer, a
+ring on pale green for a speaker that answered on no network (in the legend only when it occurs), two
 arrows for a changed link, a question mark on grey for no ssh login, a dash on light grey for no
 samples. Colour is never the only carrier: heights, marks and words say the same. Link colours avoid
 the signal colours, belong to the link, and are the same for every speaker of one mail.
@@ -861,6 +866,15 @@ drawn per hour (the hour's most used link, or none when none is known for most o
 speaker that hops every minute cannot grow the page. Beside the runs the fold keeps the seconds on each
 link, one number per link told apart (12, and one for the others), and the link of each hour of the
 window, so both stay whole when the runs are dropped.
+
+Minutes and expected counts come from the interval each sample was taken at, which the samples tell
+themselves: today's setting says nothing about stored days. A gap shorter than the interval in force
+proves a shorter one, since all samples sit on the interval's grid. A longer one is taken only when
+no two of the next 12 gaps are closer, at least 3 and at least half of them are exactly that long,
+and the sample sits on the longer grid; otherwise samples are missing. So the fold holds 13 samples
+per speaker, whatever their number. Each sample stands for its interval, or less when the next one
+came sooner. One case cannot be told apart: a sampler that misses every second round for 12 rounds or
+more reads as one that samples half as often. A lone sample is read at today's setting.
 
 The page for 8 speakers and 7 days must stay under the size at which a mail service cuts a message;
 the plan names that size with its source and a test holds the worst case under it.
@@ -888,3 +902,22 @@ kernel learns the neighbours, and reads the table once more; at most once per re
 bounded in time as a whole, runs outside any lock, and its failure leaves the short form and never
 delays or stops a report. A DNS name is untrusted text: control characters are refused, the length
 is capped, and the renderers escape it.
+
+### 17.5 What is not known, and a speaker on no network
+
+- **Unknown time** is time with samples whose ssh login failed and time without samples. A day is
+  mostly unknown when that is more than half of it. Its badge is NO LOGIN or NO SAMPLES, whichever
+  took more, and "mostly unknown" with both figures stands in place of the signal level; dropouts
+  and NO ANSWER win over it. A day sampling began in the middle of counts its earlier hours as
+  without samples.
+- **From 15 unknown minutes in the day on** (about 1% of it; an update or one slow round costs a
+  healthy site a few) the subject and the text line name them per speaker, and the headline their
+  sum, failed logins and missing samples told apart.
+- "No errors and no change of access point" is said of the days that are not mostly unknown, and the
+  others are counted beside it.
+- **On no network** is a sample whose login worked and in which the speaker says its radio is not
+  connected. It is no dropout and no login fault: it has a mark, a letter, a line under "What
+  happened" and its own minutes, and ends the channel at once. NOT ON WI-FI needs 15 minutes in the
+  day. Whether port 8090 answered changes nothing in it.
+- **A login that worked and named no signal** counts as known time. A day without any signal reading
+  that has none of the troubles above is SIGNAL UNKNOWN.
