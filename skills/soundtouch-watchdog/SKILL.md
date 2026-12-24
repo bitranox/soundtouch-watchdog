@@ -27,7 +27,7 @@ example files are in
 ## Three rules that decide the outcome
 
 **Run every command that touches the state as the user `serve` runs as, never as root.**
-That is `accept`, `self-check`, `repair`, `repair-reset` and `release-speaker`. As root (a plain
+That is `accept`, `self-check`, `repair`, `repair-reset`, `release-speaker` and `wifi report`. As root (a plain
 `sudo`) they exit 78 and change nothing, since the state file belongs to the service user. A
 `serve` started by hand through `sudo` does the harm. Nothing refuses it, and it leaves root-owned
 files in the state directory, so the service then exits 78. On the systemd route
@@ -182,6 +182,10 @@ smtp_password = "replace-with-your-smtp-password"
   (CONFIG.md, "Messages"). Each notifier gets at most one message an hour
   (`[watchdog.alerts] min_interval_s`); what the floor holds back is sent later, not lost. The
   start message has an hourly floor of its own, so a restart does not delay an alert.
+- With `[watchdog.wifi] enabled` on, a daily Wi-Fi report goes out by email from `report_at` (07:00
+  local time) on: signal, dropouts, channels and access points per speaker. `wifi report` prints it
+  for any stored days, as the run user. An access point shown as `..1f` has no name the network
+  gives: add it to `[watchdog.wifi.access_points]` (CONFIG.md, "The daily Wi-Fi report").
 
 ## Make the first run a good one
 

@@ -37,6 +37,8 @@ then application, then domain, which imports no other layer and writes no markup
 | `domain/ahead_note.py`                                                         | How long a repair, a press or a view has held something while the host's clock was wrong         |
 | `domain/{wedge_choice,wedge_repair,wedge_notes,wedge_report}`                  | Choose, judge, note and report the POWER press of a speaker stuck in setup                       |
 | `domain/wifi.py`                                                               | Pure Wi-Fi rules: the probe command, reading `iw` output, one sample, the set of Wi-Fi speakers  |
+| `domain/{wifi_report,wifi_fold,wifi_report_due,wifi_report_window}.py`         | The daily Wi-Fi report: its records, the fold of samples into them, when it is owed, which days  |
+| `domain/{wifi_report_text,wifi_report_message}.py`, `domain/access_point.py`   | The report as text and as a message; which neighbour owns a radio                                |
 | `domain/{errors,enums,text,shell,repair_types,repair_message}`                 | Shared values: typed errors, enums, cleaning of reported text, how a command ended               |
 | `application/{ports,install_ports}.py`                                         | The ports every use case acts through, as `Protocol` classes                                     |
 | `application/{watch_pass,site,check,state}.py`                                 | One pass: read the site, classify, fold and save under the state lock; `check` reads only        |
@@ -44,6 +46,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `application/{account_repair,clock_repair,wedge_repair,repair_budget}.py`      | The repair steps a pass runs under the state lock, each inside its own time budget               |
 | `application/confirm_clock.py`                                                 | How much of each alert's confirm hold is left, in the time that passed, however the clock is set |
 | `application/{accept,repair_command,repair_reset,release_speaker}.py`          | The owner's commands that write the state file, under the same lock and deadline as a pass       |
+| `application/{wifi_report,wifi_preview}.py`                                    | Build the Wi-Fi report from the store and the network; the made-up ones `mail-preview` shows     |
 | `application/{sampler,wifi_set}.py`                                            | The Wi-Fi sampler thread and the set of Wi-Fi speakers each pass records                         |
 | `application/{self_check,install_service,install_refusals,install_verdict}.py` | `self-check`, and `install-service` with its refusals and its verdict on the started unit        |
 | `application/{systemd_unit,unit_status}.py`                                    | Render the unit and its configuration drop-in; read what systemd says about the unit             |
@@ -53,6 +56,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `adapters/stream/`                                                             | Probe a station stream URL: fetch its first bytes, follow a playlist one level                   |
 | `adapters/state/`                                                              | The state file: schema, atomic save, OS lock, and a probe of the rights to write it              |
 | `adapters/store/`                                                              | The SQLite database of Wi-Fi samples and the set of Wi-Fi speakers, with its migrations          |
+| `adapters/access_points.py`                                                    | Name access points from the host's neighbour table and the name service                          |
 | `adapters/notifiers/`                                                          | The email notifier (plain text and HTML) and the ntfy notifier, behind the `Notifier` port       |
 | `adapters/email/`                                                              | SMTP sending through btx_lib_mail and the `[email]` section as its configuration                 |
 | `adapters/heartbeat.py`                                                        | The dead-man ping to a monitoring service, its URL treated as a secret                           |

@@ -69,6 +69,9 @@ CONFIG.md, "Repair: a wedged speaker (POWER)". Every repair starts as a dry run.
 - When an alert falls due, the watchdog waits five minutes and reads again; if the fault is gone,
   no alert goes out.
 - An open fault is repeated at most every six hours, and you get a recovery message when it clears.
+- With Wi-Fi sampling on (off by default), a daily report shows each speaker's signal, dropouts,
+  channels and access points over the last week, as charts in the mail. See CONFIG.md, "Wi-Fi
+  sampling".
 - It watches itself: a start message when the service starts (saying how long it was down), an
   optional heartbeat ping to a dead-man service such as healthchecks.io, and the `notifier-failing`
   finding when its own alerts cannot be delivered.
@@ -105,6 +108,7 @@ There are 17 kinds of finding. Two of them are reported but never alert.
 | `serve`                    | the watchdog itself: run until stopped, a pass every 10 minutes, the streams daily, alerts as they fall due                                                                                                                                                            |
 | `accept`                   | after a deliberate change (new presets, a retired speaker): take the current state as the new last-known-good                                                                                                                                                          |
 | `test-alert`               | send one labelled test message through every notifier                                                                                                                                                                                                                  |
+| `wifi`                     | `wifi report`: print the Wi-Fi report of any stored days (`--days N`, `--since DATE`, `--json`)                                                                                                                                                                        |
 | `mail-preview`             | write every kind of mail as an HTML page to look at (`--out DIR`), or mail the worst case to the configured recipients (`--send`)                                                                                                                                      |
 | `self-check`               | check that this user and configuration can run `serve`, and summarise the state: last pass, open alerts, each repair kind's mode, the preset repair's latch                                                                                                            |
 | `repair`                   | repair one speaker's account (presets) now, as a pass would (`--speaker <id or address>`, `--dry-run`)                                                                                                                                                                 |

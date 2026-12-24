@@ -6,6 +6,26 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+- A daily Wi-Fi report while `[watchdog.wifi] enabled` is on: from `report_at` (07:00 in
+  `[watchdog.alerts] timezone`) each speaker's signal, dropouts, channels and access points of the last
+  `report_days` (7) complete days, as charts in the HTML mail and as letters and a table in the plain
+  text. `[watchdog.messages.<notifier>] wifi_report` switches it, on for email and off for ntfy. It
+  starts the hourly message limit like any message. While sampling is off nothing is built or sent.
+- Access points in the report have the name the network gives their address, or the one you set in
+  `[watchdog.wifi.access_points]`, which wins. `access_point_dns = false` switches the look-up off.
+- `soundtouch-watchdog wifi report [--days N | --since DATE] [--json]` prints the report of any stored
+  days.
+- `mail-preview` shows the Wi-Fi report: a usual week, the worst one, and one below alerts.
+
+### Changed
+- With Wi-Fi sampling on, a configuration that loaded before is refused (exit 78) in two cases:
+  `retention_days` of 7 or less while `report_days` is not set below it, and passes so close together
+  that the 30 seconds a report may take no longer fit between them. The refusal names the keys.
+- Once a day of the report is settled, the state file has a key (`wifi_reported_day`) 0.4.6 does not
+  know: a rollback then sets the file aside and starts with an empty state, so every last-known-good,
+  repair window and latch is forgotten. Without sampling the key is never written.
+
 ## [0.4.6] - 2026-12-24
 
 ### Changed

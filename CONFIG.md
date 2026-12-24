@@ -735,8 +735,8 @@ direct SMTP egress even while ntfy and the heartbeat go dark.
 ## Messages: which notifier is sent what
 
 Each configured notifier has its own table of switches, `[watchdog.messages.email]` and
-`[watchdog.messages.ntfy]`. Every switch defaults to `true`, so with no change each notifier is
-sent exactly what it was before. A switch turned off leaves that part out of that notifier's
+`[watchdog.messages.ntfy]`. Every switch defaults to `true` except `wifi_report` for ntfy, whose
+text is far longer than a push message. A switch turned off leaves that part out of that notifier's
 message only; the other notifier still gets it. A table for a notifier that is not configured has
 no effect. The shipped file is `64-watchdog-messages.toml`.
 
@@ -750,6 +750,7 @@ no effect. The shipped file is `64-watchdog-messages.toml`.
 | `failing_passes`        | boolean | Several passes in a row failed (the watchdog itself is in trouble)                                                                                                                                  |
 | `passes_complete_again` | boolean | Passes complete again after that report                                                                                                                                                             |
 | `repairs`               | boolean | Every clock repair result, dry runs included (see "Repair: the speaker clock")                                                                                                                      |
+| `wifi_report`           | boolean | The daily Wi-Fi report, while `[watchdog.wifi] enabled` is on (see "Wi-Fi sampling"); `false` for ntfy                                                                                              |
 | `muted_kinds`           | list    | Alert kinds this notifier never sends, nor their recoveries (`"unreachable"`)                                                                                                                       |
 
 How serve routes by these switches:
@@ -765,6 +766,8 @@ How serve routes by these switches:
   log line counts the recoveries settled that way; a corrupt notice no notifier carries (the state
   file's or the Wi-Fi sample database's) is logged as a warning naming where the corrupt file was moved. An alert kind that no notifier carries is still
   found and logged, but never held, alerted or recovered.
+- The daily Wi-Fi report stays owed until a notifier whose `wifi_report` is on took it. With
+  `wifi_report` off everywhere it is neither built nor owed.
 - The start message goes to each notifier whose `start` is on, and the corrupt-state notice to each
   whose `corrupt_state` is on, alone when `start` is off. While Wi-Fi sampling is on, `serve`'s
   start checks the sample database (`watchdog.sqlite` in the state directory) first and moves a
@@ -788,7 +791,8 @@ How serve routes by these switches:
 - A notifier with every switch off is not watched for health: it is never sent anything, so its
   failing streak could never end. Its `repairs` switch counts only while `[watchdog.repair]` is
   enabled with `clock-reset` in its kinds (a dry run too): with the clock repair off, a notifier
-  with every other switch off counts as one with every switch off. Its streak is dropped at the
+  with every other switch off counts as one with every switch off. Its `wifi_report` switch counts
+  only while `[watchdog.wifi] enabled` is on, in the same way. Its streak is dropped at the
   next start or pass, and no `notifier-failing` alert or `self-check` problem is raised for it.
   Turn a switch back on and it starts fresh: if it still fails, it alerts again after 3 failed
   deliveries in a row (`notifier_failing = 3`). An earlier `notifier-failing` alert for it is
@@ -1415,15 +1419,22 @@ the passes run on. A sampler thread that ends any other way is logged as an erro
 at the next site pass. While `enabled` is false, nothing samples and `watchdog.sqlite` is neither
 created nor read.
 
-| Key                 | Type            | Default | What it sets                                                               |
-|---------------------|-----------------|---------|----------------------------------------------------------------------------|
-| `enabled`           | boolean         | `false` | Sample the Wi-Fi speakers                                                  |
-| `exclude`           | list of strings | `[]`    | Speakers never sampled, each by its name or its device id                  |
-| `sample_interval_s` | integer         | `60`    | Seconds between two samples of a speaker, on the wall-clock grid: 30..3600 |
-| `tcp_timeout_s`     | number          | `3.0`   | Seconds port 8090 has to accept the connect: above 0, at most 30           |
-| `ssh_timeout_s`     | integer         | `30`    | Seconds one ssh call to the speaker may take, whole: 5..120                |
-| `max_parallel`      | integer         | `8`     | Speakers probed at once, 1..64; each next one as a probe ends              |
-| `retention_days`    | integer         | `14`    | Days of samples kept: 1..365                                               |
+| Key                 | Type            | Default   | What it sets                                                               |
+|---------------------|-----------------|-----------|----------------------------------------------------------------------------|
+| `enabled`           | boolean         | `false`   | Sample the Wi-Fi speakers                                                  |
+| `exclude`           | list of strings | `[]`      | Speakers never sampled, each by its name or its device id                  |
+| `sample_interval_s` | integer         | `60`      | Seconds between two samples of a speaker, on the wall-clock grid: 30..3600 |
+| `tcp_timeout_s`     | number          | `3.0`     | Seconds port 8090 has to accept the connect: above 0, at most 30           |
+| `ssh_timeout_s`     | integer         | `30`      | Seconds one ssh call to the speaker may take, whole: 5..120                |
+| `max_parallel`      | integer         | `8`       | Speakers probed at once, 1..64; each next one as a probe ends              |
+| `retention_days`    | integer         | `14`      | Days of samples kept: 1..365                                               |
+| `report_at`         | string          | `"07:00"` | Local time the daily report is owed from, `"HH:MM"`                        |
+| `report_days`       | integer         | `7`       | Complete days the report covers: 1..14, below `retention_days`             |
+| `good_dbm`          | integer         | `-65`     | The weakest signal that is still good, in dBm                              |
+| `fair_dbm`          | integer         | `-70`     | The weakest that is still fair, below `good_dbm`                           |
+| `weak_dbm`          | integer         | `-76`     | The weakest that is weak; anything below is very weak                      |
+| `access_point_dns`  | boolean         | `true`    | Look up access points' names in the name service                           |
+| `access_points`     | table           | `{}`      | Names given by hand, by radio address (BSSID); they win                    |
 
 Which speakers are Wi-Fi speakers, the pass finds out: while `enabled` is true, every site pass
 (and every station pass, which takes a site pass's place) asks each speaker it reads for
@@ -1466,6 +1477,13 @@ shipped file hid. Besides each key's range, these are refused (exit 78):
 - While `enabled` is true, `tcp_timeout_s` plus `ssh_timeout_s` above
   `[watchdog.intervals] pass_deadline_s`: a stop of `serve` waits for the probes already running,
   and the stop timeout `install-service` gives the unit is never shorter than the pass deadline.
+- While `enabled` is true, `report_days` not below `retention_days`: samples are deleted by age, so
+  by the time of the report the first of `retention_days` days has lost its first hours.
+- `good_dbm`, `fair_dbm` and `weak_dbm` not each below the one before it.
+- An `access_points` key that is no radio address, the same address twice in another spelling, or a
+  name that is blank, longer than 32 characters or holds an invisible character.
+- While `enabled` is true, passes too close together for the time a report may take: `serve` adds 30
+  seconds to the time a pass may spend on delivering messages.
 - An `exclude` entry that is blank, or that holds a control character or an invisible formatting
   character; the refusal names the entry's position, not its text.
 
@@ -1483,6 +1501,50 @@ call is a first contact and runs alone, so the speakers are sampled one at a tim
 enabled = true
 exclude = ["Speaker 2"]
 ```
+
+### The daily Wi-Fi report
+
+While `enabled` is true, a report of the last `report_days` complete days goes out once a day, with
+the first message after `report_at` that the hourly limit lets through. `report_at` is read in
+`[watchdog.alerts] timezone`, else in the host's own zone; a container without `TZ` runs in UTC, so
+name the zone there. The HTML mail draws, for each speaker, yesterday hour by hour, the whole window
+as a grid, the channels and access points it was on, and what happened; the plain text has the same
+as letters and a table. The speaker with the most minutes without Wi-Fi yesterday comes first.
+
+- It comes even when all is well, and says in its subject when yesterday has no samples.
+- Switching sampling on sends no report about the past: the first one comes at the next `report_at`.
+  After days without `serve`, one report comes, for yesterday.
+- Like every message it starts the hourly limit: an alert that falls due within the hour after it
+  waits for the rest of that hour. Choose `report_at` accordingly.
+- Large mail services cut a long mail off, so the page stays below 80,000 bytes: with many speakers
+  in much trouble, those with the least keep a short card without charts. Their figures are in the
+  plain text and in `wifi report`.
+- A report whose samples cannot be read (a locked or damaged database) is tried again with every
+  pass; one warning a day says why.
+
+**Names of access points.** A speaker reports the radio address (BSSID) of its access point, not its
+name. The report shows the name from `[watchdog.wifi.access_points]` when there is one. Else, with
+`access_point_dns` on, it looks for the access point among this host's network neighbours: many
+access points give their radios addresses that differ from their own network address only in the
+last digits, by 2 at most. That is a rule of thumb taken from one maker's devices. When exactly one
+neighbour is nearest, the name service is asked for the name of its address. To find a neighbour
+the host has not talked to lately, one empty datagram goes to each address of the speakers' network
+(at most 254, in the host's own subnet), at most once per report. All of it takes 5 seconds at most.
+When it finds no name, the report shows the last two digits, such as `..1f`: look the full address
+up with `wifi report --json` and name it by hand:
+
+```toml
+# In a TOML file; one access point has one radio address per band
+[watchdog.wifi.access_points]
+"00:00:5e:00:53:1c" = "hall"
+"00:00:5e:00:53:1e" = "hall"
+```
+
+`soundtouch-watchdog wifi report` prints the plain text at any time, run as the user `serve` runs
+as: the last `report_days` days, `--days N` days, or everything from `--since 2026-12-01` or
+`--since 2026-12-01T14:00` on, always up to today's midnight. `--json` prints every hour and the
+first events of each day. It exits 0 when there are samples in these days, 1 when there are none, 2
+when it could not tell (no database yet, or one it cannot read), 78 for a configuration to fix.
 
 ---
 
