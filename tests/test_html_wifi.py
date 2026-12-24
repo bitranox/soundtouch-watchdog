@@ -485,6 +485,13 @@ def test_a_usual_week_of_eight_speakers_is_told_in_full() -> None:
     assert _drawn(page) == 8
 
 
+@pytest.mark.parametrize(("speakers", "days"), [(10, 7), (7, 14)])
+def test_a_quiet_window_of_as_many_speakers_as_the_docs_name_keeps_every_chart(speakers: int, days: int) -> None:
+    page = _page(troubled_report(range(speakers), trouble=2, days=days, access_points=NAMES))
+    assert len(page.encode()) < PAGE_BYTES
+    assert _drawn(page) == speakers
+
+
 def test_a_bad_week_of_eight_speakers_keeps_every_chart_under_the_size() -> None:
     # A tenth of all hours in trouble, of every kind: seventeen a week for each speaker.
     page = _page(_eight(10))

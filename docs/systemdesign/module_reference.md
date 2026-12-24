@@ -134,6 +134,10 @@ graph LR
   every time with no retry inside a delivery. **Why:** a notifier's health is learnt only by
   sending through it; one that keeps failing becomes a `notifier-failing` finding sent through the
   others. **Trade-off:** the next pass, not a retry loop, sends what is still due.
+- **Decision:** the daily Wi-Fi report alone is settled when a send that failed reached at least one
+  recipient (`SendOutcome.reached`); alerts and notices in the same message stay owed. **Why:** a
+  whole report again every pass is worse for those who have it than none is for the refused one.
+  **Trade-off:** a recipient refused for a passing reason does not get that day's report.
 - **Decision:** each notifier has an hourly floor for the start message and another for every other
   message but the daily Wi-Fi report, which the day kept in the state limits to one a day; a held
   message's parts stay owed in the state. **Why:** a fault that loops or a service

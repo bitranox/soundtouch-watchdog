@@ -173,6 +173,13 @@ Each was taken while planning, with its reason. MEASURED means a run settled it.
     floor, and that commit replaces it.
 24. **The plan's own code was built and replayed by its author** in place of a dispatched run
     (Self-Review item 9 allows it); the record is at the end.
+25. **Fix round after the final review;** where it departs from the code of the tasks above, the code
+    is right. A record is put back only when it lies after yesterday (replaces the second half of
+    decision 5). A report that reached some recipients is settled, alone among the parts. A badge
+    `NO ANSWER` from 15 silent minutes a day, ranked after the dropouts. The time on each radio is
+    counted beside the stretches of decision 14, and the radios past the sixth lane of decision 15
+    are named with their share. Signal and column legend in the plain text. The subject follows the
+    page's order, in minutes.
 
 ## What each required behaviour gets when the world differs
 

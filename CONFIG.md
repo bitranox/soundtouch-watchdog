@@ -1513,16 +1513,29 @@ the first pass at or after `report_at`. `report_at` is read in
 `[watchdog.alerts] timezone`, else in the host's own zone; a container without `TZ` runs in UTC, so
 name the zone there. The HTML mail draws, for each speaker, yesterday hour by hour, the whole window
 as a grid, the channels and access points it was on, and what happened; the plain text has the same
-as letters and a table. The speaker with the most minutes without Wi-Fi yesterday comes first.
+as letters and a table, with each day's median and weakest signal in dBm.
+
+The speakers in most trouble yesterday come first, in the page and in the subject: those with
+minutes without Wi-Fi, then those on Wi-Fi that did not answer, then those without samples or
+without a signal reading, then the weaker signal first. A speaker that did not answer for 15 minutes
+or more in the day has the badge `! NO ANSWER`; fewer minutes stand in its figures only, since a
+healthy speaker misses a few a day.
 
 - It comes even when all is well, and says in its subject when yesterday has no samples.
 - Switching sampling on sends no report about the past: the first one comes at the next `report_at`.
-  After days without `serve`, one report comes, for yesterday.
+  Switching it on again after a pause of a day or more sends one report at once, if `report_at` has
+  passed: when yesterday has no samples, it says so. After days without `serve`, one report comes,
+  for yesterday.
+- Moving `report_at` or the time zone later on the same day does not send that day's report twice,
+  and neither does a host clock that is some hours behind after a restart, still on the same day.
+- When a mail server takes the report for some recipients and refuses others, it is not sent again:
+  those who got it would get it twice. The log says how many of how many were reached.
 - It has its own limit, one a day, apart from the hourly one: it neither waits for a message sent
   shortly before nor delays an alert that falls due after it.
-- Large mail services cut a long mail off, so the page stays below 80,000 bytes: with many speakers
-  in much trouble, those with the least keep a short card without charts. Their figures are in the
-  plain text and in `wifi report`.
+- Large mail services cut a long mail off, so the page stays below 80,000 bytes, and with many
+  speakers those in the least trouble keep a short card without charts. With the shipped 7 days that
+  begins at about 11 speakers in a quiet week, and at about 6 when most hours have trouble; with 14
+  days at about 8 and 4. Their figures are in the plain text and in `wifi report`.
 - A report whose samples cannot be read (a locked or damaged database) is tried again with every
   pass; one warning a day says why.
 

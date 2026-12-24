@@ -495,23 +495,30 @@ unreachable keys, so a wifi-link alert that falls due in the same pass masks at 
 - A watchdog that was down at 07:00 sends the report on its first pass after starting (as the old
   timer is persistent). After several missed days it sends one report, the latest; it covers seven
   days anyway.
+- The recorded day is put back only when it lies after yesterday: then a clock a day or more ahead
+  made it. Any earlier record stays, so a `report_at` moved later on the same day, or a clock some
+  hours behind that is then set right, does not send a day's report twice.
+- A send that failed but reached at least one recipient settles the report, and only the report:
+  whatever else the message carried stays owed. The log says how many of how many were reached.
 - No samples at all yesterday: the report still goes out, its subject says
   `Wi-Fi 2026-12-04: NO SAMPLES - is sampling running?`, as the old report does.
 
 ### 9.2 Subject and summary
 
-- Alone: `[Home] soundtouch-watchdog: Wi-Fi 2026-12-04: Speaker A lost 0 slow 2, Speaker B lost 1 slow
-  0, Speaker C lost 0 slow 0`.
+- Alone: `[Home] soundtouch-watchdog: Wi-Fi 2026-12-04: Speaker B lost 1 slow 0, Speaker A lost 0 slow
+  2, Speaker C no samples`: in the order of 17.2, in minutes, eight speakers at most, then `+N more`.
 - With a pass digest: the digest's subject first, then `; Wi-Fi 2026-12-04: ...`, joined by
   `Message.followed_by` as other parts are. The summary line gets the words `Wi-Fi report` and
-  yesterday's dropout count; the hidden preview text the same.
+  yesterday's dropout count, with the minutes without an answer when there were any; the hidden
+  preview text the same.
 
 ### 9.3 Content and the new blocks
 
 Per speaker, three views of the same days:
 
-- **Day table** (`Table` block): the old columns, one row per day: day, samples (and the day's
-  expected count), lost, slow, no login, tx_failed+, resets, links (`5f@5300:1438 a2@2437:2`).
+- **Day table** (`Table` block): the old columns and the signal, one row per day: day, samples (and
+  the day's expected count), median and weakest reading in dBm (`-` where unknown), lost, slow, no
+  login, tx_failed+, resets, links (`5f@5300:1438 a2@2437:2`).
   Expected samples are computed from the real local day length (1380, 1440 or 1500 at 60 s), not a
   fixed 1440.
 - **Timeline** (`Timeline` block): one row per day, one cell per local clock hour. A cell shows the
@@ -546,6 +553,12 @@ Wi-Fi per speaker and day on Home, 2026-11-28 to 2026-12-04.
 Legend: D dropout (Wi-Fi link gone)  N not reachable (port 8090 silent)
         C link change (access point or channel)  ? no ssh login
         . ok  - no samples
+Signal: median and weakest reading of a day in dBm, closer to 0 is stronger:
+        good -65 or better, fair -66 to -70, weak -71 to -76, very weak -77 or worse
+Table:  samples = checks made of those expected, one every 60 seconds
+        lost = checks without Wi-Fi, slow = on Wi-Fi but no answer, nologin = no ssh login
+        tx_failed+ = failed sends the speaker counted, resets = times that count began anew
+        links = last byte of the access point's address @ MHz : checks on it
 
 Speaker C
               0     6     12    18   23
@@ -556,8 +569,8 @@ Speaker C
     08:12-09:41 dropout, 27 of 90 minutes lost
     09:44 link 5f@5300 -> a2@2437
 
-day         speaker   samples lost slow nologin tx_failed+ resets  links
-2026-12-04  Speaker C 1413/1440  27    0       0        310      2  5f@5300:1380 a2@2437:33
+day         speaker    samples    median  weakest  lost  slow  nologin  tx_failed+  resets  links
+2026-12-04  Speaker C  1413/1440  -68     -79      27    0     0        310         2       5f@5300:1380 a2@2437:33
 ...
 ```
 
@@ -788,17 +801,24 @@ text of 9.3 and the command of 9.4 stay, with the additions named here.
 ### 17.2 The HTML mail
 
 Tables with background colours and inline styles only: no image, SVG, script or web font. Order: a
-summary card (one line per speaker), the legend, one card per speaker. Speakers that lost minutes
-yesterday come first, most lost first, then the weaker signal first. A speaker card holds:
+summary card (one line per speaker), the legend, one card per speaker. The order, by yesterday: most
+minutes without Wi-Fi first; then most minutes on Wi-Fi without an answer, from 15 on; then no
+sample; then no signal reading; then the weaker signal first. A speaker card holds:
 
-1. Name, badge (DROPOUTS, WEAK SIGNAL or OK, in words), yesterday's median signal in dBm with its
-   level in words, the weakest reading, and the minutes without Wi-Fi yesterday and in the window.
+1. Name, badge in words (the first that fits: DROPOUTS, NO ANSWER, NO LOGIN or NO SAMPLES, WEAK
+   SIGNAL, OK), yesterday's median signal in dBm with its level in words, the weakest reading, and
+   the minutes without Wi-Fi and those without an answer, yesterday and in the window. NO ANSWER
+   needs 15 minutes in the day, about 1% of it: a healthy speaker misses a few. The figures and the
+   summary line name every silent minute from the first on.
 2. **Yesterday:** one column per local hour, height and colour from the hour's median signal; under it
    a row of event marks and a row showing the channel and access point of each hour.
 3. **The window (default 7 days):** days as rows, hours as cells, coloured by the hour's median signal;
    an error replaces the colour with its own mark; the day's median stands at the end of the row.
 4. **Channel and access point:** one lane per link over the whole window, with its share of the time
-   and the count of changes in the heading. A speaker that kept one link gets one line of text.
+   and the count of changes in the heading. A speaker that kept one link gets one line of text. The
+   links and their shares come from the whole time on each, never from the drawing. A link too short
+   to be drawn is named with the days it was used on; links past the sixth lane are named with their
+   share below the lanes.
 5. **What happened:** per day, one line per bad spell (hits at most 10 minutes apart) and one line per
    link change; from three changes on one day, a single line with the count and the links. A change
    of access point on the same channel says so. The caps of 9.3 (8 lines a day, then `+N more`) hold.
@@ -825,6 +845,8 @@ The hourly and daily medians come from a count per whole dBm value, clamped to a
 from a list of readings, so section 11's bound stands: the counts have a fixed size per open hour and
 day. A lane segment is a run of one link; runs per speaker are capped, and past the cap the lanes are
 drawn per hour (the hour's most used link), so a speaker that hops every minute cannot grow the page.
+The seconds on each link are counted beside the runs, one number per link told apart (12, and one for
+the others), so they stay exact when the runs are dropped.
 
 The page for 8 speakers and 7 days must stay under the size at which a mail service cuts a message;
 the plan names that size with its source and a test holds the worst case under it.
