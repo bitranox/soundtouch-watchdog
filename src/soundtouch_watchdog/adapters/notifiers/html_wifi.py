@@ -166,14 +166,7 @@ def _summary_row(speaker: SpeakerReport, report: WifiReport) -> str:
 
 
 def _legend(report: WifiReport) -> str:
-    limits = report.limits
-    ranges = {
-        SignalLevel.GOOD: f"{limits.good} or better",
-        SignalLevel.FAIR: f"{limits.good - 1} to {limits.fair}",
-        SignalLevel.WEAK: f"{limits.fair - 1} to {limits.weak}",
-        SignalLevel.VERY_WEAK: f"{limits.weak - 1} or worse",
-    }
-    levels = [f"{chip('', LEVELS[level])} {level} {_muted(words)}" for level, words in ranges.items()]
+    levels = [f"{chip('', LEVELS[level])} {level} {_muted(words)}" for level, words in report.limits.ranges()]
     marks = [
         f"{chip(mark.glyph, mark.paint or LEVELS[SignalLevel.FAIR])} {mark.words}"
         for mark in MARKS.values()

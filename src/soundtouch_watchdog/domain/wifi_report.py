@@ -96,6 +96,20 @@ class SignalLimits:
             return SignalLevel.FAIR
         return SignalLevel.WEAK if dbm >= self.weak else SignalLevel.VERY_WEAK
 
+    def ranges(self) -> tuple[tuple[SignalLevel, str], ...]:
+        """Each level with the readings it covers, in words, the best first.
+
+        Examples:
+            >>> SignalLimits().ranges()[1][1]
+            '-66 to -70'
+        """
+        return (
+            (SignalLevel.GOOD, f"{self.good} or better"),
+            (SignalLevel.FAIR, f"{self.good - 1} to {self.fair}"),
+            (SignalLevel.WEAK, f"{self.fair - 1} to {self.weak}"),
+            (SignalLevel.VERY_WEAK, f"{self.weak - 1} or worse"),
+        )
+
 
 class HourState(StrEnum):
     """The worst thing one hour held, worst first: a cell shows the first of these that happened.

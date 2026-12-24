@@ -33,7 +33,9 @@ _LEGEND = (
 _CLOCK_CHANGED = "A day the clock changed has 23 or 25 letters, from its midnight on."
 _USUAL_HOURS = 24
 _HOURS_HEAD = "              0     6     12    18   23"
-_TABLE_HEAD = ("day", "speaker", "samples", "lost", "slow", "nologin", "tx_failed+", "resets", "links")
+_TABLE_HEAD = (
+    "day", "speaker", "samples", "median", "weakest", "lost", "slow", "nologin", "tx_failed+", "resets", "links",
+)  # fmt: skip
 _EVENTS_TOLD = 8
 _LINKS_TOLD = 4
 
@@ -48,7 +50,7 @@ def wifi_report_lines(report: WifiReport) -> list[str]:
         The lines; blank ones separate its parts.
     """
     first, last = report.windows[0].day, report.windows[-1].day
-    lines = [f"Wi-Fi per speaker and day on {report.site}, {first} to {last}.", "", *_LEGEND]
+    lines = [f"Wi-Fi per speaker and day on {report.site}, {first} to {last}.", "", *_LEGEND, *_figures_legend(report)]
     if any(_clock_changed(day) for speaker in report.speakers[:1] for day in speaker.days):
         lines.append(_CLOCK_CHANGED)
     if not report.speakers:
@@ -57,6 +59,18 @@ def wifi_report_lines(report: WifiReport) -> list[str]:
     for speaker in report.speakers:
         lines += ["", *_speaker_lines(speaker, report)]
     return [*lines, "", *_table(report)]
+
+
+def _figures_legend(report: WifiReport) -> list[str]:
+    levels = ", ".join(f"{level} {words}" for level, words in report.limits.ranges())
+    return [
+        "Signal: median and weakest reading of a day in dBm, closer to 0 is stronger:",
+        f"        {levels}",
+        f"Table:  samples = checks made of those expected, one every {report.interval_s} seconds",
+        "        lost = checks without Wi-Fi, slow = on Wi-Fi but no answer, nologin = no ssh login",
+        "        tx_failed+ = failed sends the speaker counted, resets = times that count began anew",
+        "        links = last byte of the access point's address @ MHz : checks on it",
+    ]
 
 
 def _hours_before(day: DayRow) -> int:
@@ -136,12 +150,18 @@ def _table(report: WifiReport) -> list[str]:
     return ["  ".join(text.ljust(width) for text, width in zip(row, widths, strict=True)).rstrip() for row in rows]
 
 
+def _dbm(reading: int | None) -> str:
+    return "-" if reading is None else str(reading)
+
+
 def _table_row(name: str, day: DayRow) -> tuple[str, ...]:
     figures = (day.lost, day.silent, day.no_login, day.tx_failed, day.resets)
     return (
         str(day.window.day),
         name,
         f"{day.samples}/{day.expected}",
+        _dbm(day.median_dbm),
+        _dbm(day.weakest_dbm),
         *(str(figure) for figure in figures),
         _links(day).removeprefix("links "),
     )

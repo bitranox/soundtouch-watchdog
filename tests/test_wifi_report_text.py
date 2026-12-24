@@ -14,6 +14,7 @@ from soundtouch_watchdog.domain.mail_document import Document, Note, Summary
 from soundtouch_watchdog.domain.mail_text import render_text
 from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.wifi import SshOutcome
+from soundtouch_watchdog.domain.wifi_report import SignalLimits
 from soundtouch_watchdog.domain.wifi_report_message import with_wifi_report
 from soundtouch_watchdog.domain.wifi_report_text import wifi_report_lines
 
@@ -29,6 +30,12 @@ Wi-Fi per speaker and day on home, 2026-12-03 to 2026-12-04.
 Legend: D dropout (Wi-Fi link gone)  N not reachable (port 8090 silent)
         C link change (access point or channel)  ? no ssh login
         . ok  - no samples
+Signal: median and weakest reading of a day in dBm, closer to 0 is stronger:
+        good -65 or better, fair -66 to -70, weak -71 to -76, very weak -77 or worse
+Table:  samples = checks made of those expected, one every 60 seconds
+        lost = checks without Wi-Fi, slow = on Wi-Fi but no answer, nologin = no ssh login
+        tx_failed+ = failed sends the speaker counted, resets = times that count began anew
+        links = last byte of the access point's address @ MHz : checks on it
 
 Access points: 1c = ap-hall
 
@@ -48,11 +55,11 @@ Speaker B
   2026-12-04  ------------------------  lost 0  slow 0  links none
   2026-12-03  ------------.-----------  lost 0  slow 0  links 1f@5300:1
 
-day         speaker    samples  lost  slow  nologin  tx_failed+  resets  links
-2026-12-04  Speaker A  14/1440  2     1     1        7           0       1c@5300:10 1e@2437:1
-2026-12-03  Speaker A  1/1440   0     0     0        0           0       1c@5300:1
-2026-12-04  Speaker B  0/1440   0     0     0        0           0       none
-2026-12-03  Speaker B  1/1440   0     0     0        0           0       1f@5300:1"""
+day         speaker    samples  median  weakest  lost  slow  nologin  tx_failed+  resets  links
+2026-12-04  Speaker A  14/1440  -60     -83      2     1     1        7           0       1c@5300:10 1e@2437:1
+2026-12-03  Speaker A  1/1440   -60     -60      0     0     0        0           0       1c@5300:1
+2026-12-04  Speaker B  0/1440   -       -        0     0     0        0           0       none
+2026-12-03  Speaker B  1/1440   -60     -60      0     0     0        0           0       1f@5300:1"""
 
 
 def _golden_report() -> WifiReport:
@@ -66,7 +73,7 @@ def _golden_report() -> WifiReport:
         silent(at("08:00")),
         reading(at("09:00"), link=HALL_2),
         reading(at("10:00"), link=HALL_5, tx_failed=12),
-        reading(at("11:00")),
+        reading(at("11:00"), signal_dbm=-83),
         reading(at("23:30"), outcome=SshOutcome.REFUSED, link=None, error="ssh refused"),
     ]
     first.sort(key=lambda seen: seen.ts)
@@ -88,6 +95,13 @@ def test_a_day_the_clock_changed_has_a_letter_per_hour_it_had_and_says_so(last: 
     assert day[14 : 14 + letters] == "-" * (letters - 1) + "."
     assert day[14 + letters :].strip().startswith("lost")
     assert "A day the clock changed has 23 or 25 letters, from its midnight on." in lines
+
+
+def test_the_legend_names_the_site_s_own_limits_and_interval() -> None:
+    limits = SignalLimits(good=-50, fair=-60, weak=-70)
+    text = "\n".join(wifi_report_lines(report_of({A: [reading(at("08:00"))]}, limits=limits, interval_s=300)))
+    assert "good -50 or better, fair -51 to -60, weak -61 to -70, very weak -71 or worse" in text
+    assert "one every 300 seconds" in text
 
 
 def test_an_ordinary_week_does_not_mention_the_clock() -> None:
