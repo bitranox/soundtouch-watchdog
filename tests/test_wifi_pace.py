@@ -93,6 +93,11 @@ def test_a_sample_missing_right_after_a_change_to_a_shorter_interval_is_missing(
     assert folded(seen, interval_s=60).last_day.time.missing == 60
 
 
+def test_a_sample_missing_after_the_first_one_there_is_counts_as_missing() -> None:
+    seen = [each for each in _every(60) if each.ts != MIDNIGHT + 60]
+    assert folded(seen, interval_s=300).last_day.time.missing == 60
+
+
 def test_the_samples_around_the_days_are_in_none_of_their_figures() -> None:
     around = [lost(MIDNIGHT - 600), lost(MIDNIGHT - 60), *_every(60), lost(MIDNIGHT + WHOLE_DAY_S)]
     day = folded(around).last_day

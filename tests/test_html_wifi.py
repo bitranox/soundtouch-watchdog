@@ -600,9 +600,10 @@ def test_a_check_that_failed_is_never_told_as_a_failed_login() -> None:
 
 
 def test_an_error_is_pointed_at_only_above_a_line_of_its_own_kind() -> None:
-    same = [replace(refused(at("08:00")), error="broken"), replace(check_failed(at("08:01")), error="broken")]
-    lines = _happened(_card([*filled(same)]))
-    assert lines[1:] == ["? 08:00: no ssh login, broken", "\u25b3 08:01: the check failed, broken"]
+    before = at("08:00", DAY - timedelta(days=1))
+    same = [replace(check_failed(before), error="broken"), replace(refused(at("08:00")), error="broken")]
+    told = [line for line in _happened(_card([*filled(same, days=2)], days=2)) if "08:00" in line]
+    assert told == ["? 08:00: no ssh login, broken", "\u25b3 08:00: the check failed, broken"]
 
 
 def test_half_a_day_of_samples_is_enough_to_call_it_ok() -> None:
@@ -689,6 +690,11 @@ def test_the_words_of_a_day_without_a_signal_never_contradict_its_badge(
         words, badge = words.partition(",")[0], _badge(card)
         assert words in _WORDS_BESIDE[badge], shares
         assert _SWATCHES.get(words, mark.strip()) == mark.strip(), shares
+
+
+def test_unknown_time_does_not_speak_for_the_signal_of_a_day_mostly_without_wifi() -> None:
+    summary, *_ = _cards(_page(report_of({A: _mix({HourState.LOST: 700, HourState.NO_LOGIN: 400, HourState.OK: 340})})))
+    assert "no Wi-Fi, 700 min lost" in " ".join(summary.text.split())
 
 
 def test_one_refused_login_does_not_hide_a_day_on_no_network() -> None:
