@@ -4,9 +4,10 @@ CI executes ``notebooks/Quickstart.ipynb`` with nbclient and ``allow_errors=Fals
 notebook fails only when a cell raises. An IPython ``!`` line never raises whatever its
 command returns; ``_exit_code`` holds the return code of the cell's LAST ``!`` line. A
 ``!`` line is therefore a check only when an ``assert _exit_code == N`` follows it
-directly, and the static tests here keep every one of them that way and every
-``soundtouch_watchdog`` command they run one this CLI has. One more test runs those commands
-and compares the codes, since CI executes the notebook at night and not with ``make test``.
+directly (``N`` a number, or a name the notebook gave one), and the static tests here keep
+every one of them that way and every ``soundtouch_watchdog`` command they run one this CLI
+has. One more test runs those commands and compares the codes, since CI executes the notebook
+at night and not with ``make test``.
 
 The install cell is plain Python handing ``subprocess`` an argument list: IPython
 substitutes ``{source}`` into a ``!`` line UNQUOTED, so a checkout under a folder called
@@ -37,7 +38,9 @@ from soundtouch_watchdog.composition import build_production
 _ROOT = Path(__file__).resolve().parents[1]
 _NOTEBOOK = _ROOT / "notebooks" / "Quickstart.ipynb"
 _INSTALL_CELL_ID = "github-install"
-_EXIT_CODE_ASSERT = re.compile(r"assert _exit_code == ([0-9]+)")
+_EXIT_CODE_ASSERT = re.compile(r"assert _exit_code == ([0-9]+|[A-Z_]+)")
+# A code the notebook gives a name before it asserts it.
+_NAMED_EXIT_CODE = re.compile(r"([A-Z_]+) = ([0-9]+)")
 # A `!` line running this CLI: its options, then the command it names, if any.
 _CLI_LINE = re.compile(
     r"!(?:soundtouch_watchdog|\{sys\.executable\} -m soundtouch_watchdog)((?: --[a-z-]+)*)(?: ([a-z][a-z-]*))?"
@@ -174,6 +177,12 @@ def _expected_exit_codes() -> dict[str, set[int]]:
     Returns:
         One entry per argument string; a set, as several cells may run one command.
     """
+    named = {
+        match.group(1): int(match.group(2))
+        for _, lines in _code_cells()
+        for line in lines
+        if (match := _NAMED_EXIT_CODE.fullmatch(line)) is not None
+    }
     expected: dict[str, set[int]] = {}
     for _, index, lines in _bang_lines():
         command = _CLI_LINE.fullmatch(lines[index].strip())
@@ -181,7 +190,7 @@ def _expected_exit_codes() -> dict[str, set[int]]:
         assert command is not None
         assert asserted is not None
         arguments = f"{command.group(1)} {command.group(2) or ''}".strip()
-        expected.setdefault(arguments, set()).add(int(asserted.group(1)))
+        expected.setdefault(arguments, set()).add(named[code] if (code := asserted.group(1)) in named else int(code))
     return expected
 
 
