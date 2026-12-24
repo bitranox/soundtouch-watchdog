@@ -34,7 +34,7 @@ from soundtouch_watchdog.domain.errors import (
 )
 from soundtouch_watchdog.domain.shell import SpeakerAddress
 from soundtouch_watchdog.domain.wifi import Interface, ProbeResult, SshOutcome, WifiSpeaker, build_sample
-from soundtouch_watchdog.domain.wifi_report import SignalLimits, day_windows
+from soundtouch_watchdog.domain.wifi_report import Link, SignalLimits, day_windows
 from soundtouch_watchdog.domain.wifi_report_due import ReportDue, ReportTime
 
 if TYPE_CHECKING:
@@ -47,6 +47,7 @@ pytestmark = pytest.mark.os_agnostic
 
 NEXT_DAY = date(2026, 12, 5)
 OTHER = "F0F000000002"
+THIRTEEN = [Link(f"00:00:5e:00:53:{index:02x}", 5300) for index in range(13)]
 BUSY = WifiStoreError("database is locked", fault=StoreFault.BUSY)
 
 
@@ -97,6 +98,22 @@ def test_a_name_set_by_hand_wins_and_only_the_other_radios_are_looked_up() -> No
 def test_nothing_is_looked_up_when_every_radio_has_a_name_by_hand() -> None:
     names = NamedAccessPoints()
     _built(StoredSamples({SPEAKER: [reading(at("08:00"))]}), names=names, access_points={HALL_5.bssid: "Hall"})
+    assert names.asked == []
+
+
+def _on_thirteen_radios() -> StoredSamples:
+    return StoredSamples({SPEAKER: [reading(at("08:00") + 60 * i, link=link) for i, link in enumerate(THIRTEEN)]})
+
+
+def test_radios_past_the_ones_told_apart_are_never_looked_up() -> None:
+    names = NamedAccessPoints()
+    _built(_on_thirteen_radios(), names=names)
+    assert [ask.radios for ask in names.asked] == [tuple(link.bssid for link in THIRTEEN[:12])]
+
+
+def test_nothing_is_looked_up_for_radios_past_the_ones_told_apart_alone() -> None:
+    names = NamedAccessPoints()
+    _built(_on_thirteen_radios(), names=names, access_points={link.bssid: "Hall" for link in THIRTEEN[:12]})
     assert names.asked == []
 
 

@@ -139,9 +139,22 @@ def test_the_envelope_holds_each_day_with_its_hours_and_events(cli_runner: CliRu
     [speaker] = data["speakers"]
     [day] = speaker["days"]
     assert (speaker["name"], day["day"], day["samples"], day["expected"]) == ("Speaker A", "2026-12-04", 1, 1440)
-    link = {"bssid": HALL_5.bssid, "freq_mhz": HALL_5.freq_mhz, "channel": HALL_5.channel}
+    link = {"bssid": HALL_5.bssid, "freq_mhz": HALL_5.freq_mhz, "channel": HALL_5.channel, "others": False}
     assert day["hours"][8] == {"hour": 8, "state": "ok", "median_dbm": -61, "link": link}
     assert day["dropouts"] == {"count": 0, "first": []}
+
+
+def test_the_envelope_names_no_radio_for_the_ones_past_the_twelfth(cli_runner: CliRunner, tmp_path: Path) -> None:
+    path = _state(tmp_path).parent / DB_FILE_NAME
+    radios = [f"00:00:5e:00:53:{index:02x}" for index in range(13)]
+    with WatchdogDb.open(path) as database:
+        samples = [dataclasses.replace(_sample(at("08:00") + 60 * i), bssid=radio) for i, radio in enumerate(radios)]
+        database.write_round(samples)
+    result = _run(cli_runner, tmp_path, "--days", "1", "--json")
+    [speaker] = pydantic_core.from_json(result.stdout)["data"]["speakers"]
+    rest = {"bssid": None, "freq_mhz": None, "channel": None, "others": True}
+    assert speaker["days"][0]["links"][-1] == {**rest, "samples": 1}
+    assert '"channel": -' not in result.stdout
 
 
 def test_no_sample_in_the_days_is_exit_1(cli_runner: CliRunner, tmp_path: Path) -> None:

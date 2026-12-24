@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from soundtouch_watchdog.domain.wifi_report import OTHER_LINKS
+
 if TYPE_CHECKING:
     from soundtouch_watchdog.domain.wifi_report import (
         DayRow,
@@ -67,7 +69,15 @@ def _day(day: DayRow) -> dict[str, Any]:
 
 
 def _link(link: Link) -> dict[str, Any]:
-    return {"bssid": link.bssid, "freq_mhz": link.freq_mhz, "channel": link.channel}
+    """One radio, or with ``others`` true the rest a speaker used past the most it is told apart by.
+
+    Examples:
+        >>> _link(OTHER_LINKS)
+        {'bssid': None, 'freq_mhz': None, 'channel': None, 'others': True}
+    """
+    if link == OTHER_LINKS:
+        return {"bssid": None, "freq_mhz": None, "channel": None, "others": True}
+    return {"bssid": link.bssid, "freq_mhz": link.freq_mhz, "channel": link.channel, "others": False}
 
 
 def _cell(cell: HourCell) -> dict[str, Any]:

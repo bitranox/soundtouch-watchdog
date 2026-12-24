@@ -593,7 +593,9 @@ connection, one day at a time. Default: the seven complete local days before tod
 an ISO date or local date and time and ends at today's midnight. Exit codes: 0 printed with samples,
 1 no samples in the window, 2 an error (no database, unreadable, a newer schema, a bad `--since`),
 78 a config error. `--json` prints the envelope `{ok, command, data, skipped}` with the day rows,
-cells and events; on failure an `ok:false` envelope. It must run as the service user (the
+cells and events; on failure an `ok:false` envelope. A count of samples says so in its key
+(`lost_samples`), and `minutes` is a time. The radios a speaker used past the twelfth are one link with
+`others` true and neither address nor channel. It must run as the service user (the
 database is in the 0700 state directory, and a WAL file needs its `-shm` writable to be read).
 
 ## 10. Configuration (proposal)
@@ -870,6 +872,9 @@ all but the local bit of the first, and whose last byte is the nearest at or bel
 distance. This rests on how one make numbers its radios (inferred from one site's addresses and
 bands, not confirmed at the devices). When two neighbours fit equally, or none fits, the short form
 is shown: a missing name is better than a wrong one. `access_point_dns = false` switches step 2 off.
+
+The radios counted as one past the twelfth have no address to look up, and nothing is looked up when
+every other one is named by hand.
 
 Neighbours come from the host's own neighbour table. When a radio address finds no owner there, the
 report sends one small datagram to each address of the host's own subnet, at most a /24, so the

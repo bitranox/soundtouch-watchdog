@@ -25,14 +25,14 @@ from ..domain.errors import (
 )
 from ..domain.text import exception_text
 from ..domain.wifi_fold import FoldRules, fold_speaker, ranked
-from ..domain.wifi_report import WifiReport, day_windows
+from ..domain.wifi_report import OTHER_LINKS, WifiReport, day_windows
 from ..domain.wifi_report_due import ReportDue
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from datetime import date
 
-    from ..domain.wifi_report import DayWindow, Reading, SignalLimits, SpeakerReport
+    from ..domain.wifi_report import DayWindow, Link, Reading, SignalLimits, SpeakerReport
     from ..domain.wifi_report_due import ReportTime
     from .ports import AccessPointNames, OpenSamples, SampleReader
 
@@ -157,20 +157,18 @@ def _names(
     config: WifiReportConfig, names: AccessPointNames | None, speakers: Sequence[SpeakerReport]
 ) -> Mapping[str, str]:
     by_hand = config.access_points
-    unnamed = sorted({radio for speaker in speakers for radio in _radios(speaker)} - by_hand.keys())
+    used = {link for speaker in speakers for link in _radios(speaker)} - {OTHER_LINKS}
+    unnamed = sorted({link.bssid for link in used} - by_hand.keys())
     if names is None or not unnamed:
         return by_hand
     near = sorted({speaker.address for speaker in speakers if speaker.address})
     return {**names.look_up(unnamed, near=near), **by_hand}
 
 
-def _radios(speaker: SpeakerReport) -> Iterator[str]:
-    for link in speaker.links:
-        yield link.bssid
-    for day in speaker.days:
-        yield from (share.link.bssid for share in day.links)
-        for change in day.changes:
-            yield from (change.before.bssid, change.after.bssid)
+def _radios(speaker: SpeakerReport) -> Iterator[Link]:
+    yield from speaker.links
+    # The first change may come from a radio the speaker was on before the window only.
+    yield from (change.before for day in speaker.days for change in day.changes)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
