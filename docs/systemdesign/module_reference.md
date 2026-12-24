@@ -48,6 +48,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `application/confirm_clock.py`                                                 | How much of each alert's confirm hold is left, in the time that passed, however the clock is set |
 | `application/{accept,repair_command,repair_reset,release_speaker}.py`          | The owner's commands that write the state file, under the same lock and deadline as a pass       |
 | `application/{wifi_report,wifi_preview}.py`                                    | Build the Wi-Fi report from the store and the network; the made-up ones `mail-preview` shows     |
+| `application/wifi_report_retry.py`                                             | Which notifier may be sent the Wi-Fi report now, after a send or a build that failed             |
 | `application/{sampler,wifi_set}.py`                                            | The Wi-Fi sampler thread and the set of Wi-Fi speakers each pass records                         |
 | `application/{self_check,install_service,install_refusals,install_verdict}.py` | `self-check`, and `install-service` with its refusals and its verdict on the started unit        |
 | `application/{systemd_unit,unit_status}.py`                                    | Render the unit and its configuration drop-in; read what systemd says about the unit             |
@@ -139,6 +140,11 @@ graph LR
   recipient (`SendOutcome.reached`); alerts and notices in the same message stay owed. **Why:** a
   whole report again every pass is worse for those who have it than none is for the refused one.
   **Trade-off:** a recipient refused for a passing reason does not get that day's report.
+- **Decision:** a notifier that did not take a message with the Wi-Fi report gets its next one without
+  it, and the report is tried again at most once per `min_interval_s`, kept in memory only. **Why:**
+  the report rides with the alerts, so a mail server that refuses it would refuse them on every pass.
+  **Trade-off:** a mail server that was only away delays the report by up to that interval, and a
+  restart sends it once more to one that delivered it but lost the answer.
 - **Decision:** the refusals of the samples store are one tuple beside the errors
   (`WIFI_STORE_REFUSALS`), caught by the reporter in `serve` and by `wifi report` alike, and a row
   with a value its column cannot mean is one of them. **Why:** a refusal missing in one of the two

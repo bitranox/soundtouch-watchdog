@@ -92,7 +92,8 @@ STOP condition, not something to adapt.
 | Page, 8 speakers x 14 days, 2 / 10 / 100 %                                              | 79,518 / 73,621 / 76,049 bytes, charts for 7 / 5 / 3                            |
 | `mail-preview`: usual week of 3 speakers, worst week of 8, report under alerts          | 30,152 / 74,342 / 33,841 bytes                                                  |
 | Peak memory of a child building and rendering, 8 speakers, 1 / 7 / 14 days, 3 runs each | 74.3 to 74.4 / 74.9 to 75.6 / 76.4 MB                                           |
-| Time to read and fold, the same                                                         | 0.05 / 0.35 / 0.67 to 0.84 s, on a development host                             |
+| CPU time to read and fold 14 days of 8 speakers, 60 s samples, one efficiency core      | 2.99 to 3.24 s (median 3.12); 1.40 to 2.98 s on any core                        |
+| The same with 30 s samples, the shortest interval allowed                               | 5.79 to 6.41 s (median 5.89); 4.13 to 5.83 s on any core                        |
 | Lookup of an unknown radio in a real /24                                                | 1.01 s                                                                          |
 
 **Page size.** Google publishes no limit. A test series of an email testing company found the cut
@@ -117,8 +118,10 @@ Each was taken while planning, with its reason. MEASURED means a run settled it.
    against every command. Any completed pass can carry it.
 2. **Its time counts:** 30 s are added to the pass's delivery extension and to the check that a pass
    and its delivery fit in `site_pass_s`, while sampling is on. A site with very short intervals may
-   be refused; the message names the keys. MEASURED: 14 days of 8 speakers take under 1 s here, so
-   25 s allow a host 30 times slower.
+   be refused; the message names the keys. MEASURED: 14 days of 8 speakers sampled every 60 s take
+   2.99 to 3.24 CPU seconds on one efficiency core, 1.40 to 2.98 unpinned, so 25 s allow a host about
+   8 times slower than that core. At 30 s, the shortest interval allowed, they take 5.79 to 6.41 and
+   4.13 to 5.83, which leaves about 4 times. No small board was measured.
 3. **A read that fails or is too slow** leaves the report owed and logs one warning per day and
    reason. A missing database is not a failure: the report then says `NO SAMPLES`.
 4. **Nobody carries the part:** nothing is built, owed or recorded.
@@ -168,7 +171,10 @@ Each was taken while planning, with its reason. MEASURED means a run settled it.
 22. **The page keeps its 600 px frame** (the mock-up had 640), because every other mail uses it.
 23. **The report has its own limit, one a day,** which `wifi_reported_day` already keeps, so it needs
     no floor and no further state field. It passes a shut message floor; what else is due goes with
-    it and that message restarts the floor, the report alone does not. Built as a commit of its own
+    it and that message restarts the floor, the report alone does not. A notifier that did not take it
+    gets its next message without it, and the report is tried again at most once per `min_interval_s`
+    (`application/wifi_report_retry.py`); so is one that could not be built. Both waits are in memory
+    alone, a restart tries once more at once. Built as a commit of its own
     after Task 13: the code of Tasks 8, 9 and 13 below still shows the report behind the message
     floor, and that commit replaces it.
 24. **The plan's own code was built and replayed by its author** in place of a dispatched run
@@ -200,6 +206,12 @@ Each was taken while planning, with its reason. MEASURED means a run settled it.
     not see a change late in the last one. Samples a second reading would settle stay as design 17.3
     lists them. The words beside a badge follow the badge, and the channel note names the reasons of
     that speaker (design 17.2, 17.5).
+29. **Fix round after the full review;** the code is right where it departs from the tasks above. The
+    report never costs an alert (decision 23), whatever goes wrong while it is built or put into a
+    message. `wifi report --json` names an hour's state with words of its own, `not_on_wifi` and not
+    the words of the page, so the page can be reworded without breaking a reader. A device id that
+    stands in for a missing name is cleaned like a name. `knock` takes its port, so its test needs
+    neither root nor a skip.
 
 ## What each required behaviour gets when the world differs
 
@@ -215,10 +227,10 @@ Verdicts: HANDLED (test), REFUSED (visible), ASSUMED (who confirms).
 | One report a day       | sampling switched on again after weeks                            | HANDLED: one report at once, which may say `NO SAMPLES`                                                             |
 | One report a day       | delivered, then the state could not be written                    | HANDLED, `test_wifi_report_build.py`                                                                                |
 | One report a day       | a message went out shortly before                                 | HANDLED: the report does not wait, `test_serve_wifi_report.py`                                                      |
-| Delivery               | every notifier fails                                              | HANDLED: owed again with the next pass                                                                              |
-| Read                   | database locked, damaged, newer                                   | REFUSED: one warning a day; `wifi report` exits 2                                                                   |
+| Delivery               | a notifier fails, or refuses the message because of the report    | HANDLED: its next message goes without the report, which stays owed                                                 |
+| Read                   | database locked, damaged, newer                                   | REFUSED: one warning a day, tried once per `min_interval_s`; `wifi report` exits 2                                  |
 | Read                   | no database, no sample                                            | HANDLED: the report says so                                                                                         |
-| Read                   | too slow                                                          | REFUSED: warning, owed again                                                                                        |
+| Read                   | too slow                                                          | REFUSED: one warning a day, tried once per `min_interval_s`                                                         |
 | Hour cell              | one sample in the hour                                            | HANDLED: it decides the cell; the text shows samples of expected                                                    |
 | Hour cell              | the login worked, the radio is on no network                      | HANDLED: a state of its own, fold, text and HTML tests                                                              |
 | Hour cell              | the login worked, no signal was named                             | HANDLED: known time; `SIGNAL UNKNOWN` when no sample of the day has one                                             |

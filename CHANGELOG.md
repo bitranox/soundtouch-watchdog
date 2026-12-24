@@ -17,7 +17,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   time without a known channel counts for none.
   `[watchdog.messages.<notifier>] wifi_report` switches it, on for email and off for ntfy. It has its
   own limit, one a day, so it never delays an alert. When a mail server refuses only some recipients,
-  the report is not sent to the others again. While sampling is off nothing is built or sent.
+  the report is not sent to the others again. A notifier that does not take a message with the report
+  gets its next message without it, and the report is tried again at most once per
+  `[watchdog.alerts] min_interval_s`. While sampling is off nothing is built or sent.
 - Access points in the report have the name the network gives their address, or the one you set in
   `[watchdog.wifi.access_points]`, which wins. `access_point_dns = false` switches the look-up off.
 - `soundtouch-watchdog wifi report [--days N | --since DATE] [--json]` prints the report of any stored

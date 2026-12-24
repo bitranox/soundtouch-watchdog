@@ -767,7 +767,8 @@ How serve routes by these switches:
   file's or the Wi-Fi sample database's) is logged as a warning naming where the corrupt file was moved. An alert kind that no notifier carries is still
   found and logged, but never held, alerted or recovered.
 - The daily Wi-Fi report stays owed until a notifier whose `wifi_report` is on took it. With
-  `wifi_report` off everywhere it is neither built nor owed.
+  `wifi_report` off everywhere it is neither built nor owed. A notifier that did not take it gets
+  its next message without it, so the report never holds an alert back ("The daily Wi-Fi report").
 - The start message goes to each notifier whose `start` is on, and the corrupt-state notice to each
   whose `corrupt_state` is on, alone when `start` is off. While Wi-Fi sampling is on, `serve`'s
   start checks the sample database (`watchdog.sqlite` in the state directory) first and moves a
@@ -1572,8 +1573,15 @@ for a speaker with several channels, the reasons for the rest.
   speakers those in the least trouble keep a short card without charts. With the shipped 7 days that
   begins at about 11 speakers in a quiet week, and at about 6 when most hours have trouble; with 14
   days at about 8 and 4. Their figures are in the plain text and in `wifi report`.
-- A report whose samples cannot be read (a locked or damaged database) is tried again with every
-  pass; one warning a day says why.
+- It never costs an alert. A notifier that was sent the report and did not take the message gets its
+  next message without it, so whatever was due goes out alone. The report stays owed and is tried
+  again, with what is due by then, at most once per `[watchdog.alerts] min_interval_s`: a mail server
+  that delivers the mail but loses its answer delivers one copy an hour, not one a pass. With
+  `min_interval_s = 0` every second pass tries it.
+- A report whose samples cannot be read (a locked or damaged database), or whose reading takes too
+  long, is tried again as rarely, and the alerts of the pass go without it. The log says why, once a
+  day per reason.
+- These waits are kept in memory: a restart of `serve` tries an owed report once more at once.
 
 **Names of access points.** A speaker reports the radio address (BSSID) of its access point, not its
 name. The report shows the name from `[watchdog.wifi.access_points]` when there is one. Else, with
