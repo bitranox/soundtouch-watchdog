@@ -10,7 +10,7 @@ Contents:
     * The watchdog's commands from :mod:`.check`, :mod:`.serve`, :mod:`.accept`,
       :mod:`.alert_trial` (``test-alert``), :mod:`.mail_preview` (``mail-preview``), :mod:`.self_check`,
       :mod:`.repair` (``repair``), :mod:`.repair_reset` (``repair-reset``), :mod:`.release_speaker`
-      (``release-speaker``) and :mod:`.install_service`
+      (``release-speaker``), :mod:`.wifi` (``wifi report``) and :mod:`.install_service`
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from .repair import cli_repair
 from .repair_reset import cli_repair_reset
 from .self_check import cli_self_check
 from .serve import cli_serve
+from .wifi import cli_wifi
 
 __all__ = [
     "cli_accept",
@@ -47,4 +48,5 @@ __all__ = [
     "cli_send_notification",
     "cli_serve",
     "cli_test_alert",
+    "cli_wifi",
 ]

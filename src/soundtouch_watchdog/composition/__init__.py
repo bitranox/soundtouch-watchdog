@@ -26,6 +26,7 @@ from ..adapters.config.watchdog import (
     pass_budget,
     pass_config,
     serve_config,
+    state_file,
     state_lock_wait_s,
     wifi_report_config,
 )
@@ -61,7 +62,7 @@ from ..application.repair_command import RepairCommandConfig, run_repair_command
 from ..application.repair_reset import ResetConfig, run_repair_reset
 from ..application.sampler import Sampler, SamplerConfig, SamplerPorts
 from ..application.serve import ServeLoop, ServePorts, ServeSeams
-from ..application.wifi_report import WifiReporter, WifiReportPorts
+from ..application.wifi_report import WifiReporter, WifiReportPorts, build_report
 
 # Static conformance assertions - pyright verifies that each adapter function
 # structurally satisfies its corresponding Protocol at type-check time.
@@ -82,6 +83,7 @@ if TYPE_CHECKING:
     from ..application.ports import (
         AccessPointNames,
         BuildServeLoop,
+        BuildWifiReport,
         CheckLoggingConfig,
         Clock,
         ClockSetter,
@@ -123,6 +125,7 @@ if TYPE_CHECKING:
     from ..application.release_speaker import ReleaseOutcome, ReleaseRequest
     from ..application.repair_command import RepairCommandOutcome, RepairCommandRequest
     from ..application.repair_reset import ResetOutcome, ResetRequest
+    from ..domain.wifi_report import DayWindow, WifiReport
 
     _assert_get_config: GetConfig = get_config
     _assert_get_default_config_path: GetDefaultConfigPath = get_default_config_path
@@ -152,7 +155,8 @@ class AppServices:
     the last pass); ``make_heartbeat`` builds the dead-man heartbeat for settings that name one;
     ``probe_state_access`` proves whether this user may write the state; ``install_ports`` is
     every side effect of ``install-service`` (systemctl, systemd-run, the user database, the unit's
-    files) and the host facts it decides on; ``which`` finds a program as this user's ``PATH``
+    files) and the host facts it decides on; ``build_wifi_report`` builds the Wi-Fi report of any
+    stored days (``wifi report``); ``which`` finds a program as this user's ``PATH``
     does (``self-check`` asks it for the clock repair's ssh); ``who_runs`` names who runs a command
     (``repair-reset`` logs and prints it).
     """
@@ -179,6 +183,7 @@ class AppServices:
     make_heartbeat: MakeHeartbeat
     probe_state_access: ProbeStateAccess
     install_ports: MakeInstallPorts
+    build_wifi_report: BuildWifiReport
     which: Which
     who_runs: WhoRuns
 
@@ -425,9 +430,27 @@ def wifi_reporter_for(
     Returns:
         The reporter; nothing was read yet.
     """
+    return WifiReporter(wifi_report_config(settings), _wifi_report_ports(settings, db_path=db_path, names=names))
+
+
+def wifi_report_builder(*, names: AccessPointNames | None = None) -> BuildWifiReport:
+    """Build the ``build_wifi_report`` port: the report of any days, from the database beside the state file.
+
+    Args:
+        names: Looks access points up; this host's own network when ``None``.
+    """
+
+    def build(settings: WatchdogSettings, /, *, windows: Sequence[DayWindow]) -> WifiReport:
+        db_path = state_file(settings.state).parent / DB_FILE_NAME
+        ports = _wifi_report_ports(settings, db_path=db_path, names=names)
+        return build_report(wifi_report_config(settings), ports, windows=windows)
+
+    return build
+
+
+def _wifi_report_ports(settings: WatchdogSettings, *, db_path: Path, names: AccessPointNames | None) -> WifiReportPorts:
     looked_up = (names or NetworkNames()) if settings.wifi.access_point_dns else None
-    ports = WifiReportPorts(open_samples=lambda: WatchdogDb.open(db_path, read_only=True), names=looked_up)
-    return WifiReporter(wifi_report_config(settings), ports)
+    return WifiReportPorts(open_samples=lambda: WatchdogDb.open(db_path, read_only=True), names=looked_up)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -609,6 +632,7 @@ def build_production() -> AppServices:
         make_heartbeat=HttpHeartbeat,
         probe_state_access=probe_state_access,
         install_ports=production_install_ports,
+        build_wifi_report=wifi_report_builder(),
         which=shutil.which,
         who_runs=this_user,
     )
@@ -773,6 +797,7 @@ def build_testing(
         probe_state_access=probe_state_access,
         # A host that is neither Linux nor root: no test reaches systemctl or systemd-run by default.
         install_ports=install_ports_in_memory,
+        build_wifi_report=wifi_report_builder(names=made.access_points),
         # Finds no program: a test that needs one hands its own KnownPrograms.
         which=KnownPrograms(),
         # The real naming, read from this process: a test that needs a user with no name hands its own.
@@ -807,6 +832,7 @@ __all__ = [
     "serve_loop_builder",
     "site_opener",
     "state_store_opener",
+    "wifi_report_builder",
     "wifi_reporter_for",
     "writer_for",
 ]

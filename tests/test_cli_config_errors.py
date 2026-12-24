@@ -31,6 +31,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
 
+import click
 import pydantic_core
 import pytest
 from lib_layered_config import Config, ConfigError, DeployPermissionsError, PermissionProblem
@@ -40,7 +41,7 @@ from soundtouch_watchdog.adapters import cli as cli_mod
 from soundtouch_watchdog.composition import AppServices, build_production, build_testing
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from click.testing import CliRunner
@@ -70,6 +71,7 @@ NEEDS_CONFIG: dict[str, list[str]] = {
     "self-check": ["self-check"],
     "serve": ["serve"],
     "test-alert": ["test-alert"],
+    "wifi": ["wifi", "report"],
 }
 RUNS_WITHOUT_CONFIG: dict[str, list[str]] = {
     "config-deploy": ["config-deploy", "--target", "user"],
@@ -549,7 +551,23 @@ JSON_COMMANDS: dict[str, list[str]] = {
     "repair-reset": ["repair-reset", "--json"],
     "self-check": ["self-check", "--json"],
     "test-alert": ["test-alert", "--json"],
+    "wifi report": ["wifi", "report", "--json"],
 }
+
+
+def _commands(group: click.Group, above: str = "") -> Iterator[tuple[str, click.Command]]:
+    """Every command by the name it is typed with, a group's commands instead of the group."""
+    for name, command in group.commands.items():
+        if isinstance(command, click.Group):
+            yield from _commands(command, f"{above}{name} ")
+        else:
+            yield f"{above}{name}", command
+
+
+def _name_of(args: list[str]) -> str:
+    return next(name for name, typed in JSON_COMMANDS.items() if typed is args)
+
+
 LOG_REFUSED = "Unknown log level: 'LOUD'"
 
 
@@ -572,7 +590,7 @@ def test_every_json_command_is_listed() -> None:
     # Control: every command with a --json option is here, so none can drop out of the checks below.
     with_json = {
         name
-        for name, command in cli_mod.cli.commands.items()
+        for name, command in _commands(cli_mod.cli)
         if any("--json" in getattr(parameter, "opts", ()) for parameter in command.params)
     }
     assert with_json == set(JSON_COMMANDS)
@@ -584,7 +602,7 @@ def test_a_malformed_set_is_one_envelope_and_still_exit_2(cli_runner: CliRunner,
     result = cli_runner.invoke(cli_mod.cli, ["--set", "nonsense", *args], obj=build_testing)
     assert result.exit_code == 2, result.output
     envelope = _envelope(result.stdout)
-    assert (envelope["ok"], envelope["command"], envelope["error"]["kind"]) == (False, args[0], "usage")
+    assert (envelope["ok"], envelope["command"], envelope["error"]["kind"]) == (False, _name_of(args), "usage")
     assert "nonsense" in envelope["error"]["message"]
     assert [line for line in result.stderr.splitlines() if line.startswith("Error:")]
 
@@ -595,7 +613,7 @@ def test_logging_that_cannot_start_is_one_envelope_and_still_exit_78(cli_runner:
     result = cli_runner.invoke(cli_mod.cli, args, obj=_no_logging)
     assert result.exit_code == 78, result.output
     envelope = _envelope(result.stdout)
-    assert (envelope["ok"], envelope["command"], envelope["error"]["kind"]) == (False, args[0], "config")
+    assert (envelope["ok"], envelope["command"], envelope["error"]["kind"]) == (False, _name_of(args), "config")
     assert LOG_REFUSED in envelope["error"]["message"]
 
 

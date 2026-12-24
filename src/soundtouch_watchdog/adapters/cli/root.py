@@ -154,8 +154,13 @@ def _refusing_root_failures(command: click.Command) -> click.Command:
     Applied to every command as it is registered, so none can run on a configuration that
     ignored its ``--set``. ``--help`` is eager and answers during option parsing, before this
     runs, so help works for every command whatever the root met. A command with ``--json``
-    gets its refusal as the envelope when ``--json`` was given.
+    gets its refusal as the envelope when ``--json`` was given. A group is judged by its commands:
+    each of them is wrapped, and is named as it was typed after the program's name.
     """
+    if isinstance(command, click.Group):
+        for grouped in command.commands.values():
+            _refusing_root_failures(grouped)
+        return command
     body = command.callback
     if body is None:
         return command
@@ -165,12 +170,21 @@ def _refusing_root_failures(command: click.Command) -> click.Command:
     def refusing_first(*args: object, **kwargs: object) -> object:
         ctx = get_current_context()
         as_json = json_flag is not None and bool(ctx.params.get(json_flag))
-        name = ctx.info_name or command.name or ""
+        name = _typed_name(ctx)
         refuse_startup_failure(ctx, get_cli_context(ctx), command=name, as_json=as_json)
         return body(*args, **kwargs)
 
     command.callback = refusing_first
     return command
+
+
+def _typed_name(ctx: click.Context) -> str:
+    # "check", or "wifi report" for a command of a group: every name below the program's own.
+    names: list[str] = []
+    while ctx.parent is not None:
+        names.append(ctx.info_name or "")
+        ctx = ctx.parent
+    return " ".join(reversed(names))
 
 
 def _loaded(
@@ -217,6 +231,7 @@ def _register_commands() -> None:
         cli_send_notification,
         cli_serve,
         cli_test_alert,
+        cli_wifi,
     )
 
     for cmd in (
@@ -234,6 +249,7 @@ def _register_commands() -> None:
         cli_repair,
         cli_repair_reset,
         cli_release_speaker,
+        cli_wifi,
         cli_install_service,
         cli_send_email,
         cli_send_notification,

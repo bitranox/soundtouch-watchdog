@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from ..domain.repair_types import AdoptAttempt, RepairWrite
     from ..domain.wedge_repair import PressAttempt
     from ..domain.wifi import RoundWritten, Sample, StoredWifiSet, WifiSetEntry, WifiSpeaker
-    from ..domain.wifi_report import Reading
+    from ..domain.wifi_report import DayWindow, Reading, WifiReport
     from .accept import AcceptOutcome, AcceptRequest
     from .install_ports import InstallPorts
     from .release_speaker import ReleaseOutcome, ReleaseRequest
@@ -481,6 +481,12 @@ class MakeWifiReporter(Protocol):
     """Make what builds the daily Wi-Fi report, reading the database at ``db_path``."""
 
     def __call__(self, settings: WatchdogSettings, /, *, db_path: Path) -> WifiReporter: ...
+
+
+class BuildWifiReport(Protocol):
+    """The Wi-Fi report over ``windows``, from the samples ``serve`` stored beside the state file."""
+
+    def __call__(self, settings: WatchdogSettings, /, *, windows: Sequence[DayWindow]) -> WifiReport: ...
 
 
 class AccessPointNames(Protocol):

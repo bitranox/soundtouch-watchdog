@@ -49,7 +49,7 @@ def wifi_report_lines(report: WifiReport) -> list[str]:
     """
     first, last = report.windows[0].day, report.windows[-1].day
     lines = [f"Wi-Fi per speaker and day on {report.site}, {first} to {last}.", "", *_LEGEND]
-    if any(window.hours != _USUAL_HOURS for window in report.windows):
+    if any(_clock_changed(day) for speaker in report.speakers[:1] for day in speaker.days):
         lines.append(_CLOCK_CHANGED)
     if not report.speakers:
         return [*lines, "", "No sample was recorded in these days: is Wi-Fi sampling running?"]
@@ -57,6 +57,15 @@ def wifi_report_lines(report: WifiReport) -> list[str]:
     for speaker in report.speakers:
         lines += ["", *_speaker_lines(speaker, report)]
     return [*lines, "", *_table(report)]
+
+
+def _hours_before(day: DayRow) -> int:
+    # The clock hours a cut first day leaves out, so its letters stay under their hours.
+    return day.cells[0].hour
+
+
+def _clock_changed(day: DayRow) -> bool:
+    return _hours_before(day) + day.window.hours != _USUAL_HOURS
 
 
 def _access_points(report: WifiReport) -> list[str]:
@@ -70,7 +79,8 @@ def _speaker_lines(speaker: SpeakerReport, report: WifiReport) -> list[str]:
     lost, silent = (max(len(str(n)) for n in counts) for counts in _counts(newest_first))
     lines = [speaker.name, _HOURS_HEAD]
     for day in newest_first:
-        letters = "".join(_LETTERS[cell.state] for cell in day.cells).ljust(_USUAL_HOURS)
+        letters = "".join(_LETTERS[cell.state] for cell in day.cells)
+        letters = f"{' ' * _hours_before(day)}{letters}".ljust(_USUAL_HOURS)
         lines.append(
             f"  {day.window.day}  {letters}  lost {day.lost:<{lost}}  slow {day.silent:<{silent}}  {_links(day)}"
         )
