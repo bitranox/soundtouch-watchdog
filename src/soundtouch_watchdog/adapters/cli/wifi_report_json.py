@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from soundtouch_watchdog.domain.wifi_report import OTHER_LINKS, whole_minutes
+from soundtouch_watchdog.domain.wifi_report import OTHER_LINKS, HourState, whole_minutes
 
 if TYPE_CHECKING:
     from soundtouch_watchdog.domain.wifi_report import (
@@ -51,6 +51,7 @@ def _speaker(speaker: SpeakerReport) -> dict[str, Any]:
 
 
 def _day(day: DayRow) -> dict[str, Any]:
+    errors = {failed.state: failed.error for failed in day.failures}
     return {
         "day": str(day.window.day),
         "samples": day.samples,
@@ -61,6 +62,7 @@ def _day(day: DayRow) -> dict[str, Any]:
             "not_reachable": whole_minutes(day.time.silent),
             "not_on_wifi": whole_minutes(day.time.off_wifi),
             "no_login": whole_minutes(day.time.no_login),
+            "check_failed": whole_minutes(day.time.check_failed),
             "no_samples": whole_minutes(day.time.missing),
         },
         "mostly_unknown": day.mostly_unknown,
@@ -68,6 +70,7 @@ def _day(day: DayRow) -> dict[str, Any]:
         "not_reachable_samples": day.silent,
         "not_on_wifi_samples": day.off_wifi,
         "no_login_samples": day.no_login,
+        "check_failed_samples": day.check_failed,
         "tx_failed": day.tx_failed,
         "counter_resets": day.resets,
         "median_dbm": day.median_dbm,
@@ -77,7 +80,8 @@ def _day(day: DayRow) -> dict[str, Any]:
         "dropouts": {"count": day.lost_span_count, "first": [_span(span) for span in day.lost_spans]},
         "silences": {"count": day.silent_span_count, "first": [_span(span) for span in day.silent_spans]},
         "link_changes": {"count": day.change_count, "first": [_change(change) for change in day.changes]},
-        "login_error": day.login_error,
+        "login_error": errors.get(HourState.NO_LOGIN),
+        "check_error": errors.get(HourState.CHECK_FAILED),
     }
 
 

@@ -64,6 +64,12 @@ def refused(ts: int) -> Reading:
     return reading(ts, outcome=SshOutcome.REFUSED, connected=None, link=None, signal_dbm=None, error="login refused")
 
 
+def check_failed(ts: int) -> Reading:
+    """A minute whose check brought no usable answer, for another reason than a refused login."""
+    changed: dict[str, Any] = {"connected": None, "link": None, "signal_dbm": None, "error": "sh: iw: not found"}
+    return reading(ts, outcome=SshOutcome.UNUSABLE, **changed)
+
+
 def off_wifi(ts: int) -> Reading:
     """A minute the speaker answered, and said its radio is on no network."""
     return reading(ts, connected=False, link=None, signal_dbm=None)

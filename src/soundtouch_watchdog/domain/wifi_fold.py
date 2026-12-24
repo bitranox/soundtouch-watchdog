@@ -21,6 +21,7 @@ from .wifi_pace import paced
 from .wifi_report import (
     OTHER_LINKS,
     DayRow,
+    Failure,
     HourCell,
     HourState,
     Link,
@@ -175,7 +176,7 @@ class _Day:
         self._last_change = 0
         self._tx_failed = self._resets = 0
         self._off_wifi_ts: int | None = None
-        self._login_error: tuple[int, str] | None = None
+        self._failures: dict[HourState, Failure] = {}
 
     def missed(self, seconds: int, *, interval_s: int) -> None:
         """Count a stretch without samples, at the interval they should have come at."""
@@ -209,9 +210,9 @@ class _Day:
             self._spells.add(reading.ts, stands_s, lost=False)
         elif state is HourState.OFF_WIFI and self._off_wifi_ts is None:
             self._off_wifi_ts = reading.ts
-        elif state is HourState.NO_LOGIN and self._login_error is None:
-            said = clip(strip_control_characters(reading.error or ""), _ERROR_CHARS)
-            self._login_error = (reading.ts, said or reading.outcome.value)
+        elif state in (HourState.NO_LOGIN, HourState.CHECK_FAILED) and state not in self._failures:
+            said = clip(strip_control_characters(reading.error or ""), _ERROR_CHARS) or reading.outcome.value
+            self._failures[state] = Failure(state=state, ts=reading.ts, at=self._clock(reading.ts), error=said)
 
     def changed(self, ts: int, *, before: Link, after: Link) -> None:
         self._hour.states.add(HourState.CHANGED)
@@ -254,7 +255,6 @@ class _Day:
     def row(self) -> DayRow:
         while len(self._cells) < self._window.hours:
             self._close_hour()
-        failed_at, error = self._login_error or (0, None)
         off_wifi_ts = self._off_wifi_ts
         return DayRow(
             window=self._window,
@@ -267,12 +267,14 @@ class _Day:
                 silent=self._seconds[HourState.SILENT],
                 off_wifi=self._seconds[HourState.OFF_WIFI],
                 no_login=self._seconds[HourState.NO_LOGIN],
+                check_failed=self._seconds[HourState.CHECK_FAILED],
                 missing=self._seconds[HourState.NO_SAMPLES],
             ),
             lost=self._counts[HourState.LOST],
             silent=self._counts[HourState.SILENT],
             off_wifi=self._counts[HourState.OFF_WIFI],
             no_login=self._counts[HourState.NO_LOGIN],
+            check_failed=self._counts[HourState.CHECK_FAILED],
             tx_failed=self._tx_failed,
             resets=self._resets,
             median_dbm=self._signal.median(),
@@ -289,9 +291,7 @@ class _Day:
             last_change_at=self._clock(self._last_change) if self._change_count else "",
             off_wifi_at="" if off_wifi_ts is None else self._clock(off_wifi_ts),
             off_wifi_ts=off_wifi_ts or 0,
-            login_error=error,
-            login_error_at="" if error is None else self._clock(failed_at),
-            login_error_ts=failed_at,
+            failures=tuple(self._failures.values()),
         )
 
 
@@ -499,7 +499,7 @@ def ranked(speakers: Sequence[SpeakerReport]) -> tuple[SpeakerReport, ...]:
 
     Most minutes without Wi-Fi first; then the longest silence, when it was long enough to be
     trouble; then the day least is known of, when that is most of it, one without a sample before
-    one without a login; then the longest time on no network, when it was long enough; then a
+    the others; then the longest time on no network, when it was long enough; then a
     speaker with no signal reading; then the weaker signal, then by name.
 
     Args:

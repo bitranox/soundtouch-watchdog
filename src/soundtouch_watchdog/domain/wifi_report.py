@@ -30,6 +30,7 @@ __all__ = [
     "OTHER_LINKS",
     "DayRow",
     "DayWindow",
+    "Failure",
     "HourCell",
     "HourState",
     "Link",
@@ -128,7 +129,9 @@ class HourState(StrEnum):
         SILENT: The link was up and port 8090 did not answer.
         OFF_WIFI: The login worked and the speaker said its radio is on no network.
         CHANGED: The access point or the channel changed.
-        NO_LOGIN: ssh was refused or could not run, so nothing is known of the link.
+        NO_LOGIN: The speaker refused ssh, or its host key changed, so nothing is known of the link.
+        CHECK_FAILED: The check brought no usable answer for another reason, with ssh logged in or
+            not: a sample does not say which. Nothing is known of the link either.
         OK: Every sample was fine, on one link; the signal may still be missing, when the speaker
             did not say it.
         NO_SAMPLES: Nothing was recorded.
@@ -139,6 +142,7 @@ class HourState(StrEnum):
     OFF_WIFI = "not on wi-fi"
     CHANGED = "changed"
     NO_LOGIN = "no login"
+    CHECK_FAILED = "check failed"
     OK = "ok"
     NO_SAMPLES = "no samples"
 
@@ -235,7 +239,7 @@ class Reading:
         link: The radio, when the sample names both its address and its frequency.
         signal_dbm: The signal level.
         tx_failed: The driver's count of failed transmits since association.
-        error: Why the login failed, when it did.
+        error: Why the login or the check failed, when one did.
     """
 
     ts: int
@@ -254,6 +258,8 @@ class Reading:
         """What this one sample says: a changed link is seen only against the sample before it."""
         if self.outcome == SshOutcome.LOST:
             return HourState.LOST
+        if self.outcome == SshOutcome.UNUSABLE:
+            return HourState.CHECK_FAILED
         if self.outcome != SshOutcome.OK:
             return HourState.NO_LOGIN
         if self.connected is False:
@@ -352,6 +358,7 @@ class TimeSpent:
         silent: On Wi-Fi without an answer.
         off_wifi: Answering, but on no Wi-Fi network.
         no_login: With samples whose ssh login failed.
+        check_failed: With samples whose check failed for another reason.
         missing: Without samples.
     """
 
@@ -359,12 +366,13 @@ class TimeSpent:
     silent: int = 0
     off_wifi: int = 0
     no_login: int = 0
+    check_failed: int = 0
     missing: int = 0
 
     @property
     def unknown(self) -> int:
         """The time nothing is known of the Wi-Fi."""
-        return self.no_login + self.missing
+        return self.no_login + self.check_failed + self.missing
 
     def __add__(self, other: TimeSpent) -> TimeSpent:
         """Both together."""
@@ -373,6 +381,7 @@ class TimeSpent:
             silent=self.silent + other.silent,
             off_wifi=self.off_wifi + other.off_wifi,
             no_login=self.no_login + other.no_login,
+            check_failed=self.check_failed + other.check_failed,
             missing=self.missing + other.missing,
         )
 
@@ -418,6 +427,23 @@ class LinkChange:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class Failure:
+    """The first sample of a day that told nothing of the link, in one of the ways there are.
+
+    Attributes:
+        state: Which way: a failed login or a failed check.
+        ts: Its minute, epoch seconds.
+        at: That minute as local "HH:MM".
+        error: Why, in ssh's words; how the call ended when it had none.
+    """
+
+    state: HourState
+    ts: int
+    at: str
+    error: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class LinkShare:
     """How many samples of a day were on one radio."""
 
@@ -440,6 +466,7 @@ class DayRow:
         silent: Samples on Wi-Fi without an answer (the text calls them slow).
         off_wifi: Samples that answered and said the radio is on no network.
         no_login: Samples whose ssh login failed.
+        check_failed: Samples whose check failed for another reason.
         tx_failed: Failed transmits, summed across counter resets.
         resets: How often that counter started again.
         median_dbm: The day's median signal.
@@ -457,9 +484,7 @@ class DayRow:
         off_wifi_at: The minute of the day's first sample on no network as local "HH:MM"; empty
             without one.
         off_wifi_ts: The same minute, epoch seconds.
-        login_error: Why the day's first failed login failed; ``None`` without one.
-        login_error_at: Its minute as local "HH:MM".
-        login_error_ts: The same minute, epoch seconds.
+        failures: The day's first failed login and its first failed check, those there were.
     """
 
     window: DayWindow
@@ -472,6 +497,7 @@ class DayRow:
     silent: int
     off_wifi: int
     no_login: int
+    check_failed: int
     tx_failed: int
     resets: int
     median_dbm: int | None
@@ -488,9 +514,7 @@ class DayRow:
     last_change_at: str
     off_wifi_at: str
     off_wifi_ts: int
-    login_error: str | None
-    login_error_at: str
-    login_error_ts: int
+    failures: tuple[Failure, ...]
 
     @property
     def silent_for_long(self) -> bool:
@@ -509,19 +533,31 @@ class DayRow:
 
     @property
     def most_unknown_by(self) -> HourState:
-        """What took more of the unknown time: failed logins, or samples not taken."""
-        return HourState.NO_LOGIN if self.time.no_login > self.time.missing else HourState.NO_SAMPLES
+        """What took most of the unknown time: failed logins, failed checks, or samples not taken."""
+        spent = {
+            HourState.NO_SAMPLES: self.time.missing,
+            HourState.NO_LOGIN: self.time.no_login,
+            HourState.CHECK_FAILED: self.time.check_failed,
+        }
+        return max(spent, key=spent.__getitem__)
 
     @property
     def unknown_for_long(self) -> bool:
         """Whether so much of the day is unknown that its figures have to say so."""
         return whole_minutes(self.time.unknown) >= LONG_UNKNOWN_MIN
 
+    @property
+    def seen(self) -> frozenset[HourState]:
+        """The states of the day's samples that the report explains only where they occur."""
+        counts = {HourState.OFF_WIFI: self.off_wifi, HourState.CHECK_FAILED: self.check_failed}
+        return frozenset(state for state, samples in counts.items() if samples)
+
     def remarks(self) -> tuple[str, ...]:
         """What "lost" and "slow" leave out, in words; nothing for a day that went well."""
         told = [("not on Wi-Fi", self.time.off_wifi)]
         if self.unknown_for_long:
-            told += [("no login", self.time.no_login), ("no samples", self.time.missing)]
+            told += [("no login", self.time.no_login), ("check failed", self.time.check_failed)]
+            told.append(("no samples", self.time.missing))
         return tuple(f"{what} {whole_minutes(seconds)} min" for what, seconds in told if seconds)
 
 
@@ -618,6 +654,14 @@ class WifiReport:
     def sampled(self) -> bool:
         """Whether any speaker has a sample on that day."""
         return any(speaker.last_day.samples for speaker in self.speakers)
+
+    def has(self, state: HourState) -> bool:
+        """Whether an hour of the days covered held a sample of this state.
+
+        Args:
+            state: One of the states only some reports have, and explain only then.
+        """
+        return any(state in day.seen for speaker in self.speakers for day in speaker.days)
 
     @property
     def intervals_s(self) -> tuple[int, ...]:

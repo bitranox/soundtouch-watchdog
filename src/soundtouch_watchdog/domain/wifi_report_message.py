@@ -82,6 +82,7 @@ def _note(report: WifiReport) -> str:
         ("without an answer", spent.silent),
         ("not on Wi-Fi", spent.off_wifi),
         ("without a login", unknown.no_login),
+        ("with a failed check", unknown.check_failed),
         ("without samples", unknown.missing),
     ]
     figures = [plural(sum(day.lost_span_count for day in days), "dropout")]

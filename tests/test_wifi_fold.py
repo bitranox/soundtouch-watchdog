@@ -16,6 +16,7 @@ from wifi_samples import (
     HALL_5,
     SPEAKER,
     at,
+    check_failed,
     folded,
     lost,
     off_wifi,
@@ -66,8 +67,10 @@ DAY_BEFORE = DAY - timedelta(days=1)
         ),
         ([reading(at("08:00")), reading(at("08:01"), link=ATTIC_5), silent(at("08:02"))], HourState.SILENT),
         ([silent(at("08:00")), lost(at("08:01")), reading(at("08:02"))], HourState.LOST),
+        ([reading(at("08:00")), check_failed(at("08:01"))], HourState.CHECK_FAILED),
+        ([check_failed(at("08:00")), refused(at("08:01"))], HourState.NO_LOGIN),
     ],
-    ids=["none", "ok", "no-login", "changed", "silent", "lost"],
+    ids=["none", "ok", "no-login", "changed", "silent", "lost", "check-failed", "check-and-login-failed"],
 )
 def test_a_cell_shows_the_worst_thing_its_hour_held(seen: list[Reading], state: HourState) -> None:
     # The first sample of the day keeps the speaker in the report when the hour under test has none.
@@ -76,11 +79,25 @@ def test_a_cell_shows_the_worst_thing_its_hour_held(seen: list[Reading], state: 
     assert (cells[8].hour, cells[7].state, cells[9].state) == (8, HourState.NO_SAMPLES, HourState.NO_SAMPLES)
 
 
-@pytest.mark.parametrize("outcome", [SshOutcome.HOSTKEY, SshOutcome.REFUSED, SshOutcome.UNUSABLE])
-def test_a_login_that_failed_is_never_a_dropout(outcome: SshOutcome) -> None:
+@pytest.mark.parametrize(
+    ("outcome", "counted"),
+    [(SshOutcome.HOSTKEY, (1, 0)), (SshOutcome.REFUSED, (1, 0)), (SshOutcome.UNUSABLE, (0, 1))],
+)
+def test_a_check_that_told_nothing_is_never_a_dropout(outcome: SshOutcome, counted: tuple[int, int]) -> None:
     day = folded([reading(at("08:00"), outcome=outcome, link=None, reachable=False, error="no route")]).last_day
-    assert (day.lost, day.silent, day.no_login) == (0, 0, 1)
-    assert (day.login_error, day.login_error_at) == ("no route", "08:00")
+    assert (day.lost, day.silent, (day.no_login, day.check_failed)) == (0, 0, counted)
+    assert [(failed.error, failed.at) for failed in day.failures] == [("no route", "08:00")]
+
+
+def test_a_failed_check_is_unknown_time_beside_that_without_a_login() -> None:
+    seen = [refused(at("08:00")), *(check_failed(at("09:00") + 60 * minute) for minute in range(2))]
+    day = folded(seen).last_day
+    assert (day.time.no_login, day.time.check_failed) == (60, 120)
+    assert day.time.unknown == day.window.seconds
+    assert [(failed.at, failed.error) for failed in day.failures] == [
+        ("08:00", "login refused"),
+        ("09:00", "sh: iw: not found"),
+    ]
 
 
 def test_the_days_first_login_error_is_kept_whole_and_safe() -> None:
@@ -89,11 +106,12 @@ def test_the_days_first_login_error_is_kept_whole_and_safe() -> None:
         reading(at("08:00"), outcome=SshOutcome.HOSTKEY, link=None, error=f"{fix}{chr(27)}"),
         reading(at("08:01"), outcome=SshOutcome.REFUSED, link=None, error="another"),
     ]
-    assert folded(seen).last_day.login_error == fix
+    assert [failed.error for failed in folded(seen).last_day.failures] == [fix]
 
 
 def test_a_login_error_without_text_names_its_kind() -> None:
-    assert folded([reading(at("08:00"), outcome=SshOutcome.REFUSED, error=None)]).last_day.login_error == "refused"
+    [failed] = folded([reading(at("08:00"), outcome=SshOutcome.REFUSED, error=None)]).last_day.failures
+    assert failed.error == "refused"
 
 
 # --- the signal ---------------------------------------------------------------------------------

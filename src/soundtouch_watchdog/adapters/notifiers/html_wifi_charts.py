@@ -108,6 +108,7 @@ MARKS: Final[Mapping[HourState, Mark]] = MappingProxyType(
         HourState.OFF_WIFI: Mark("&#9675;", Paint("#cfe8e4", _BLACK), "answered, not on Wi-Fi"),
         HourState.CHANGED: Mark("&#8644;", None, "changed channel or access point"),
         HourState.NO_LOGIN: Mark("?", Paint("#9c9890", _BLACK), "no ssh login, signal unknown"),
+        HourState.CHECK_FAILED: Mark("&#9651;", Paint("#d3cadf", _BLACK), "the check failed, signal unknown"),
         HourState.OK: Mark("", None, "fine"),
         HourState.NO_SAMPLES: Mark("&#8211;", Paint("#e6e4df", _BLACK), "no samples"),
     }

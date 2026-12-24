@@ -23,6 +23,7 @@ _LETTERS: Final[Mapping[HourState, str]] = {
     HourState.OFF_WIFI: "W",
     HourState.CHANGED: "C",
     HourState.NO_LOGIN: "?",
+    HourState.CHECK_FAILED: "F",
     HourState.OK: ".",
     HourState.NO_SAMPLES: "-",
 }
@@ -31,9 +32,19 @@ _LEGEND = (
     "        C link change (access point or channel)  ? no ssh login",
     "        . ok  - no samples",
 )
-#: Only in a report that has it: a speaker rarely answers without its Wi-Fi.
-_OFF_WIFI_LEGEND = "        W not on Wi-Fi (it answered, and its radio is on no network)"
-_OFF_WIFI_FIGURE = "        offwifi = answered while on no Wi-Fi"
+#: Only in a report that has them, for both are rare: the letter's line, the table's line, the column.
+_RARE: Final[Mapping[HourState, tuple[str, str, str]]] = {
+    HourState.OFF_WIFI: (
+        "        W not on Wi-Fi (it answered, and its radio is on no network)",
+        "        offwifi = answered while on no Wi-Fi",
+        "offwifi",
+    ),
+    HourState.CHECK_FAILED: (
+        "        F check failed (it brought no usable answer, for another reason than a login)",
+        "        nocheck = the check itself failed",
+        "nocheck",
+    ),
+}
 _CLOCK_CHANGED = "A day the clock changed has 23 or 25 letters, from its midnight on."
 _USUAL_HOURS = 24
 _HOURS_HEAD = "              0     6     12    18   23"
@@ -55,7 +66,7 @@ def wifi_report_lines(report: WifiReport) -> list[str]:
     """
     first, last = report.windows[0].day, report.windows[-1].day
     lines = [f"Wi-Fi per speaker and day on {report.site}, {first} to {last}.", "", *_LEGEND]
-    lines += [*([_OFF_WIFI_LEGEND] if _any_off_wifi(report) else []), *_figures_legend(report)]
+    lines += [*(letter for state, (letter, _, _) in _RARE.items() if report.has(state)), *_figures_legend(report)]
     if any(_clock_changed(day) for speaker in report.speakers[:1] for day in speaker.days):
         lines.append(_CLOCK_CHANGED)
     if not report.speakers:
@@ -66,10 +77,6 @@ def wifi_report_lines(report: WifiReport) -> list[str]:
     return [*lines, "", *_table(report)]
 
 
-def _any_off_wifi(report: WifiReport) -> bool:
-    return any(day.off_wifi for speaker in report.speakers for day in speaker.days)
-
-
 def _figures_legend(report: WifiReport) -> list[str]:
     intervals = " or ".join(str(seconds) for seconds in report.intervals_s)
     levels = ", ".join(f"{level} {words}" for level, words in report.limits.ranges())
@@ -78,7 +85,7 @@ def _figures_legend(report: WifiReport) -> list[str]:
         f"        {levels}",
         f"Table:  samples = checks made of those expected, one every {intervals} seconds",
         "        lost = checks without Wi-Fi, slow = on Wi-Fi but no answer, nologin = no ssh login",
-        *([_OFF_WIFI_FIGURE] if _any_off_wifi(report) else []),
+        *(figure for state, (_, figure, _) in _RARE.items() if report.has(state)),
         "        tx_failed+ = failed sends the speaker counted, resets = times that count began anew",
         "        links = last byte of the access point's address @ MHz : checks on it",
     ]
@@ -135,12 +142,13 @@ def _event_lines(day: DayRow) -> list[str]:
     if day.off_wifi:
         minutes = whole_minutes(day.time.off_wifi)
         events.append((day.off_wifi_ts, f"{day.off_wifi_at} answered while on no Wi-Fi, {minutes} minutes in all"))
-    if day.login_error is not None:
-        events.append((day.login_error_ts, f"{day.login_error_at} no ssh login: {day.login_error}"))
+    for failed in day.failures:
+        what = "no ssh login" if failed.state is HourState.NO_LOGIN else "the check failed"
+        events.append((failed.ts, f"{failed.at} {what}: {failed.error}"))
     if not events:
         return []
     total = day.lost_span_count + day.silent_span_count + day.change_count
-    total += (day.off_wifi > 0) + (day.login_error is not None)
+    total += (day.off_wifi > 0) + len(day.failures)
     # Each list holds the day's first few, so the first few of all are among them.
     told = [f"    {words}" for _, words in sorted(events)[:_EVENTS_TOLD]]
     more = total - len(told)
@@ -163,12 +171,21 @@ def _table(report: WifiReport) -> list[str]:
     rows = [_TABLE_HEAD]
     for speaker in report.speakers:
         rows += [_table_row(speaker.name, day) for day in speaker.days[::-1]]
-    if _any_off_wifi(report):
-        added = ["offwifi", *(str(day.off_wifi) for speaker in report.speakers for day in speaker.days[::-1])]
-        after = _TABLE_HEAD.index("slow") + 1
-        rows = [(*row[:after], figure, *row[after:]) for row, figure in zip(rows, added, strict=True)]
+    days = [day for speaker in report.speakers for day in speaker.days[::-1]]
+    if report.has(HourState.CHECK_FAILED):
+        rows = _with_column(rows, HourState.CHECK_FAILED, [day.check_failed for day in days], after="nologin")
+    if report.has(HourState.OFF_WIFI):
+        rows = _with_column(rows, HourState.OFF_WIFI, [day.off_wifi for day in days], after="slow")
     widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
     return ["  ".join(text.ljust(width) for text, width in zip(row, widths, strict=True)).rstrip() for row in rows]
+
+
+def _with_column(
+    rows: Sequence[tuple[str, ...]], state: HourState, figures: Sequence[int], *, after: str
+) -> list[tuple[str, ...]]:
+    place = rows[0].index(after) + 1
+    column = [_RARE[state][2], *map(str, figures)]
+    return [(*row[:place], figure, *row[place:]) for row, figure in zip(rows, column, strict=True)]
 
 
 def _dbm(reading: int | None) -> str:

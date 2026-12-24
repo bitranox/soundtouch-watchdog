@@ -7,7 +7,21 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-from wifi_samples import ATTIC_5, DAY, HALL_2, HALL_5, at, filled, lost, off_wifi, reading, refused, report_of, silent
+from wifi_samples import (
+    ATTIC_5,
+    DAY,
+    HALL_2,
+    HALL_5,
+    at,
+    check_failed,
+    filled,
+    lost,
+    off_wifi,
+    reading,
+    refused,
+    report_of,
+    silent,
+)
 
 from soundtouch_watchdog.domain.digest import Message
 from soundtouch_watchdog.domain.mail_document import Document, Note, Summary
@@ -253,9 +267,26 @@ def test_the_text_tells_a_speaker_on_no_network_apart_and_explains_the_letter() 
     assert message.document.summary.notes == ("Wi-Fi report: 0 dropouts, 120 min not on Wi-Fi on 2026-12-04",)
 
 
-def test_an_ordinary_report_does_not_mention_a_speaker_on_no_network() -> None:
+def test_an_ordinary_report_does_not_explain_what_it_does_not_have() -> None:
     text = "\n".join(wifi_report_lines(report_of({A: _day(reading)})))
-    assert not [words for words in ("not on Wi-Fi", "offwifi", "no Wi-Fi,") if words in text]
+    assert not [words for words in ("not on Wi-Fi", "offwifi", "no Wi-Fi,", "check failed", "nocheck") if words in text]
+
+
+def test_a_check_that_failed_is_never_told_as_a_failed_login() -> None:
+    report = report_of({A: [*_day(check_failed)[:120], *_day(reading)[120:]]})
+    lines = wifi_report_lines(report)
+    [day] = [line for line in lines if line.startswith(f"  {DAY}  F")]
+    assert day.startswith(f"  {DAY}  FF{'.' * 22}  lost 0  slow 0  ")
+    assert day.endswith("  check failed 120 min")
+    assert "    00:00 the check failed: sh: iw: not found" in lines
+    assert "        F check failed (it brought no usable answer, for another reason than a login)" in lines
+    head, row = (line.split() for line in lines[-2:])
+    told = dict(zip(head, [*row[:1], " ".join(row[1:3]), *row[3:]], strict=False))
+    assert (told["nologin"], told["nocheck"]) == ("0", "120")
+    message = with_wifi_report(None, report)
+    assert message.subject.endswith("Speaker A lost 0 slow 0 (check failed 120 min)")
+    assert message.document is not None
+    assert message.document.summary.notes == ("Wi-Fi report: 0 dropouts, 120 min with a failed check on 2026-12-04",)
 
 
 def test_the_minutes_on_no_network_count_among_the_events_left_out() -> None:

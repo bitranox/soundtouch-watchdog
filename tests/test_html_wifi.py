@@ -17,6 +17,7 @@ from wifi_samples import (
     HALL_5,
     VIENNA,
     at,
+    check_failed,
     filled,
     lost,
     off_wifi,
@@ -527,10 +528,16 @@ def _key_changed_at_five_past() -> list[Reading]:
     [
         (_key_changed_at_five_past(), "NO LOGIN", "1435 min no login"),
         (_all_day(refused), "NO LOGIN", "1440 min no login"),
+        (_all_day(check_failed), "CHECK FAILED", "1440 min check failed"),
+        (
+            [*_all_day(refused)[:700], *_all_day(check_failed)[700:]],
+            "CHECK FAILED",
+            "700 min no login, 740 min check failed",
+        ),
         ([reading(at(clock)) for clock in ("08:00", "12:01", "17:07")], "NO SAMPLES", "1437 min no samples"),
         ([*_all_day(refused)[:900], *_all_day(reading)[1380:]], "NO LOGIN", "900 min no login, 480 min no samples"),
     ],
-    ids=["key-changed", "no-login-all-day", "three-samples", "both"],
+    ids=["key-changed", "no-login-all-day", "check-failed-all-day", "more-checks", "three-samples", "both"],
 )
 def test_a_day_little_is_known_of_does_not_read_as_healthy(seen: list[Reading], badge: str, told: str) -> None:
     summary, _, card = _cards(_page(report_of({A: seen})))
@@ -540,6 +547,27 @@ def test_a_day_little_is_known_of_does_not_read_as_healthy(seen: list[Reading], 
     assert "mostly unknown" in card.text
     assert "good" not in card.text.partition("The day")[0].partition("No Wi-Fi")[0].replace("Where it is known", "")
     assert "No errors and no change" not in card.text
+
+
+def test_a_check_that_failed_is_never_told_as_a_failed_login() -> None:
+    week = [each for back in (1, 0) for each in _all_day(check_failed, day=DAY - timedelta(days=back))]
+    page = _page(report_of({A: week}, days=2))
+    _, legend, card = _cards(page)
+    assert "\u25b3 the check failed, signal unknown" in " ".join(legend.text.split())
+    assert "Check failed: 1440 min on 4 December, 2880 min in 2 days." in card.text
+    assert _happened(card) == [
+        "Friday 4 December",
+        "\u25b3 00:00: the check failed, sh: iw: not found",
+        "Thursday 3 December",
+        "\u25b3 00:00: the check failed, as above",
+    ]
+    assert not [words for words in ("NO LOGIN", "No login", "no ssh login", "?") if words in card.text]
+
+
+def test_an_error_is_pointed_at_only_above_a_line_of_its_own_kind() -> None:
+    same = [replace(refused(at("08:00")), error="broken"), replace(check_failed(at("08:01")), error="broken")]
+    lines = _happened(_card([*filled(same)]))
+    assert lines[1:] == ["? 08:00: no ssh login, broken", "\u25b3 08:01: the check failed, broken"]
 
 
 def test_half_a_day_of_samples_is_enough_to_call_it_ok() -> None:
@@ -593,6 +621,7 @@ def test_a_report_without_such_a_minute_does_not_explain_it() -> None:
     page = read_page(_page(report_of({A: _all_day(reading)}))).text
     assert "not on Wi-Fi" not in page
     assert "answered, signal unknown" not in page
+    assert "check failed" not in page
 
 
 def test_a_login_that_named_no_signal_is_not_told_as_a_failed_one() -> None:
