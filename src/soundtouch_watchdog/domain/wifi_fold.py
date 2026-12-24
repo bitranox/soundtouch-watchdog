@@ -391,11 +391,21 @@ class _SpeakerFold:
         self._tx_failed: int | None = None
         self._covered = rules.windows[0].start
         self._interval_s: int | None = None
+        self._before: PacedReading | None = None
         self.latest: Reading | None = None
 
     def add(self, sample: PacedReading) -> None:
+        """Count a sample of the window; of those before it, the last one says what came before."""
+        if sample.reading.ts < self._rules.windows[0].start:
+            self._before = sample
+            return
+        if self._before is not None:
+            self._count(self._before, inside=False)
+            self._before = None
+        self._count(sample, inside=True)
+
+    def _count(self, sample: PacedReading, *, inside: bool) -> None:
         reading = sample.reading
-        inside = self._rules.windows[0].start <= reading.ts < self._rules.windows[-1].end
         if inside:
             # Before the first sample, the interval is the one that sample came at.
             self._open_day(reading.ts, interval_s=self._interval_s or sample.interval_s)
@@ -468,8 +478,9 @@ def fold_speaker(device_id: str, readings: Iterable[Reading], *, rules: FoldRule
 
     Args:
         device_id: The speaker.
-        readings: Its samples, oldest first. One before the first window only says what came
-            before: its radio and its transmit counter.
+        readings: Its samples, oldest first, from ``LOOK_BACK_S`` before the first window to
+            ``LOOK_AHEAD_S`` after the last. Those outside tell the interval of those inside, and
+            the last one before says what came before: its radio and its transmit counter.
         rules: The days, the interval and the zone.
 
     Returns:
@@ -490,6 +501,8 @@ def fold_speaker(device_id: str, readings: Iterable[Reading], *, rules: FoldRule
     """
     fold = _SpeakerFold(rules)
     for sample in paced(readings, usual_s=rules.interval_s):
+        if sample.reading.ts >= rules.windows[-1].end:
+            break
         fold.add(sample)
     return fold.report(device_id)
 

@@ -71,11 +71,30 @@ def _built(samples: StoredSamples, *, names: NamedAccessPoints | None = None, **
 # --- the build ----------------------------------------------------------------------------------
 
 
-def test_each_speaker_is_read_over_the_whole_window_and_one_interval_before_it() -> None:
+@pytest.mark.parametrize("before_s", [60, 300, 3600])
+def test_the_radio_before_the_first_day_is_known_whatever_interval_ran_then(before_s: int) -> None:
+    first = at("00:00", date(2026, 12, 3))
+    earlier = [reading(first - before_s * back, link=ATTIC_5) for back in (3, 2, 1)]
+    report = _built(StoredSamples({SPEAKER: [*earlier, *(reading(first + 60 * minute) for minute in range(10))]}))
+    [speaker] = report.speakers
+    assert [(change.at, change.before) for change in speaker.days[0].changes] == [("00:00", ATTIC_5)]
+
+
+def test_only_the_last_sample_before_the_days_says_what_came_before() -> None:
+    first = at("00:00", date(2026, 12, 3))
+    links = [Link(f"00:00:5e:00:53:{index:02x}", 5300) for index in range(13)]
+    earlier = [reading(first - 60 * (13 - index), link=link) for index, link in enumerate(links)]
+    report = _built(StoredSamples({SPEAKER: [*earlier, reading(first, link=links[0])]}))
+    [speaker] = report.speakers
+    assert speaker.links == (links[0],)
+    assert [change.before for change in speaker.days[0].changes] == [links[-1]]
+
+
+def test_each_speaker_is_read_over_the_window_and_the_samples_that_tell_its_interval() -> None:
     samples = StoredSamples({SPEAKER: [reading(at("08:00"))], OTHER: [reading(at("08:00"), name="Speaker B")]})
     report = _built(samples)
     first, end = at("00:00", date(2026, 12, 3)), at("00:00", NEXT_DAY)
-    assert samples.read == [(first - 60, end), (first - 60, end)]
+    assert samples.read == [(first - 12 * 3600, end + 3 * 3600)] * 2
     assert [speaker.name for speaker in report.speakers] == ["Speaker A", "Speaker B"]
     assert report.day == DAY
 

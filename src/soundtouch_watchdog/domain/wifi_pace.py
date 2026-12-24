@@ -11,8 +11,16 @@ proves a shorter one. A longer gap proves nothing, because samples go missing; o
 the samples ahead are closer, most are exactly that far apart and they sit on the longer interval's
 own grid, is it a longer interval.
 
-One case cannot be told apart: a sampler that misses every second round for that long reads as one
-sampling half as often. Each of its samples then stands for the time it really was alone in.
+Some cases the samples cannot tell apart. Read as another interval, so that missing time goes
+untold: every second round missing (or every third, and so on) for the whole look-ahead, or for most
+of it at the first samples there are; and the last sample before an outage from which sampling came
+back at a longer interval. Read as missing samples, though the setting was changed: a longer interval
+of which fewer than three gaps follow, or of which most gaps are longer still; the first samples there
+are, when a shorter interval follows within six gaps; and two changes within the look-ahead. A single
+sample is taken at today's setting. In each of them a sample stands for no more than the time up to
+the next one. A change to a longer interval also leaves a stretch without samples that nobody missed,
+from the last of the old ones to the first minute on the new grid: it is told as what it is, time
+without samples, and is shorter than one new interval.
 
 Pure: no I/O, no clock.
 """
@@ -21,7 +29,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from typing import TYPE_CHECKING
 
 from .wifi import HOUR_S
@@ -31,14 +39,19 @@ if TYPE_CHECKING:
 
     from .wifi_report import Reading
 
-__all__ = ["PacedReading", "paced"]
+__all__ = ["LOOK_AHEAD_S", "LOOK_BACK_S", "PacedReading", "paced"]
 
 #: Gaps looked at to tell a longer interval from missing samples.
 _AHEAD = 12
 #: How often the longer gap has to be among them: fewer are a coincidence.
 _LEAST_SEEN = 3
-#: The shortest interval the settings take.
+#: The shortest interval the settings take, and the longest: once an hour.
 _SHORTEST_S = 30
+_LONGEST_S = HOUR_S
+#: How long before a window the samples tell the interval it began at, whatever that was.
+LOOK_BACK_S = _AHEAD * _LONGEST_S
+#: How long after a window they still tell of a change to a longer interval late in it.
+LOOK_AHEAD_S = _LEAST_SEEN * _LONGEST_S
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +76,7 @@ def paced(readings: Iterable[Reading], *, usual_s: int) -> Iterator[PacedReading
         readings: One speaker's samples, oldest first.
         usual_s: Today's setting, which holds until the samples say otherwise.
     """
-    interval_s = usual_s
+    interval_s, opened, proven = usual_s, False, False
     held: deque[Reading] = deque()
     source = iter(readings)
     while True:
@@ -75,17 +88,34 @@ def paced(readings: Iterable[Reading], *, usual_s: int) -> Iterator[PacedReading
             return
         gaps = [later.ts - earlier.ts for earlier, later in pairwise(held)]
         first = held.popleft()
-        interval_s = _interval(gaps, ts=first.ts, before_s=interval_s)
+        opening_s = None if opened else _opening(gaps, ts=first.ts)
+        opened = True
+        interval_s = opening_s or _interval(gaps, ts=first.ts, before_s=interval_s, proven=proven)
+        proven = proven or gaps[:1] == [interval_s]
         yield PacedReading(first, interval_s, min(interval_s, gaps[0]) if gaps else interval_s)
 
 
-def _interval(gaps: list[int], *, ts: int, before_s: int) -> int:
+def _opening(gaps: list[int], *, ts: int) -> int | None:
+    """The interval the first samples there are came at, when enough of them agree on it."""
+    run = sum(1 for _ in takewhile(lambda gap: gap == gaps[0], gaps))
+    if run < _LEAST_SEEN or 2 * run < len(gaps):
+        return None
+    return gaps[0] if _settable(gaps[0]) and ts % gaps[0] == 0 else None
+
+
+def _interval(gaps: list[int], *, ts: int, before_s: int, proven: bool) -> int:
     """The interval in force at ``ts``, by the gaps from there on and the interval before."""
     shortest = min(gaps, default=before_s)
-    if shortest < _SHORTEST_S or HOUR_S % shortest:
+    if not _settable(shortest):
         return before_s
     if gaps and gaps[0] < before_s:
-        return shortest
+        # A new interval starts on its own grid: the last sample of the old one stands until there.
+        last_of_it = proven and gaps[0] > shortest and ts % before_s == 0
+        return before_s if last_of_it else shortest
     seen = gaps.count(shortest)
     longer = shortest > before_s and ts % shortest == 0
     return shortest if longer and seen >= _LEAST_SEEN and 2 * seen >= len(gaps) else before_s
+
+
+def _settable(interval_s: int) -> bool:
+    return _SHORTEST_S <= interval_s <= _LONGEST_S and HOUR_S % interval_s == 0

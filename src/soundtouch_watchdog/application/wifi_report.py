@@ -25,6 +25,7 @@ from ..domain.errors import (
 )
 from ..domain.text import exception_text
 from ..domain.wifi_fold import FoldRules, fold_speaker, ranked
+from ..domain.wifi_pace import LOOK_AHEAD_S, LOOK_BACK_S
 from ..domain.wifi_report import OTHER_LINKS, WifiReport, day_windows
 from ..domain.wifi_report_due import ReportDue
 
@@ -144,8 +145,9 @@ class _ReadLimit:
 
 
 def _speakers(reader: SampleReader, rules: FoldRules, limit: _ReadLimit) -> tuple[SpeakerReport, ...]:
-    # One interval early: the sample before the first day says which radio it started on.
-    since, until = rules.windows[0].start - rules.interval_s, rules.windows[-1].end
+    # The samples around the window tell how far apart those inside were taken, whatever today's setting
+    # is; the last one before it also says which radio the first day started on.
+    since, until = rules.windows[0].start - LOOK_BACK_S, rules.windows[-1].end + LOOK_AHEAD_S
     folded = (
         fold_speaker(device_id, limit.over(reader.readings(device_id, since=since, until=until)), rules=rules)
         for device_id in reader.device_ids()
