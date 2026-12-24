@@ -441,7 +441,10 @@ class SpeakerReport:
         address: Its latest address, which says which of this host's networks it is on.
         days: Its days, oldest first; the last one is the day the report is for.
         runs: The radios it was on, in order, covering the window without a gap; hour by hour when
-            it changed too often to keep each stretch.
+            it changed too often to keep each stretch, which drops a radio never used for most of
+            an hour.
+        radio_time: The whole time on each radio it used, in the order they were first used; exact
+            whatever ``runs`` had to leave out.
     """
 
     device_id: str
@@ -449,6 +452,7 @@ class SpeakerReport:
     address: str
     days: tuple[DayRow, ...]
     runs: tuple[LinkRun, ...]
+    radio_time: tuple[LinkRun, ...]
 
     @property
     def last_day(self) -> DayRow:
@@ -472,8 +476,8 @@ class SpeakerReport:
 
     @property
     def links(self) -> tuple[Link, ...]:
-        """The radios of its lanes, in the order they were first used."""
-        return tuple(dict.fromkeys(run.link for run in self.runs if run.link is not None))
+        """Every radio it used, in the order they were first used."""
+        return tuple(run.link for run in self.radio_time if run.link is not None)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

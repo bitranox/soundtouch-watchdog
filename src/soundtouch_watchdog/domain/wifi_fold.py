@@ -10,7 +10,7 @@ often a speaker drops or changes its radio.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from itertools import accumulate
 from typing import TYPE_CHECKING
@@ -252,16 +252,22 @@ class _Day:
 
 
 class _Runs:
-    """The stretches of one radio, from the window's start; dropped once there are too many."""
+    """The stretches of one radio, from the window's start; dropped once there are too many.
+
+    The time on each radio is counted beside them and stays exact: the fold tells few radios apart.
+    """
 
     def __init__(self, start: int) -> None:
         self._until = start
         self._runs: list[LinkRun] = []
+        self._time: Counter[Link] = Counter()
         self.overflowed = False
 
     def upto(self, ts: int, link: Link | None) -> None:
         """Say that ``link`` was in use until ``ts``."""
         seconds, self._until = ts - self._until, max(ts, self._until)
+        if link is not None:
+            self._time[link] += max(seconds, 0)
         if seconds <= 0 or self.overflowed:
             return
         if self._runs and self._runs[-1].link == link:
@@ -272,10 +278,14 @@ class _Runs:
 
     def missing_until(self, ts: int, link: Link | None) -> None:
         """Say that nothing was recorded until ``ts``; a short gap keeps the radio before it."""
-        self.upto(ts, link if ts - self._until <= _LINK_HELD_S else None)
+        if ts > self._until:
+            self.upto(ts, link if ts - self._until <= _LINK_HELD_S else None)
 
     def told(self) -> tuple[LinkRun, ...]:
         return tuple(self._runs)
+
+    def radio_time(self) -> tuple[LinkRun, ...]:
+        return tuple(LinkRun(link, seconds) for link, seconds in self._time.items())
 
 
 class _SpeakerFold:
@@ -338,19 +348,10 @@ class _SpeakerFold:
             address=self.latest.ip,
             days=tuple(self._rows),
             runs=self._runs.told(),
+            radio_time=self._runs.radio_time(),
         )
-        return _hour_by_hour(report) if self._runs.overflowed else report
-
-
-def _hour_by_hour(report: SpeakerReport) -> SpeakerReport:
-    # The kept runs end where the fold gave up: only the hourly cells cover the whole window.
-    return SpeakerReport(
-        device_id=report.device_id,
-        name=report.name,
-        address=report.address,
-        days=report.days,
-        runs=coarser_runs(report, limit=RUNS_KEPT),
-    )
+        # The kept runs end where the fold gave up: only the hourly cells cover the whole window.
+        return replace(report, runs=coarser_runs(report, limit=RUNS_KEPT)) if self._runs.overflowed else report
 
 
 def fold_speaker(device_id: str, readings: Iterable[Reading], *, rules: FoldRules) -> SpeakerReport | None:

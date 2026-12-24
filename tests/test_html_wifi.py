@@ -304,11 +304,51 @@ def test_a_radio_without_a_name_is_shown_by_its_last_byte() -> None:
     assert "Channel 60 (5 GHz, ..1c)" in _card(_hourly([HALL_5]), access_points={}).text
 
 
-def test_past_six_radios_the_least_used_are_counted() -> None:
+def _ten_minutes_on_another(hours: range, *, days: int = 7) -> list[Reading]:
+    """Every minute of ``days`` days on channel 60, but for ten minutes on channel 6 in each of ``hours``."""
+    start = day_windows(DAY, days=days, tz=VIENNA)[0].start
+    return [
+        reading(start + minute * 60, link=HALL_2 if minute // 60 % 24 in hours and minute % 60 < 10 else HALL_5)
+        for minute in range(days * 1440)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("hours", "changes", "most", "least"),
+    [(range(8, 11), 42, 98, 2), (range(8, 12), 56, 97, 3), (range(24), 335, 83, 17)],
+    ids=["every-stretch-kept", "drawn-by-the-hour", "every-hour"],
+)
+def test_short_stays_on_a_second_radio_are_named_with_their_share(
+    hours: range, changes: int, most: int, least: int
+) -> None:
+    card = _card(_ten_minutes_on_another(hours), days=7)
+    text = " ".join(card.text.split())
+    assert f"last 7 days: {changes} changes" in text
+    assert "all the time" not in text
+    assert f"Channel 60 5 GHz, access point ap-hall, {most}% of the time" in text
+    assert f"Channel 6 2.4 GHz, access point ap-hall, {least}% of the time" in text
+
+
+def test_a_radio_too_short_to_draw_says_so_and_on_how_many_days_it_was_used() -> None:
+    drawn = _card(_ten_minutes_on_another(range(8, 11)), days=7)
+    thinned = _card(_ten_minutes_on_another(range(8, 12)), days=7)
+    words = "3% of the time, on 7 of 7 days, each time too short to draw"
+    assert (len(_charts(drawn)[3:]), "too short" in drawn.text, "drawn coarser" in drawn.text) == (2, False, False)
+    assert (len(_charts(thinned)[3:]), words in thinned.text, "drawn coarser" in thinned.text) == (1, True, True)
+
+
+def test_a_radio_used_for_a_moment_leaves_no_radio_with_all_of_the_time() -> None:
+    start = day_windows(DAY, days=7, tz=VIENNA)[0].start
+    card = _card([reading(start + m * 60, link=HALL_2 if m == 600 else HALL_5) for m in range(7 * 1440)], days=7)
+    assert "over 99% of the time" in card.text
+    assert "under 1% of the time" in card.text
+
+
+def test_past_six_radios_the_least_used_are_named_without_a_lane() -> None:
     radios = [Link(f"00:00:5e:00:53:{index:02x}", 5180) for index in range(8)]
     card = _card(_hourly(radios))
     assert len(_charts(card)[3:]) == 6
-    assert "2 more radios, used less." in card.text
+    assert "Also used: channel 36 (5 GHz, ..06) 12%, channel 36 (5 GHz, ..07) 12%." in card.text
 
 
 # --- what happened ------------------------------------------------------------------------------

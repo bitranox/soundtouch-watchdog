@@ -11,6 +11,7 @@ beside it always holds every figure.
 
 from __future__ import annotations
 
+from collections import Counter
 from html import escape
 from typing import TYPE_CHECKING, Final
 
@@ -55,6 +56,7 @@ _DETAIL: Final = ((8, 48), (4, 32), (2, 21), (1, 14), (0, 14))
 _LANES = 6
 _MANY_CHANGES = 3
 _RADIOS_NAMED = 3
+_WHOLE = 100
 _MONTHS: Final = (
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
@@ -194,7 +196,7 @@ def _speaker_card(speaker: SpeakerReport, report: WifiReport, *, events: int, st
         f"{_CARD_OPEN}{_title(speaker, report)}{_figures(speaker, report)}"
         f"{_heading(f'Yesterday, {_long_day(day.window.day)}')}{yesterday_chart(day, report, paints)}"
         f"{_heading(f'Last {days}, hour by hour')}{window_grid(speaker, report)}"
-        f"{_heading(f'Channel and access point, last {days}: {changes}')}{_lanes(runs, report, paints)}"
+        f"{_heading(f'Channel and access point, last {days}: {changes}')}{_lanes(speaker, runs, report, paints)}"
         f"{_heading('What happened')}{_events(speaker, report, told=events)}{_CARD_CLOSE}"
     )
 
@@ -254,11 +256,16 @@ def _radio(link: Link, report: WifiReport) -> str:
     return f"channel {link.channel} ({link.band}, {escape(report.access_point(link))})"
 
 
-def _lanes(runs: Sequence[LinkRun], report: WifiReport, paints: Mapping[Link, Paint]) -> str:
-    used: dict[Link, int] = {}
-    for run in runs:
-        if run.link is not None:
-            used[run.link] = used.get(run.link, 0) + run.seconds
+def _lanes(speaker: SpeakerReport, runs: Sequence[LinkRun], report: WifiReport, paints: Mapping[Link, Paint]) -> str:
+    """A lane per radio, drawn from ``runs``; its words count the speaker's whole time on it.
+
+    Args:
+        speaker: The speaker.
+        runs: Its runs, as coarse as there is room for.
+        report: The report.
+        paints: A colour per radio.
+    """
+    used = {run.link: run.seconds for run in speaker.radio_time if run.link is not None}
     if not used:
         return _muted("No access point is known for these days.")
     if len(used) == 1:
@@ -266,19 +273,43 @@ def _lanes(runs: Sequence[LinkRun], report: WifiReport, paints: Mapping[Link, Pa
         words = _radio(link, report)
         return f"{chip('', paints[link])} {words[0].upper()}{words[1:]}, all the time it is known"
     shown = sorted(used, key=lambda link: used[link], reverse=True)[:_LANES]
-    lanes = "".join(_lane(link, runs, report, paints[link]) for link in used if link in shown)
-    more = len(used) - len(shown)
-    return f"{lanes}{_day_axis(report)}{_muted(f'{plural(more, "more radio")}, used less.') if more else ''}"
+    total = sum(run.seconds for run in runs)
+    drawn: Counter[Link | None] = Counter()
+    for run in runs:
+        drawn[run.link] += run.seconds
+    lanes = "".join(
+        _lane_words(link, f"{_share(used[link], total)} of the time{_undrawn(link, speaker, drawn)}", report)
+        + (lane_table(link, runs, paints[link]) if drawn[link] else "")
+        for link in used
+        if link in shown
+    )
+    notes: list[str] = []
+    if any(drawn[link] != seconds for link, seconds in used.items()):
+        notes.append("The lanes are drawn coarser than the changes came; the shares count every minute.")
+    if rest := [f"{_radio(link, report)} {_share(used[link], total)}" for link in used if link not in shown]:
+        notes.append(f"Also used: {', '.join(rest)}.")
+    return f"{lanes}{_day_axis(report)}{_muted(' '.join(notes)) if notes else ''}"
 
 
-def _lane(link: Link, runs: Sequence[LinkRun], report: WifiReport, paint: Paint) -> str:
-    share = round(100 * sum(r.seconds for r in runs if r.link == link) / sum(r.seconds for r in runs))
+def _share(seconds: int, total: int) -> str:
+    percent = round(100 * seconds / total)
+    if percent == _WHOLE and seconds < total:
+        return "over 99%"
+    return f"{percent or 'under 1'}%"
+
+
+def _undrawn(link: Link, speaker: SpeakerReport, drawn: Mapping[Link | None, int]) -> str:
+    # A radio that never led for a whole step of the lanes has no colour in them: its days say where.
+    if drawn[link]:
+        return ""
+    days = sum(any(share.link == link for share in day.links) for day in speaker.days)
+    return f", on {days} of {plural(len(speaker.days), 'day')}, each time too short to draw"
+
+
+def _lane_words(link: Link, share: str, report: WifiReport) -> str:
     name = "Other channels" if link == OTHER_LINKS else f"Channel {link.channel}"
     where = "" if link == OTHER_LINKS else f"{link.band}, access point {escape(report.access_point(link))}, "
-    return (
-        f'<div style="font-size:13px;margin:6px 0 2px;"><strong>{name}</strong> '
-        f"{_muted(f'{where}{share or "under 1"}% of the time')}</div>{lane_table(link, runs, paint)}"
-    )
+    return f'<div style="font-size:13px;margin:6px 0 2px;"><strong>{name}</strong> {_muted(f"{where}{share}")}</div>'
 
 
 def _day_axis(report: WifiReport) -> str:

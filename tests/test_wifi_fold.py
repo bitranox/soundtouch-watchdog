@@ -301,6 +301,26 @@ def test_as_many_runs_as_the_cap_are_kept_and_one_more_is_drawn_hour_by_hour() -
     assert sum(run.seconds for run in kept.runs) == sum(run.seconds for run in coarse.runs) == 24 * 3600
 
 
+def test_the_time_on_each_radio_is_exact_however_coarse_the_runs_are() -> None:
+    seen = [*_hopping(RUNS_KEPT + 1, every_s=600), reading(at("07:55"), link=ATTIC_5)]
+    coarse = folded(sorted(seen, key=lambda reading: reading.ts))
+    assert ATTIC_5 not in {run.link for run in coarse.runs}
+    assert coarse.radio_time == (
+        LinkRun(HALL_5, 24 * 600 + 60),
+        LinkRun(HALL_2, 24 * 600 - 300),
+        LinkRun(ATTIC_5, 300),
+    )
+
+
+def test_the_time_on_a_radio_counts_from_the_window_on_and_the_others_as_one() -> None:
+    links = [Link(f"00:00:5e:00:53:{i:02x}", 5300) for i in range(40)]
+    seen = [reading(at("00:00") + 60 * (i - 1), link=link) for i, link in enumerate(links)]
+    told = folded(seen).radio_time
+    assert links[0] not in {run.link for run in told}
+    assert len(told) == 12
+    assert told[-1] == LinkRun(OTHER_LINKS, (40 - 12) * 60)
+
+
 def test_lanes_get_coarser_only_as_far_as_the_limit_asks() -> None:
     # Forty minutes of each hour on its own radio, the rest on the other one: 25 runs, 24 when drawn
     # by the hour, and one by two hours, where the two tie and the radio used first is shown.
