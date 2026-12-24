@@ -10,6 +10,7 @@ import dataclasses
 import json
 import logging
 import re
+from datetime import UTC
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -20,6 +21,7 @@ from lib_layered_config import Config
 from soundtouch_watchdog.adapters import cli as cli_mod
 from soundtouch_watchdog.adapters.memory.serve import SpyNotifier
 from soundtouch_watchdog.adapters.notifiers.email import html_renderer
+from soundtouch_watchdog.adapters.notifiers.html_mail import PAGE_BYTES
 from soundtouch_watchdog.application.mail_preview import (
     PreviewContext,
     Sample,
@@ -54,6 +56,9 @@ KINDS = [
     "site-unreachable",
     "held-back",
     "test-alert",
+    "wifi-report",
+    "wifi-report-worst-case",
+    "wifi-report-with-alerts",
     "worst-case",
 ]
 
@@ -228,6 +233,27 @@ def test_the_kinds_main_added_have_pages_of_their_own() -> None:
     assert f"{chr(0x2022)} DRY RUN" in pages["dry-run-repair"]
     assert "WATCHING" not in pages["dry-run-repair"]
     assert "Repair: dry-run" in pages["dry-run-repair"]
+
+
+def test_the_wifi_pages_hold_every_hour_state_the_event_cap_and_a_report_under_alerts() -> None:
+    context = PreviewContext(site="home", host="pi", now=NOW, tz=UTC, account_ending_chars=4)
+    samples = {sample.name: sample for sample in sample_messages(context)}
+    worst = samples["wifi-report-worst-case"]
+    grids = re.findall(r"^  2026-\d\d-\d\d  ([DNC?.-]{24})  lost", worst.message.body, re.MULTILINE)
+    assert len(grids) == 8 * 7
+    assert set("".join(grids)) == set("DNC?.-")
+    # A dropout in each of the 24 hours of one day, of which the text tells eight.
+    left_out = re.findall(r"^    \+([0-9]+) more events$", worst.message.body, re.MULTILINE)
+    assert max(int(more) for more in left_out) >= 16
+    page = html_renderer(host="pi")(worst.document)
+    assert len(page.encode()) <= PAGE_BYTES
+    usual = samples["wifi-report"].message
+    assert "Wi-Fi 2026-" in usual.subject
+    assert "ap-hall" in usual.body
+    both = samples["wifi-report-with-alerts"]
+    assert both.message.urgent
+    assert both.message.body.startswith(samples["alerts"].message.body)
+    assert len(html_renderer(host="pi")(both.document).encode()) <= PAGE_BYTES
 
 
 def test_every_sample_shows_every_account_by_the_configured_ending_latch_line_included() -> None:

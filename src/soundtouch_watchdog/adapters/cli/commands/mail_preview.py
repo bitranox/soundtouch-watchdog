@@ -60,8 +60,9 @@ def cli_mail_preview(ctx: click.Context, out: Path | None, send: bool, as_json: 
     The samples are composed by the same code serve uses, from made-up speakers and faults: alerts,
     recoveries, the first-pass summary, the start, failing-passes and passes-complete-again notes, a
     corrupt state file, clock repairs, a dry-run repair, the site-wide unreachable alert, the note of
-    messages the hourly limit held back, the test message, and a worst case holding all of them but
-    the site-wide alert on eight speakers. With --out each becomes <name>.html in that directory
+    messages the hourly limit held back, the test message, the Wi-Fi report (a usual week, the worst
+    one, and riding on alerts), and a worst case holding all of them but the site-wide alert on eight
+    speakers. With --out each becomes <name>.html in that directory
     (created if missing), to open in a browser. With --send the worst case goes to the configured
     email recipients instead, to open in a real mail app; its subject starts with "[PREVIEW] ".
     Nothing is read from or written to the state file.

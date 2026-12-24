@@ -7,9 +7,10 @@ exactly as ``serve`` and ``test-alert`` compose theirs (:func:`~..domain.digest.
 speakers, faults and times are made up. The worst case is every one of them at once on a fully
 broken site: eight speakers, two of them with long names, every fault kind that alerts, recoveries,
 clock repairs (a dry run among them), preset repairs (one held, one spread and latched), the
-watchdog's own notes, the first-pass summary and the note
-of what the floor held back. The site-wide unreachable alert (``unreachable_scope = "site"``) has a
-page of its own, since a site keeps it instead of one per speaker. Every sample
+watchdog's own notes, the first-pass summary, the note
+of what the floor held back and a Wi-Fi report. The site-wide unreachable alert (``unreachable_scope = "site"``) has a
+page of its own, since a site keeps it instead of one per speaker. The Wi-Fi report has three: a
+usual week, the worst week eight speakers can have, and one riding on alerts. Every sample
 carries a document, so every one becomes a page; one that does not is an error, never a page
 quietly left out. Nothing is read from or written to the state, and nothing is sent here.
 """
@@ -50,6 +51,8 @@ from ..domain.self_report import (
 from ..domain.watch import AlertKey, Baseline, KeyState
 from ..domain.wedge_repair import AfterPress, WedgeRecord, WedgeResult
 from ..domain.wedge_report import WedgeReport, owed_wedge_reports, with_wedge_reports
+from ..domain.wifi_report_message import with_wifi_report
+from .wifi_preview import usual_report, worst_report
 
 if TYPE_CHECKING:
     from datetime import tzinfo
@@ -58,6 +61,7 @@ if TYPE_CHECKING:
     from ..domain.clock_report import ClockReport
     from ..domain.digest import Message
     from ..domain.mail_document import Document
+    from ..domain.wifi_report import WifiReport
 
 __all__ = ["PreviewContext", "Sample", "SampleWithoutDocumentError", "sample_messages", "worst_case"]
 
@@ -166,8 +170,9 @@ def sample_messages(context: PreviewContext) -> tuple[Sample, ...]:
     """
     site, now, tz = context.site, context.now, context.tz
     corrupt = CorruptReport(moved_to="/var/lib/soundtouch-watchdog/state.json.corrupt", found_at=now)
+    alerts = compose_digest(_folded(now, kinds=(FindingKind.SHORT, FindingKind.UNREACHABLE)), _context(context))
     messages = {
-        "alerts": compose_digest(_folded(now, kinds=(FindingKind.SHORT, FindingKind.UNREACHABLE)), _context(context)),
+        "alerts": alerts,
         "recoveries": compose_digest(_folded(now, kinds=(), recovered=True, site_recovered=True), _context(context)),
         "first-pass-summary": compose_digest(
             _folded(now, kinds=()), _context(context), first_pass=_first_pass(now, taken=5)
@@ -189,9 +194,22 @@ def sample_messages(context: PreviewContext) -> tuple[Sample, ...]:
         "site-unreachable": compose_digest(_site_unreachable(now), _context(context)),
         "held-back": with_held_note(None, _held_floor(now, site=site), site=site, interval_s=_FLOOR_INTERVAL_S, tz=tz),
         "test-alert": compose_test_alert(site=site, host=context.host, notifier="email", at=now, tz=tz),
+        "wifi-report": with_wifi_report(None, _usual_wifi(context)),
+        "wifi-report-worst-case": with_wifi_report(None, _worst_wifi(context)),
+        "wifi-report-with-alerts": with_wifi_report(alerts, _usual_wifi(context)),
         "worst-case": worst_case(context),
     }
     return tuple(_sample(name, message) for name, message in messages.items())
+
+
+def _usual_wifi(context: PreviewContext) -> WifiReport:
+    speakers = [(device_id, name) for device_id, name, _ in _SPEAKERS[:3]]
+    return usual_report(speakers, site=context.site, now=context.now, tz=context.tz)
+
+
+def _worst_wifi(context: PreviewContext) -> WifiReport:
+    speakers = [(device_id, name) for device_id, name, _ in _SPEAKERS]
+    return worst_report(speakers, site=context.site, now=context.now, tz=context.tz)
 
 
 def _sample(name: str, message: Message | None) -> Sample:
@@ -211,8 +229,8 @@ def worst_case(context: PreviewContext) -> Message:
         The message: the hourly floor's note of two held-back messages, every alerting fault kind
         across eight speakers and the site, recoveries, the version-change remark, the accept hint,
         the first-pass summary, the watchdog's notes, three clock repair reports (held, refused,
-        a dry run), two preset repair reports (held, spread) and two POWER press reports (held,
-        woke into the zone).
+        a dry run), two preset repair reports (held, spread), two POWER press reports (held,
+        woke into the zone) and a Wi-Fi report of eight troubled speakers.
     """
     now, tz = context.now, context.tz
     alerting = tuple(kind for kind in FindingKind if kind.alerts)
@@ -225,6 +243,7 @@ def worst_case(context: PreviewContext) -> Message:
     repaired = with_clock_reports(noted, (*_repairs(now), *_dry_run_repairs(now)), site=context.site, tz=tz)
     repaired = with_account_reports(repaired, _preset_repairs(context), site=context.site, tz=tz)
     repaired = with_wedge_reports(repaired, _power_presses(now), site=context.site, tz=tz)
+    repaired = with_wifi_report(repaired, _worst_wifi(context))
     message = with_held_note(
         repaired, _held_floor(now, site=context.site), site=context.site, interval_s=_FLOOR_INTERVAL_S, tz=tz
     )
