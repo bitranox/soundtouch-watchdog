@@ -17,7 +17,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from soundtouch_watchdog.domain.text import clip
-from soundtouch_watchdog.domain.wifi_report import HourState, SignalLevel, by_clock_hour
+from soundtouch_watchdog.domain.wifi_report import OTHER_LINKS, HourState, SignalLevel, by_clock_hour
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -297,8 +297,9 @@ def _stretch(link: Link | None, hours: int, report: WifiReport, paints: Mapping[
     span = f" colspan={hours}" if hours > 1 else ""
     if link is None:
         return f"<td{span}>&#8211;"
-    words = str(link.channel) if hours >= _ROOM_FOR_CHANNEL else ""
-    if hours >= _ROOM_FOR_NAME:
+    others = link == OTHER_LINKS
+    words = "" if hours < _ROOM_FOR_CHANNEL else "others" if others else str(link.channel)
+    if hours >= _ROOM_FOR_NAME and not others:
         words += f", {escape(clip(report.access_point(link), _NAME_CHARS))}"
     return f"<td{span} bgcolor={paints[link].fill} style=color:{paints[link].text}>{words}"
 

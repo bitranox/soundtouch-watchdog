@@ -351,6 +351,17 @@ def test_past_six_radios_the_least_used_are_named_without_a_lane() -> None:
     assert "Also used: channel 36 (5 GHz, ..06) 12%, channel 36 (5 GHz, ..07) 12%." in card.text
 
 
+def test_an_hour_on_radios_past_the_twelfth_names_no_channel_below_yesterday_s_chart() -> None:
+    radios = [Link(f"00:00:5e:00:53:{index:02x}", 5300) for index in range(14)]
+    start = day_windows(DAY, days=1, tz=VIENNA)[0].start
+    early = [reading(start + 60 * index, link=link) for index, link in enumerate(radios)]
+    later = [reading(start + 3600 + 60 * minute, link=radios[13]) for minute in range(10 * 60)]
+    card = _card([*early, *later])
+    assert "-482" not in card.text
+    assert "others" in [cell.text for cell in _charts(card)[1].all("td")]
+    assert "Other channels 42% of the time" in " ".join(card.text.split())
+
+
 # --- what happened ------------------------------------------------------------------------------
 
 
