@@ -250,6 +250,7 @@ def test_the_wifi_pages_hold_every_hour_state_the_event_cap_and_a_report_under_a
     usual = samples["wifi-report"].message
     assert "Wi-Fi 2026-" in usual.subject
     assert "ap-hall" in usual.body
+    assert "! NO ANSWER" in html_renderer(host="pi")(samples["wifi-report"].document)
     both = samples["wifi-report-with-alerts"]
     assert both.message.urgent
     assert both.message.body.startswith(samples["alerts"].message.body)

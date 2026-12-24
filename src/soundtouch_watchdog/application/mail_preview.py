@@ -203,7 +203,7 @@ def sample_messages(context: PreviewContext) -> tuple[Sample, ...]:
 
 
 def _usual_wifi(context: PreviewContext) -> WifiReport:
-    speakers = [(device_id, name) for device_id, name, _ in _SPEAKERS[:3]]
+    speakers = [(device_id, name) for device_id, name, _ in _SPEAKERS[:4]]
     return usual_report(speakers, site=context.site, now=context.now, tz=context.tz)
 
 

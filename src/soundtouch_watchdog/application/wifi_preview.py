@@ -1,8 +1,8 @@
 """``mail-preview``'s Wi-Fi reports: made-up readings, folded and composed by the report's own code.
 
-Two reports: the usual one, a week in which three speakers each show another kind of trouble, and
-the worst case, eight speakers with every state an hour can have, long names and one day of more
-events than a report tells.
+Two reports: the usual one, a week in which three of four speakers show another kind of trouble
+each, and the worst case, eight speakers with every state an hour can have, long names and one day
+of more events than a report tells.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ __all__ = ["usual_report", "worst_report"]
 _DAYS: Final = 7
 _DAY_HOURS: Final = 24
 _MORNING: Final = range(8, 12)
+_AFTERNOON: Final = range(13, 17)
 _EVENING: Final = range(20, 21)
 #: Coarser than a site's: a preview shows the same page from fewer readings.
 _INTERVAL_S: Final = 120
@@ -54,7 +55,7 @@ class _Hour:
 
 
 def usual_report(speakers: Sequence[tuple[str, str]], *, site: str, now: int, tz: tzinfo | None) -> WifiReport:
-    """A week of a few speakers: one fair with a dropout, one that changes access point, one well.
+    """A week of a few speakers: a dropout, changes of access point, one well, one that did not answer.
 
     Args:
         speakers: Each speaker's device id and name.
@@ -119,12 +120,15 @@ def _well(ts: int, speaker: int, name: str) -> Reading:
 
 
 def _usual(hour: _Hour, minute: int, well: Reading) -> Reading | None:
-    first, second = hour.speaker % 3 == 0, hour.speaker % 3 == 1
-    if first and hour.last_day and hour.clock in _EVENING and minute in range(12):
-        return _lost(well)
-    if second and hour.clock in _MORNING and hour.index // _DAY_HOURS % 2 == 0:
-        return replace(well, link=_ATTIC_5)
-    return well
+    match hour.speaker % 4:
+        case 0 if hour.last_day and hour.clock in _EVENING and minute in range(12):
+            return _lost(well)
+        case 1 if hour.clock in _MORNING and hour.index // _DAY_HOURS % 2 == 0:
+            return replace(well, link=_ATTIC_5)
+        case 3 if hour.last_day and hour.clock in _AFTERNOON:
+            return replace(well, reachable=False)
+        case _:
+            return well
 
 
 def _worst(hour: _Hour, minute: int, well: Reading) -> Reading | None:
