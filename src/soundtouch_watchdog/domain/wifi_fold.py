@@ -60,6 +60,8 @@ RUNS_KEPT = 48
 #: How long a radio still counts as the one in use while no sample tells it.
 _LINK_HELD_S = 600
 _NAME_CHARS = 60
+#: Shown for a speaker whose name and device id are both nothing a reader could see.
+_UNNAMED = "unnamed speaker"
 #: Room for the changed host key's whole fix sentence, which has to stay pasteable.
 _ERROR_CHARS = 400
 
@@ -482,7 +484,7 @@ class _SpeakerFold:
         self._runs.close()
         report = SpeakerReport(
             device_id=device_id,
-            name=clip(strip_control_characters(self.latest.name), _NAME_CHARS) or device_id,
+            name=_shown_name(self.latest.name, device_id),
             address=self.latest.ip,
             days=tuple(self._rows),
             runs=self._runs.told(),
@@ -492,6 +494,22 @@ class _SpeakerFold:
         )
         # The kept runs end where the fold gave up: only the hours cover the whole window.
         return replace(report, runs=coarser_runs(report, limit=RUNS_KEPT)) if self._runs.overflowed else report
+
+
+def _shown_name(name: str, device_id: str) -> str:
+    """What the report calls a speaker: one clean line, never empty.
+
+    Both come from the speaker itself, so the id that stands in for a missing name is no cleaner
+    than the name was.
+
+    Examples:
+        >>> _shown_name(" Kitchen", "F0F000000001"), _shown_name("\\u200b", "F0F0\\n00000001")
+        ('Kitchen', 'F0F000000001')
+        >>> _shown_name("", "\\n")
+        'unnamed speaker'
+    """
+    lines = (strip_control_characters(said).strip() for said in (name, device_id))
+    return clip(next(filter(None, lines), _UNNAMED), _NAME_CHARS)
 
 
 def fold_speaker(device_id: str, readings: Iterable[Reading], *, rules: FoldRules) -> SpeakerReport | None:
