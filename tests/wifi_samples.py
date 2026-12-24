@@ -7,11 +7,18 @@ from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from soundtouch_watchdog.domain.wifi import SshOutcome
-from soundtouch_watchdog.domain.wifi_fold import FoldRules, fold_speaker
-from soundtouch_watchdog.domain.wifi_report import Link, Reading, SpeakerReport, day_windows
+from soundtouch_watchdog.domain.wifi_fold import FoldRules, fold_speaker, ranked
+from soundtouch_watchdog.domain.wifi_report import (
+    Link,
+    Reading,
+    SignalLimits,
+    SpeakerReport,
+    WifiReport,
+    day_windows,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
 VIENNA = ZoneInfo("Europe/Vienna")
 DAY = date(2026, 12, 4)
@@ -63,3 +70,18 @@ def folded(readings: Iterable[Reading], **kwargs: Any) -> SpeakerReport:
     report = fold_speaker(SPEAKER, readings, rules=rules(**kwargs))
     assert report is not None
     return report
+
+
+def report_of(
+    speakers: Mapping[str, Iterable[Reading]], *, last: date = DAY, days: int = 1, **changed: Any
+) -> WifiReport:
+    """The report of the speakers named by their ids, those without a sample left out."""
+    rows = [fold_speaker(device, seen, rules=rules(last=last, days=days)) for device, seen in speakers.items()]
+    fields: dict[str, Any] = {
+        "site": "home",
+        "interval_s": 60,
+        "limits": SignalLimits(),
+        "windows": day_windows(last, days=days, tz=VIENNA),
+        "speakers": ranked([row for row in rows if row is not None]),
+    }
+    return WifiReport(**{**fields, **changed})

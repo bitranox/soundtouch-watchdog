@@ -246,6 +246,7 @@ class _Day:
             last_change_at=self._clock(self._last_change) if self._change_count else "",
             login_error=error,
             login_error_at="" if error is None else self._clock(failed_at),
+            login_error_ts=failed_at,
         )
 
 

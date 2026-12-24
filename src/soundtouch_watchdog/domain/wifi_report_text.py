@@ -1,0 +1,137 @@
+"""The daily Wi-Fi report as plain text: one letter per hour, the day's events, and a table.
+
+The text is the message every notifier can send; the HTML mail draws the same records. The day table
+is here alone, for a person who wants the exact figures.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Final
+
+from .wifi_report import HourState
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from .wifi_report import DayRow, Span, SpeakerReport, WifiReport
+
+__all__ = ["wifi_report_lines"]
+
+_LETTERS: Final[Mapping[HourState, str]] = {
+    HourState.LOST: "D",
+    HourState.SILENT: "N",
+    HourState.CHANGED: "C",
+    HourState.NO_LOGIN: "?",
+    HourState.OK: ".",
+    HourState.NO_SAMPLES: "-",
+}
+_LEGEND = (
+    "Legend: D dropout (Wi-Fi link gone)  N not reachable (port 8090 silent)",
+    "        C link change (access point or channel)  ? no ssh login",
+    "        . ok  - no samples",
+)
+_CLOCK_CHANGED = "A day the clock changed has 23 or 25 letters, from its midnight on."
+_USUAL_HOURS = 24
+_HOURS_HEAD = "              0     6     12    18   23"
+_TABLE_HEAD = ("day", "speaker", "samples", "lost", "slow", "nologin", "tx_failed+", "resets", "links")
+_EVENTS_TOLD = 8
+_LINKS_TOLD = 4
+
+
+def wifi_report_lines(report: WifiReport) -> list[str]:
+    """The report's lines, as the plain text of a message holds them.
+
+    Args:
+        report: The report.
+
+    Returns:
+        The lines; blank ones separate its parts.
+    """
+    first, last = report.windows[0].day, report.windows[-1].day
+    lines = [f"Wi-Fi per speaker and day on {report.site}, {first} to {last}.", "", *_LEGEND]
+    if any(window.hours != _USUAL_HOURS for window in report.windows):
+        lines.append(_CLOCK_CHANGED)
+    if not report.speakers:
+        return [*lines, "", "No sample was recorded in these days: is Wi-Fi sampling running?"]
+    lines += _access_points(report)
+    for speaker in report.speakers:
+        lines += ["", *_speaker_lines(speaker, report)]
+    return [*lines, "", *_table(report)]
+
+
+def _access_points(report: WifiReport) -> list[str]:
+    used = {link.bssid for speaker in report.speakers for day in speaker.days for link in (s.link for s in day.links)}
+    named = [f"{bssid[-2:]} = {name}" for bssid, name in sorted(report.access_points.items()) if bssid in used]
+    return ["", f"Access points: {', '.join(named)}"] if named else []
+
+
+def _speaker_lines(speaker: SpeakerReport, report: WifiReport) -> list[str]:
+    newest_first = speaker.days[::-1]
+    lost, silent = (max(len(str(n)) for n in counts) for counts in _counts(newest_first))
+    lines = [speaker.name, _HOURS_HEAD]
+    for day in newest_first:
+        letters = "".join(_LETTERS[cell.state] for cell in day.cells).ljust(_USUAL_HOURS)
+        lines.append(
+            f"  {day.window.day}  {letters}  lost {day.lost:<{lost}}  slow {day.silent:<{silent}}  {_links(day)}"
+        )
+    for day in newest_first:
+        lines += _event_lines(day, report)
+    return lines
+
+
+def _counts(days: Sequence[DayRow]) -> tuple[list[int], list[int]]:
+    return [day.lost for day in days], [day.silent for day in days]
+
+
+def _links(day: DayRow) -> str:
+    if not day.links:
+        return "links none"
+    told = [f"{share.link.key}:{share.samples}" for share in day.links[:_LINKS_TOLD]]
+    more = len(day.links) - len(told)
+    return " ".join(["links", *told, *([f"+{more} more"] if more else [])])
+
+
+def _event_lines(day: DayRow, report: WifiReport) -> list[str]:
+    events = [(span.ts, _dropout(span, report)) for span in day.lost_spans]
+    events += [(span.ts, _silence(span, report)) for span in day.silent_spans]
+    events += [(c.ts, f"{c.at} link {c.before.key} -> {c.after.key}") for c in day.changes]
+    if day.login_error is not None:
+        events.append((day.login_error_ts, f"{day.login_error_at} no ssh login: {day.login_error}"))
+    if not events:
+        return []
+    total = day.lost_span_count + day.silent_span_count + day.change_count + (day.login_error is not None)
+    # Each list holds the day's first few, so the first few of all are among them.
+    told = [f"    {words}" for _, words in sorted(events)[:_EVENTS_TOLD]]
+    more = total - len(told)
+    return [f"  events {day.window.day}:", *told, *([f"    +{more} more events"] if more else [])]
+
+
+def _when(span: Span) -> str:
+    return span.start if span.start == span.end else f"{span.start}-{span.end}"
+
+
+def _dropout(span: Span, report: WifiReport) -> str:
+    return f"{_when(span)} dropout, {report.minutes(span.lost)} of {span.minutes} minutes lost"
+
+
+def _silence(span: Span, report: WifiReport) -> str:
+    return f"{_when(span)} not reachable, {report.minutes(span.silent)} of {span.minutes} minutes without an answer"
+
+
+def _table(report: WifiReport) -> list[str]:
+    rows = [_TABLE_HEAD]
+    for speaker in report.speakers:
+        rows += [_table_row(speaker.name, day) for day in speaker.days[::-1]]
+    widths = [max(len(row[column]) for row in rows) for column in range(len(_TABLE_HEAD))]
+    return ["  ".join(text.ljust(width) for text, width in zip(row, widths, strict=True)).rstrip() for row in rows]
+
+
+def _table_row(name: str, day: DayRow) -> tuple[str, ...]:
+    figures = (day.lost, day.silent, day.no_login, day.tx_failed, day.resets)
+    return (
+        str(day.window.day),
+        name,
+        f"{day.samples}/{day.expected}",
+        *(str(figure) for figure in figures),
+        _links(day).removeprefix("links "),
+    )

@@ -362,6 +362,7 @@ class DayRow:
         last_change_at: The day's last change as local "HH:MM"; empty without one.
         login_error: Why the day's first failed login failed; ``None`` without one.
         login_error_at: Its minute as local "HH:MM".
+        login_error_ts: The same minute, epoch seconds.
     """
 
     window: DayWindow
@@ -387,6 +388,7 @@ class DayRow:
     last_change_at: str
     login_error: str | None
     login_error_at: str
+    login_error_ts: int
 
 
 @dataclass(frozen=True, slots=True)

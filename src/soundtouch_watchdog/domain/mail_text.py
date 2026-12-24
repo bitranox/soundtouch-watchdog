@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 
 from .mail_document import Alerts, FirstPassSummary, HeldNote, Note, PresetRepairs, WatchdogNote
 from .text import plural
+from .wifi_report import WifiReport
+from .wifi_report_text import wifi_report_lines
 
 if TYPE_CHECKING:
     from .mail_document import AlertGroup, Block, Document, Fault, PresetRepair, Repair, Repairs
@@ -56,6 +58,8 @@ def _block_lines(block: Block) -> list[str]:
         return _first_pass_lines(block)
     if isinstance(block, PresetRepairs):
         return [_PRESET_REPAIRS_HEADING, *(line for report in block.reports for line in _preset_repair_lines(report))]
+    if isinstance(block, WifiReport):
+        return wifi_report_lines(block)
     # What is left must be Repairs: a new kind of block is a type error here, not a silent fall-through.
     return _repairs_lines(block)
 

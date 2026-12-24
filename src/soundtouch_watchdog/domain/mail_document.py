@@ -1,9 +1,10 @@
 """What a message says, as structure: the one source both its plain text and its HTML are drawn from.
 
-A composer (:mod:`.digest`, :mod:`.self_report`, :mod:`.clock_report`, :mod:`.account_report`, the held-back note of
-:mod:`.floor`) builds a :class:`Document` first; :func:`~.mail_text.render_text` turns it into the
-plain text every notifier sends, and the email notifier's HTML renderer turns the same records into
-a page. Nothing here knows HTML or any other markup: the records hold the words a person reads,
+A composer (:mod:`.digest`, :mod:`.self_report`, :mod:`.clock_report`, :mod:`.account_report`,
+:mod:`.wifi_report_message`, the held-back note of :mod:`.floor`) builds a :class:`Document`
+first; :func:`~.mail_text.render_text` turns it into the plain text every notifier sends, and the
+email notifier's HTML renderer turns the same records into a page. Nothing here knows HTML or any
+other markup: the records hold the words a person reads,
 already cleaned and bounded by the composer (:func:`~.digest.clean_field`; a clock repair's fix has
 a longer bound of its own, :mod:`.clock_report`), and times already shown in the configured zone.
 
@@ -23,6 +24,7 @@ from .watch import AlertKey
 if TYPE_CHECKING:
     from .findings import FindingKind
     from .message_part import MessagePart
+    from .wifi_report import WifiReport
 
 __all__ = [
     "AlertGroup",
@@ -309,7 +311,7 @@ class PresetRepairs:
 
 
 #: One block of a document, in the order the plain text tells them.
-type Block = Note | WatchdogNote | HeldNote | Alerts | FirstPassSummary | Repairs | PresetRepairs
+type Block = Note | WatchdogNote | HeldNote | Alerts | FirstPassSummary | Repairs | PresetRepairs | WifiReport
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
