@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+import sys
 import time
 from threading import Event
 from typing import TYPE_CHECKING, NoReturn
@@ -201,3 +202,20 @@ def test_a_knock_is_one_datagram_and_an_unreachable_address_does_not_stop_it() -
         listener.settimeout(5)
         knock(["not an address", "127.0.0.1"])
         assert listener.recv(16) == b"\0"
+
+
+def test_a_host_that_cannot_start_a_thread_has_no_names() -> None:
+    refusing = Event()
+
+    def no_thread(event: str, args: tuple[object, ...]) -> None:
+        del args
+        if refusing.is_set() and event == "_thread.start_joinable_thread":
+            raise RuntimeError("can't start new thread")
+
+    # The interpreter's own way in: it raises where the host would. A hook cannot be taken out again.
+    sys.addaudithook(no_thread)
+    refusing.set()
+    try:
+        assert NetworkNames(budget_s=1.0).look_up([RADIO], near=["192.0.2.21"]) == {}
+    finally:
+        refusing.clear()

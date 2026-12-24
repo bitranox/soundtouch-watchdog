@@ -117,7 +117,11 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
   that says the attempt happened.
 * The daily Wi-Fi report (:mod:`.wifi_report`) is settled by a notifier that took it, and by one
   whose send failed after some of its recipients had it (:class:`~..domain.notify.Reached`): the
-  log then says how many. Every other part of that message stays owed.
+  log then says how many. Every other part of that message stays owed. The report never costs an
+  alert: an error while it is built or composed leaves the pass's message as it was, and a notifier
+  that was sent the report and did not take it gets its next message without it
+  (:mod:`.wifi_report_retry`). The day stays owed either way; a report that was refused or could
+  not be built is tried again at most once per ``min_interval_s``.
 * After a completed pass whose message, if it had one, was delivered (by at least one notifier,
   decision 9) and recorded, the dead-man heartbeat is pinged. Never after a failing pass, an
   undelivered message or a delivery not recorded: a watchdog that cannot alert stops pinging.
@@ -207,6 +211,7 @@ from .state import CorruptNotice, CorruptNotices, FailingPasses
 from .watch_pass import PassKind, PassPorts, fallback_devices, log_pass, run_pass
 from .wedge_repair import WedgePorts
 from .wifi_report import WifiOwed
+from .wifi_report_retry import ReportRetry
 from .wifi_set import WifiSetRecorder
 
 if TYPE_CHECKING:
@@ -452,7 +457,7 @@ def _reached(delivery: Delivery | None) -> dict[str, Reached]:
     return {} if delivery is None else {n: o.reached for n, o in delivery.outcomes.items() if o.reached is not None}
 
 
-def _due(outcome: PassOutcome, carried: Carried, wifi: WifiOwed) -> DueParts:
+def _due(outcome: PassOutcome, carried: Carried, *, wifi_report: bool) -> DueParts:
     return DueParts(
         recoveries=frozenset(outcome.folded.recoveries),
         first_pass=outcome.first_pass_summary_since is not None,
@@ -461,7 +466,7 @@ def _due(outcome: PassOutcome, carried: Carried, wifi: WifiOwed) -> DueParts:
         clock_repairs=frozenset(report.key for report in outcome.clock_reports),
         account_repairs=frozenset(report.key for report in outcome.account_reports),
         wedge_repairs=frozenset(report.key for report in outcome.wedge_reports),
-        wifi_report=wifi.report is not None,
+        wifi_report=wifi_report,
     )
 
 
@@ -725,6 +730,7 @@ class ServeLoop:
         self._site = SiteWaves()
         # One recorder for the whole run: it remembers which store faults it warned about this hour,
         # and which speakers' notes today.
+        self._wifi_retry = ReportRetry(interval_s=config.min_interval_s)
         self._wifi_set = None if ports.wifi_set is None else WifiSetRecorder(ports.wifi_set, tz=config.passes.tz)
 
     @property
@@ -1094,11 +1100,12 @@ class ServeLoop:
         settled = settle(
             gated.routed,
             taken=_taken(delivery),
-            due=_due(outcome, carried, wifi),
+            due=_due(outcome, carried, wifi_report=any(r.wifi_report for r in gated.routed.values())),
             held=gated.held,
             reached=_reached(delivery),
         )
         self._sent(gated, delivery, where="pass", named=False)
+        self._learn_who_refused(wifi, gated, delivery)
         if carried.recovery and settled.recovered:
             # The owner was told passes complete again (or no notifier is to say it): every streak
             # so far is settled, whether the record below is saved or not (the state's copy then
@@ -1118,20 +1125,49 @@ class ServeLoop:
         # Owed only while sampling is on and somebody would be sent it: with neither, the state
         # keeps no day, and a site switched on later starts with the next report.
         reporter = self._ports.wifi_report
-        if reporter is None or not self._config.passes.routing.carriers(MessagePart.WIFI_REPORT):
+        carriers = self._config.passes.routing.carriers(MessagePart.WIFI_REPORT)
+        if reporter is None or not carriers:
             return WifiOwed(due=ReportDue())
-        after = outcome.state.wifi_reported_day
-        due = reporter.due(after, now=self._ports.clock.now())
-        if due.day is None:
+        after, now = outcome.state.wifi_reported_day, self._ports.clock.now()
+        due = reporter.due(after, now=now)
+        offered_to = self._wifi_retry.may_have_it(carriers, now=now)
+        if due.day is None or not offered_to:
             return WifiOwed(due=due, after=after)
         self._for_delivery(guard)
-        return WifiOwed(due=due, report=reporter.report(due.day), after=after)
+        report = reporter.report(due.day)
+        if report is None:
+            self._wifi_retry.not_built(at=self._ports.clock.now())
+        return WifiOwed(due=due, report=report, offered_to=offered_to, after=after)
 
     def _with_wifi_report(self, routed: Mapping[str, Routed], wifi: WifiOwed) -> Mapping[str, Routed]:
+        reporter, day = self._ports.wifi_report, wifi.due.day
+        if wifi.report is None or reporter is None or day is None:
+            return routed
         switches = self._config.passes.routing.by_notifier
-        return {
-            name: with_routed_wifi_report(r, switches=switches[name], report=wifi.report) for name, r in routed.items()
-        }
+        try:
+            with_report = {
+                name: with_routed_wifi_report(r, switches=switches[name], report=wifi.report)
+                for name, r in routed.items()
+                if name in wifi.offered_to
+            }
+        except Exception as exc:
+            # The alerts are composed already and go as they are. The report stays built, so
+            # trying it again with the next pass costs no read.
+            reporter.failed(day, exc)
+            return routed
+        return {**routed, **with_report}
+
+    def _learn_who_refused(self, wifi: WifiOwed, gated: Gated, delivery: Delivery | None) -> None:
+        had_it = {name for name, r in gated.routed.items() if r.wifi_report}
+        refused_by = sorted(had_it - _taken(delivery) - _reached(delivery).keys())
+        self._wifi_retry.after_pass(refused_by=refused_by, at=self._ports.clock.now())
+        for name in refused_by:
+            logger.warning(
+                "pass: %s did not take the Wi-Fi report for %s; its next message goes without the report",
+                name,
+                wifi.due.day,
+                extra={"wifi_report_refused_by": name},
+            )
 
     def _wifi_settled(self, wifi: WifiOwed, delivery: Delivery | None, *, delivered: bool) -> WifiSettled | None:
         reporter, day = self._ports.wifi_report, wifi.due.day

@@ -73,7 +73,11 @@ class NetworkNames:
         """
         found: SimpleQueue[tuple[str, str]] = SimpleQueue()
         worker = Thread(target=self._work, args=(tuple(radios), tuple(near), found), name="access-points", daemon=True)
-        worker.start()
+        try:
+            worker.start()
+        except RuntimeError:
+            # A host that has no thread left to give: the report shows the radio addresses.
+            return {}
         worker.join(self.budget_s)
         return dict(_taken(found))
 
