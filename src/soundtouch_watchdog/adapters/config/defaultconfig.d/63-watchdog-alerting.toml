@@ -71,7 +71,8 @@ unreachable_scope = "speaker"
 #          fault that loops, or passes that fail and complete in turn, are told at most once per
 #          this interval. The start message has a limit of its own, of the same interval: a
 #          restart never delays an alert, and restarts every minute send at most one start
-#          message per interval. A held message is not lost: what is still open rides the next
+#          message per interval. The daily Wi-Fi report, one a day, neither waits for this limit
+#          nor delays an alert. A held message is not lost: what is still open rides the next
 #          message, which also names every message held back.
 # Type: integer, 0..86400 (0 sends every message at once)
 min_interval_s = 3600

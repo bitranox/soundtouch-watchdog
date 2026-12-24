@@ -4,7 +4,14 @@ Every send of ``serve`` goes through :func:`gate` first, against one of each not
 (:class:`Floors`): the start message against its start floor, every other message (a pass's
 message, the failing-passes report) against its message floor. A message counts against its own
 floor only, so a restart's start message never delays an alert, and a start loop is still held to
-one start message an hour. A notifier whose own floor is shut is sent nothing of that kind: its
+one start message an hour.
+
+The daily Wi-Fi report passes a shut message floor: its own limit is the day the state keeps, one
+report each day. What else is due goes out with it, since a message goes out anyway, and that
+message then restarts the floor as any other; the report alone does not, so an alert that falls
+due in the hour after it is sent at once.
+
+A notifier whose own floor is shut is sent nothing of that kind: its
 routed message is kept, so :func:`~..domain.routing.settle` knows the parts it carries are owed
 rather than carried by nobody.
 
@@ -40,7 +47,7 @@ __all__ = ["FloorKind", "FloorPolicy", "Floors", "Gated", "floors_after", "gate"
 class FloorKind(StrEnum):
     """Which of a notifier's two floors a message counts against."""
 
-    #: Every message but the start message.
+    #: Every message but the start message; the Wi-Fi report sent alone moves neither floor.
     MESSAGE = "message"
     #: The start message, whatever it carries (the gap, a corrupt notice, or both).
     START = "start"
@@ -139,6 +146,7 @@ def gate(routed: Mapping[str, Routed], floors: Floors, *, kind: FloorKind, now: 
 
     A message that goes out names what both of the notifier's floors held. A notifier sent no
     message of ``kind`` is sent the other floor's note alone, once that floor is open and holds one.
+    A message carrying the daily Wi-Fi report goes out whatever the floor.
 
     Args:
         routed: Each notifier's routed message; a ``None`` message has nothing due.
@@ -167,7 +175,8 @@ def gate(routed: Mapping[str, Routed], floors: Floors, *, kind: FloorKind, now: 
     for name, r in routed.items():
         own = floors.of(kind).get(name, MessageFloor())
         other = floors.of(kind.other).get(name, MessageFloor())
-        if own.is_open(now, interval_s=policy.interval_s) and (r.message is not None or own.held_count):
+        may_go = r.wifi_report or own.is_open(now, interval_s=policy.interval_s)
+        if may_go and (r.message is not None or own.held_count):
             gated[name] = replace(r, message=_noted(r.message, own.joined(other), policy=policy))
             continue
         gated[name] = r
@@ -188,7 +197,8 @@ def floors_after(floors: Floors, gated: Gated, *, taken: Collection[str], at: in
     """Each notifier's floors once ``gated`` was sent: a held message named, a taken one restarting its floor.
 
     A notifier that took a message restarts the floor that message counts against, and nothing is
-    held on either floor any more: the message named it all. A notifier that was sent a message
+    held on either floor any more: the message named it all. The Wi-Fi report sent alone counts
+    against neither floor, so it only clears what they held. A notifier that was sent a message
     and did not take it keeps its floors as they were: nothing reached the owner, so the next
     message may go at once and still names what was held.
 
@@ -217,7 +227,10 @@ def floors_after(floors: Floors, gated: Gated, *, taken: Collection[str], at: in
     own = dict(floors.of(kind))
     other = dict(floors.of(kind.other))
     for name in taken:
-        if name in gated.own:
+        if name in gated.own and gated.routed[name].wifi_report_alone:
+            _named(own, name=name)
+            _named(other, name=name)
+        elif name in gated.own:
             _restart(own, other, name=name, at=at)
         elif name in gated.notes:
             _restart(other, own, name=name, at=at)
@@ -231,5 +244,9 @@ def floors_after(floors: Floors, gated: Gated, *, taken: Collection[str], at: in
 def _restart(counted: dict[str, MessageFloor], named: dict[str, MessageFloor], *, name: str, at: int) -> None:
     # The message counts against one floor, and named what the other held without restarting it.
     counted[name] = counted.get(name, MessageFloor()).sent(at=at)
-    if name in named:
-        named[name] = named[name].named()
+    _named(named, name=name)
+
+
+def _named(floors: dict[str, MessageFloor], *, name: str) -> None:
+    if name in floors:
+        floors[name] = floors[name].named()

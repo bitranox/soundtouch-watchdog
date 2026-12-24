@@ -8,7 +8,8 @@ its own, every other message shares the message floor, and a message moves only 
 restart's start message never delays an alert that falls due after it, and a serve restarted every
 minute still sends at most one start message an hour. The message floor is a whole-source total, on
 top of the per-key cooldown of the alert policy, which bounds each fault on its own but not their
-sum.
+sum. The daily Wi-Fi report has a limit of its own, one a day, and neither waits for the message
+floor nor restarts it (:mod:`~..application.floor_gate`).
 
 A message a floor holds back is not lost:
 

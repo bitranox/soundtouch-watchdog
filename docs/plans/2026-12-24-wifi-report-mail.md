@@ -166,9 +166,11 @@ Each was taken while planning, with its reason. MEASURED means a run settled it.
 21. **ntfy has its own switch class,** so a partly written `[watchdog.messages.ntfy]` table does not
     switch the report on there.
 22. **The page keeps its 600 px frame** (the mock-up had 640), because every other mail uses it.
-23. **The report starts the hourly message floor** like any message, so an alert that falls due in the
-    hour after 07:00 waits. This follows from the design's "hourly floor"; the documentation says
-    so. See "Questions for the owner".
+23. **The report has its own limit, one a day,** which `wifi_reported_day` already keeps, so it needs
+    no floor and no further state field. It passes a shut message floor; what else is due goes with
+    it and that message restarts the floor, the report alone does not. Built as a commit of its own
+    after Task 13: the code of Tasks 8, 9 and 13 below still shows the report behind the message
+    floor, and that commit replaces it.
 24. **The plan's own code was built and replayed by its author** in place of a dispatched run
     (Self-Review item 9 allows it); the record is at the end.
 
@@ -185,7 +187,7 @@ Verdicts: HANDLED (test), REFUSED (visible), ASSUMED (who confirms).
 | One report a day       | two days off, clock ahead, clock set back an hour                 | HANDLED, `test_wifi_report_due.py`                                                                                  |
 | One report a day       | sampling switched on again after weeks                            | HANDLED: one report at once, which may say `NO SAMPLES`                                                             |
 | One report a day       | delivered, then the state could not be written                    | HANDLED, `test_wifi_report_build.py`                                                                                |
-| One report a day       | the floor holds it                                                | HANDLED: kept in memory, built once                                                                                 |
+| One report a day       | a message went out shortly before                                 | HANDLED: the report does not wait, `test_serve_wifi_report.py`                                                      |
 | Delivery               | every notifier fails                                              | HANDLED: owed again with the next pass                                                                              |
 | Read                   | database locked, damaged, newer                                   | REFUSED: one warning a day; `wifi report` exits 2                                                                   |
 | Read                   | no database, no sample                                            | HANDLED: the report says so                                                                                         |
@@ -10659,9 +10661,9 @@ programs take omitted end tags and `bgcolor`; before it, the page was seen in Ch
 
 ## Questions for the owner
 
-1. **An alert may wait up to an hour after the report,** because every message starts the hourly
-   limit. Recommended: leave it. The alternative, a limit of its own for the report, makes two
-   mails within an hour possible and needs one more key in the state file.
+1. **Does the report share the hourly message limit?** Settled on 2026-12-24 as the owner was
+   recommended: it has a limit of its own, so an alert after it is sent at once and two mails within
+   an hour are possible. See decision 23.
 
 ## Build and replay record
 

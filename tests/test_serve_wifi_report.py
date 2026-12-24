@@ -38,7 +38,6 @@ from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSe
 from soundtouch_watchdog.application.wifi_report import WifiReporter, WifiReportPorts
 from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
-from soundtouch_watchdog.domain.floor import MessageFloor
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -179,15 +178,16 @@ def test_a_report_no_notifier_carries_is_not_built_and_no_day_is_kept(home_site:
     assert rig.stored().wifi_reported_day is None
 
 
-def test_the_hourly_floor_holds_the_report_and_it_is_built_once(home_site: FakeSite, tmp_path: Path) -> None:
-    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), min_interval_s=3 * HOUR)
-    floor = MessageFloor(last_sent_at=_utc(TODAY, 7) - 60)
-    rig.keep(wifi_reported_day=date(2026, 9, 26), message_floors={"email": floor})
-    rig.run(passes=5)
-    # Held at 07, 08 and 09; the floor opens a minute before the pass at 10.
-    assert rig.hours == ["28 10"]
-    assert rig.samples.opened == 1
+def test_the_report_neither_waits_for_the_message_an_hour_before_it_nor_holds_the_next_one(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 6), min_interval_s=3 * HOUR)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    # The first pass's summary goes out at 06 and shuts the message floor until 09.
+    rig.run(passes=3)
+    assert rig.hours == ["28 07"]
     assert rig.stored().wifi_reported_day == YESTERDAY
+    assert rig.stored().message_floors["email"].last_sent_at == _utc(TODAY, 6)
 
 
 def test_a_report_the_notifier_failed_to_take_is_sent_again_with_the_next_pass(
@@ -199,6 +199,7 @@ def test_a_report_the_notifier_failed_to_take_is_sent_again_with_the_next_pass(
     failing.on_send = _failing_from_the_report_on(failing, rig)
     rig.run(passes=3, notifier=failing)
     assert rig.hours == ["28 07", "28 08", "28 09"]
+    assert rig.samples.opened == 1
     assert rig.stored().wifi_reported_day == date(2026, 9, 26)
 
 

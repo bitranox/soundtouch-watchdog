@@ -11,7 +11,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `[watchdog.alerts] timezone`) each speaker's signal, dropouts, channels and access points of the last
   `report_days` (7) complete days, as charts in the HTML mail and as letters and a table in the plain
   text. `[watchdog.messages.<notifier>] wifi_report` switches it, on for email and off for ntfy. It
-  starts the hourly message limit like any message. While sampling is off nothing is built or sent.
+  has its own limit, one a day, so it never delays an alert. While sampling is off nothing is built or sent.
 - Access points in the report have the name the network gives their address, or the one you set in
   `[watchdog.wifi.access_points]`, which wins. `access_point_dns = false` switches the look-up off.
 - `soundtouch-watchdog wifi report [--days N | --since DATE] [--json]` prints the report of any stored

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import UTC
+
 import pytest
 from wifi_samples import report_of
 
+from soundtouch_watchdog.application.floor_gate import FloorKind, FloorPolicy, Floors, floors_after, gate
 from soundtouch_watchdog.domain.digest import Message
+from soundtouch_watchdog.domain.floor import MessageFloor
 from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.routing import (
     DueParts,
@@ -70,8 +74,54 @@ def test_a_report_due_that_nobody_carried_is_settled_like_any_other_part() -> No
     assert settled.wifi_report
 
 
-def test_a_report_the_hourly_floor_held_back_stays_owed_and_fails_nothing() -> None:
-    routed = {"email": Routed(message=ALERT, wifi_report=True)}
-    settled = settle(routed, taken=set(), due=DueParts(wifi_report=True), held={"email"})
-    assert not settled.wifi_report
-    assert settled.complete
+POLICY = FloorPolicy(interval_s=3600, site="home", tz=UTC)
+SHUT = MessageFloor(last_sent_at=1000)
+
+
+def _report_after(message: Message | None) -> dict[str, Routed]:
+    routed = Routed(message=message, corrupt=message is not None)
+    return {"email": with_routed_wifi_report(routed, switches=EVERYTHING, report=REPORT)}
+
+
+def test_the_report_goes_out_while_the_message_floor_is_shut_and_leaves_that_floor_as_it_was() -> None:
+    floors = Floors(messages={"email": SHUT}, starts={})
+    gated = gate(_report_after(None), floors, kind=FloorKind.MESSAGE, now=1060, policy=POLICY)
+    assert not gated.held
+    assert "Wi-Fi 2026-12-04" in gated.messages["email"].subject
+    after = floors_after(floors, gated, taken=["email"], at=1060, named=False)
+    assert dict(after.messages) == {"email": SHUT}
+
+
+def test_a_report_sent_alone_shuts_no_floor_for_the_alert_after_it() -> None:
+    floors = Floors(messages={}, starts={})
+    gated = gate(_report_after(None), floors, kind=FloorKind.MESSAGE, now=1060, policy=POLICY)
+    after = floors_after(floors, gated, taken=["email"], at=1060, named=False)
+    alert = gate({"email": Routed(message=ALERT)}, after, kind=FloorKind.MESSAGE, now=1061, policy=POLICY)
+    assert alert.messages == {"email": ALERT}
+
+
+def test_what_is_due_beside_the_report_goes_with_it_and_starts_the_message_floor() -> None:
+    floors = Floors(messages={"email": SHUT}, starts={})
+    gated = gate(_report_after(ALERT), floors, kind=FloorKind.MESSAGE, now=1060, policy=POLICY)
+    assert gated.messages["email"].body.startswith(ALERT.body)
+    after = floors_after(floors, gated, taken=["email"], at=1060, named=False)
+    assert dict(after.messages) == {"email": MessageFloor(last_sent_at=1060)}
+
+
+def test_a_report_sent_alone_names_what_both_floors_held_and_restarts_neither() -> None:
+    held = Floors(
+        messages={"email": SHUT.holding("passes fail", at=1010)},
+        starts={"email": SHUT.holding("started", at=1020)},
+    )
+    gated = gate(_report_after(None), held, kind=FloorKind.MESSAGE, now=1060, policy=POLICY)
+    assert "passes fail" in gated.messages["email"].body
+    assert "started" in gated.messages["email"].body
+    after = floors_after(held, gated, taken=["email"], at=1060, named=False)
+    assert dict(after.messages) == {"email": SHUT}
+    assert dict(after.starts) == {"email": SHUT}
+
+
+def test_a_report_not_taken_leaves_the_floors_and_what_they_hold() -> None:
+    held = Floors(messages={"email": SHUT.holding("passes fail", at=1010)}, starts={})
+    gated = gate(_report_after(None), held, kind=FloorKind.MESSAGE, now=1060, policy=POLICY)
+    assert floors_after(held, gated, taken=[], at=1060, named=False) == held

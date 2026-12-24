@@ -824,7 +824,7 @@ muted_kinds = ["unreachable"]
 time between two messages of one kind to one notifier, whatever is due. Each notifier keeps two
 floors of that interval:
 
-- The message floor holds every message but the start message: pass messages (alerts,
+- The message floor holds every message but the start message and the daily Wi-Fi report: pass messages (alerts,
   recoveries, the summary, notes, repair reports) and the failing-passes report. The cooldown
   bounds each fault on its own; this floor bounds their sum, so a speaker that drops off and comes
   back every pass, or passes that fail and complete in turn, reach each notifier at most once per
@@ -832,6 +832,10 @@ floors of that interval:
 - The start floor holds the start message only, whatever it carries (the time serve was not
   running, a corrupt notice, or both). A service manager restarting serve every minute sends each
   notifier at most one start message per interval.
+
+The daily Wi-Fi report has its own limit, one a day. It does not wait for the message floor, and an
+alert that falls due in the hour after it is sent at once. Whatever else is due when the report goes
+out is in the same message, which then counts against the message floor.
 
 A message counts against its own floor only: a restart (a deploy, `install-service`) does not
 delay an alert that falls due right after it, and an alert does not delay a start message. `0`
@@ -1505,7 +1509,7 @@ exclude = ["Speaker 2"]
 ### The daily Wi-Fi report
 
 While `enabled` is true, a report of the last `report_days` complete days goes out once a day, with
-the first message after `report_at` that the hourly limit lets through. `report_at` is read in
+the first pass at or after `report_at`. `report_at` is read in
 `[watchdog.alerts] timezone`, else in the host's own zone; a container without `TZ` runs in UTC, so
 name the zone there. The HTML mail draws, for each speaker, yesterday hour by hour, the whole window
 as a grid, the channels and access points it was on, and what happened; the plain text has the same
@@ -1514,8 +1518,8 @@ as letters and a table. The speaker with the most minutes without Wi-Fi yesterda
 - It comes even when all is well, and says in its subject when yesterday has no samples.
 - Switching sampling on sends no report about the past: the first one comes at the next `report_at`.
   After days without `serve`, one report comes, for yesterday.
-- Like every message it starts the hourly limit: an alert that falls due within the hour after it
-  waits for the rest of that hour. Choose `report_at` accordingly.
+- It has its own limit, one a day, apart from the hourly one: it neither waits for a message sent
+  shortly before nor delays an alert that falls due after it.
 - Large mail services cut a long mail off, so the page stays below 80,000 bytes: with many speakers
   in much trouble, those with the least keep a short card without charts. Their figures are in the
   plain text and in `wifi report`.

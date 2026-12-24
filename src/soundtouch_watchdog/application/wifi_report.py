@@ -212,8 +212,8 @@ class WifiOwed:
 class WifiReporter:
     """The daily report as ``serve``'s loop asks for it, on the loop's own thread.
 
-    The built report is kept until its day is settled, so an hour behind the message floor does
-    not read the samples again on every pass.
+    The built report is kept until its day is settled, so a report no notifier took is
+    sent again without reading the samples again on every pass.
     """
 
     def __init__(self, config: WifiReportConfig, ports: WifiReportPorts) -> None:

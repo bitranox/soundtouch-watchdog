@@ -188,6 +188,8 @@ class Routed:
         account_repairs: The account repair reports in it, by repair.
         wedge_repairs: The wedge repair reports in it, by press.
         wifi_report: It carries the daily Wi-Fi report.
+        wifi_report_alone: It carries that report and nothing else, so it does not count against
+            the message floor (:mod:`.floor`).
     """
 
     message: Message | None
@@ -200,6 +202,7 @@ class Routed:
     account_repairs: tuple[AccountRepairKey, ...] = ()
     wedge_repairs: tuple[WedgeRepairKey, ...] = ()
     wifi_report: bool = False
+    wifi_report_alone: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -412,7 +415,12 @@ def with_routed_wifi_report(routed: Routed, *, switches: NotifierSwitches, repor
     """
     if report is None or not switches.carries(MessagePart.WIFI_REPORT):
         return routed
-    return replace(routed, message=with_wifi_report(routed.message, report), wifi_report=True)
+    return replace(
+        routed,
+        message=with_wifi_report(routed.message, report),
+        wifi_report=True,
+        wifi_report_alone=routed.message is None,
+    )
 
 
 def settle(

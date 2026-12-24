@@ -485,9 +485,10 @@ unreachable keys, so a wifi-link alert that falls due in the same pass masks at 
 - It is owed from `report_at` (default `07:00`) in the message time zone (`alerts.timezone`, empty =
   the host's) each day, for the seven complete local days before that day, until a notifier that
   carries it took it. It rides the next pass message, as clock repair reports do: the first site
-  pass at or after 07:00 sends it, alone or with whatever else is due. The hourly floor (owner rule
-  2026-12-04) applies as to every message: if a message went out at 06:40, the report waits for the
-  floor and goes with the first message after 07:40.
+  pass at or after 07:00 sends it, alone or with whatever else is due. It has its own limit, one a day by
+  the day the state keeps, apart from the hourly floor (owner rule 2026-12-04): a message sent at
+  06:40 does not hold it, and an alert that falls due at 07:20 is sent at once. What else is due at
+  07:00 goes with it, and that message then starts the hourly floor.
 - What was delivered is recorded in `state.json` as the last reported day, by the same compare and
   mark the clock reports use, so the record of a delivery stays one write under the state lock. This
   is a new field in `state.json`; Q3 keeps the file where it is (see section 13, point 5).
@@ -804,12 +805,12 @@ yesterday come first, most lost first, then the weaker signal first. A speaker c
 
 The day table of 9.3 stays in the plain text and is not in the HTML mail.
 
-| Level     | Default limit  | Colour    |
-|-----------|----------------|-----------|
-| good      | -65 or better  | `#1f8a3b` |
-| fair      | -66 to -70     | `#f5c02c` |
-| weak      | -71 to -76     | `#ee7420` |
-| very weak | -77 or worse   | `#b3202a` |
+| Level     | Default limit | Colour    |
+|-----------|---------------|-----------|
+| good      | -65 or better | `#1f8a3b` |
+| fair      | -66 to -70    | `#f5c02c` |
+| weak      | -71 to -76    | `#ee7420` |
+| very weak | -77 or worse  | `#b3202a` |
 
 The limits are config keys, refused at load unless they fall in that order. The four steps were
 checked for colour-blind readers; a scale of five steps failed that check. Marks: a cross on black

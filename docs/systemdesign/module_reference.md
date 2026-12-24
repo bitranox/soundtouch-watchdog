@@ -135,7 +135,8 @@ graph LR
   sending through it; one that keeps failing becomes a `notifier-failing` finding sent through the
   others. **Trade-off:** the next pass, not a retry loop, sends what is still due.
 - **Decision:** each notifier has an hourly floor for the start message and another for every other
-  message; a held message's parts stay owed in the state. **Why:** a fault that loops or a service
+  message but the daily Wi-Fi report, which the day kept in the state limits to one a day; a held
+  message's parts stay owed in the state. **Why:** a fault that loops or a service
   restarted every minute must not turn into a message every pass. **Trade-off:** a message can wait
   up to the floor's interval; what it carried goes out with the next one, if still true.
 - **Decision:** a message is a markup-free document in the domain; plain text is the reference

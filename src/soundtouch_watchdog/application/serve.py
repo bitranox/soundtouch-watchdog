@@ -124,7 +124,8 @@ Every message above goes through an hourly floor first (owner rule 2026-12-04, :
 :mod:`~..domain.floor`). Each notifier has two: the start message (whatever it carries, the gap,
 a corrupt notice, or both) is gated by and moves only the start floor, every other message only
 the message floor. A notifier that took a message of a kind less than ``min_interval_s`` ago is
-sent nothing more of that kind, whatever loops, and a start never delays an alert. A held pass
+sent nothing more of that kind, whatever loops, and a start never delays an alert. The daily Wi-Fi
+report, one a day by the day the state keeps, passes that floor and does not move it. A held pass
 message keeps its parts owed (:func:`~..domain.routing.settle` with ``held``), so the next message
 carries what is still true; a held start message or failing report is named in the notifier's next
 message of either kind, or in a note of its own once its floor opens, which counts against that
