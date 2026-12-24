@@ -113,7 +113,8 @@ def _speaker_lines(speaker: SpeakerReport, report: WifiReport) -> list[str]:
     for day in newest_first:
         letters = "".join(_LETTERS[cell.state] for cell in day.cells)
         letters = f"{' ' * _hours_before(day)}{letters}".ljust(_USUAL_HOURS)
-        remarks = f"  {', '.join(day.remarks())}" if day.remarks() else ""
+        # The counts before it are of checks, as the legend says; the remarks are in minutes.
+        remarks = f" (in checks)  {', '.join(day.remarks())}" if day.remarks() else ""
         lines.append(
             f"  {day.window.day}  {letters}  lost {day.lost:<{lost}}  slow {day.silent:<{silent}}  {_links(day)}"
             f"{remarks}"

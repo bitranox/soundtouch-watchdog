@@ -57,8 +57,9 @@ Access points: 1c = ap-hall
 
 Speaker A
               0     6     12    18   23
-  2026-12-04  ..-.D...NCC.-----------?  lost 2  slow 1  links 1c@5300:10 1e@2437:1  no login 1 min, no samples 1426 min
-  2026-12-03  -----------------------.  lost 0  slow 0  links 1c@5300:1  no samples 1439 min
+  2026-12-04  ..-.D...NCC.-----------?  lost 2  slow 1  links 1c@5300:10 1e@2437:1 \
+(in checks)  no login 1 min, no samples 1426 min
+  2026-12-03  -----------------------.  lost 0  slow 0  links 1c@5300:1 (in checks)  no samples 1439 min
   events 2026-12-04:
     04:00-04:03 dropout, 2 of 4 minutes lost
     08:00 not reachable, 1 of 1 minutes without an answer
@@ -68,8 +69,8 @@ Speaker A
 
 Speaker B
               0     6     12    18   23
-  2026-12-04  ------------------------  lost 0  slow 0  links none  no samples 1440 min
-  2026-12-03  ------------.-----------  lost 0  slow 0  links 1f@5300:1  no samples 1439 min
+  2026-12-04  ------------------------  lost 0  slow 0  links none (in checks)  no samples 1440 min
+  2026-12-03  ------------.-----------  lost 0  slow 0  links 1f@5300:1 (in checks)  no samples 1439 min
 
 day         speaker    samples  median  weakest  lost  slow  nologin  tx_failed+  resets  links
 2026-12-04  Speaker A  14/1440  -60     -83      2     1     1        7           0       1c@5300:10 1e@2437:1
@@ -256,7 +257,7 @@ def test_the_text_tells_a_speaker_on_no_network_apart_and_explains_the_letter() 
     seen = [*_day(off_wifi)[:120], *_day(reading)[120:]]
     report = report_of({A: seen})
     lines = wifi_report_lines(report)
-    assert f"  {DAY}  WW{'.' * 22}  lost 0  slow 0  links 1c@5300:1320  not on Wi-Fi 120 min" in lines
+    assert f"  {DAY}  WW{'.' * 22}  lost 0  slow 0  links 1c@5300:1320 (in checks)  not on Wi-Fi 120 min" in lines
     assert "    00:00 answered while on no Wi-Fi, 120 minutes in all" in lines
     assert "        W not on Wi-Fi (it answered, and its radio is on no network)" in lines
     head, row = (line.split() for line in lines[-2:])
@@ -269,7 +270,11 @@ def test_the_text_tells_a_speaker_on_no_network_apart_and_explains_the_letter() 
 
 def test_an_ordinary_report_does_not_explain_what_it_does_not_have() -> None:
     text = "\n".join(wifi_report_lines(report_of({A: _day(reading)})))
-    assert not [words for words in ("not on Wi-Fi", "offwifi", "no Wi-Fi,", "check failed", "nocheck") if words in text]
+    assert not [
+        words
+        for words in ("not on Wi-Fi", "offwifi", "no Wi-Fi,", "check failed", "nocheck", "(in checks)")
+        if words in text
+    ]
 
 
 def test_a_check_that_failed_is_never_told_as_a_failed_login() -> None:
@@ -277,7 +282,7 @@ def test_a_check_that_failed_is_never_told_as_a_failed_login() -> None:
     lines = wifi_report_lines(report)
     [day] = [line for line in lines if line.startswith(f"  {DAY}  F")]
     assert day.startswith(f"  {DAY}  FF{'.' * 22}  lost 0  slow 0  ")
-    assert day.endswith("  check failed 120 min")
+    assert day.endswith(" (in checks)  check failed 120 min")
     assert "    00:00 the check failed: sh: iw: not found" in lines
     assert "        F check failed (it brought no usable answer, for another reason than a login)" in lines
     head, row = (line.split() for line in lines[-2:])
