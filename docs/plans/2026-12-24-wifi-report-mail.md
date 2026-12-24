@@ -208,10 +208,17 @@ Each was taken while planning, with its reason. MEASURED means a run settled it.
     that speaker (design 17.2, 17.5).
 29. **Fix round after the full review;** the code is right where it departs from the tasks above. The
     report costs no alert (decision 23): not when anything goes wrong while it is built or put into a
-    message, and not when a notifier refuses it. `wifi report --json` names an hour's state with words of its own, `not_on_wifi` and not
-    the words of the page, so the page can be reworded without breaking a reader. A device id that
-    stands in for a missing name is cleaned like a name. `knock` takes its port, so its test needs
-    neither root nor a skip.
+    message, and not when a notifier refuses it. `wifi report --json` names an hour's state with words
+    of its own, `not_on_wifi` and not the words of the page, so the page can be reworded without
+    breaking a reader. A device id that stands in for a missing name is cleaned like a name. `knock`
+    takes its port, so its test needs neither root nor a skip.
+30. **Second fix round after the full review;** the code is right where it departs from the tasks
+    above. The rest of a refused message goes out in the same pass, in what the first send left of
+    that notifier's own budget, so neither the pass deadline nor the stop time grows. It passes a shut
+    message floor as the refused message did, and restarts that floor once taken. No second send
+    follows a send that may have arrived: chosen over telling the alert twice (decision 23). The
+    look-up of access points sends one byte to each address. Switching sampling on makes the longest
+    stop 30 s longer and the least `site_pass_s` 30 s higher, and every page that states either says so.
 
 ## What each required behaviour gets when the world differs
 
