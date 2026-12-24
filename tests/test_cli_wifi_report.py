@@ -165,10 +165,10 @@ def test_the_envelope_tells_how_a_day_was_spent_in_minutes(cli_runner: CliRunner
     assert day["minutes"] == {"lost": 0, "not_reachable": 0, **trouble}
     assert (day["no_login_samples"], day["check_failed_samples"]) == (6, 3)
     assert (day["login_error"], day["check_error"]) == ("login refused", "sh: iw: not found")
-    assert day["hours"][1]["state"] == "check failed"
+    assert day["hours"][1]["state"] == "check_failed"
     assert (day["samples"], day["expected"], day["sample_intervals_s"]) == (280, 288, [300])
     assert (day["not_on_wifi_samples"], day["mostly_unknown"]) == (4, False)
-    assert day["hours"][0]["state"] == "not on wi-fi"
+    assert day["hours"][0]["state"] == "not_on_wifi"
 
 
 def test_every_count_of_the_envelope_says_whether_it_counts_minutes_or_samples(
