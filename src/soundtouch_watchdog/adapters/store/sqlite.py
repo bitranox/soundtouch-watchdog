@@ -30,7 +30,8 @@ creates a new one. A file that is only busy is no damage: it is left for the ope
 Memory: :meth:`WatchdogDb.write_round` holds the one round it is given and the readings of it that
 did not fit (at most one per whole-number column of each sample), :meth:`WatchdogDb.record_wifi_set`
 the one set; :meth:`WatchdogDb.wifi_speakers` and :meth:`WatchdogDb.device_ids` hold one entry per
-speaker, bounded by the speakers sampled within the retention window. Retention and vacuum run
+speaker, bounded by the speakers sampled within the retention window.
+:meth:`WatchdogDb.readings` holds one row at a time, whatever the span asked for. Retention and vacuum run
 inside SQLite and load nothing. SQLite's page cache is capped at 2 MB per connection
 (``cache_size=-2000``), and ``serve`` holds two at most: the sampler's, and a pass's while it writes
 the set. Nothing grows with the number of stored samples. On disk, the ``-wal`` may grow while a
@@ -47,7 +48,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Self, get_type_hints
+from typing import TYPE_CHECKING, Any, Final, Self, get_type_hints
 
 from ...domain.errors import (
     DatabaseMissingError,
@@ -66,10 +67,12 @@ from ...domain.wifi import (
     NetworkState,
     RoundWritten,
     Sample,
+    SshOutcome,
     StoredWifiSet,
     UnstoredReading,
     WifiSpeaker,
 )
+from ...domain.wifi_report import Reading, radio_link
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Mapping, Sequence
@@ -95,7 +98,7 @@ __all__ = [
 #: The database's file name in ``serve``'s state directory.
 DB_FILE_NAME = "watchdog.sqlite"
 
-#: The oldest SQLite the store runs on: the report's queries use window functions and ``FILTER``.
+#: The oldest SQLite the store is built for (design section 7.1).
 SQLITE_FLOOR: tuple[int, int, int] = (3, 30, 0)
 
 #: Schema version 1 (design section 7.2).
@@ -170,6 +173,11 @@ _SAMPLE_FIELDS = tuple(field.name for field in dataclasses.fields(Sample))
 _SQLITE_INTEGER = range(-(2**63), 2**63)
 #: The sample's whole-number readings, the numbers a speaker prints: a row may hold any of them absent.
 _INTEGER_READINGS = frozenset(name for name, hint in get_type_hints(Sample).items() if hint == int | None)
+#: One speaker's samples of a span in time order: a range of the primary key, so nothing is sorted.
+_READINGS = (
+    "SELECT ts, name, ip, reachable, ssh_outcome, bssid, freq_mhz, signal_dbm, tx_failed, error "
+    "FROM sample WHERE device_id = ? AND ts >= ? AND ts < ? ORDER BY ts"
+)
 _INSERT_SAMPLE = "INSERT OR IGNORE INTO sample VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 # seen_at is set on insert only because the column is NOT NULL; _MARK_SEEN stamps every entry's row.
 _UPSERT_SPEAKER = (
@@ -509,6 +517,22 @@ def _parsed_speaker(row: tuple[object, ...]) -> WifiSpeaker | None:
         return None
 
 
+def _reading(row: tuple[Any, ...]) -> Reading:
+    """One row of :data:`_READINGS`; the schema's CHECK keeps the outcome one of the known ones."""
+    ts, name, ip, reachable, outcome, bssid, freq_mhz, signal_dbm, tx_failed, error = row
+    return Reading(
+        ts=ts,
+        name=name,
+        ip=ip,
+        reachable=bool(reachable),
+        outcome=SshOutcome(outcome),
+        link=radio_link(bssid, freq_mhz),
+        signal_dbm=signal_dbm,
+        tx_failed=tx_failed,
+        error=error,
+    )
+
+
 def _record_entry(connection: sqlite3.Connection, entry: WifiSetEntry, *, read_at: int) -> None:
     """Write one speaker's line of the set, as its state says."""
     address = entry.address.text
@@ -679,6 +703,28 @@ class WatchdogDb:
         with _translated():
             rows = self._connection.execute(_DEVICE_IDS)
             return tuple(str(row[0]) for row in rows)
+
+    def readings(self, device_id: str, *, since: int, until: int) -> Generator[Reading]:
+        """Read one speaker's samples of a span, oldest first, one row at a time.
+
+        The read runs while the caller iterates and keeps its snapshot of the file until the caller
+        is done, which holds back the ``-wal`` checkpoint: a caller finishes one speaker before it
+        does anything slow.
+
+        Args:
+            device_id: The speaker.
+            since: The first minute wanted, epoch seconds.
+            until: The first minute no longer wanted.
+
+        Yields:
+            What the daily report takes from each sample.
+
+        Raises:
+            WifiStoreError: The read was refused, at its start or on a later row.
+        """
+        with _translated():
+            for row in self._connection.execute(_READINGS, (device_id, since, until)):
+                yield _reading(row)
 
     def wifi_speakers(self) -> StoredWifiSet:
         """Read the speakers the set marks Wi-Fi, parsed through the domain's address and interface.

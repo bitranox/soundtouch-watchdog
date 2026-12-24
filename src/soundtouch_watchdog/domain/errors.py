@@ -494,22 +494,19 @@ def _dotted(version: tuple[int, ...]) -> str:
 class SqliteTooOldError(Exception):
     """The SQLite library this Python links is older than the oldest the Wi-Fi store runs on.
 
-    The report's queries use window functions and ``FILTER``, which SQLite 3.30 brought.
-
     Attributes:
         found: The linked library's version.
         floor: The oldest version the store runs on.
 
     Example:
         >>> str(SqliteTooOldError((3, 29, 9), floor=(3, 30, 0)))
-        'SQLite 3.29.9 is linked, but the Wi-Fi store needs SQLite 3.30.0 or newer (window functions, FILTER)'
+        'SQLite 3.29.9 is linked, but the Wi-Fi store needs SQLite 3.30.0 or newer'
     """
 
     def __init__(self, found: tuple[int, int, int], *, floor: tuple[int, int, int]) -> None:
         """Name both versions in the message."""
         super().__init__(
-            f"SQLite {_dotted(found)} is linked, but the Wi-Fi store needs SQLite {_dotted(floor)} or newer "
-            "(window functions, FILTER)"
+            f"SQLite {_dotted(found)} is linked, but the Wi-Fi store needs SQLite {_dotted(floor)} or newer"
         )
         self.found = found
         self.floor = floor

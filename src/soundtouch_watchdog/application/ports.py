@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from contextlib import AbstractContextManager
     from pathlib import Path
 
@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from ..domain.repair_types import AdoptAttempt, RepairWrite
     from ..domain.wedge_repair import PressAttempt
     from ..domain.wifi import RoundWritten, Sample, StoredWifiSet, WifiSetEntry, WifiSpeaker
+    from ..domain.wifi_report import Reading
     from .accept import AcceptOutcome, AcceptRequest
     from .install_ports import InstallPorts
     from .release_speaker import ReleaseOutcome, ReleaseRequest
@@ -439,6 +440,40 @@ class StateStore(Protocol):
             StateFileCorruptError: The file is corrupt.
         """
         ...
+
+
+class SampleReader(Protocol):
+    """The stored samples as the daily Wi-Fi report reads them."""
+
+    def device_ids(self) -> tuple[str, ...]:
+        """The speakers that have samples.
+
+        Raises:
+            WifiStoreError: The read was refused.
+        """
+        ...
+
+    def readings(self, device_id: str, *, since: int, until: int) -> Iterator[Reading]:
+        """One speaker's samples from ``since`` up to but not including ``until``, oldest first, one at a time.
+
+        Raises:
+            WifiStoreError: The read was refused, at its start or on a later row.
+        """
+        ...
+
+
+class OpenSamples(Protocol):
+    """Open the stored samples for reading; nothing is created or migrated.
+
+    Raises:
+        DatabaseMissingError: No sample was ever stored.
+        DatabaseNewerError: A newer release wrote the file.
+        DatabaseOlderError: ``serve`` has not migrated the file yet.
+        SqliteTooOldError: The linked SQLite is older than the store's floor.
+        WifiStoreError: The database refused the open.
+    """
+
+    def __call__(self) -> AbstractContextManager[SampleReader]: ...
 
 
 class ProbeStateAccess(Protocol):

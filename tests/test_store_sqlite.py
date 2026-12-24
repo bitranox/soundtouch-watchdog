@@ -50,12 +50,13 @@ from soundtouch_watchdog.domain.wifi import (
     WifiSetEntry,
     WifiSpeaker,
 )
+from soundtouch_watchdog.domain.wifi_report import Link, Reading
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from soundtouch_watchdog.application.ports import SamplerStore, SampleSink, WifiSetStore
+    from soundtouch_watchdog.application.ports import SampleReader, SamplerStore, SampleSink, WifiSetStore
 
 pytestmark = pytest.mark.os_linux
 
@@ -784,6 +785,65 @@ def test_vacuum_returns_every_free_page_after_a_large_delete(tmp_path: Path) -> 
     assert isinstance(freed, int)
     assert freed > 10
     assert left == 0
+
+
+# ------------------------------------------------------------------------------------ report reads
+
+
+def test_readings_gives_one_speakers_span_in_time_order_with_its_end_left_out(tmp_path: Path) -> None:
+    path = _db_path(tmp_path)
+    with _open(path) as db:
+        for ts in (MINUTE + 180, MINUTE, MINUTE + 60, MINUTE + 120):
+            db.write_round([_sample(SPEAKER_1, ts), _sample(SPEAKER_2, ts)])
+    reader: SampleReader = _open(path, read_only=True)
+    with reader:
+        read = list(reader.readings(SPEAKER_1, since=MINUTE + 60, until=MINUTE + 180))
+    assert [reading.ts for reading in read] == [MINUTE + 60, MINUTE + 120]
+    assert read[0] == Reading(
+        ts=MINUTE + 60,
+        name="Speaker 1",
+        ip="192.0.2.5",
+        reachable=True,
+        outcome=SshOutcome.OK,
+        link=Link("f0:f0:00:00:00:1f", 5300),
+        signal_dbm=-61,
+        tx_failed=1,
+        error=None,
+    )
+
+
+def test_readings_of_a_lost_minute_has_no_link_and_keeps_its_error(tmp_path: Path) -> None:
+    path = _db_path(tmp_path)
+    lost = _sample(
+        reachable=False, ssh_outcome=SshOutcome.LOST, connected=None, bssid=None, freq_mhz=None, signal_dbm=None,
+        tx_failed=None, error="timed out",
+    )  # fmt: skip
+    with _open(path) as db:
+        db.write_round([lost])
+        [read] = db.readings(SPEAKER_1, since=0, until=NOW * 2)
+    assert (read.reachable, read.outcome, read.link, read.signal_dbm) == (False, SshOutcome.LOST, None, None)
+    assert (read.tx_failed, read.error) == (None, "timed out")
+
+
+def test_a_refusal_in_the_middle_of_readings_is_the_stores_error(tmp_path: Path) -> None:
+    path = _db_path(tmp_path)
+    with _open(path) as db:
+        for start in range(0, 6000, 500):
+            db.write_round([_sample(ts=MINUTE + 60 * (start + i), error="x" * 190) for i in range(500)])
+        db.vacuum()
+    # Past the first pages: the read starts well and meets the damage on a later row.
+    size = path.stat().st_size
+    with path.open("r+b") as file:
+        file.seek(size // 2)
+        file.write(b"\xff" * (size // 4))
+    with _open(path, read_only=True) as db:
+        rows = db.readings(SPEAKER_1, since=0, until=NOW * 2)
+        next(rows)
+        with pytest.raises(_REFUSALS) as refused:
+            for _ in rows:
+                pass
+    assert isinstance(refused.value, WifiStoreError)
+    assert refused.value.fault is StoreFault.DAMAGED
 
 
 # ---------------------------------------------------------------------------------------- Wi-Fi set

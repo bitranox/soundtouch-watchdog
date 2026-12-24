@@ -41,6 +41,7 @@ __all__ = [
     "by_clock_hour",
     "coarser_runs",
     "day_windows",
+    "radio_link",
 ]
 
 _CLOCK_HOURS = 24
@@ -156,6 +157,31 @@ class Link:
             ['2.4 GHz', '5 GHz', '6 GHz']
         """
         return next(name for lowest, _, name in _BANDS if self.freq_mhz >= lowest)
+
+
+#: The frequencies a speaker's radio can be on, all three bands with room to spare.
+_FREQUENCIES_MHZ = range(2400, 7200)
+
+
+def radio_link(bssid: str | None, freq_mhz: int | None) -> Link | None:
+    """The radio two stored columns name, or ``None`` when they name none.
+
+    Args:
+        bssid: The radio address, when the speaker gave one.
+        freq_mhz: The frequency, when the speaker gave one.
+
+    Returns:
+        The radio; ``None`` when either is missing or the frequency is no Wi-Fi channel's.
+
+    Examples:
+        >>> radio_link("00:00:5E:00:53:1F", 5300)
+        Link(bssid='00:00:5e:00:53:1f', freq_mhz=5300)
+        >>> radio_link("00:00:5E:00:53:1F", 0) is None
+        True
+    """
+    if not bssid or freq_mhz is None or freq_mhz not in _FREQUENCIES_MHZ:
+        return None
+    return Link(bssid.lower(), freq_mhz)
 
 
 #: Every link past the number the fold tells apart for one speaker.
