@@ -96,6 +96,14 @@ class Rig:
         loop.run(ClockedStop(self.clock, waits=passes - 1))
         return told
 
+    def restart(self, *, at: int, passes: int, wifi: WifiSettings | None = None) -> None:
+        """Start serve anew on the same state with its clock at ``at``, and ``wifi`` settings changed meanwhile."""
+        self.clock = FakeClock(at)
+        self.store = FileStateStore(state_file(self.settings.state), clock=self.clock, create=True)
+        if wifi is not None:
+            self.settings = self.settings.model_copy(update={"wifi": wifi})
+        self.run(passes=passes)
+
     def keep(self, **changed: Any) -> None:
         """Change the stored state before the loop starts."""
         with self.store.lock():
@@ -157,6 +165,29 @@ def test_after_two_days_without_serve_one_report_comes_at_once(home_site: FakeSi
     rig.run(passes=5)
     assert rig.hours == ["28 09"]
     assert "Wi-Fi 2026-09-27" in rig.reports[0][1]
+
+
+def test_report_at_moved_later_the_same_day_does_not_send_that_day_s_report_again(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7))
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    rig.run(passes=1)
+    rig.restart(at=_utc(TODAY, 8), passes=1, wifi=WifiSettings(enabled=True, report_at="09:00"))
+    rig.restart(at=_utc(TODAY, 9), passes=1)
+    assert rig.hours == ["28 07"]
+
+
+def test_a_clock_some_hours_behind_after_a_restart_does_not_send_the_report_again(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7))
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    rig.run(passes=1)
+    rig.restart(at=_utc(TODAY, 5), passes=1)
+    rig.restart(at=_utc(TODAY, 10), passes=2)
+    assert rig.hours == ["28 07"]
+    assert rig.stored().wifi_reported_day == YESTERDAY
 
 
 def test_while_sampling_is_off_three_days_owe_nothing_and_leave_the_state_as_it_was(

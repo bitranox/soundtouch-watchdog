@@ -4,8 +4,12 @@ A report covers the complete local days up to yesterday. It is due from ``report
 delivered report settles its day and every day before it: after days without one, only the latest is
 sent. The state keeps the last day settled. Without one (sampling was just switched on), the latest
 day already due counts as settled and nothing is sent, so the first report comes at the next
-``report_at``. A record ahead of that day was made while the host's clock ran ahead; it is taken
-back the same way, or no report would come until the clock caught up with it.
+``report_at``.
+
+A settled day stays settled when its time of day comes again: ``report_at`` or the time zone moved
+later the same day, or a clock that was some hours behind and is set right. Only a record later than
+yesterday was made while the host's clock ran ahead, since no report covers a day that is not over;
+it is taken back like a missing one, or no report would come until the clock caught up with it.
 """
 
 from __future__ import annotations
@@ -50,10 +54,13 @@ class ReportTime:
             >>> str(ReportTime(time(7), UTC).latest(noon)), str(ReportTime(time(13), UTC).latest(noon))
             ('2026-12-04', '2026-12-03')
         """
-        today = datetime.fromtimestamp(now, tz=self.tz).date()
+        today = self._today(now)
         # As a moment, not as a wall time: on the day the clock is set back an hour comes twice.
         opens = datetime.combine(today, self.at, tzinfo=self.tz).timestamp()
         return today - timedelta(days=1 if now >= opens else 2)
+
+    def _today(self, now: int) -> date:
+        return datetime.fromtimestamp(now, tz=self.tz).date()
 
     def due(self, settled: date | None, *, now: int) -> ReportDue:
         """What is owed at ``now``.
@@ -75,8 +82,11 @@ class ReportTime:
             ReportDue(day=None, settle=datetime.date(2026, 12, 4))
             >>> seven.due(date(2026, 12, 4), now=noon)
             ReportDue(day=None, settle=None)
+            >>> ReportTime(time(13), UTC).due(date(2026, 12, 4), now=noon)
+            ReportDue(day=None, settle=None)
         """
         latest = self.latest(now)
-        if settled is None or settled > latest:
+        yesterday = self._today(now) - timedelta(days=1)
+        if settled is None or settled > yesterday:
             return ReportDue(settle=latest)
         return ReportDue(day=latest) if settled < latest else ReportDue()

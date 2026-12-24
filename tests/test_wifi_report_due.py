@@ -91,6 +91,27 @@ def test_a_record_from_a_clock_that_ran_ahead_is_taken_back_without_a_report() -
     assert SEVEN.due(date(2027, 6, 1), now=now) == ReportDue(settle=date(2026, 12, 4))
 
 
+@pytest.mark.parametrize(
+    ("report_at", "clock"),
+    [
+        pytest.param(time(9), "08:00", id="report_at moved from 07:00 to 09:00"),
+        pytest.param(time(7), "05:00", id="the clock some hours behind after a restart"),
+    ],
+)
+def test_a_day_already_reported_stays_settled_before_its_time_comes_again(report_at: time, clock: str) -> None:
+    day = date(2026, 12, 5)
+    due = ReportTime(report_at, VIENNA)
+    yesterday = date(2026, 12, 4)
+    assert due.due(yesterday, now=_at(day, clock)) == ReportDue()
+    assert due.due(yesterday, now=_at(day, "10:00")) == ReportDue()
+
+
+@pytest.mark.parametrize(("clock", "taken_back_to"), [("05:00", 3), ("11:00", 4)])
+def test_a_record_from_a_clock_one_day_ahead_is_taken_back(clock: str, taken_back_to: int) -> None:
+    today = date(2026, 12, 5)
+    assert SEVEN.due(today, now=_at(today, clock)) == ReportDue(settle=date(2026, 12, taken_back_to))
+
+
 # --- the state ----------------------------------------------------------------------------------
 
 
