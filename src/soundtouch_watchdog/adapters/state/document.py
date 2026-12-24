@@ -13,10 +13,11 @@ under by a default is schema v2.
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr, model_validator
+from pydantic import BaseModel, Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
 
 from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses, FirstPassSummary, StoredState
 from soundtouch_watchdog.domain.account_repair import (
@@ -381,12 +382,15 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
     db_corrupt_notice: CorruptNoticeDoc | None = None
     # A file saved before the start message had a floor of its own has none: every start floor is open.
     start_floors: dict[str, MessageFloorDoc] = Field(default_factory=lambda: {})
+    # A file saved before the daily Wi-Fi report existed has none: no day was settled.
+    wifi_reported_day: date | None = None
 
     def saved_form(self) -> dict[str, Any]:
         """The JSON object the state file holds for this document.
 
         ``db_corrupt_notice`` is left out while no damaged database waits to be reported,
-        ``start_floors`` while no notifier was sent or held a start message,
+        ``start_floors`` while no notifier was sent or held a start message, ``wifi_reported_day``
+        while no pass ever ran with Wi-Fi sampling on,
         ``account_repairs`` while it holds nothing, its ``wedges`` while no speaker was pressed,
         its ``presence`` while the short repair keeps none, a record's ``kind`` while it is
         ``account-short`` and its ``not_held`` while it names no speaker, and the ``ahead`` of a
@@ -410,11 +414,23 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
         left_out: dict[str, Any] = {"db_corrupt_notice": True} if self.db_corrupt_notice is None else {}
         if not self.start_floors:
             left_out["start_floors"] = True
+        if self.wifi_reported_day is None:
+            left_out["wifi_reported_day"] = True
         left_out["clock_repairs"] = {
             device_id: {"ahead"} for device_id, doc in self.clock_repairs.items() if doc.ahead is None
         }
         left_out["account_repairs"] = _repairs_left_out(self.account_repairs)
         return self.model_dump(mode="json", exclude=left_out)
+
+    @field_validator("wifi_reported_day", mode="before")
+    @classmethod
+    def _a_day_as_written(cls, value: object) -> object:
+        # A plain date field also takes a number of days or seconds, which this file never holds.
+        if value is None or isinstance(value, date):
+            return value
+        if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+            raise ValueError('must be a day as "YYYY-MM-DD"')
+        return date.fromisoformat(value)
 
     @model_validator(mode="after")
     def _one_record_per_key(self) -> StateDocument:
@@ -491,6 +507,7 @@ def document_of(state: StoredState) -> StateDocument:
         account_repairs=_account_repairs_doc(state.account_repairs),
         db_corrupt_notice=_notice_doc(state.db_corrupt_notice),
         start_floors={name: _floor_doc(floor) for name, floor in state.start_floors.items()},
+        wifi_reported_day=state.wifi_reported_day,
     )
 
 
@@ -528,6 +545,7 @@ def state_of(document: StateDocument) -> StoredState:
         start_floors={name: _floor(doc) for name, doc in document.start_floors.items()},
         account_repairs=_account_repairs(document.account_repairs),
         db_corrupt_notice=_notice(document.db_corrupt_notice),
+        wifi_reported_day=document.wifi_reported_day,
     )
 
 

@@ -10,6 +10,7 @@ import tempfile
 import threading
 import typing
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -209,6 +210,7 @@ def _rich_state() -> StoredState:
         },
         start_floors={"email": MessageFloor(last_sent_at=1650).holding("[home] soundtouch-watchdog: started", at=1710)},
         account_repairs=ACCOUNT_REPAIRS,
+        wifi_reported_day=date(2026, 12, 4),
     )
 
 
@@ -564,10 +566,16 @@ _PREVIOUS_BUILD_KEYS = frozenset(
 
 @pytest.mark.parametrize(
     "state",
-    # No damaged database waits either: its key is written only while one does.
+    # No damaged database waits and no Wi-Fi report was settled: their keys are written only then.
     [
         StoredState.fresh(),
-        replace(_rich_state(), account_repairs=AccountRepairs.empty(), db_corrupt_notice=None, start_floors={}),
+        replace(
+            _rich_state(),
+            account_repairs=AccountRepairs.empty(),
+            db_corrupt_notice=None,
+            start_floors={},
+            wifi_reported_day=None,
+        ),
     ],
     ids=["fresh", "every-other-shape"],
 )

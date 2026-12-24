@@ -17,6 +17,7 @@ from ..domain.watch import WatchState
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from datetime import date
     from pathlib import Path
 
     from ..domain.clock_repair import ClockRepairRecord
@@ -235,6 +236,9 @@ class StoredState:
         db_corrupt_notice: A damaged Wi-Fi sample database ``serve``'s start moved aside, which
             the next delivered message must report; cleared like ``corrupt_notice``, by the same
             :meth:`notices_delivered`.
+        wifi_reported_day: The last day whose daily Wi-Fi report is settled
+            (:mod:`~..domain.wifi_report_due`); ``None`` until a pass ran with sampling on. Changed
+            only by :meth:`wifi_reported`.
     """
 
     watch: WatchState
@@ -249,6 +253,7 @@ class StoredState:
     start_floors: Mapping[str, MessageFloor]
     account_repairs: AccountRepairs
     db_corrupt_notice: CorruptNotice | None
+    wifi_reported_day: date | None
 
     def __post_init__(self) -> None:
         """Freeze the mappings: a caller editing its dict afterwards must not change the state."""
@@ -277,6 +282,7 @@ class StoredState:
             start_floors={},
             account_repairs=AccountRepairs.empty(),
             db_corrupt_notice=None,
+            wifi_reported_day=None,
         )
 
     @property
@@ -319,6 +325,26 @@ class StoredState:
         if delivered.database is not None and state.db_corrupt_notice == delivered.database:
             state = dataclasses.replace(state, db_corrupt_notice=None)
         return state
+
+    def wifi_reported(self, day: date, *, after: date | None) -> StoredState:
+        """This state with ``day``'s Wi-Fi report settled, if it still holds the day the pass read.
+
+        Args:
+            day: The day now settled.
+            after: The day the state held when the pass decided.
+
+        Returns:
+            The state with the day recorded, or this state unchanged.
+
+        Examples:
+            >>> from datetime import date
+            >>> state = StoredState.fresh().wifi_reported(date(2026, 12, 4), after=None)
+            >>> state.wifi_reported(date(2026, 12, 5), after=None) == state
+            True
+        """
+        if self.wifi_reported_day != after:
+            return self
+        return dataclasses.replace(self, wifi_reported_day=day)
 
     def first_pass_summary_delivered(self, *, due_since: int) -> StoredState:
         """This state with the first-pass summary settled, if it is the one a message delivered.
