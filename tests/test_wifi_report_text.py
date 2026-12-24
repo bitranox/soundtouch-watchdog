@@ -144,7 +144,7 @@ def test_a_window_without_any_sample_asks_whether_sampling_runs() -> None:
 
 def test_the_report_alone_names_each_speaker_by_name_with_its_figures() -> None:
     message = with_wifi_report(None, _golden_report())
-    headline = "Wi-Fi 2026-12-04: Speaker A lost 2 slow 1, Speaker B lost 0 slow 0"
+    headline = "Wi-Fi 2026-12-04: Speaker A lost 2 slow 1, Speaker B no samples"
     assert message.subject == f"[home] soundtouch-watchdog: {headline}"
     assert message.body == "\n".join(wifi_report_lines(_golden_report()))
     assert not message.urgent
@@ -158,7 +158,7 @@ def test_the_report_follows_a_message_and_keeps_its_urgency(*, urgent: bool) -> 
     document = Document(title="s", summary=Summary(site="home", alerts=1), blocks=(Note(("x",)),))
     first = Message(subject="s", body=render_text(document), urgent=urgent, document=document)
     both = with_wifi_report(first, _golden_report())
-    assert both.subject == "s; Wi-Fi 2026-12-04: Speaker A lost 2 slow 1, Speaker B lost 0 slow 0"
+    assert both.subject == "s; Wi-Fi 2026-12-04: Speaker A lost 2 slow 1, Speaker B no samples"
     assert both.body.startswith("x\n\nWi-Fi per speaker and day on home")
     assert both.urgent is urgent
 
@@ -169,6 +169,24 @@ def test_a_day_without_a_sample_says_so_although_the_window_has_some() -> None:
     assert message.document is not None
     assert message.document.summary.notes == ("Wi-Fi report: no samples yesterday",)
     assert "2026-12-03  ------------.-----------" in message.body
+
+
+def test_a_subject_names_the_speakers_in_trouble_before_the_healthy_ones_it_cuts() -> None:
+    crowd = {f"F0F0000001{i:02d}": [reading(at("08:00"), name=f"Attic {i:02d}")] for i in range(12)}
+    seen = {
+        **crowd,
+        A: [silent(at("08:00") + 60 * minute) for minute in range(20)],
+        B: [replace(lost(at("08:00")), name="Workshop")],
+    }
+    subject = with_wifi_report(None, report_of(seen)).subject
+    assert "Wi-Fi 2026-12-04: Workshop lost 1 slow 0, Speaker A lost 0 slow 20, Attic 00 lost 0 slow 0" in subject
+    assert subject.endswith(", +6 more")
+
+
+def test_a_subject_counts_minutes_as_the_page_does() -> None:
+    seen = [*(lost(at(f"08:{minute:02d}")) for minute in range(0, 60, 5)), silent(at("09:00"))]
+    subject = with_wifi_report(None, report_of({A: seen}, interval_s=300)).subject
+    assert subject.endswith("Speaker A lost 60 slow 5")
 
 
 def test_a_subject_names_eight_speakers_with_short_names_and_counts_the_rest() -> None:

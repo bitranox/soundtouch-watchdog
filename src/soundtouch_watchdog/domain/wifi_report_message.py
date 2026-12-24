@@ -11,7 +11,7 @@ from .message_part import MessagePart
 from .text import clip, plural
 
 if TYPE_CHECKING:
-    from .wifi_report import WifiReport
+    from .wifi_report import SpeakerReport, WifiReport
 
 __all__ = ["with_wifi_report"]
 
@@ -56,10 +56,17 @@ def with_wifi_report(message: Message | None, report: WifiReport) -> Message:
 def _figures(report: WifiReport) -> str:
     if not report.sampled:
         return "NO SAMPLES - is sampling running?"
-    speakers = sorted(report.speakers, key=lambda speaker: (speaker.name, speaker.device_id))
-    told = [f"{clip(s.name, _NAME_CHARS)} lost {s.last_day.lost} slow {s.last_day.silent}" for s in speakers[:_NAMED]]
-    more = len(speakers) - len(told)
+    # In the page's order, so the ones cut are never those in most trouble.
+    told = [_speaker_figures(speaker, report) for speaker in report.speakers[:_NAMED]]
+    more = len(report.speakers) - len(told)
     return ", ".join([*told, *([f"+{more} more"] if more else [])])
+
+
+def _speaker_figures(speaker: SpeakerReport, report: WifiReport) -> str:
+    day, name = speaker.last_day, clip(speaker.name, _NAME_CHARS)
+    if not day.samples:
+        return f"{name} no samples"
+    return f"{name} lost {report.minutes(day.lost)} slow {report.minutes(day.silent)}"
 
 
 def _note(report: WifiReport) -> str:
