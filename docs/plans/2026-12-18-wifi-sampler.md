@@ -368,7 +368,10 @@ Task 6's self-check (D-30), the failure-modes review Tasks 5, 8, 11 and 12 (D-32
   stand-in `ssh` and `ssh-keygen` programs, the doubles of `adapters/memory`; a battery per task,
   149 arms in all, every one killed by an assertion (see "Build and replay record").
 
-### M3: the daily report (to be detailed after CP-2)
+### M3: the daily report (detailed in `2026-12-24-wifi-report-mail.md`)
+
+The tasks, the code and the decisions are in that plan, which follows section 17 of the design for the
+HTML mail. Where it departs from the outline below, that plan holds; it names each departure.
 
 - **Domain** `domain/wifi_report.py`: per speaker and local day, a `DayRow` (samples and the day's
   expected count from its real length, lost, slow, no login, `tx_failed` growth summed across
