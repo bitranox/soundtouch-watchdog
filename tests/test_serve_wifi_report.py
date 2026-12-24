@@ -7,6 +7,7 @@ fake clock, one an hour, and the samples come from memory.
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
 import logging
 import smtplib
@@ -230,6 +231,46 @@ def test_while_sampling_is_off_three_days_owe_nothing_and_leave_the_state_as_it_
     assert rig.reports == []
     assert rig.samples.opened == 0
     assert "wifi_reported_day" not in json.loads(rig.store.path.read_text(encoding="utf-8"))
+
+
+def test_a_site_that_ran_without_sampling_gets_its_first_report_the_morning_after_it_is_on(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7))
+    # An alert waits for confirmation throughout (the monotonic clock stands still): look at it once an hour.
+    alerts = rig.settings.alerts.model_copy(update={"confirm_hold_s": HOUR})
+    rig.settings = rig.settings.model_copy(update={"alerts": alerts})
+    rig.run(passes=3, sampling=False)
+    assert rig.stored().wifi_reported_day is None
+    # Nothing else is due in these passes, so the day alone is what gets the state written.
+    rig.run(passes=48)
+    assert rig.hours == ["29 07", "30 07"]
+
+
+class _FullDiskAfterTheReport(FileStateStore):
+    """The real store on a disk that is full for the first ``fails`` saves after the report went out."""
+
+    rig: Rig
+    fails: int = 2
+
+    def save(self, state: StoredState) -> None:
+        if self.rig.reports and self.fails:
+            self.fails -= 1
+            raise OSError(errno.ENOSPC, "No space left on device")
+        super().save(state)
+
+
+def test_a_report_whose_day_could_not_be_saved_is_not_sent_again(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7))
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    disk = _FullDiskAfterTheReport(rig.store.path, clock=rig.clock, create=True)
+    disk.rig = rig
+    rig.store = disk
+    rig.run(passes=5)
+    assert disk.fails == 0
+    assert rig.hours == ["28 07"]
+    assert rig.samples.opened == 1
+    assert rig.stored().wifi_reported_day == YESTERDAY
 
 
 def test_a_report_no_notifier_carries_is_not_built_and_no_day_is_kept(home_site: FakeSite, tmp_path: Path) -> None:

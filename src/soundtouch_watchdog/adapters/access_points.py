@@ -193,10 +193,10 @@ def _address(text: str) -> IPv4Address:
     return IPv4Address(_number(text).to_bytes(4, sys.byteorder))
 
 
-def knock(addresses: Sequence[str]) -> None:
-    """Send one byte to the discard port of each address, waiting for nothing and nobody."""
+def knock(addresses: Sequence[str], *, port: int = _DISCARD) -> None:
+    """Send one byte to ``port`` of each address, waiting for nothing and nobody."""
     for address in addresses:
         # A socket each: datagrams waiting for an address to answer fill one socket's buffer.
         with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
             sender.settimeout(0)
-            sender.sendto(b"\0", (address, _DISCARD))
+            sender.sendto(b"\0", (address, port))

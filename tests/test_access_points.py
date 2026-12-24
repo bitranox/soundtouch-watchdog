@@ -5,8 +5,10 @@ from __future__ import annotations
 import socket
 import sys
 import time
+from contextlib import contextmanager
+from pathlib import Path
 from threading import Event
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import pytest
 
@@ -14,8 +16,7 @@ from soundtouch_watchdog.adapters.access_points import NetworkNames, knock, own_
 from soundtouch_watchdog.domain.access_point import Neighbour, first_label, owner_of
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-    from pathlib import Path
+    from collections.abc import Callable, Generator, Sequence
 
 RADIO = "00:00:5e:00:53:1f"
 ARP_HEAD = "IP address       HW type     Flags       HW address            Mask     Device\n"
@@ -192,30 +193,60 @@ def test_a_name_service_that_hangs_costs_the_budget_and_keeps_what_was_found(tmp
     assert found == {"00:00:5e:00:53:1c": "ap-hall"}
 
 
-@pytest.mark.os_linux
-def test_a_knock_is_one_datagram_and_an_unreachable_address_does_not_stop_it() -> None:
+# --- what the host itself does ------------------------------------------------------------------
+
+
+@contextmanager
+def _refusing(event: str, refusal: Callable[[], Exception]) -> Generator[list[Any]]:
+    """Every ``event`` of the interpreter fails before it happens; yields the last argument of each."""
+    refused: list[Any] = []
+    active = True
+
+    def hook(name: str, args: tuple[Any, ...]) -> None:
+        if active and name == event:
+            refused.append(args[-1])
+            raise refusal()
+
+    # An audit hook cannot be taken out again, so it is switched off.
+    sys.addaudithook(hook)
+    try:
+        yield refused
+    finally:
+        active = False
+
+
+def test_a_knock_is_one_datagram_and_an_address_the_host_refuses_does_not_stop_it() -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
-        try:
-            listener.bind(("127.0.0.1", 9))
-        except PermissionError:
-            pytest.skip("the discard port needs root")
+        listener.bind(("127.0.0.1", 0))
         listener.settimeout(5)
-        knock(["not an address", "127.0.0.1"])
+        # A host sends nothing to the broadcast address unless the socket asked for it.
+        knock(["255.255.255.255", "127.0.0.1"], port=listener.getsockname()[1])
         assert listener.recv(16) == b"\0"
 
 
+@pytest.mark.os_linux
+def test_a_lookup_knocks_at_the_discard_port_of_every_address_of_the_subnet(tmp_path: Path) -> None:
+    network = _Network(tmp_path)
+    names = NetworkNames(neighbours=network.arp, routes=network.route, name_of=network.name_of, settle=network.settle)
+    with _refusing("socket.sendto", lambda: OSError("not from a test")) as knocked:
+        assert names.look_up([RADIO], near=["192.0.2.21"]) == {RADIO: "ap-attic"}
+    assert knocked == [(f"192.0.2.{host}", 9) for host in range(1, 255)]
+
+
+def test_a_lookup_asks_the_host_s_name_service(tmp_path: Path) -> None:
+    table = tmp_path / "arp"
+    table.write_text(_arp(("127.0.0.1", RADIO)), encoding="ascii")
+    own_name = first_label(socket.gethostbyaddr("127.0.0.1")[0])
+    assert own_name is not None
+    assert NetworkNames(neighbours=table, knock=_never).look_up([RADIO], near=[]) == {RADIO: own_name}
+
+
+def test_a_lookup_reads_the_kernel_s_own_tables() -> None:
+    names = NetworkNames()
+    assert (names.neighbours, names.routes) == (Path("/proc/net/arp"), Path("/proc/net/route"))
+
+
 def test_a_host_that_cannot_start_a_thread_has_no_names() -> None:
-    refusing = Event()
-
-    def no_thread(event: str, args: tuple[object, ...]) -> None:
-        del args
-        if refusing.is_set() and event == "_thread.start_joinable_thread":
-            raise RuntimeError("can't start new thread")
-
-    # The interpreter's own way in: it raises where the host would. A hook cannot be taken out again.
-    sys.addaudithook(no_thread)
-    refusing.set()
-    try:
+    with _refusing("_thread.start_joinable_thread", lambda: RuntimeError("can't start new thread")) as refused:
         assert NetworkNames(budget_s=1.0).look_up([RADIO], near=["192.0.2.21"]) == {}
-    finally:
-        refusing.clear()
+    assert len(refused) == 1

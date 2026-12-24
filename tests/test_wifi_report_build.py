@@ -185,6 +185,8 @@ def test_a_built_report_is_kept_until_its_day_is_delivered() -> None:
     assert later is not None
     assert later.day == NEXT_DAY
     assert samples.opened == 2
+    reporter.delivered(NEXT_DAY)
+    assert reporter.report(NEXT_DAY) is not later
 
 
 def test_a_delivered_day_whose_record_was_not_written_is_recorded_and_not_sent_again() -> None:
