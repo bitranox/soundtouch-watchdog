@@ -23,8 +23,8 @@ stream_budget_s = 15.0
 
 # Purpose: Longest one email notification may take, in seconds: every SMTP host and every
 #          recipient together ([email] timeout bounds one SMTP step only). A pass with a message
-#          may work this plus ntfy's timeout_s past pass_deadline_s, and the heartbeat's
-#          timeout_s on top when it pings.
+#          may work this plus ntfy's timeout_s past pass_deadline_s, with wifi.enabled 30 s more
+#          (the Wi-Fi report is built then), and the heartbeat's timeout_s on top when it pings.
 # Type: float, > 0 and <= 600
 email_budget_s = 60.0
 

@@ -122,8 +122,9 @@ services:
     # watchdog.service_manager.stop_margin_s (60 s by default), the margin install-service also
     # adds for a name lookup no budget interrupts, giving 441 s. A changed
     # watchdog.intervals.pass_deadline_s, a larger watchdog.heartbeat.timeout_s,
-    # watchdog.ntfy.timeout_s or watchdog.timeouts.email_budget_s, or a larger site (more speakers
-    # or streams than one wave of watchdog.timeouts.max_parallel each) grows it: re-derive it with
+    # watchdog.ntfy.timeout_s or watchdog.timeouts.email_budget_s, watchdog.wifi.enabled switched
+    # on (30 s to build the daily Wi-Fi report: 471 s), or a larger site (more speakers or streams
+    # than one wave of watchdog.timeouts.max_parallel each) grows it: re-derive it with
     # `soundtouch-watchdog self-check --speakers N --streams M --json` and set
     # stop_grace_period to data.stop_latency.seconds + stop_margin_s, rounded up, the same number
     # install-service would set as the unit's TimeoutStopSec.

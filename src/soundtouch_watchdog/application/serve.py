@@ -154,7 +154,8 @@ after it: a pass that pings waits once more (its record); a failing pass, which 
 most three times (the record, the failing count, the report's mark). At the default settings for
 a site read in one wave that is 300 s + 70 s + 10 s + 1 s = 381 s for a pass that pings and
 300 s + 70 s + 3 s for a failing one, each extra speaker wave adding 60 s and each extra stream
-wave 15 s. A service manager's stop timeout must be longer (``TimeoutStopSec``): :func:`stop_latency_s`
+wave 15 s, and 30 s more while the Wi-Fi speakers are sampled (the daily report is built in the
+same extension). A service manager's stop timeout must be longer (``TimeoutStopSec``): :func:`stop_latency_s`
 computes this figure, and ``install-service`` sizes the unit's timeout from it.
 
 While Wi-Fi sampling is on (:attr:`ServePorts.sampler`), the sampler runs on its own thread

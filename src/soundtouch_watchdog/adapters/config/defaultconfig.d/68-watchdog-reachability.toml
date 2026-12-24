@@ -27,6 +27,9 @@ binary = "ssh"
 # site's host configuration. tcp_timeout_s + ssh_timeout_s (one speaker's worst case) must be
 # shorter than sample_interval_s, and while enabled it must not exceed
 # [watchdog.intervals] pass_deadline_s (a stop of serve waits for the probes already running).
+# Switching it on makes the longest stop of serve 30 s longer (the daily report is built in a pass):
+# run install-service again, or raise stop_grace_period in a Compose file by 30 s. It also raises
+# the least intervals.site_pass_s a given pass_deadline_s needs by 30 s.
 # While enabled, the state directory holds the speakers' known_hosts, as for the clock repair.
 
 # Purpose: Sample the Wi-Fi speakers' link

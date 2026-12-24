@@ -357,6 +357,8 @@ directory = "/var/lib/soundtouch-watchdog"
 `TimeoutStopSec` above (441 s) is sized for a site read in **one wave** (as many speakers and
 streams as `watchdog.timeouts.max_parallel`, default 8). Pass `--speakers N`/`--streams M` to
 size it for a larger site; a re-install also sizes it from the speakers the state already knows.
+With `[watchdog.wifi] enabled` on it is 30 s longer (471 s): run `install-service` again after
+switching Wi-Fi sampling on.
 `install-service --help`, verbatim (joined from its wrapped lines): "The stop timeout is the
 longest stop of serve under the configuration serve sees (as self-check computes it as the run
 user) plus a margin, for the larger of the site --speakers/--streams name and the speakers
@@ -515,7 +517,7 @@ Then `self-check`, run as the run user as in step 6, reports an `ssh-missing` pr
 while the clock repair is live and that user finds no ssh. The speakers' host keys are kept in
 `known_hosts` in the state directory, `/var/lib/soundtouch-watchdog/known_hosts`. Switching the
 repair on raises `intervals.pass_deadline_s` (CONFIG.md, "Repair: the speaker clock", step 2):
-run `install-service` again after that change, as after any change to the pass deadline. It
+run `install-service` again after that change, as after any other that makes a stop take longer. It
 sizes the unit's `TimeoutStopSec` from the deadline, and a unit sized for the old one cuts short
 a stop that comes during a pass.
 

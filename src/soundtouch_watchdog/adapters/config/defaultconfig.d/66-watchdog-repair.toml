@@ -113,9 +113,10 @@ quiet_s = 180
 #          repair of all 6 preset buttons (the re-read, 6 adopt calls and settle_s): 245 s at the
 #          default timeouts, with intervals.pass_deadline_s at least 441; beside a dry-run clock
 #          repair 275 s (deadline 471); beside a live clock repair 340 s (deadline 536,
-#          intervals.site_pass_s at least 607). With short listed, a dry run included, a store of
-#          all 6 buttons sets the figure instead (252.5 s: the re-read, 6 storePreset calls, the
-#          gaps and settle_s): at least 253 s, with intervals.pass_deadline_s at least 449.
+#          intervals.site_pass_s at least 607). With wifi.enabled that site_pass_s is 30 s more
+#          (637). With short listed, a dry run included, a store of all 6 buttons sets the figure
+#          instead (252.5 s: the re-read, 6 storePreset calls, the gaps and settle_s): at least
+#          253 s, with intervals.pass_deadline_s at least 449.
 #          The 150 s default refuses all three (exit 78). A dry-run account repair reserves the
 #          same: serve warns at start when the budget cannot carry it, and each pass refuses such
 #          a plan no-time. The bound on settle_s plus the last

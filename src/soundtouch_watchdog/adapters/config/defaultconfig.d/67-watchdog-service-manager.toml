@@ -6,7 +6,8 @@
 #   SOUNDTOUCH_WATCHDOG___WATCHDOG__SERVICE_MANAGER__RESTART_SEC_S=120
 #
 # install-service reads restart_sec_s and stop_margin_s when it writes the unit: run it again
-# after changing them.
+# after changing them, and after any change that makes a stop take longer, such as
+# intervals.pass_deadline_s or wifi.enabled switched on.
 #
 [watchdog.service_manager]
 # Purpose: How long systemd waits, in seconds, before it restarts a failed serve (RestartSec=)

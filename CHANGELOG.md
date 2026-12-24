@@ -31,6 +31,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - With Wi-Fi sampling on, a configuration that loaded before is refused (exit 78) in two cases:
   `retention_days` of 7 or less while `report_days` is not set below it, and passes so close together
   that the 30 seconds a report may take no longer fit between them. The refusal names the keys.
+- With Wi-Fi sampling on, the longest stop of `serve` is 30 s longer (411 s at the defaults). Run
+  `install-service` again, which sets `TimeoutStopSec=471`, or raise `stop_grace_period` in a Compose
+  file to 471 s.
 - Once a day of the report is settled, the state file has a key (`wifi_reported_day`) 0.4.6 does not
   know: a rollback then sets the file aside and starts with an empty state, so every last-known-good,
   repair window and latch is forgotten. Without sampling the key is never written.

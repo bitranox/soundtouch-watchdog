@@ -978,7 +978,8 @@ What it needs, each refused at load or at start (exit 78) otherwise:
   budget cannot carry it, and each pass refuses such a plan `no-time`. An account read in more than
   one wave of `timeouts.max_parallel` speakers needs more: a plan the whole `repair_budget_s` can
   never carry is refused `budget-too-small` on every pass, and the account's alert names the
-  budget and deadline to raise.
+  budget and deadline to raise. With Wi-Fi sampling on, the least `intervals.site_pass_s` is 30 s
+  more than stated here (see "Wi-Fi sampling").
 
 `soundtouch-watchdog repair --speaker <id|ip> [--dry-run] [--json]` repairs one speaker's account
 now, with the code a pass repairs with. It reads the site, then waits without the state lock, and
@@ -1123,7 +1124,8 @@ least 571 s, `intervals.site_pass_s` at least 642 s), and with the clock repair 
 (666 s, 737 s). With `short` listed as well, the account step reserves a store of every button, so
 it needs 383 s (579 s, 650 s), and with the clock repair live too 478 s (674 s, 745 s): a store of
 six buttons by the short repair, live or dry, takes 252.5 s at the default timeouts, more than the
-245 s of six adopts. `serve` and `self-check` refuse it, exit 78, when no notifier carries both:
+245 s of six adopts. With Wi-Fi sampling on, each least `intervals.site_pass_s` is 30 s more.
+`serve` and `self-check` refuse `wedged`, exit 78, when no notifier carries both:
 
 > repair.enabled with wedged in repair.kinds needs one configured notifier that carries both the
 > wedged alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, wedged not in
@@ -1473,6 +1475,13 @@ but nothing could be asked of it. The log warns about it once a day per speaker,
 refused: enable ssh on it or add it to [watchdog.wifi] exclude". A connection that times out, or
 a speaker that does not answer, is a lost minute.
 
+Building the daily report may take 30 seconds, which `serve` adds to the time a pass has for
+delivering messages. So switching sampling on makes the longest stop of `serve` 30 s longer (411 s
+instead of 381 s at the defaults): run `install-service` again, which then sets `TimeoutStopSec=471`,
+or raise `stop_grace_period` in a Compose file to 471 s. It also raises the least
+`[watchdog.intervals] site_pass_s` by 30 s wherever this page states one: `pass_deadline_s` 536 needs
+637 instead of 607.
+
 Every value is checked whether or not sampling is on, so switching it on never meets a refusal the
 shipped file hid. Besides each key's range, these are refused (exit 78):
 
@@ -1489,8 +1498,7 @@ shipped file hid. Besides each key's range, these are refused (exit 78):
 - `good_dbm`, `fair_dbm` and `weak_dbm` not each below the one before it.
 - An `access_points` key that is no radio address, the same address twice in another spelling, or a
   name that is blank, longer than 32 characters or holds an invisible character.
-- While `enabled` is true, passes too close together for the time a report may take: `serve` adds 30
-  seconds to the time a pass may spend on delivering messages.
+- While `enabled` is true, passes too close together for the 30 seconds a report may take (above).
 - An `exclude` entry that is blank, or that holds a control character or an invisible formatting
   character; the refusal names the entry's position, not its text.
 

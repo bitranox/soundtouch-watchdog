@@ -104,8 +104,9 @@ the container has no ssh client and no `ip`.
 loaded), then `sudo systemctl restart soundtouch-watchdog.service`. Run `install-service` again
 instead (it restarts the unit) when the edit changes how long a stop may take: `pass_deadline_s`, a
 timeout or `max_parallel` in `[watchdog.timeouts]` (`email_budget_s`, which bounds a whole mail
-delivery, included), ntfy's or the heartbeat's `timeout_s`, `[watchdog.service_manager]`, or more
-speakers or streams (`--speakers`, `--streams`). `[email] timeout` bounds one SMTP step inside that
+delivery, included), ntfy's or the heartbeat's `timeout_s`, `[watchdog.service_manager]`,
+`[watchdog.wifi] enabled` (on, a stop may take 30 s longer), or more speakers or streams
+(`--speakers`, `--streams`). `[email] timeout` bounds one SMTP step inside that
 budget, so it needs only the restart. Give `install-service` the options of the first install:
 `systemctl cat soundtouch-watchdog.service` shows the run user, the global options such as
 `--profile` and the site size it was made for. What `serve` printed, a

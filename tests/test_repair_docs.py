@@ -28,7 +28,10 @@ from soundtouch_watchdog.adapters.config.watchdog import (
     budget_advice,
     load_watchdog_settings,
     repair_warnings,
+    serve_stop_latency_s,
 )
+from soundtouch_watchdog.application.pass_guard import SiteWaves
+from soundtouch_watchdog.application.systemd_unit import timeout_stop_s
 from soundtouch_watchdog.domain.findings import FindingKind
 
 if TYPE_CHECKING:
@@ -56,9 +59,9 @@ def _account_repair_release_notes() -> str:
     return text.split(heading, 1)[1].split("\n## [", 1)[0]
 
 
-def _refused_figures(clock: str | None) -> tuple[str, ...]:
+def _refused_figures(clock: str | None, *, wifi: bool = False) -> tuple[str, ...]:
     # The budget and deadline the load names for a live account repair, beside the clock repair
-    # live, dry, or not listed.
+    # live, dry, or not listed, with the Wi-Fi speakers sampled or not.
     kinds = ["account-short"] if clock is None else ["account-short", "clock-reset"]
     repair = {
         "enabled": True,
@@ -69,7 +72,7 @@ def _refused_figures(clock: str | None) -> tuple[str, ...]:
         "clock": {"dry_run": clock == "dry"},
     }
     with pytest.raises(ValueError, match="preset buttons") as refused:
-        load_watchdog_settings({"watchdog": {"service_url": _URL, "repair": repair}})
+        load_watchdog_settings({"watchdog": {"service_url": _URL, "repair": repair, "wifi": {"enabled": wifi}}})
     found = _LEAST.search(str(refused.value))
     assert found is not None
     site = re.search(r"intervals\.site_pass_s at least (\d+)", str(refused.value))
@@ -81,6 +84,45 @@ def test_the_figures_are_the_loads_own() -> None:
     assert _refused_figures(None) == ("245", "441")
     assert _refused_figures("dry") == ("275", "471")
     assert _refused_figures("live") == ("340", "536", "607")
+    assert _refused_figures("live", wifi=True) == ("340", "536", "637")
+
+
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        ("CONFIG.md", "pass_deadline_s {deadline} needs {sampled} instead of {site}"),
+        ("CONFIG.md", "(deadline {deadline}, intervals.site_pass_s at least {site})"),
+        ("61-watchdog-intervals.toml", "site_pass_s at least {site} ({sampled} with wifi.enabled)"),
+        ("66-watchdog-repair.toml", "at least {site}). With wifi.enabled that site_pass_s is 30 s more ({sampled})"),
+    ],
+)
+def test_the_documents_state_the_longer_site_pass_sampling_needs(document: str, said: str) -> None:
+    _, deadline, site = _refused_figures("live")
+    _, _, sampled = _refused_figures("live", wifi=True)
+    folder = _ROOT if document.endswith(".md") else _DEFAULTS
+    text = _flat((folder / document).read_text(encoding="utf-8"))
+    assert said.format(deadline=deadline, site=site, sampled=sampled) in text
+
+
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        ("CONFIG.md", "({on:g} s instead of {off:g} s at the defaults)"),
+        ("CONFIG.md", "then sets TimeoutStopSec={unit}"),
+        ("INSTALL.md", "enabled on it is {more:g} s longer ({unit} s)"),
+        ("docs/examples/compose.yaml", "switched on ({more:g} s to build the daily Wi-Fi report: {unit} s)"),
+        ("skills/soundtouch-watchdog/SKILL.md", "[watchdog.wifi] enabled (on, a stop may take {more:g} s longer)"),
+    ],
+)
+def test_the_documents_state_the_longer_stop_sampling_brings(document: str, said: str) -> None:
+    off, on = (
+        load_watchdog_settings({"watchdog": {"service_url": _URL, "wifi": {"enabled": sampled}}})
+        for sampled in (False, True)
+    )
+    before, after = (serve_stop_latency_s(settings, site=SiteWaves()) for settings in (off, on))
+    unit = timeout_stop_s(after, margin_s=on.service_manager.stop_margin_s)
+    text = _flat((_ROOT / document).read_text(encoding="utf-8"))
+    assert said.format(off=before, on=after, more=after - before, unit=unit) in text
 
 
 def _press_figures(*, clock_dry_run: bool = False) -> tuple[str, ...]:
