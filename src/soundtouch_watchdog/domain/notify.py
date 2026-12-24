@@ -26,11 +26,24 @@ if TYPE_CHECKING:
 
     from .policy import AlertPolicy
 
-__all__ = ["NotifierHealth", "NotifierStreak", "SendOutcome", "notifier_findings"]
+__all__ = ["NotifierHealth", "NotifierStreak", "Reached", "SendOutcome", "notifier_findings"]
 
 #: The most characters of a failure reason kept: it is one line of a log and of an alert.
 _REASON_LIMIT = 200
 _NO_REASON = "failed"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Reached:
+    """How far a failed send got: some of its recipients have the message.
+
+    Attributes:
+        count: The recipients the message reached; at least 1.
+        of: All its recipients.
+    """
+
+    count: int
+    of: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,9 +53,12 @@ class SendOutcome:
     Attributes:
         reason: Why the send failed, in one bounded line with no secret; ``None`` when it went
             through.
+        reached: The recipients a failed send reached all the same; ``None`` when it reached
+            nobody, or went through.
     """
 
     reason: str | None = None
+    reached: Reached | None = None
 
     @property
     def ok(self) -> bool:
@@ -60,13 +76,14 @@ class SendOutcome:
         return cls()
 
     @classmethod
-    def failed(cls, reason: str) -> SendOutcome:
+    def failed(cls, reason: str, *, reached: Reached | None = None) -> SendOutcome:
         """The notifier could not deliver the message, for ``reason``.
 
         Args:
             reason: Why, as the notifier words it. Control characters are removed and the text is
                 bounded, so a peer's text inside it cannot forge a line; an empty one still says
                 it failed.
+            reached: The recipients that have the message although the send failed.
 
         Examples:
             >>> SendOutcome.failed("timed out\\r\\n").reason
@@ -75,7 +92,7 @@ class SendOutcome:
             'failed'
         """
         cleaned = clip(" ".join(strip_control_characters(reason.replace("\n", " ")).split()), _REASON_LIMIT)
-        return cls(reason=cleaned or _NO_REASON)
+        return cls(reason=cleaned or _NO_REASON, reached=reached)
 
 
 @dataclass(frozen=True, slots=True)

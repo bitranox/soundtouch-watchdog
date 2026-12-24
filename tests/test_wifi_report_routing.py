@@ -74,6 +74,17 @@ def test_a_report_due_that_nobody_carried_is_settled_like_any_other_part() -> No
     assert settled.wifi_report
 
 
+def test_a_notifier_that_reached_only_some_of_its_recipients_settles_the_report_and_nothing_else() -> None:
+    routed = {"email": Routed(message=ALERT, corrupt=True, first_pass=True, wifi_report=True)}
+    due = DueParts(corrupt=True, first_pass=True, wifi_report=True)
+    settled = settle(routed, taken=set(), due=due, reached={"email"})
+    assert settled.wifi_report
+    assert not settled.corrupt
+    assert not settled.first_pass
+    # The failed send holds the heartbeat back as any other does.
+    assert not settled.complete
+
+
 POLICY = FloorPolicy(interval_s=3600, site="home", tz=UTC)
 SHUT = MessageFloor(last_sent_at=1000)
 

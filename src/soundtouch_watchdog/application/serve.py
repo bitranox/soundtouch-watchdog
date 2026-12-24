@@ -115,6 +115,9 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
   made since stays owed. A report is sent twice when its record could not be saved, never lost.
   A report no notifier carries is settled at once and logged as a warning, the only place left
   that says the attempt happened.
+* The daily Wi-Fi report (:mod:`.wifi_report`) is settled by a notifier that took it, and by one
+  whose send failed after some of its recipients had it (:class:`~..domain.notify.Reached`): the
+  log then says how many. Every other part of that message stays owed.
 * After a completed pass whose message, if it had one, was delivered (by at least one notifier,
   decision 9) and recorded, the dead-man heartbeat is pinged. Never after a failing pass, an
   undelivered message or a delivery not recorded: a watchdog that cannot alert stops pinging.
@@ -209,11 +212,13 @@ from .wifi_set import WifiSetRecorder
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
     from contextlib import AbstractContextManager
+    from datetime import date
     from pathlib import Path
 
     from ..domain.account_repair import RepairLatch
     from ..domain.digest import Message
     from ..domain.findings import FindingKind
+    from ..domain.notify import Reached
     from ..domain.repair_types import RepairMode
     from ..domain.routing import Settled
     from .delivery import Delivery
@@ -440,6 +445,11 @@ class SendRecord:
 
 def _taken(delivery: Delivery | None) -> frozenset[str]:
     return frozenset() if delivery is None else frozenset(n for n, o in delivery.outcomes.items() if o.ok)
+
+
+def _reached(delivery: Delivery | None) -> dict[str, Reached]:
+    # The notifiers whose send failed after some of its recipients had the message.
+    return {} if delivery is None else {n: o.reached for n, o in delivery.outcomes.items() if o.reached is not None}
 
 
 def _due(outcome: PassOutcome, carried: Carried, wifi: WifiOwed) -> DueParts:
@@ -1081,7 +1091,13 @@ class ServeLoop:
             # Every notifier may take its whole budget: the deadline grows by their sum first.
             self._for_delivery(guard)
             delivery = deliver_each(messages, self._ports.notifiers)
-        settled = settle(gated.routed, taken=_taken(delivery), due=_due(outcome, carried, wifi), held=gated.held)
+        settled = settle(
+            gated.routed,
+            taken=_taken(delivery),
+            due=_due(outcome, carried, wifi),
+            held=gated.held,
+            reached=_reached(delivery),
+        )
         self._sent(gated, delivery, where="pass", named=False)
         if carried.recovery and settled.recovered:
             # The owner was told passes complete again (or no notifier is to say it): every streak
@@ -1094,7 +1110,7 @@ class ServeLoop:
             notices=carried.notices,
             configured=self._configured,
             floors=self._floors,
-            wifi=self._wifi_settled(wifi, delivered=settled.wifi_report),
+            wifi=self._wifi_settled(wifi, delivery, delivered=settled.wifi_report),
         )
         self._record_and_beat(outcome, sent, guard=guard, held=bool(gated.held))
 
@@ -1117,12 +1133,29 @@ class ServeLoop:
             name: with_routed_wifi_report(r, switches=switches[name], report=wifi.report) for name, r in routed.items()
         }
 
-    def _wifi_settled(self, wifi: WifiOwed, *, delivered: bool) -> WifiSettled | None:
+    def _wifi_settled(self, wifi: WifiOwed, delivery: Delivery | None, *, delivered: bool) -> WifiSettled | None:
         reporter, day = self._ports.wifi_report, wifi.due.day
         if delivered and reporter is not None and day is not None:
             reporter.delivered(day)
-            logger.info("pass: the Wi-Fi report for %s was delivered", day, extra={"wifi_report_day": day.isoformat()})
+            self._log_wifi_told(day, delivery)
         return wifi.settled(delivered=delivered)
+
+    def _log_wifi_told(self, day: date, delivery: Delivery | None) -> None:
+        # A recipient that was refused never gets this day's report, so the log is what says so.
+        carriers = self._config.passes.routing.carriers(MessagePart.WIFI_REPORT)
+        partly = {name: some for name, some in _reached(delivery).items() if name in carriers}
+        for name, some in partly.items():
+            logger.warning(
+                "pass: the Wi-Fi report for %s reached %d of %d recipients (%s) though the send failed; "
+                "it is not sent again",
+                day,
+                some.count,
+                some.of,
+                name,
+                extra={"wifi_report_day": day.isoformat(), "wifi_report_reached": some.count},
+            )
+        if not partly:
+            logger.info("pass: the Wi-Fi report for %s was delivered", day, extra={"wifi_report_day": day.isoformat()})
 
     def _gate(self, routed: Mapping[str, Routed], *, kind: FloorKind) -> Gated:
         # The hourly floor of kind, decided on the clock as the messages would go out.

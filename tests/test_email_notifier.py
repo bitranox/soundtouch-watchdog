@@ -24,7 +24,7 @@ from soundtouch_watchdog.adapters.memory.site import ManualMonotonic
 from soundtouch_watchdog.adapters.notifiers import EmailNotifier, email_configured
 from soundtouch_watchdog.adapters.notifiers.email import SendTiming, run_in_worker
 from soundtouch_watchdog.domain.digest import Message
-from soundtouch_watchdog.domain.notify import SendOutcome
+from soundtouch_watchdog.domain.notify import Reached, SendOutcome
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -219,6 +219,49 @@ def test_a_password_with_a_run_of_spaces_is_still_redacted_once_the_reply_is_fol
     reason = outcome.reason or ""
     assert "with" not in reason
     assert "[redacted]" in reason
+
+
+@dataclass
+class RefusingOneTransport(RecordingTransport):
+    """Refuses one recipient and takes the mail for every other."""
+
+    refused: str = "second@example.com"
+
+    def deliver(self, *, host: str, sender: str, recipient: str, message: IO[bytes], delivery: DeliveryOptions) -> None:
+        if recipient == self.refused:
+            raise smtplib.SMTPRecipientsRefused({recipient: (550, b"no such user")})
+        super().deliver(host=host, sender=sender, recipient=recipient, message=message, delivery=delivery)
+
+
+def test_a_send_one_recipient_of_two_refused_failed_and_says_how_many_it_reached() -> None:
+    outcome = EmailNotifier(CONFIG, budget_s=BUDGET_S, transport=RefusingOneTransport()).send(MESSAGE)
+    assert not outcome.ok
+    assert outcome.reached == Reached(count=1, of=2)
+
+
+def test_a_recipient_listed_twice_counts_once() -> None:
+    twice = _changed({"recipients": ["owner@example.com", "OWNER@example.com", "second@example.com"]})
+    outcome = EmailNotifier(twice, budget_s=BUDGET_S, transport=RefusingOneTransport()).send(MESSAGE)
+    assert outcome.reached == Reached(count=1, of=2)
+
+
+def test_a_send_every_host_refused_reached_nobody() -> None:
+    refusing = RecordingTransport(failure=ConnectionRefusedError("refused"))
+    assert EmailNotifier(CONFIG, budget_s=BUDGET_S, transport=refusing).send(MESSAGE).reached is None
+
+
+def test_a_send_given_up_at_its_budget_says_how_many_it_had_reached() -> None:
+    def given_up(send: Callable[[], SendOutcome], *, within_s: float) -> SendOutcome | None:
+        del within_s
+        send()
+        return None
+
+    notifier = EmailNotifier(
+        CONFIG, budget_s=BUDGET_S, transport=RefusingOneTransport(), timing=SendTiming(run_within=given_up)
+    )
+    outcome = notifier.send(MESSAGE)
+    assert not outcome.ok
+    assert outcome.reached == Reached(count=1, of=2)
 
 
 def test_a_connection_that_fails_is_a_failed_outcome() -> None:

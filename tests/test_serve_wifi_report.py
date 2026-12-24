@@ -9,9 +9,12 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import smtplib
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from typing import TYPE_CHECKING, Any
+from email import policy
+from email.parser import BytesParser
+from typing import IO, TYPE_CHECKING, Any
 
 import pytest
 from wifi_samples import SPEAKER, StoredSamples, reading
@@ -28,9 +31,11 @@ from soundtouch_watchdog.adapters.config.watchdog import (
     state_file,
     wifi_report_config,
 )
+from soundtouch_watchdog.adapters.email import EmailConfig
 from soundtouch_watchdog.adapters.memory.access_points import NamedAccessPoints
 from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTimers, ServeDoubles, SpyNotifier
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, ManualMonotonic
+from soundtouch_watchdog.adapters.notifiers.email import EmailNotifier
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state.store import FileStateStore
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
@@ -42,6 +47,9 @@ from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from btx_lib_mail.lib_mail import DeliveryOptions
+
+    from soundtouch_watchdog.application.ports import Notifier
     from soundtouch_watchdog.application.state import StoredState
     from soundtouch_watchdog.domain.digest import Message
 
@@ -77,7 +85,7 @@ class Rig:
 
         return SpyNotifier("email", on_send=note, **changed)
 
-    def run(self, *, passes: int, notifier: SpyNotifier | None = None, sampling: bool = True) -> SpyNotifier:
+    def run(self, *, passes: int, notifier: Notifier | None = None, sampling: bool = True) -> None:
         """Run ``passes`` passes, the first one now, one an hour."""
         told = notifier if notifier is not None else self.notifier()
         opener = site_opener(transport=self.site.transport(), clock=self.clock)
@@ -94,7 +102,6 @@ class Rig:
             serve_ports, serve_config(self.settings, notifiers=[told.name]), seams=ServeSeams(deadline=deadline)
         )
         loop.run(ClockedStop(self.clock, waits=passes - 1))
-        return told
 
     def restart(self, *, at: int, passes: int, wifi: WifiSettings | None = None) -> None:
         """Start serve anew on the same state with its clock at ``at``, and ``wifi`` settings changed meanwhile."""
@@ -232,6 +239,44 @@ def test_a_report_the_notifier_failed_to_take_is_sent_again_with_the_next_pass(
     assert rig.hours == ["28 07", "28 08", "28 09"]
     assert rig.samples.opened == 1
     assert rig.stored().wifi_reported_day == date(2026, 9, 26)
+
+
+@dataclass
+class _RefusingOne:
+    """An SMTP relay that refuses one of two recipients from the second mail on (the start message has to arrive)."""
+
+    mails: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+
+    def deliver(self, *, host: str, sender: str, recipient: str, message: IO[bytes], delivery: DeliveryOptions) -> None:
+        if recipient == "gone@example.com" and len(self.mails) >= 2:
+            raise smtplib.SMTPRecipientsRefused({recipient: (550, b"no such user")})
+        mail = BytesParser(policy=policy.default).parsebytes(message.read())
+        self.mails.append((recipient, str(mail["Subject"])))
+
+
+def test_a_recipient_that_got_the_report_is_not_sent_it_again_because_another_was_refused(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7))
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    relay = _RefusingOne()
+    config = EmailConfig(
+        smtphosts=["smtp.example.com"],
+        from_address="w@example.com",
+        recipients=["owner@example.com", "gone@example.com"],
+    )
+    with caplog.at_level(logging.INFO):
+        rig.run(passes=3, notifier=EmailNotifier(config, budget_s=30, transport=relay))
+    subjects = [subject for recipient, subject in relay.mails if recipient == "owner@example.com"][1:]
+    # What rode with the report stays owed as without it, and is sent again alone.
+    assert ["Wi-Fi 2026-09-27" in subject for subject in subjects] == [True, False, False]
+    assert rig.stored().wifi_reported_day == YESTERDAY
+    assert rig.stored().notifier_health.streaks["email"].failures == 3
+    said = [r.getMessage() for r in caplog.records if "Wi-Fi report" in r.getMessage()]
+    assert said == [
+        "pass: the Wi-Fi report for 2026-09-27 reached 1 of 2 recipients (email) though the send failed; "
+        "it is not sent again"
+    ]
 
 
 def _failing_from_the_report_on(notifier: SpyNotifier, rig: Rig) -> Any:
