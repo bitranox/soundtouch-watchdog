@@ -59,8 +59,9 @@ retention_days = 14
 
 # Purpose: Local time of day the daily Wi-Fi report is owed from (in [watchdog.alerts] timezone,
 #          else this host's zone: a container without TZ runs in UTC, so name the zone there). It
-#          goes out with the first message after it that the hourly floor lets through; which
-#          notifier gets it, [watchdog.messages.<notifier>] wifi_report says.
+#          goes out with the first pass at or after it and has a limit of its own, one a day: it
+#          does not wait for the hourly floor. Which notifier gets it,
+#          [watchdog.messages.<notifier>] wifi_report says.
 # Type: string "HH:MM", 00:00 to 23:59
 report_at = "07:00"
 
