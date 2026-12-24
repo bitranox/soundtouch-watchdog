@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from soundtouch_watchdog.domain.notify import SendOutcome
 
 from ..notifiers import email_configured
+from .access_points import NamedAccessPoints
 from .clock import RecordingClockSetter
 
 if TYPE_CHECKING:
@@ -111,11 +112,13 @@ class ServeDoubles:
             records the state directory each maker built it for.
         sampler_shells: Each speaker shell the Wi-Fi sampler's maker was handed (only while
             sampling is on), so a test sees which shell its probes' ssh runs through.
+        access_points: Names the access points of the daily Wi-Fi report.
     """
 
     heartbeat: SpyHeartbeat = field(default_factory=SpyHeartbeat)
     clock_setter: RecordingClockSetter = field(default_factory=RecordingClockSetter)
     sampler_shells: list[SpeakerShell] = field(default_factory=list["SpeakerShell"])
+    access_points: NamedAccessPoints = field(default_factory=NamedAccessPoints)
 
 
 class RecordedTimer:

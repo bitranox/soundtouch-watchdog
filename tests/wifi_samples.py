@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
@@ -20,7 +21,7 @@ from soundtouch_watchdog.domain.wifi_report import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping
+    from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 
 VIENNA = ZoneInfo("Europe/Vienna")
 DAY = date(2026, 12, 4)
@@ -87,6 +88,50 @@ def report_of(
         "speakers": ranked([row for row in rows if row is not None]),
     }
     return WifiReport(**{**fields, **changed})
+
+
+@dataclass
+class StoredSamples:
+    """The stored samples as the report reads them, from memory.
+
+    Attributes:
+        speakers: Each speaker's readings, oldest first.
+        refuses: What every open raises; ``None`` opens.
+        on_open: Called at each open, for a test that looks at that moment.
+        opened: How often it was opened.
+        is_open: Whether a reader is open now.
+        read: The bounds of each read, in order.
+    """
+
+    speakers: Mapping[str, Sequence[Reading]] = field(default_factory=dict[str, "Sequence[Reading]"])
+    refuses: Exception | None = None
+    on_open: Callable[[], None] | None = None
+    opened: int = 0
+    is_open: bool = False
+    read: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
+
+    @contextmanager
+    def __call__(self) -> Generator[StoredSamples]:
+        """Open them for one report."""
+        self.opened += 1
+        if self.on_open is not None:
+            self.on_open()
+        if self.refuses is not None:
+            raise self.refuses
+        self.is_open = True
+        try:
+            yield self
+        finally:
+            self.is_open = False
+
+    def device_ids(self) -> tuple[str, ...]:
+        """The speakers that have samples."""
+        return tuple(self.speakers)
+
+    def readings(self, device_id: str, *, since: int, until: int) -> Iterator[Reading]:
+        """One speaker's readings in the bounds."""
+        self.read.append((since, until))
+        return (seen for seen in self.speakers[device_id] if since <= seen.ts < until)
 
 
 def _die(sides: int, *throw: int) -> int:

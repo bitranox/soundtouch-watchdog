@@ -1,0 +1,286 @@
+"""Build the daily Wi-Fi report from the stored samples, and remember which day ``serve`` owes.
+
+One speaker is folded at a time while its samples stream past, so memory holds the report and
+never the samples. The database is closed before any access point is looked up: a read left open
+would keep the sampler's log from being folded back into the file.
+
+``serve`` builds the report between a pass and its delivery, outside the state lock. The read is
+given :data:`READ_BUDGET_S`; a report that is not read by then, or cannot be read, is not sent, the
+log says why, and the next pass tries again. A database that is missing is no error here: the
+report then says that no sample was stored, which is what the owner has to hear.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import TYPE_CHECKING
+
+from ..domain.errors import (
+    DatabaseMissingError,
+    DatabaseNewerError,
+    DatabaseOlderError,
+    SqliteTooOldError,
+    WifiReportTooSlowError,
+    WifiStoreError,
+)
+from ..domain.text import exception_text
+from ..domain.wifi_fold import FoldRules, fold_speaker, ranked
+from ..domain.wifi_report import WifiReport, day_windows
+from ..domain.wifi_report_due import ReportDue
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+    from datetime import date
+
+    from ..domain.wifi_report import DayWindow, Reading, SignalLimits, SpeakerReport
+    from ..domain.wifi_report_due import ReportTime
+    from .ports import AccessPointNames, OpenSamples, SampleReader
+
+__all__ = [
+    "READ_BUDGET_S",
+    "WifiOwed",
+    "WifiReportConfig",
+    "WifiReportPorts",
+    "WifiReporter",
+    "WifiSettled",
+    "build_report",
+]
+
+logger = logging.getLogger(__name__)
+
+#: How long ``serve`` may read samples for one report.
+READ_BUDGET_S = 25.0
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WifiReportConfig:
+    """What the report covers and how it is read.
+
+    Attributes:
+        site: The site's name.
+        due: The time of day it is due, and the zone its days are cut in.
+        days: How many days it covers.
+        interval_s: Seconds between two samples.
+        limits: The signal levels' limits.
+        access_points: The names set by hand, by radio address; they win over a looked-up name.
+    """
+
+    site: str
+    due: ReportTime
+    days: int
+    interval_s: int
+    limits: SignalLimits
+    access_points: Mapping[str, str] = MappingProxyType({})
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WifiReportPorts:
+    """What the report is read through.
+
+    Attributes:
+        open_samples: Opens the stored samples for reading.
+        names: Looks access points up; ``None`` when the settings switch that off.
+        monotonic: The clock the read's budget is measured on.
+    """
+
+    open_samples: OpenSamples
+    names: AccessPointNames | None
+    monotonic: Callable[[], float] = time.monotonic
+
+
+def build_report(
+    config: WifiReportConfig,
+    ports: WifiReportPorts,
+    *,
+    windows: Sequence[DayWindow],
+    budget_s: float | None = None,
+) -> WifiReport:
+    """The report over ``windows``.
+
+    Args:
+        config: What the report covers.
+        ports: What it is read through.
+        windows: The days, oldest first; at least one.
+        budget_s: How long the read may take; ``None`` for as long as it takes.
+
+    Returns:
+        The report. A speaker without a sample in the windows is left out.
+
+    Raises:
+        DatabaseMissingError: No sample was ever stored.
+        DatabaseNewerError: A newer release wrote the database.
+        DatabaseOlderError: ``serve`` has not migrated the database yet.
+        SqliteTooOldError: The linked SQLite is older than the store's floor.
+        WifiReportTooSlowError: The read took longer than ``budget_s``.
+        WifiStoreError: The database refused the open or a read.
+    """
+    limit = _ReadLimit(budget_s, ports.monotonic)
+    with ports.open_samples() as reader:
+        speakers = _speakers(
+            reader, FoldRules(windows=tuple(windows), interval_s=config.interval_s, tz=config.due.tz), limit
+        )
+    return WifiReport(
+        site=config.site,
+        interval_s=config.interval_s,
+        limits=config.limits,
+        windows=tuple(windows),
+        speakers=speakers,
+        access_points=_names(config, ports.names, speakers),
+    )
+
+
+class _ReadLimit:
+    # Bounds a read by looking at the clock between two samples: SQLite steps a row at a time.
+    def __init__(self, budget_s: float | None, monotonic: Callable[[], float]) -> None:
+        self._budget_s = budget_s
+        self._monotonic = monotonic
+        self._started = monotonic()
+
+    def over(self, readings: Iterable[Reading]) -> Iterator[Reading]:
+        for reading in readings:
+            if self._budget_s is not None and self._monotonic() - self._started > self._budget_s:
+                raise WifiReportTooSlowError(self._budget_s)
+            yield reading
+
+
+def _speakers(reader: SampleReader, rules: FoldRules, limit: _ReadLimit) -> tuple[SpeakerReport, ...]:
+    # One interval early: the sample before the first day says which radio it started on.
+    since, until = rules.windows[0].start - rules.interval_s, rules.windows[-1].end
+    folded = (
+        fold_speaker(device_id, limit.over(reader.readings(device_id, since=since, until=until)), rules=rules)
+        for device_id in reader.device_ids()
+    )
+    return ranked([speaker for speaker in folded if speaker is not None])
+
+
+def _names(
+    config: WifiReportConfig, names: AccessPointNames | None, speakers: Sequence[SpeakerReport]
+) -> Mapping[str, str]:
+    by_hand = config.access_points
+    unnamed = sorted({radio for speaker in speakers for radio in _radios(speaker)} - by_hand.keys())
+    if names is None or not unnamed:
+        return by_hand
+    near = sorted({speaker.address for speaker in speakers if speaker.address})
+    return {**names.look_up(unnamed, near=near), **by_hand}
+
+
+def _radios(speaker: SpeakerReport) -> Iterator[str]:
+    for link in speaker.links:
+        yield link.bssid
+    for day in speaker.days:
+        yield from (share.link.bssid for share in day.links)
+        for change in day.changes:
+            yield from (change.before.bssid, change.after.bssid)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WifiSettled:
+    """What a pass writes about the report.
+
+    Attributes:
+        day: The day now settled.
+        after: The day the state held when the pass decided, so a state changed since is left alone.
+    """
+
+    day: date
+    after: date | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WifiOwed:
+    """What one pass owes of the daily report.
+
+    Attributes:
+        due: The day to report, or the day to settle without a report.
+        report: The report of that day; ``None`` when none is owed or it could not be built.
+        after: The day the state held.
+    """
+
+    due: ReportDue
+    report: WifiReport | None = None
+    after: date | None = None
+
+    def settled(self, *, delivered: bool) -> WifiSettled | None:
+        """What to record: the day delivered, or the day settled without a report; ``None`` for nothing."""
+        day = self.due.day if delivered and self.report is not None else self.due.settle
+        return None if day is None else WifiSettled(day=day, after=self.after)
+
+
+class WifiReporter:
+    """The daily report as ``serve``'s loop asks for it, on the loop's own thread.
+
+    The built report is kept until its day is settled, so an hour behind the message floor does
+    not read the samples again on every pass.
+    """
+
+    def __init__(self, config: WifiReportConfig, ports: WifiReportPorts) -> None:
+        """Keep the settings and the ports; nothing is read until a report is owed."""
+        self._config = config
+        self._ports = ports
+        self._built: WifiReport | None = None
+        self._told: date | None = None
+        self._warned: tuple[date, str] | None = None
+
+    @property
+    def budget_s(self) -> float:
+        """The longest one report can take: its read and the look-up of its access points."""
+        return READ_BUDGET_S + (0.0 if self._ports.names is None else self._ports.names.budget_s)
+
+    def due(self, settled: date | None, *, now: int) -> ReportDue:
+        """What is owed at ``now``.
+
+        Args:
+            settled: The last day settled, as the state holds it.
+            now: Epoch seconds.
+
+        Returns:
+            The day to report, or the day to record. A day that was delivered while its record
+            could not be written is recorded now and not sent again.
+        """
+        due = self._config.due.due(settled, now=now)
+        return ReportDue(settle=due.day) if due.day is not None and due.day == self._told else due
+
+    def report(self, day: date) -> WifiReport | None:
+        """The report of ``day``, built once and kept; ``None`` when it cannot be built now.
+
+        Args:
+            day: The last day it covers.
+
+        Returns:
+            The report. Why there is none is logged, once per day and reason.
+        """
+        if self._built is None or self._built.day != day:
+            self._built = self._build(day)
+        return self._built
+
+    def delivered(self, day: date) -> None:
+        """Remember that ``day``'s report reached a notifier, and drop it."""
+        self._told = day
+        self._built = None
+
+    def _build(self, day: date) -> WifiReport | None:
+        windows = day_windows(day, days=self._config.days, tz=self._config.due.tz)
+        try:
+            return build_report(self._config, self._ports, windows=windows, budget_s=READ_BUDGET_S)
+        except DatabaseMissingError:
+            return WifiReport(
+                site=self._config.site, interval_s=self._config.interval_s, limits=self._config.limits, windows=windows
+            )
+        except (
+            DatabaseNewerError,
+            DatabaseOlderError,
+            SqliteTooOldError,
+            WifiReportTooSlowError,
+            WifiStoreError,
+        ) as exc:
+            self._warn(day, exception_text(exc))
+            return None
+
+    def _warn(self, day: date, reason: str) -> None:
+        if self._warned == (day, reason):
+            return
+        self._warned = (day, reason)
+        logger.warning("the Wi-Fi report for %s could not be built and stays owed: %s", day, reason)

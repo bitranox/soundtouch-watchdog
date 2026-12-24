@@ -13,6 +13,7 @@ import re
 import socket
 import threading
 from dataclasses import dataclass
+from datetime import time
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from itertools import pairwise
 from pathlib import Path
@@ -36,6 +37,7 @@ from pydantic import (
 from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError
 
 from soundtouch_watchdog import __init__conf__
+from soundtouch_watchdog.adapters.access_points import LOOKUP_BUDGET_S
 from soundtouch_watchdog.adapters.speaker.ssh import known_hosts_problem
 from soundtouch_watchdog.adapters.speaker.ssh_clock import GATEWAY_TIMEOUT_S
 from soundtouch_watchdog.application.account_repair import PRESET_BUTTONS, STORE_GAP_S, RepairWrites, repair_reserve_s
@@ -49,6 +51,7 @@ from soundtouch_watchdog.application.site import (
 )
 from soundtouch_watchdog.application.watch_pass import AccountRepairConfig, PassConfig
 from soundtouch_watchdog.application.wedge_repair import press_reserve_s
+from soundtouch_watchdog.application.wifi_report import READ_BUDGET_S, WifiReportConfig
 from soundtouch_watchdog.domain.account_repair import AccountRepairPolicy, latch_words
 from soundtouch_watchdog.domain.baseline import ACCOUNT_ENDING_CHARS
 from soundtouch_watchdog.domain.clock_repair import ClockRepairPolicy
@@ -61,6 +64,8 @@ from soundtouch_watchdog.domain.routing import MessageRouting, NotifierSwitches
 from soundtouch_watchdog.domain.text import exception_text, is_control_character, strip_control_characters
 from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
 from soundtouch_watchdog.domain.wifi import HOUR_S
+from soundtouch_watchdog.domain.wifi_report import SignalLimits
+from soundtouch_watchdog.domain.wifi_report_due import ReportTime
 
 from .text_fields import text_only
 
@@ -118,8 +123,11 @@ __all__ = [
     "state_file",
     "state_lock_wait_s",
     "wedge_repair_policy",
+    "wifi_report_config",
 ]
 
+#: How long serve may take to build the Wi-Fi report, on top of the notifiers' budgets.
+_WIFI_REPORT_BUDGET_S = READ_BUDGET_S + LOOKUP_BUDGET_S
 _STATE_FILE_NAME = "state.json"
 _SITE_NAME_LIMIT = 64
 _HTTP_URL: TypeAdapter[AnyHttpUrl] = TypeAdapter(AnyHttpUrl)
@@ -1329,7 +1337,8 @@ def _after_the_deadline_s(settings: WatchdogSettings) -> float:
     # serve extends a pass's deadline by the notifiers' budgets before it delivers, and by the
     # heartbeat's timeout before it pings, so a pass may work that much longer; it must still end
     # inside its interval. Email is counted whether or not it is configured (its own section
-    # says); the heartbeat only when a URL is set, since nothing pings without one.
+    # says); the heartbeat only when a URL is set, since nothing pings without one. The Wi-Fi
+    # report is built in the same extension.
     pinged_s = settings.heartbeat.timeout_s if settings.heartbeat.enabled else 0.0
     return delivery_budget_s(settings) + pinged_s
 
@@ -1350,6 +1359,8 @@ def _delivery_problem(settings: WatchdogSettings) -> str:
         if settings.heartbeat.enabled
         else ("the notifiers'", "ntfy.timeout_s and timeouts.email_budget_s")
     )
+    if settings.wifi.enabled:
+        keys = f"{keys}, and {_WIFI_REPORT_BUDGET_S:g} s to build the Wi-Fi report while wifi.enabled is on"
     return (
         f"intervals.pass_deadline_s ({intervals.pass_deadline_s}) plus {whose} budgets "
         f"({_after_the_deadline_s(settings):g} s: {keys}) must be shorter than intervals.site_pass_s "
@@ -1799,17 +1810,40 @@ def one_slow_pass_s(timeouts: Timeouts) -> float:
 
 
 def delivery_budget_s(settings: WatchdogSettings) -> float:
-    """The longest one delivery can take: the budget of every notifier these settings can make.
+    """The longest one delivery can take: every notifier these settings can make, and the Wi-Fi report's build.
 
     Both are counted whether or not they are configured (email is configured in its own
     section): a check against this sum holds for any combination of them. Each notifier states
-    the same budget as its ``budget_s``.
+    the same budget as its ``budget_s``. The report counts while sampling is on, and with its
+    look-up of access points whether or not that is switched on.
 
     Examples:
         >>> delivery_budget_s(WatchdogSettings())
         70.0
+        >>> delivery_budget_s(WatchdogSettings(wifi=WifiSettings(enabled=True)))
+        100.0
     """
-    return settings.ntfy.timeout_s + settings.timeouts.email_budget_s
+    report_s = _WIFI_REPORT_BUDGET_S if settings.wifi.enabled else 0.0
+    return settings.ntfy.timeout_s + settings.timeouts.email_budget_s + report_s
+
+
+def wifi_report_config(settings: WatchdogSettings) -> WifiReportConfig:
+    """What the daily Wi-Fi report covers, from these settings.
+
+    Examples:
+        >>> config = wifi_report_config(WatchdogSettings())
+        >>> config.due.at.isoformat(), config.days, config.interval_s
+        ('07:00:00', 7, 60)
+    """
+    wifi = settings.wifi
+    return WifiReportConfig(
+        site=settings.alerts.site_name(),
+        due=ReportTime(time.fromisoformat(wifi.report_at), settings.alerts.zone()),
+        days=wifi.report_days,
+        interval_s=wifi.sample_interval_s,
+        limits=SignalLimits(good=wifi.good_dbm, fair=wifi.fair_dbm, weak=wifi.weak_dbm),
+        access_points=wifi.access_points,
+    )
 
 
 def load_watchdog_settings(config_dict: Mapping[str, Any], *, resolve: Resolve | None = None) -> WatchdogSettings:

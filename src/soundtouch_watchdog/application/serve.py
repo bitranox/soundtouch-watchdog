@@ -20,7 +20,9 @@ Before a message is sent, the pass deadline is extended by the sum of the notifi
 (:attr:`~.ports.Notifier.budget_s`; the settings check the pass still ends inside its interval).
 Each notifier is held to its own budget, so a slow or hanging one spends its own share and never
 the read's or another notifier's: the deadline cannot end the process before every notifier was
-tried. A pass is extended for delivery once: a pass that sent its message and then failed (its
+tried. While the Wi-Fi speakers are sampled the extension also holds the time the daily report
+may take (:attr:`~.wifi_report.WifiReporter.budget_s`), which is built after the pass released the
+state lock. A pass is extended for delivery once: a pass that sent its message and then failed (its
 record could not be saved) sends its failing-pass report inside what that extension and its
 deadline have left, so no pass works longer than the figure below. What is left is at least the
 pass deadline less the longest its read can take under the timeouts' budgets, so that report can
@@ -177,10 +179,19 @@ from ..domain.errors import StartMessageUndeliveredError, StateLockBusyError, St
 from ..domain.message_part import MessagePart
 from ..domain.policy import record_delivery
 from ..domain.repair_types import repair_modes_text
-from ..domain.routing import DueParts, Routed, Settled, route_start, settle, with_routed_notes
+from ..domain.routing import (
+    DueParts,
+    Routed,
+    Settled,
+    route_start,
+    settle,
+    with_routed_notes,
+    with_routed_wifi_report,
+)
 from ..domain.self_report import CorruptReport, SelfNotes, Start, compose_failing
 from ..domain.text import describe_exception, scrubbed_traceback, without_url_secrets
 from ..domain.wedge_report import mark_wedge_reported
+from ..domain.wifi_report_due import ReportDue
 from .account_repair import AccountRepairPorts
 from .clock_repair import ClockRepairPorts
 from .confirm_clock import ConfirmClock
@@ -191,6 +202,7 @@ from .site import speaker_waves
 from .state import CorruptNotice, CorruptNotices, FailingPasses
 from .watch_pass import PassKind, PassPorts, fallback_devices, log_pass, run_pass
 from .wedge_repair import WedgePorts
+from .wifi_report import WifiOwed
 from .wifi_set import WifiSetRecorder
 
 if TYPE_CHECKING:
@@ -221,6 +233,7 @@ if TYPE_CHECKING:
     from .site import SiteAccess
     from .state import StoredState
     from .watch_pass import PassConfig, PassOutcome
+    from .wifi_report import WifiReporter, WifiSettled
 
 __all__ = [
     "DELIVERY_NOT_RECORDED",
@@ -345,6 +358,8 @@ class ServePorts:
             (:mod:`.wifi_set`); ``None`` while Wi-Fi sampling is off, and then nothing is recorded.
         sampler: The Wi-Fi sampler the loop runs on its own thread (see the module); ``None`` while
             Wi-Fi sampling is off, and then nothing samples.
+        wifi_report: Builds the daily Wi-Fi report between a pass and its delivery; ``None`` while
+            Wi-Fi sampling is off, and then none is owed and the state keeps no day of one.
     """
 
     open_site: Callable[[], AbstractContextManager[SiteAccess]]
@@ -361,6 +376,7 @@ class ServePorts:
     check_wifi_db: Callable[[int], Path | None] | None = None
     wifi_set: WifiSetStore | None = None
     sampler: Sampler | None = None
+    wifi_report: WifiReporter | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -410,6 +426,7 @@ class SendRecord:
         configured: The name of every configured notifier.
         floors: Each notifier's floors as the loop knows them after this send; ``None`` keeps the
             loaded ones.
+        wifi: The day of the Wi-Fi report now settled; ``None`` leaves the loaded one.
     """
 
     delivery: Delivery | None
@@ -417,13 +434,14 @@ class SendRecord:
     notices: CorruptNotices
     configured: Collection[str]
     floors: Floors | None = None
+    wifi: WifiSettled | None = None
 
 
 def _taken(delivery: Delivery | None) -> frozenset[str]:
     return frozenset() if delivery is None else frozenset(n for n, o in delivery.outcomes.items() if o.ok)
 
 
-def _due(outcome: PassOutcome, carried: Carried) -> DueParts:
+def _due(outcome: PassOutcome, carried: Carried, wifi: WifiOwed) -> DueParts:
     return DueParts(
         recoveries=frozenset(outcome.folded.recoveries),
         first_pass=outcome.first_pass_summary_since is not None,
@@ -432,6 +450,7 @@ def _due(outcome: PassOutcome, carried: Carried) -> DueParts:
         clock_repairs=frozenset(report.key for report in outcome.clock_reports),
         account_repairs=frozenset(report.key for report in outcome.account_reports),
         wedge_repairs=frozenset(report.key for report in outcome.wedge_reports),
+        wifi_report=wifi.report is not None,
     )
 
 
@@ -491,7 +510,8 @@ def recorded_state(
     corrupt notice (the state file's, the database's) by compare and clear, a repair report by
     compare and mark (only the stored record of the repair it carried:
     :func:`~..domain.clock_report.mark_reported`,
-    :func:`~..domain.account_report.mark_account_reported`). The failing
+    :func:`~..domain.account_report.mark_account_reported`), the Wi-Fi report's day the same way
+    (:meth:`~.state.StoredState.wifi_reported`). The failing
     passes are the loop's own, written whole: the loop is their only writer, and it decides them;
     so are the message floors.
 
@@ -527,6 +547,8 @@ def recorded_state(
     if settled.wedge_repairs:
         marked = mark_wedge_reported(state.account_repairs, settled.wedge_repairs)
         state = dataclasses.replace(state, account_repairs=marked)
+    if sent.wifi is not None:
+        state = state.wifi_reported(sent.wifi.day, after=sent.wifi.after)
     return state
 
 
@@ -672,6 +694,9 @@ class ServeLoop:
         # Health is watched only where something is sent: a silent notifier's streak never ends.
         self._configured = config.passes.routing.heard_from()
         self._delivery_s = sum(notifier.budget_s for notifier in ports.notifiers)
+        if ports.wifi_report is not None:
+            # Built once the pass is over, so it is paid for out of the same extension.
+            self._delivery_s += ports.wifi_report.budget_s
         self._schedule = _Schedule(site_pass_s=config.site_pass_s, station_pass_s=config.station_pass_s)
         self._failing = FailingPasses()
         # Each notifier's two hourly floors: loaded at start, then decided here and written whole
@@ -1044,7 +1069,8 @@ class ServeLoop:
     def _deliver(self, outcome: PassOutcome, guard: PassGuard) -> None:
         self._join(outcome.state.failing_passes)
         carried = self._owed(outcome)
-        routed = self._with_notes(outcome.routed, carried)
+        wifi = self._wifi_owed(outcome, guard)
+        routed = self._with_wifi_report(self._with_notes(outcome.routed, carried), wifi)
         self._log_uncarried_corrupt(carried, where="pass")
         self._log_uncarried_repairs(outcome)
         gated = self._gate(routed, kind=FloorKind.MESSAGE)
@@ -1054,7 +1080,7 @@ class ServeLoop:
             # Every notifier may take its whole budget: the deadline grows by their sum first.
             self._for_delivery(guard)
             delivery = deliver_each(messages, self._ports.notifiers)
-        settled = settle(gated.routed, taken=_taken(delivery), due=_due(outcome, carried), held=gated.held)
+        settled = settle(gated.routed, taken=_taken(delivery), due=_due(outcome, carried, wifi), held=gated.held)
         self._sent(gated, delivery, where="pass", named=False)
         if carried.recovery and settled.recovered:
             # The owner was told passes complete again (or no notifier is to say it): every streak
@@ -1067,8 +1093,35 @@ class ServeLoop:
             notices=carried.notices,
             configured=self._configured,
             floors=self._floors,
+            wifi=self._wifi_settled(wifi, delivered=settled.wifi_report),
         )
         self._record_and_beat(outcome, sent, guard=guard, held=bool(gated.held))
+
+    def _wifi_owed(self, outcome: PassOutcome, guard: PassGuard) -> WifiOwed:
+        # Owed only while sampling is on and somebody would be sent it: with neither, the state
+        # keeps no day, and a site switched on later starts with the next report.
+        reporter = self._ports.wifi_report
+        if reporter is None or not self._config.passes.routing.carriers(MessagePart.WIFI_REPORT):
+            return WifiOwed(due=ReportDue())
+        after = outcome.state.wifi_reported_day
+        due = reporter.due(after, now=self._ports.clock.now())
+        if due.day is None:
+            return WifiOwed(due=due, after=after)
+        self._for_delivery(guard)
+        return WifiOwed(due=due, report=reporter.report(due.day), after=after)
+
+    def _with_wifi_report(self, routed: Mapping[str, Routed], wifi: WifiOwed) -> Mapping[str, Routed]:
+        switches = self._config.passes.routing.by_notifier
+        return {
+            name: with_routed_wifi_report(r, switches=switches[name], report=wifi.report) for name, r in routed.items()
+        }
+
+    def _wifi_settled(self, wifi: WifiOwed, *, delivered: bool) -> WifiSettled | None:
+        reporter, day = self._ports.wifi_report, wifi.due.day
+        if delivered and reporter is not None and day is not None:
+            reporter.delivered(day)
+            logger.info("pass: the Wi-Fi report for %s was delivered", day, extra={"wifi_report_day": day.isoformat()})
+        return wifi.settled(delivered=delivered)
 
     def _gate(self, routed: Mapping[str, Routed], *, kind: FloorKind) -> Gated:
         # The hourly floor of kind, decided on the clock as the messages would go out.
@@ -1117,7 +1170,7 @@ class ServeLoop:
         # A delivery teaches the notifier health; a settled part is a mark to write; a stale
         # failing count is the loop's own to save.
         stale = outcome.state.failing_passes != self._failing.ended()
-        return sent.delivery is not None or sent.settled.anything or stale
+        return sent.delivery is not None or sent.settled.anything or stale or sent.wifi is not None
 
     def _join(self, stored: FailingPasses) -> None:
         # After a start that could not read the state, a completed pass is the first read of it:

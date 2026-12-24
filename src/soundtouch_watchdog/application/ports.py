@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
     from contextlib import AbstractContextManager
     from pathlib import Path
 
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from .serve import ServeLoop
     from .site import SiteAccess
     from .state import StoredState
+    from .wifi_report import WifiReporter
 
 
 class GetConfig(Protocol):
@@ -474,6 +475,30 @@ class OpenSamples(Protocol):
     """
 
     def __call__(self) -> AbstractContextManager[SampleReader]: ...
+
+
+class MakeWifiReporter(Protocol):
+    """Make what builds the daily Wi-Fi report, reading the database at ``db_path``."""
+
+    def __call__(self, settings: WatchdogSettings, /, *, db_path: Path) -> WifiReporter: ...
+
+
+class AccessPointNames(Protocol):
+    """Find names for radio addresses on this host's own network."""
+
+    @property
+    def budget_s(self) -> float:
+        """The longest one lookup can take, in seconds."""
+        ...
+
+    def look_up(self, radios: Collection[str], *, near: Collection[str]) -> Mapping[str, str]:
+        """A name per radio address, for those that have one; never an error.
+
+        Args:
+            radios: The radio addresses, in lower case.
+            near: Addresses of the speakers, which say which network to ask.
+        """
+        ...
 
 
 class ProbeStateAccess(Protocol):

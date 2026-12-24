@@ -618,6 +618,23 @@ class WifiStoreError(Exception):
         self.detail = detail
 
 
+class WifiReportTooSlowError(Exception):
+    """The samples of one Wi-Fi report could not be read in the time a pass may spend on it.
+
+    Attributes:
+        budget_s: The time it was given, in seconds.
+
+    Example:
+        >>> str(WifiReportTooSlowError(25.0))
+        'reading its samples took longer than 25 s; a smaller report_days reads fewer'
+    """
+
+    def __init__(self, budget_s: float) -> None:
+        """Name the budget in the message."""
+        super().__init__(f"reading its samples took longer than {budget_s:g} s; a smaller report_days reads fewer")
+        self.budget_s = budget_s
+
+
 __all__ = [
     "ConfigurationError",
     "DatabaseMissingError",
@@ -640,5 +657,6 @@ __all__ = [
     "StateLockWaitStoppedError",
     "StateUnreadableReason",
     "StoreFault",
+    "WifiReportTooSlowError",
     "WifiStoreError",
 ]

@@ -7,6 +7,9 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+# The names of access points, from this host's own network
+from ..adapters.access_points import NetworkNames
+
 # The account repair's writer and the limits of one service call
 from ..adapters.aftertouch.client import ServiceCallLimits
 from ..adapters.aftertouch.repair_writer import HttpRepairWriter
@@ -24,6 +27,7 @@ from ..adapters.config.watchdog import (
     pass_config,
     serve_config,
     state_lock_wait_s,
+    wifi_report_config,
 )
 
 # Email services
@@ -57,6 +61,7 @@ from ..application.repair_command import RepairCommandConfig, run_repair_command
 from ..application.repair_reset import ResetConfig, run_repair_reset
 from ..application.sampler import Sampler, SamplerConfig, SamplerPorts
 from ..application.serve import ServeLoop, ServePorts, ServeSeams
+from ..application.wifi_report import WifiReporter, WifiReportPorts
 
 # Static conformance assertions - pyright verifies that each adapter function
 # structurally satisfies its corresponding Protocol at type-check time.
@@ -75,6 +80,7 @@ if TYPE_CHECKING:
     from ..adapters.memory.site import FakeSite
     from ..application.accept import AcceptOutcome, AcceptRequest
     from ..application.ports import (
+        AccessPointNames,
         BuildServeLoop,
         CheckLoggingConfig,
         Clock,
@@ -95,6 +101,7 @@ if TYPE_CHECKING:
         MakePresetStorer,
         MakeRepairWriter,
         MakeSampler,
+        MakeWifiReporter,
         Notifier,
         Now,
         OpenSite,
@@ -134,6 +141,7 @@ if TYPE_CHECKING:
     _assert_production_install_ports: MakeInstallPorts = production_install_ports
     _assert_which: Which = shutil.which
     _assert_who_runs: WhoRuns = this_user
+    _assert_network_names: AccessPointNames = NetworkNames()
 
 
 @dataclass(frozen=True, slots=True)
@@ -403,16 +411,36 @@ def sampler_for(settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell, d
     )
 
 
+def wifi_reporter_for(
+    settings: WatchdogSettings, /, *, db_path: Path, names: AccessPointNames | None = None
+) -> WifiReporter:
+    """What builds the daily Wi-Fi report ``serve`` sends while ``[watchdog.wifi] enabled`` is on.
+
+    Args:
+        settings: The watchdog settings: ``[watchdog.wifi]``, ``alerts.timezone`` and ``alerts.site``.
+        db_path: The database file, opened for reading only.
+        names: Looks access points up; this host's own network when ``None``. Not asked while
+            ``access_point_dns`` is off.
+
+    Returns:
+        The reporter; nothing was read yet.
+    """
+    looked_up = (names or NetworkNames()) if settings.wifi.access_point_dns else None
+    ports = WifiReportPorts(open_samples=lambda: WatchdogDb.open(db_path, read_only=True), names=looked_up)
+    return WifiReporter(wifi_report_config(settings), ports)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _WifiPorts:
-    # serve's three Wi-Fi ports, all None while sampling is off.
+    # serve's Wi-Fi ports, all None while sampling is off.
     check_wifi_db: Callable[[int], Path | None] | None = None
     wifi_set: WifiSetStore | None = None
     sampler: Sampler | None = None
+    wifi_report: WifiReporter | None = None
 
 
 def _wifi_ports(
-    settings: WatchdogSettings, *, state_dir: Path, speaker_shell: SpeakerShell, clock: Clock, make: MakeSampler
+    settings: WatchdogSettings, *, state_dir: Path, speaker_shell: SpeakerShell, clock: Clock, makers: ServeMakers
 ) -> _WifiPorts:
     # While sampling is off nothing may open, check or create the database: a site that does not
     # sample keeps its state directory as it was.
@@ -422,7 +450,8 @@ def _wifi_ports(
     return _WifiPorts(
         check_wifi_db=lambda now: set_aside_if_damaged(path, now=now),
         wifi_set=PerCallWifiSet(path),
-        sampler=make(settings, speaker_shell=speaker_shell, db_path=path, clock=clock),
+        sampler=makers.sampler(settings, speaker_shell=speaker_shell, db_path=path, clock=clock),
+        wifi_report=makers.wifi_report(settings, db_path=path),
     )
 
 
@@ -437,6 +466,7 @@ class ServeMakers:
         key_presser: Makes the POWER presser, or ``None`` while the wedge repair is not live.
         preset_storer: Makes the preset storer, or ``None`` while the short repair is not live.
         sampler: Makes the Wi-Fi sampler; asked only while ``[watchdog.wifi] enabled`` is on.
+        wifi_report: Makes what builds the daily Wi-Fi report, asked under the same condition.
     """
 
     heartbeat: MakeHeartbeat = HttpHeartbeat
@@ -445,6 +475,7 @@ class ServeMakers:
     key_presser: MakeKeyPresser = key_presser_for
     preset_storer: MakePresetStorer = preset_storer_for
     sampler: MakeSampler = sampler_for
+    wifi_report: MakeWifiReporter = wifi_reporter_for
 
 
 def serve_loop_builder(
@@ -468,15 +499,15 @@ def serve_loop_builder(
 
     While ``[watchdog.wifi] enabled`` is on, the loop gets the Wi-Fi sample database
     (``watchdog.sqlite`` beside the state file): the start's check that moves a damaged one aside,
-    the per-pass store of the Wi-Fi set, and the sampler. While it is off it gets none of them, and
-    nothing opens, checks or creates that file.
+    the per-pass store of the Wi-Fi set, the sampler and the daily report. While it is off it gets
+    none of them, and nothing opens, checks or creates that file.
     """
     made = makers if makers is not None else ServeMakers()
 
     def build_serve_loop(settings: WatchdogSettings, *, notifiers: Sequence[Notifier]) -> ServeLoop:
         store = open_state_store(settings, create=True)
         shell = SpeakerShell(settings.ssh, state_dir=store.path.parent)
-        wifi = _wifi_ports(settings, state_dir=store.path.parent, speaker_shell=shell, clock=clock, make=made.sampler)
+        wifi = _wifi_ports(settings, state_dir=store.path.parent, speaker_shell=shell, clock=clock, makers=made)
         ports = ServePorts(
             open_site=lambda: open_site(settings),
             store=store,
@@ -492,6 +523,7 @@ def serve_loop_builder(
             check_wifi_db=wifi.check_wifi_db,
             wifi_set=wifi.wifi_set,
             sampler=wifi.sampler,
+            wifi_report=wifi.wifi_report,
         )
         return ServeLoop(
             ports, serve_config(settings, notifiers=[n.name for n in notifiers]), seams=ServeSeams(deadline=deadline)
@@ -676,6 +708,11 @@ def build_testing(
         made.sampler_shells.append(speaker_shell)
         return sampler_for(settings, speaker_shell=speaker_shell, db_path=db_path, clock=clock)
 
+    def make_wifi_reporter(settings: WatchdogSettings, /, *, db_path: Path) -> WifiReporter:
+        # The production reporter over the real file, its names from the doubles: no test sends a
+        # datagram or asks a name service.
+        return wifi_reporter_for(settings, db_path=db_path, names=made.access_points)
+
     def make_clock_setter(settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell) -> ClockSetter | None:
         # The same rule as production, but no test runs ssh through it: the shell is recorded, and
         # the directory its known_hosts is kept in, where the real setter's ssh would use it.
@@ -701,6 +738,7 @@ def build_testing(
             repair_writer=make_repair_writer,
             preset_storer=make_preset_storer,
             sampler=make_sampler,
+            wifi_report=make_wifi_reporter,
         ),
     )
 
@@ -769,5 +807,6 @@ __all__ = [
     "serve_loop_builder",
     "site_opener",
     "state_store_opener",
+    "wifi_reporter_for",
     "writer_for",
 ]
