@@ -34,6 +34,7 @@ _ATTIC_5: Final = Link("00:00:5e:00:53:6c", 5500)
 #: The last radio has no name, so the page shows how that reads.
 _NAMES: Final = {_HALL_5.bssid: "ap-hall", _HALL_2.bssid: "ap-hall"}
 _LOGIN_ERROR: Final = "ssh: connect to host 192.0.2.5 port 22: Connection refused"
+_CHECK_ERROR: Final = "sh: iw: not found"
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,17 +138,29 @@ def _worst(hour: _Hour, minute: int, well: Reading) -> Reading | None:
     if hour.speaker == 0 and hour.last_day and minute in range(4):
         # A dropout in every hour of the day: more events than a report tells.
         return _lost(well)
-    match (hour.index * 5 + hour.speaker) % 11:
+    minutes, trouble = _worst_trouble((hour.index * 5 + hour.speaker) % 11, well, moved)
+    return trouble if minute in range(minutes) else moved
+
+
+def _worst_trouble(kind: int, well: Reading, moved: Reading) -> tuple[int, Reading | None]:
+    """How many minutes of an hour one kind of trouble lasts, and what a sample then says."""
+    minutes, trouble = 60, None
+    match kind:
         case 0 | 1:
-            return _lost(well) if minute in range(25) else moved
+            minutes, trouble = 25, _lost(well)
         case 2:
-            return replace(moved, reachable=False) if minute in range(10) else moved
+            minutes, trouble = 10, replace(moved, reachable=False)
         case 3:
-            return replace(_lost(well), outcome=SshOutcome.REFUSED, connected=None, error=_LOGIN_ERROR)
+            trouble = replace(_lost(well), outcome=SshOutcome.REFUSED, error=_LOGIN_ERROR)
         case 4:
-            return None
+            pass  # Not taken at all.
+        case 5:
+            minutes, trouble = 20, replace(well, connected=False, link=None, signal_dbm=None)
+        case 6:
+            trouble = replace(_lost(well), outcome=SshOutcome.UNUSABLE, reachable=True, error=_CHECK_ERROR)
         case _:
-            return moved
+            minutes = 0
+    return minutes, trouble
 
 
 def _lost(well: Reading) -> Reading:

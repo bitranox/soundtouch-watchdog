@@ -29,8 +29,10 @@ from soundtouch_watchdog.application.mail_preview import (
     sample_messages,
     worst_case,
 )
+from soundtouch_watchdog.application.wifi_preview import worst_report
 from soundtouch_watchdog.composition import AppServices, build_testing
 from soundtouch_watchdog.domain.digest import Message
+from soundtouch_watchdog.domain.wifi_report import HourState
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -235,13 +237,19 @@ def test_the_kinds_main_added_have_pages_of_their_own() -> None:
     assert "Repair: dry-run" in pages["dry-run-repair"]
 
 
+def test_the_worst_case_shows_every_state_an_hour_can_have() -> None:
+    speakers = [(f"F0F00000000{index}", f"Speaker {index}") for index in range(8)]
+    report = worst_report(speakers, site="home", now=NOW, tz=UTC)
+    assert {cell.state for speaker in report.speakers for day in speaker.days for cell in day.cells} == {*HourState}
+
+
 def test_the_wifi_pages_hold_every_hour_state_the_event_cap_and_a_report_under_alerts() -> None:
     context = PreviewContext(site="home", host="pi", now=NOW, tz=UTC, account_ending_chars=4)
     samples = {sample.name: sample for sample in sample_messages(context)}
     worst = samples["wifi-report-worst-case"]
-    grids = re.findall(r"^  2026-\d\d-\d\d  ([DNC?.-]{24})  lost", worst.message.body, re.MULTILINE)
+    grids = re.findall(r"^  2026-\d\d-\d\d  ([DNWC?F.-]{24})  lost", worst.message.body, re.MULTILINE)
     assert len(grids) == 8 * 7
-    assert set("".join(grids)) == set("DNC?.-")
+    assert set("".join(grids)) == set("DNWC?F.-")
     # A dropout in each of the 24 hours of one day, of which the text tells eight.
     left_out = re.findall(r"^    \+([0-9]+) more events$", worst.message.body, re.MULTILINE)
     assert max(int(more) for more in left_out) >= 16
