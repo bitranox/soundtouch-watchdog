@@ -49,6 +49,7 @@ from soundtouch_watchdog.application.account_repair import (
     repair_first_account,
     run_repair,
 )
+from soundtouch_watchdog.application.repair_budget import RepairBudget
 from soundtouch_watchdog.application.site import read_address
 from soundtouch_watchdog.domain.account_repair import (
     AccountRepairPolicy,
@@ -214,13 +215,27 @@ def test_a_dry_run_is_refused_for_want_of_time_where_the_live_repair_would_be(ri
     # live repair is refused on every pass: it reserves what the live one would instead.
     short = ONE_SLOT_S - 1
     live = run_repair(account_plan(), rig.run(budget_s=short), AccountRepairs.empty())
-    dry = run_repair(account_plan(), rig.run(live=False, writer=writer, budget_s=short), AccountRepairs.empty())
+    # Without a writer the run has no ports, so its budget would run on the machine's clock and what
+    # is left would depend on the host's speed: the budget is handed in, on the rig's clock.
+    budget = RepairBudget.after(short, monotonic=rig.monotonic)
+    dry_run = rig.run(live=False, writer=writer, budget_s=short)
+    dry = run_repair(account_plan(), dry_run, AccountRepairs.empty(), budget=budget)
     for result in (live, dry):
         assert result.outcome.refusal is not None
         assert result.outcome.refusal.reason is RefusalReason.NO_TIME
     assert dry.outcome.refusal is not None
     assert dry.outcome.refusal.detail == f"needs {ONE_SLOT_S} s (what the live repair reserves), {short} s left"
     assert (rig.site.requests, rig.saved) == ([], [])
+
+
+def test_a_run_without_ports_is_held_to_its_own_budget(rig: _Rig) -> None:
+    # Its budget runs on the machine's clock, which never leaves more than ``budget_s``: refused
+    # on any host. What is left is not compared, since that is a reading of the running clock.
+    run = rig.run(live=False, writer=False, budget_s=ONE_SLOT_S - 1)
+    result = run_repair(account_plan(), run, AccountRepairs.empty())
+    assert result.outcome.refusal is not None
+    assert result.outcome.refusal.reason is RefusalReason.NO_TIME
+    assert rig.site.requests == []
 
 
 def test_a_live_policy_without_a_writer_runs_dry(rig: _Rig) -> None:
