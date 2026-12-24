@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -19,7 +20,7 @@ from soundtouch_watchdog.domain.wifi_report import Link, Reading, WifiReport, da
 from soundtouch_watchdog.domain.wifi_report_message import with_wifi_report
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
 A, B, C = "F0F000000001", "F0F000000002", "F0F000000003"
 FOOTER = MailFooter(host="pi", version="9.9.9", notifier="email")
@@ -270,8 +271,8 @@ def test_a_speaker_that_moved_gets_a_lane_per_radio_with_its_share_and_the_chang
     card = _card(_hourly([HALL_5, HALL_5, HALL_2, ATTIC_5]))
     text = " ".join(card.text.split())
     assert "Channel and access point, last 1 day: 2 changes" in text
-    assert "Channel 60 5 GHz, access point ap-hall, 50% of the time" in text
-    assert "Channel 6 2.4 GHz, access point ap-hall, 25% of the time" in text
+    assert "Channel 60 5 GHz, access point ap-hall, 50% of the day" in text
+    assert "Channel 6 2.4 GHz, access point ap-hall, 25% of the day" in text
     lanes = _charts(card)[3:]
     widths = [
         [(cell.attrs["width"], _fill(cell, lane.own("tr")[0])) for cell in lane.own("tr")[0].own("td")]
@@ -325,26 +326,71 @@ def test_short_stays_on_a_second_radio_are_named_with_their_share(
     text = " ".join(card.text.split())
     assert f"last 7 days: {changes} changes" in text
     assert "all the time" not in text
-    assert f"Channel 60 5 GHz, access point ap-hall, {most}% of the time" in text
-    assert f"Channel 6 2.4 GHz, access point ap-hall, {least}% of the time" in text
+    assert f"Channel 60 5 GHz, access point ap-hall, {most}% of the 7 days" in text
+    assert f"Channel 6 2.4 GHz, access point ap-hall, {least}% of the 7 days" in text
 
 
 def test_a_radio_too_short_to_draw_says_so_and_on_how_many_days_it_was_used() -> None:
     drawn = _card(_ten_minutes_on_another(range(8, 11)), days=7)
     thinned = _card(_ten_minutes_on_another(range(8, 12)), days=7)
-    words = "3% of the time, on 7 of 7 days, each time too short to draw"
+    words = "3% of the 7 days, on 7 of 7 days, each time too short to draw"
     assert (len(_charts(drawn)[3:]), "too short" in drawn.text, "drawn coarser" in drawn.text) == (2, False, False)
     assert (len(_charts(thinned)[3:]), words in thinned.text, "drawn coarser" in thinned.text) == (1, True, True)
     # The days stand right under the lane they belong to.
     lanes = thinned.text.split("56 changes")[1].split("What happened")[0]
-    assert lanes.index("97% of the time") < lanes.index("Sat 28") < lanes.index("Channel 6 ")
+    assert lanes.index("97% of the 7 days") < lanes.index("Sat 28") < lanes.index("Channel 6 ")
 
 
 def test_a_radio_used_for_a_moment_leaves_no_radio_with_all_of_the_time() -> None:
     start = day_windows(DAY, days=7, tz=VIENNA)[0].start
     card = _card([reading(start + m * 60, link=HALL_2 if m == 600 else HALL_5) for m in range(7 * 1440)], days=7)
-    assert "over 99% of the time" in card.text
-    assert "under 1% of the time" in card.text
+    assert "over 99% of the 7 days" in card.text
+    assert "under 1% of the 7 days" in card.text
+
+
+def _week(untold: Callable[[int], Reading], days: range, *, moves: bool = False) -> list[Reading]:
+    """Seven days, a sample a minute; on ``days`` each is ``untold``; ``moves`` changes the radio every 20 minutes."""
+    start = day_windows(DAY, days=7, tz=VIENNA)[0].start
+    return [
+        untold(start + minute * 60)
+        if minute // 1440 in days
+        else reading(start + minute * 60, link=HALL_2 if moves and minute // 20 % 3 == 2 else HALL_5)
+        for minute in range(7 * 1440)
+    ]
+
+
+def _no_login(ts: int) -> Reading:
+    return reading(ts, outcome=SshOutcome.REFUSED, link=None, signal_dbm=None)
+
+
+@pytest.mark.parametrize("untold", [lost, _no_login], ids=["unplugged", "no-login"])
+def test_two_days_that_tell_no_channel_count_for_none(untold: Callable[[int], Reading]) -> None:
+    card = _card(_week(untold, range(3, 5)), days=7)
+    assert "Channel 60 (5 GHz, ap-hall), all the time it is known: 71% of the 7 days" in card.text
+
+
+@pytest.mark.parametrize("untold", [lost, _no_login], ids=["unplugged", "no-login"])
+def test_two_days_that_tell_no_channel_leave_the_lanes_blank_and_the_rest_explained(
+    untold: Callable[[int], Reading],
+) -> None:
+    readings = _week(untold, range(3, 5), moves=True)
+    card = _card(readings, days=7)
+    text = " ".join(card.text.split())
+    assert "Channel 60 5 GHz, access point ap-hall, 48% of the 7 days" in text
+    assert "Channel 6 2.4 GHz, access point ap-hall, 24% of the 7 days" in text
+    assert "No channel is known for the other 29%: no Wi-Fi, no ssh login or no samples." in text
+    [lane] = _charts(card)[3:]
+    cells = [(cell.attrs["width"], _fill(cell, lane.own("tr")[0])) for cell in lane.own("tr")[0].own("td")]
+    assert cells == [("42.9%", "#2370cd"), ("28.6%", TRACK), ("28.6%", "#2370cd")]
+
+
+@pytest.mark.parametrize("moves", [False, True], ids=["one-radio", "moving"])
+def test_the_page_counts_the_same_time_on_a_radio_as_the_text_counts_samples(*, moves: bool) -> None:
+    [speaker] = report_of({A: _week(lost, range(3, 5), moves=moves)}, days=7).speakers
+    samples: Counter[Link] = Counter()
+    for day in speaker.days:
+        samples.update({share.link: share.samples for share in day.links})
+    assert {run.link: run.seconds for run in speaker.radio_time} == {link: 60 * n for link, n in samples.items()}
 
 
 def test_past_six_radios_the_least_used_are_named_without_a_lane() -> None:
@@ -362,7 +408,7 @@ def test_an_hour_on_radios_past_the_twelfth_names_no_channel_below_yesterday_s_c
     card = _card([*early, *later])
     assert "-482" not in card.text
     assert "others" in [cell.text for cell in _charts(card)[1].all("td")]
-    assert "Other channels 42% of the time" in " ".join(card.text.split())
+    assert "Other channels 42% of the day" in " ".join(card.text.split())
 
 
 # --- what happened ------------------------------------------------------------------------------

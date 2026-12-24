@@ -29,11 +29,12 @@ from .wifi_report import (
     Span,
     SpeakerReport,
     coarser_runs,
+    leading_link,
     silent_for_long,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
     from datetime import tzinfo
 
     from .wifi_report import DayWindow, Reading
@@ -52,7 +53,7 @@ _KEPT_PER_DAY = 8
 _LINKS_KEPT = 12
 #: Stretches of one radio kept per speaker; past them the lanes are drawn hour by hour.
 RUNS_KEPT = 48
-#: How long without a sample the radio before still counts as the one in use.
+#: How long a radio still counts as the one in use while no sample tells it.
 _LINK_HELD_S = 600
 _NAME_CHARS = 60
 #: Room for the changed host key's whole fix sentence, which has to stay pasteable.
@@ -252,34 +253,72 @@ class _Day:
 
 
 class _Runs:
-    """The stretches of one radio, from the window's start; dropped once there are too many.
+    """The stretches of one radio over the window; dropped once there are too many.
 
-    The time on each radio is counted beside them and stays exact: the fold tells few radios apart.
+    Only a sample that tells the radio counts: one that names it, or one without Wi-Fi, from which
+    on the speaker is on none. The time between two of them stays with the radio before when it is
+    short, whatever the samples in it were; past :data:`_LINK_HELD_S` no radio is known for it.
+
+    The time on each radio and the radio of each hour are kept beside the stretches and stay whole
+    when those are dropped: the fold tells few radios apart, and a window has few hours.
     """
 
-    def __init__(self, start: int) -> None:
-        self._until = start
+    def __init__(self, rules: FoldRules) -> None:
+        self._interval_s = rules.interval_s
+        self._held_s = max(_LINK_HELD_S, rules.interval_s)
+        self._until = rules.windows[0].start
+        self._end = rules.windows[-1].end
+        self._link: Link | None = None
+        self._told_until = self._until
         self._runs: list[LinkRun] = []
         self._time: Counter[Link] = Counter()
+        self._hour_ends = _hour_ends(rules.windows)
+        self._hour_end = next(self._hour_ends)
+        self._hour: Counter[Link | None] = Counter()
+        self._hourly: list[Link | None] = []
         self.overflowed = False
 
-    def upto(self, ts: int, link: Link | None) -> None:
-        """Say that ``link`` was in use until ``ts``."""
-        seconds, self._until = ts - self._until, max(ts, self._until)
-        if link is not None:
-            self._time[link] += max(seconds, 0)
-        if seconds <= 0 or self.overflowed:
-            return
-        if self._runs and self._runs[-1].link == link:
-            self._runs[-1] = LinkRun(link, self._runs[-1].seconds + seconds)
-        else:
-            self._runs.append(LinkRun(link, seconds))
-        self.overflowed = len(self._runs) > RUNS_KEPT
+    def tell(self, ts: int, link: Link | None) -> None:
+        """Say which radio the sample at ``ts`` found in use; ``None`` for no Wi-Fi."""
+        self._settle(ts)
+        self._link = link
+        self._told_until = ts + self._interval_s
 
-    def missing_until(self, ts: int, link: Link | None) -> None:
-        """Say that nothing was recorded until ``ts``; a short gap keeps the radio before it."""
-        if ts > self._until:
-            self.upto(ts, link if ts - self._until <= _LINK_HELD_S else None)
+    def close(self) -> None:
+        """Count the time up to the window's end."""
+        self._settle(self._end)
+
+    def _settle(self, ts: int) -> None:
+        if ts - self._told_until > self._held_s:
+            self._credit(self._told_until)
+            self._link = None
+        self._credit(ts)
+
+    def _credit(self, ts: int) -> None:
+        """Count the time up to ``ts`` for the radio in use, hour by hour."""
+        until = min(ts, self._end)
+        if until <= self._until:
+            return
+        self._extend(until - self._until)
+        while self._until < until:
+            step = min(until, self._hour_end)
+            self._hour[self._link] += step - self._until
+            self._until = step
+            if step == self._hour_end:
+                self._hourly.append(leading_link(self._hour))
+                self._hour = Counter()
+                self._hour_end = next(self._hour_ends, self._end)
+
+    def _extend(self, seconds: int) -> None:
+        if self._link is not None:
+            self._time[self._link] += seconds
+        if self.overflowed:
+            return
+        if self._runs and self._runs[-1].link == self._link:
+            self._runs[-1] = LinkRun(self._link, self._runs[-1].seconds + seconds)
+        else:
+            self._runs.append(LinkRun(self._link, seconds))
+        self.overflowed = len(self._runs) > RUNS_KEPT
 
     def told(self) -> tuple[LinkRun, ...]:
         return tuple(self._runs)
@@ -287,13 +326,23 @@ class _Runs:
     def radio_time(self) -> tuple[LinkRun, ...]:
         return tuple(LinkRun(link, seconds) for link, seconds in self._time.items())
 
+    def hourly(self) -> tuple[Link | None, ...]:
+        return tuple(self._hourly)
+
+
+def _hour_ends(windows: Sequence[DayWindow]) -> Iterator[int]:
+    """The end of each hourly cell, day by day; a day's last one ends with the day."""
+    for window in windows:
+        for hour in range(1, window.hours + 1):
+            yield min(window.start + hour * HOUR_S, window.end)
+
 
 class _SpeakerFold:
     def __init__(self, rules: FoldRules) -> None:
         self._rules = rules
         self._rows: list[DayRow] = []
         self._day = _Day(rules.windows[0], rules)
-        self._runs = _Runs(rules.windows[0].start)
+        self._runs = _Runs(rules)
         self._known: set[Link] = set()
         self._link: Link | None = None
         self._tx_failed: int | None = None
@@ -304,16 +353,16 @@ class _SpeakerFold:
         if inside:
             self._open_day(reading.ts)
             self.latest = reading
-            self._runs.missing_until(reading.ts, self._link)
-        link = self._told_apart(reading.link)
+        lost = reading.state is HourState.LOST
+        link = None if lost else self._told_apart(reading.link)
+        if link is not None or lost:
+            self._runs.tell(reading.ts, link)
         if inside:
             self._day.add(reading, link=link)
             if link is not None and self._link is not None and link != self._link:
                 self._day.changed(reading.ts, before=self._link, after=link)
         self._link = link or self._link
         self._count_transmits(reading.tx_failed, inside=inside)
-        if inside:
-            self._runs.upto(min(reading.ts + self._rules.interval_s, self._rules.windows[-1].end), self._link)
 
     def _told_apart(self, link: Link | None) -> Link | None:
         if link is None or link in self._known:
@@ -341,7 +390,7 @@ class _SpeakerFold:
             return None
         self._open_day(self._rules.windows[-1].start)
         self._rows.append(self._day.row())
-        self._runs.missing_until(self._rules.windows[-1].end, self._link)
+        self._runs.close()
         report = SpeakerReport(
             device_id=device_id,
             name=clip(strip_control_characters(self.latest.name), _NAME_CHARS) or device_id,
@@ -349,8 +398,9 @@ class _SpeakerFold:
             days=tuple(self._rows),
             runs=self._runs.told(),
             radio_time=self._runs.radio_time(),
+            hourly=self._runs.hourly(),
         )
-        # The kept runs end where the fold gave up: only the hourly cells cover the whole window.
+        # The kept runs end where the fold gave up: only the hours cover the whole window.
         return replace(report, runs=coarser_runs(report, limit=RUNS_KEPT)) if self._runs.overflowed else report
 
 

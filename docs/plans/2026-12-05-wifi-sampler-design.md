@@ -814,11 +814,16 @@ sample; then no signal reading; then the weaker signal first. A speaker card hol
    a row of event marks and a row showing the channel and access point of each hour.
 3. **The window (default 7 days):** days as rows, hours as cells, coloured by the hour's median signal;
    an error replaces the colour with its own mark; the day's median stands at the end of the row.
-4. **Channel and access point:** one lane per link over the whole window, with its share of the time
-   and the count of changes in the heading. A speaker that kept one link gets one line of text. The
-   links and their shares come from the whole time on each, never from the drawing. A link too short
-   to be drawn is named with the days it was used on; links past the sixth lane are named with their
-   share below the lanes.
+4. **Channel and access point:** one lane per link over the whole window, with its share of the whole
+   window ("43% of the 7 days") and the count of changes in the heading. A speaker that kept one link
+   gets one line of text. The links and their shares come from the whole time on each, never from the
+   drawing. A link too short to be drawn is named with the days it was used on; links past the sixth
+   lane are named with their share below the lanes. Time that belongs to no link counts for none, in
+   the lanes and in the shares: from the first sample without Wi-Fi on a speaker is on no link, until
+   a sample names one; samples that do not tell the link (no ssh login, no answer, missing) keep the
+   link before them for up to 10 minutes, or one sample interval when that is longer, and a longer
+   gap is on none from its start. A line says how much of the window that is, so shares that do not
+   add up to 100% are understood.
 5. **What happened:** per day, one line per bad spell (hits at most 10 minutes apart) and one line per
    link change; from three changes on one day, a single line with the count and the links. A change
    of access point on the same channel says so. The caps of 9.3 (8 lines a day, then `+N more`) hold.
@@ -844,9 +849,10 @@ the signal colours, belong to the link, and are the same for every speaker of on
 The hourly and daily medians come from a count per whole dBm value, clamped to a fixed range, never
 from a list of readings, so section 11's bound stands: the counts have a fixed size per open hour and
 day. A lane segment is a run of one link; runs per speaker are capped, and past the cap the lanes are
-drawn per hour (the hour's most used link), so a speaker that hops every minute cannot grow the page.
-The seconds on each link are counted beside the runs, one number per link told apart (12, and one for
-the others), so they stay exact when the runs are dropped.
+drawn per hour (the hour's most used link, or none when none is known for most of the hour), so a
+speaker that hops every minute cannot grow the page. Beside the runs the fold keeps the seconds on each
+link, one number per link told apart (12, and one for the others), and the link of each hour of the
+window, so both stay whole when the runs are dropped.
 
 The page for 8 speakers and 7 days must stay under the size at which a mail service cuts a message;
 the plan names that size with its source and a test holds the worst case under it.

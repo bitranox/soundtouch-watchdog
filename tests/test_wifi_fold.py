@@ -39,7 +39,7 @@ from soundtouch_watchdog.domain.wifi_report import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 SPRING, AUTUMN = date(2026, 3, 29), date(2026, 10, 25)
 DAY_BEFORE = DAY - timedelta(days=1)
@@ -285,6 +285,80 @@ def test_the_runs_cover_the_window_and_hold_a_radio_through_a_short_gap() -> Non
         LinkRun(HALL_2, 60),
         LinkRun(None, 24 * 3600 - 6 * 3600 - 35 * 60),
     )
+
+
+def test_a_speaker_without_wifi_is_on_no_channel_from_the_first_such_sample_on() -> None:
+    seen = [reading(at("00:00")), *(lost(at("00:01") + 60 * i) for i in range(1439))]
+    speaker = folded(seen)
+    assert speaker.runs == (LinkRun(HALL_5, 60), LinkRun(None, 24 * 3600 - 60))
+    assert speaker.radio_time == (LinkRun(HALL_5, 60),)
+
+
+def test_after_a_dropout_no_channel_is_known_until_a_sample_names_one() -> None:
+    seen = [
+        *(reading(at("00:00") + 60 * i) for i in range(60)),
+        lost(at("01:00")),
+        reading(at("01:01"), link=None, signal_dbm=None),
+        *(reading(at("01:02") + 60 * i) for i in range(1378)),
+    ]
+    assert folded(seen).runs == (LinkRun(HALL_5, 3600), LinkRun(None, 120), LinkRun(HALL_5, 1378 * 60))
+
+
+def _no_login(ts: int) -> Reading:
+    return reading(ts, outcome=SshOutcome.REFUSED, link=None, signal_dbm=None)
+
+
+def _unanswered(ts: int) -> Reading:
+    return reading(ts, reachable=False, link=None, signal_dbm=None)
+
+
+@pytest.mark.parametrize("untold", [None, _no_login, _unanswered], ids=["missing", "no-login", "no-answer"])
+@pytest.mark.parametrize(("minutes", "held"), [(1, True), (10, True), (11, False), (300, False)])
+def test_every_kind_of_sample_that_tells_no_radio_keeps_the_one_before_for_ten_minutes(
+    untold: Callable[[int], Reading] | None, minutes: int, *, held: bool
+) -> None:
+    gap = range(600, 600 + minutes)
+    seen = [
+        *(reading(at("00:00") + 60 * i) for i in range(600)),
+        *(untold(at("00:00") + 60 * i) for i in gap if untold is not None),
+        *(reading(at("00:00") + 60 * i) for i in range(gap.stop, 1440)),
+    ]
+    whole = (LinkRun(HALL_5, 24 * 3600),)
+    cut = (LinkRun(HALL_5, 36_000), LinkRun(None, minutes * 60), LinkRun(HALL_5, (840 - minutes) * 60))
+    assert folded(seen).runs == (whole if held else cut)
+
+
+def test_one_sample_that_tells_no_radio_cuts_no_lane_whatever_the_interval() -> None:
+    seen = [_no_login(at("00:00") + 1800 * i) if i == 20 else reading(at("00:00") + 1800 * i) for i in range(48)]
+    assert folded(seen, interval_s=1800).runs == (LinkRun(HALL_5, 24 * 3600),)
+
+
+def test_a_radio_change_during_the_outage_counts_nothing_for_the_radio_before() -> None:
+    seen = [reading(at("00:00")), *(lost(at("00:01") + 60 * i) for i in range(59)), reading(at("01:00"), link=HALL_2)]
+    speaker = folded(seen)
+    assert speaker.last_day.change_count == 1
+    assert speaker.radio_time == (LinkRun(HALL_5, 60), LinkRun(HALL_2, 60))
+
+
+@pytest.mark.parametrize("untold", [lost, _no_login], ids=["no-wifi", "no-login"])
+def test_lanes_drawn_by_the_hour_leave_the_hours_without_a_known_radio_blank(
+    untold: Callable[[int], Reading],
+) -> None:
+    # Six hours of hopping, then six hours that tell no radio but for one minute in each.
+    hop = [reading(at("00:00") + 60 * i, link=HALL_2 if i // 3 % 2 else HALL_5) for i in range(360)]
+    gone = [reading(ts) if i % 60 == 30 else untold(ts) for i in range(360) for ts in [at("06:00") + 60 * i]]
+    speaker = folded([*hop, *gone, *(reading(at("12:00") + 60 * i) for i in range(720))])
+    assert speaker.runs[-2:] == (LinkRun(None, 6 * 3600), LinkRun(HALL_5, 12 * 3600))
+    assert (len(speaker.hourly), speaker.hourly[6:12]) == (24, (None,) * 6)
+    # Half the hours of a step are enough to name it, fewer leave it blank.
+    assert coarser_runs(speaker, limit=2)[0].link == HALL_5
+    assert sum(run.seconds for run in coarser_runs(speaker, limit=2)) == 24 * 3600
+
+
+@pytest.mark.parametrize("last", [date(2026, 3, 29), date(2026, 10, 25)], ids=["23-hours", "25-hours"])
+def test_every_hourly_cell_has_its_radio_on_the_days_the_clock_changes(last: date) -> None:
+    speaker = folded([reading(at("12:00", last))], last=last, days=2)
+    assert len(speaker.hourly) == sum(len(day.cells) for day in speaker.days)
 
 
 def _hopping(hops: int, *, every_s: int) -> Iterator[Reading]:

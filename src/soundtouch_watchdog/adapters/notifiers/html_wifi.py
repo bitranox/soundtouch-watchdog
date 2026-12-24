@@ -264,13 +264,13 @@ def _lanes(speaker: SpeakerReport, runs: Sequence[LinkRun], report: WifiReport, 
     if len(used) == 1:
         [link] = used
         words = _radio(link, report)
-        return f"{chip('', paints[link])} {words[0].upper()}{words[1:]}, all the time it is known"
+        known = f": {_share(used[link], report)} of {_whole_window(report)}" if _unknown_time(speaker, report) else ""
+        return f"{chip('', paints[link])} {words[0].upper()}{words[1:]}, all the time it is known{known}"
     shown = sorted(used, key=lambda link: used[link], reverse=True)[:_LANES]
-    total = sum(run.seconds for run in runs)
     drawn: Counter[Link | None] = Counter()
     for run in runs:
         drawn[run.link] += run.seconds
-    words = {link: f"{_share(used[link], total)} of the time" for link in used if link in shown}
+    words = {link: f"{_share(used[link], report)} of {_whole_window(report)}" for link in used if link in shown}
     lanes = "".join(
         _lane_words(link, share, report) + lane_table(link, runs, paints[link])
         for link, share in words.items()
@@ -284,14 +284,34 @@ def _lanes(speaker: SpeakerReport, runs: Sequence[LinkRun], report: WifiReport, 
     notes: list[str] = []
     if any(drawn[link] != seconds for link, seconds in used.items()):
         notes.append("The lanes are drawn coarser than the changes came; the shares count every minute.")
-    if rest := [f"{_radio(link, report)} {_share(used[link], total)}" for link in used if link not in shown]:
+    if rest := [f"{_radio(link, report)} {_share(used[link], report)}" for link in used if link not in shown]:
         notes.append(f"Also used: {', '.join(rest)}.")
+    if unknown := _unknown_time(speaker, report):
+        # Without this, a reader misses what the shares do not add up to.
+        why = "no Wi-Fi, no ssh login or no samples"
+        notes.append(f"No channel is known for the other {_share(unknown, report)}: {why}.")
     axis = _day_axis(report) if lanes else ""
     return f"{lanes}{axis}{undrawn}{_muted(' '.join(notes)) if notes else ''}"
 
 
-def _share(seconds: int, total: int) -> str:
-    percent = round(100 * seconds / total)
+def _unknown_time(speaker: SpeakerReport, report: WifiReport) -> int:
+    """The time no channel is known for, in seconds; 0 when it is too short for the shares to miss it."""
+    total = _seconds(report)
+    unknown = total - sum(run.seconds for run in speaker.radio_time)
+    return unknown if round(_WHOLE * unknown / total) else 0
+
+
+def _seconds(report: WifiReport) -> int:
+    return report.windows[-1].end - report.windows[0].start
+
+
+def _whole_window(report: WifiReport) -> str:
+    return "the day" if len(report.windows) == 1 else f"the {len(report.windows)} days"
+
+
+def _share(seconds: int, report: WifiReport) -> str:
+    total = _seconds(report)
+    percent = round(_WHOLE * seconds / total)
     if percent == _WHOLE and seconds < total:
         return "over 99%"
     return f"{percent or 'under 1'}%"

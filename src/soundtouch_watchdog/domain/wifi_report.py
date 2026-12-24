@@ -10,9 +10,11 @@ Pure: no I/O, no clock.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
+from itertools import islice
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -42,6 +44,7 @@ __all__ = [
     "by_clock_hour",
     "coarser_runs",
     "day_windows",
+    "leading_link",
     "radio_link",
     "sampled_minutes",
     "silent_for_long",
@@ -437,7 +440,7 @@ class LinkRun:
     """A stretch of time on one radio.
 
     Attributes:
-        link: The radio; ``None`` while none is known.
+        link: The radio; ``None`` while the speaker had no Wi-Fi or none is known.
         seconds: How long it lasted.
     """
 
@@ -455,10 +458,12 @@ class SpeakerReport:
         address: Its latest address, which says which of this host's networks it is on.
         days: Its days, oldest first; the last one is the day the report is for.
         runs: The radios it was on, in order, covering the window without a gap; hour by hour when
-            it changed too often to keep each stretch, which drops a radio never used for most of
-            an hour.
+            it changed too often to keep each stretch, which drops a radio that never led an hour.
         radio_time: The whole time on each radio it used, in the order they were first used; exact
-            whatever ``runs`` had to leave out.
+            whatever ``runs`` had to leave out. Time without Wi-Fi, and time no radio is known for,
+            is on none.
+        hourly: The radio of each hour of the window (:func:`leading_link`), one per cell of the
+            days; ``None`` where none is known for most of the hour.
     """
 
     device_id: str
@@ -467,6 +472,7 @@ class SpeakerReport:
     days: tuple[DayRow, ...]
     runs: tuple[LinkRun, ...]
     radio_time: tuple[LinkRun, ...]
+    hourly: tuple[Link | None, ...]
 
     @property
     def last_day(self) -> DayRow:
@@ -591,8 +597,8 @@ def _merged(first: HourCell, second: HourCell) -> HourCell:
 def coarser_runs(speaker: SpeakerReport, *, limit: int) -> tuple[LinkRun, ...]:
     """The speaker's lanes in at most ``limit`` runs, as fine as that allows.
 
-    The runs as the fold kept them when they fit; else the radio most used in each hour, or in each
-    2, 3, 4, 6, 8, 12 or 24 hours, the finest step that fits.
+    The runs as the fold kept them when they fit; else the radio that led each hour, or each 2, 3,
+    4, 6, 8, 12 or 24 hours, the finest step that fits.
 
     Args:
         speaker: The speaker.
@@ -605,25 +611,43 @@ def coarser_runs(speaker: SpeakerReport, *, limit: int) -> tuple[LinkRun, ...]:
         return speaker.runs
     runs: tuple[LinkRun, ...] = ()
     for hours in _COARSER_HOURS:
-        runs = _hourly_runs(speaker.days, hours=hours)
+        runs = _hourly_runs(speaker, hours=hours)
         if len(runs) <= limit:
             break
     return runs
 
 
-def _hourly_runs(days: Sequence[DayRow], *, hours: int) -> tuple[LinkRun, ...]:
+def _hourly_runs(speaker: SpeakerReport, *, hours: int) -> tuple[LinkRun, ...]:
     runs: list[LinkRun] = []
-    for day in days:
-        for first in range(0, len(day.cells), hours):
-            seconds = min(day.window.end, day.window.start + (first + hours) * HOUR_S)
-            run = LinkRun(_most_used(day.cells[first : first + hours]), seconds - day.window.start - first * HOUR_S)
+    led = iter(speaker.hourly)
+    for day in speaker.days:
+        links = tuple(islice(led, day.window.hours))
+        for first in range(0, len(links), hours):
+            began = day.window.start + first * HOUR_S
+            seconds = min(day.window.end, began + hours * HOUR_S) - began
+            run = LinkRun(leading_link(Counter(links[first : first + hours])), seconds)
             if runs and runs[-1].link == run.link:
                 run = LinkRun(run.link, runs.pop().seconds + run.seconds)
             runs.append(run)
     return tuple(runs)
 
 
-def _most_used(cells: Sequence[HourCell]) -> Link | None:
-    links = [cell.link for cell in cells if cell.link is not None]
-    # max() keeps the first of equals, so a tie goes to the radio used first.
-    return max(links, key=links.count, default=None)
+def leading_link(used: Mapping[Link | None, int]) -> Link | None:
+    """The radio that stands for a stretch of time.
+
+    Args:
+        used: How long each radio was in use, in the order they were first used; the time no radio
+            is known for under ``None``.
+
+    Returns:
+        The radio used most, the first of equals; ``None`` when none is known for most of the time.
+
+    Examples:
+        >>> hall, attic = Link("00:00:5e:00:53:1c", 5300), Link("00:00:5e:00:53:1f", 2412)
+        >>> leading_link({hall: 20, attic: 15, None: 25}) == hall, leading_link({hall: 20, None: 40})
+        (True, None)
+    """
+    known = {link: time for link, time in used.items() if link is not None}
+    if 2 * sum(known.values()) < sum(used.values()):
+        return None
+    return max(known, key=known.__getitem__, default=None)
