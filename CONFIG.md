@@ -1511,21 +1511,28 @@ exclude = ["Speaker 2"]
 While `enabled` is true, a report of the last `report_days` complete days goes out once a day, with
 the first pass at or after `report_at`. `report_at` is read in
 `[watchdog.alerts] timezone`, else in the host's own zone; a container without `TZ` runs in UTC, so
-name the zone there. The HTML mail draws, for each speaker, yesterday hour by hour, the whole window
+name the zone there. The HTML mail draws, for each speaker, the last day hour by hour, the whole window
 as a grid, the channels and access points it was on, and what happened; the plain text has the same
 as letters and a table, with each day's median and weakest signal in dBm.
 
-The speakers in most trouble yesterday come first, in the page and in the subject: those with
+The speakers in most trouble on the last day come first, in the page and in the subject: those with
 minutes without Wi-Fi, then those on Wi-Fi that did not answer, then those without samples or
 without a signal reading, then the weaker signal first. A speaker that did not answer for 15 minutes
-or more in the day has the badge `! NO ANSWER`; fewer minutes stand in its figures only, since a
-healthy speaker misses a few a day.
+or more in the day has the badge `! NO ANSWER`, unless it also had minutes without Wi-Fi: then the
+badge is `DROPOUTS`. Fewer minutes stand in its figures only, since a healthy speaker misses a few a day.
 
-- It comes even when all is well, and says in its subject when yesterday has no samples.
+Each channel has its share of the whole window beside it, such as "43% of the 7 days". Time without
+Wi-Fi counts for no channel, and neither does a gap of over 10 minutes (or over one
+`sample_interval_s`, when that is longer) in which no sample names the channel, as without an ssh
+login. So the shares can add up to less than 100%, and the report says how much they cover.
+
+- It comes even when all is well, and says in its subject when the day has no samples.
 - Switching sampling on sends no report about the past: the first one comes at the next `report_at`.
   Switching it on again after a pause of a day or more sends one report at once, if `report_at` has
-  passed: when yesterday has no samples, it says so. After days without `serve`, one report comes,
-  for yesterday.
+  passed: when its day has no samples, it says so.
+- After days without `serve`, or without a mail server, one report comes: for yesterday when
+  `report_at` has passed, and before it for the day before, whose report is the one still owed. The
+  next one then comes at `report_at` as usual. Every report names its day.
 - Moving `report_at` or the time zone later on the same day does not send that day's report twice,
   and neither does a host clock that is some hours behind after a restart, still on the same day.
 - When a mail server takes the report for some recipients and refuses others, it is not sent again:

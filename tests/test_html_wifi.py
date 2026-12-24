@@ -112,10 +112,28 @@ def test_the_badge_says_the_worst_of_yesterday_in_words(seen: list[Reading], bad
     assert [span.text for span in _card(seen).all("span") if "st-badge" in span.classes] == [badge]
 
 
+def test_no_word_of_a_report_claims_its_day_was_yesterday() -> None:
+    # Built between midnight and report_at it is about the day before yesterday.
+    report = report_of({A: [reading(at("10:00")), lost(at("10:01"))]}, days=2)
+    message = with_wifi_report(None, report)
+    page = " ".join(read_page(_page(report)).text.split())
+    assert "Friday 4 December" in page
+    assert [text for text in (message.subject, message.body, page) if "yesterday" in text.lower()] == []
+
+
+def test_a_day_without_wifi_shows_that_mark_in_the_summary_and_not_the_one_for_no_login() -> None:
+    gone = [reading(at("23:59", date(2026, 12, 3))), *(lost(at("00:00") + 60 * i) for i in range(1440))]
+    summary, _, card = _cards(_page(report_of({A: gone}, days=2)))
+    [row] = list(summary.all("tr"))[1:]
+    # The mark, two spaces, the name, then the words.
+    assert " ".join(row.text.split()) == "\u00d7 Speaker Ano Wi-Fi, 1440 min lost"
+    assert "\u00d7 no Wi-Fi" in " ".join(card.text.split())
+
+
 def test_a_speaker_without_a_sample_yesterday_says_so() -> None:
     card = _card([reading(at("10:00", DAY - timedelta(days=1)))], days=2)
     assert "NO SAMPLES" in card.text
-    assert "No Wi-Fi: 0 min yesterday, 0 min in 2 days." in card.text
+    assert "No Wi-Fi: 0 min on 4 December, 0 min in 2 days." in card.text
 
 
 def test_the_figures_give_minutes_not_samples() -> None:
@@ -123,7 +141,7 @@ def test_the_figures_give_minutes_not_samples() -> None:
     seen = [lost(at("09:00", before)), reading(at("10:00"), signal_dbm=-60), lost(at("11:00")), lost(at("11:01"))]
     seen.append(reading(at("12:00"), signal_dbm=-74))
     card = _card(seen, days=2, interval_s=120)
-    assert "Weakest -74 dBm. No Wi-Fi: 4 min yesterday, 6 min in 2 days." in card.text
+    assert "Weakest -74 dBm. No Wi-Fi: 4 min on 4 December, 6 min in 2 days." in card.text
 
 
 def test_a_speaker_that_was_silent_all_day_says_so_everywhere_a_reader_looks() -> None:
@@ -133,14 +151,17 @@ def test_a_speaker_that_was_silent_all_day_says_so_everywhere_a_reader_looks() -
     assert rows == ["Speaker A-60 dBm, good, ! 1440 min no answer", "Speaker B-62 dBm, good"]
     badge = next(span for span in first.all("span") if "st-badge" in span.classes)
     assert f"background:{VIOLET}" in badge.attrs["style"]
-    assert "No Wi-Fi: 0 min yesterday, 0 min in 1 day. No answer: 1440 min yesterday, 1440 min in 1 day." in first.text
+    assert (
+        "No Wi-Fi: 0 min on 4 December, 0 min in 1 day. No answer: 1440 min on 4 December, 1440 min in 1 day."
+        in first.text
+    )
     assert "No answer" not in second.text
-    assert "Wi-Fi report: 0 dropouts, 1440 min without an answer yesterday" in read_page(page).text
+    assert "Wi-Fi report: 0 dropouts, 1440 min without an answer on 2026-12-04" in read_page(page).text
 
 
 def test_one_silent_minute_is_in_the_figures_though_the_badge_stays_ok() -> None:
     card = _card(_silence(1))
-    assert "No answer: 1 min yesterday, 1 min in 1 day." in card.text
+    assert "No answer: 1 min on 4 December, 1 min in 1 day." in card.text
     assert "\u2713 OK" in card.text
 
 
@@ -150,7 +171,7 @@ def test_a_speaker_cut_to_a_short_card_still_says_it_did_not_answer() -> None:
     text = card.text
     assert "hour by hour" not in text
     assert "! NO ANSWER" in text
-    assert "No answer: 1440 min yesterday" in text
+    assert "No answer: 1440 min on 4 December" in text
 
 
 def test_a_window_without_any_sample_asks_whether_sampling_runs() -> None:

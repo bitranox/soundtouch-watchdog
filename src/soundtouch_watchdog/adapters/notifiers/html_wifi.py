@@ -29,10 +29,10 @@ from .html_wifi_charts import (
     MUTED,
     Paint,
     chip,
+    day_chart,
     lane_table,
     link_paints,
     window_grid,
-    yesterday_chart,
 )
 
 if TYPE_CHECKING:
@@ -131,7 +131,9 @@ def _muted(markup: str) -> str:
 
 
 def _swatch(day: DayRow, report: WifiReport) -> str:
-    unknown = MARKS[HourState.NO_LOGIN if day.samples else HourState.NO_SAMPLES]
+    # As in an hour's cell, a sample without Wi-Fi counts before one that could not log in.
+    without = HourState.LOST if day.lost else HourState.NO_LOGIN if day.samples else HourState.NO_SAMPLES
+    unknown = MARKS[without]
     if day.median_dbm is None and unknown.paint is not None:
         return chip(unknown.glyph, unknown.paint)
     return chip("", LEVELS[_level(day, report)])
@@ -143,6 +145,8 @@ def _level(day: DayRow, report: WifiReport) -> SignalLevel:
 
 def _signal_words(day: DayRow, report: WifiReport) -> str:
     if day.median_dbm is None:
+        if day.lost and day.lost == day.samples:
+            return "no Wi-Fi"
         return "signal unknown" if day.samples else "no samples"
     return f"{day.median_dbm} dBm, {_level(day, report)}"
 
@@ -193,7 +197,7 @@ def _speaker_card(
     runs = coarser_runs(speaker, limit=max(stretches, len(report.windows)))
     return (
         f"{_CARD_OPEN}{_title(speaker, report)}{_figures(speaker, report)}"
-        f"{_heading(f'Yesterday, {_long_day(day.window.day)}')}{yesterday_chart(day, report, paints)}"
+        f"{_heading(_long_day(day.window.day))}{day_chart(day, report, paints)}"
         f"{_heading(f'Last {days}, hour by hour')}{window_grid(speaker, report)}"
         f"{_heading(f'Channel and access point, last {days}: {changes}')}{_lanes(speaker, runs, report, paints)}"
         f"{_heading('What happened')}{_events(speaker, report, told=events)}{_CARD_CLOSE}"
@@ -231,14 +235,15 @@ def _figures(speaker: SpeakerReport, report: WifiReport) -> str:
     usual = "" if day.median_dbm is None else f"<strong style=font-size:28px>{day.median_dbm} dBm</strong> "
     words = _signal_words(day, report).rpartition(", ")[2]
     weakest = "" if day.weakest_dbm is None else f"Weakest {day.weakest_dbm} dBm. "
-    lost = f"No Wi-Fi: {_yesterday_and_window(day.lost, speaker.lost, report)}"
-    silent = f" No answer: {_yesterday_and_window(day.silent, speaker.silent, report)}" if speaker.silent else ""
+    lost = f"No Wi-Fi: {_day_and_window(day.lost, speaker.lost, report)}"
+    silent = f" No answer: {_day_and_window(day.silent, speaker.silent, report)}" if speaker.silent else ""
     return f"<div>{usual}{_swatch(day, report)} {words}</div>{_muted(f'{weakest}{lost}{silent}')}"
 
 
-def _yesterday_and_window(yesterday: int, window: int, report: WifiReport) -> str:
+def _day_and_window(day: int, window: int, report: WifiReport) -> str:
+    # The day by name: a report sent after midnight but before its time of day is not about yesterday.
     days = plural(len(report.windows), "day")
-    return f"{report.minutes(yesterday)} min yesterday, {report.minutes(window)} min in {days}."
+    return f"{report.minutes(day)} min on {_short_day(report.day)}, {report.minutes(window)} min in {days}."
 
 
 def _heading(words: str) -> str:
@@ -246,7 +251,11 @@ def _heading(words: str) -> str:
 
 
 def _long_day(day: date) -> str:
-    return f"{DAY_NAMES[day.weekday()]} {day.day} {_MONTHS[day.month - 1]}"
+    return f"{DAY_NAMES[day.weekday()]} {_short_day(day)}"
+
+
+def _short_day(day: date) -> str:
+    return f"{day.day} {_MONTHS[day.month - 1]}"
 
 
 def _radio(link: Link, report: WifiReport) -> str:

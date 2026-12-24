@@ -46,10 +46,10 @@ __all__ = [
     "Mark",
     "Paint",
     "chip",
+    "day_chart",
     "lane_table",
     "link_paints",
     "window_grid",
-    "yesterday_chart",
 ]
 
 FONT = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
@@ -223,7 +223,7 @@ def _axis() -> str:
     return f"<tr class=m align=left style=color:{MUTED}><td>{clock}"
 
 
-def yesterday_chart(day: DayRow, report: WifiReport, paints: Mapping[Link, Paint]) -> str:
+def day_chart(day: DayRow, report: WifiReport, paints: Mapping[Link, Paint]) -> str:
     """One day as 24 columns: the hour's median as a bar, under it its mark and its channel."""
     cells = by_clock_hour(day.cells)
     return (

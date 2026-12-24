@@ -150,7 +150,7 @@ def test_the_report_alone_names_each_speaker_by_name_with_its_figures() -> None:
     assert not message.urgent
     assert message.document is not None
     assert message.document.parts == {MessagePart.WIFI_REPORT}
-    assert message.document.summary.notes == ("Wi-Fi report: 1 dropout, 1 min without an answer yesterday",)
+    assert message.document.summary.notes == ("Wi-Fi report: 1 dropout, 1 min without an answer on 2026-12-04",)
 
 
 @pytest.mark.parametrize("urgent", [True, False])
@@ -167,7 +167,7 @@ def test_a_day_without_a_sample_says_so_although_the_window_has_some() -> None:
     message = with_wifi_report(None, report_of({B: [reading(at("12:00", DAY_BEFORE))]}, days=2))
     assert message.subject.endswith("Wi-Fi 2026-12-04: NO SAMPLES - is sampling running?")
     assert message.document is not None
-    assert message.document.summary.notes == ("Wi-Fi report: no samples yesterday",)
+    assert message.document.summary.notes == ("Wi-Fi report: no samples on 2026-12-04",)
     assert "2026-12-03  ------------.-----------" in message.body
 
 

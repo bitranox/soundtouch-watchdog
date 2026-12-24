@@ -508,9 +508,11 @@ unreachable keys, so a wifi-link alert that falls due in the same pass masks at 
 - Alone: `[Home] soundtouch-watchdog: Wi-Fi 2026-12-04: Speaker B lost 1 slow 0, Speaker A lost 0 slow
   2, Speaker C no samples`: in the order of 17.2, in minutes, eight speakers at most, then `+N more`.
 - With a pass digest: the digest's subject first, then `; Wi-Fi 2026-12-04: ...`, joined by
-  `Message.followed_by` as other parts are. The summary line gets the words `Wi-Fi report` and
-  yesterday's dropout count, with the minutes without an answer when there were any; the hidden
+  `Message.followed_by` as other parts are. The summary line gets the words `Wi-Fi report` and the
+  day's dropout count, with the minutes without an answer when there were any, and the date; the hidden
   preview text the same.
+- The day is named everywhere and never called yesterday: a report sent between midnight and
+  `report_at`, after an outage, is about the day before yesterday.
 
 ### 9.3 Content and the new blocks
 
@@ -803,16 +805,17 @@ text of 9.3 and the command of 9.4 stay, with the additions named here.
 ### 17.2 The HTML mail
 
 Tables with background colours and inline styles only: no image, SVG, script or web font. Order: a
-summary card (one line per speaker), the legend, one card per speaker. The order, by yesterday: most
+summary card (one line per speaker), the legend, one card per speaker. The day below is the last one the
+report covers, named by its date (9.2). The order, by that day: most
 minutes without Wi-Fi first; then most minutes on Wi-Fi without an answer, from 15 on; then no
 sample; then no signal reading; then the weaker signal first. A speaker card holds:
 
 1. Name, badge in words (the first that fits: DROPOUTS, NO ANSWER, NO LOGIN or NO SAMPLES, WEAK
-   SIGNAL, OK), yesterday's median signal in dBm with its level in words, the weakest reading, and
-   the minutes without Wi-Fi and those without an answer, yesterday and in the window. NO ANSWER
+   SIGNAL, OK), the day's median signal in dBm with its level in words, the weakest reading, and
+   the minutes without Wi-Fi and those without an answer, on the day and in the window. NO ANSWER
    needs 15 minutes in the day, about 1% of it: a healthy speaker misses a few. The figures and the
    summary line name every silent minute from the first on.
-2. **Yesterday:** one column per local hour, height and colour from the hour's median signal; under it
+2. **The day:** one column per local hour, height and colour from the hour's median signal; under it
    a row of event marks and a row showing the channel and access point of each hour.
 3. **The window (default 7 days):** days as rows, hours as cells, coloured by the hour's median signal;
    an error replaces the colour with its own mark; the day's median stands at the end of the row.

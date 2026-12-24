@@ -86,6 +86,13 @@ def test_after_days_without_a_report_only_the_latest_is_owed() -> None:
     assert SEVEN.due(date(2026, 12, 1), now=_at(date(2026, 12, 5), "11:00")) == ReportDue(day=date(2026, 12, 4))
 
 
+def test_after_days_without_a_report_the_one_owed_before_seven_is_for_the_day_before_yesterday() -> None:
+    day = date(2026, 12, 5)
+    owed = SEVEN.due(date(2026, 12, 1), now=_at(day, "00:30"))
+    assert owed == ReportDue(day=date(2026, 12, 3))
+    assert SEVEN.due(owed.day, now=_at(day, "07:00")) == ReportDue(day=date(2026, 12, 4))
+
+
 def test_a_record_from_a_clock_that_ran_ahead_is_taken_back_without_a_report() -> None:
     now = _at(date(2026, 12, 5), "11:00")
     assert SEVEN.due(date(2027, 6, 1), now=now) == ReportDue(settle=date(2026, 12, 4))
