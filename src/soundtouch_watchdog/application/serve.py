@@ -1180,7 +1180,7 @@ class ServeLoop:
         except Exception as exc:
             # The alerts are composed already and go as they are. The report stays built, so
             # trying it again with the next pass costs no read.
-            reporter.failed(day, exc)
+            reporter.not_composed(day, exc)
             return routed
         return {**routed, **with_report}
 

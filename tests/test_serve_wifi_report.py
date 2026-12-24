@@ -780,9 +780,13 @@ def _cannot_be_worded(rig: Rig) -> None:
     rig.limits = _Unwordable()
 
 
-@pytest.mark.parametrize("breaks", [_cannot_start_a_thread, _cannot_be_worded], ids=["built", "composed"])
+@pytest.mark.parametrize(
+    ("breaks", "what"),
+    [(_cannot_start_a_thread, "built"), (_cannot_be_worded, "put into a message")],
+    ids=["built", "composed"],
+)
 def test_an_error_while_the_report_is_made_leaves_the_alert_alone_and_is_logged_once_a_day(
-    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture, breaks: Callable[[Rig], None]
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture, breaks: Callable[[Rig], None], what: str
 ) -> None:
     rig = _with_an_alert_due(home_site, tmp_path)
     breaks(rig)
@@ -794,9 +798,9 @@ def test_an_error_while_the_report_is_made_leaves_the_alert_alone_and_is_logged_
     assert rig.stored().wifi_reported_day == date(2026, 9, 26)
     assert rig.stored().failing_passes.consecutive == 0
     logged = [record for record in caplog.records if "stays owed" in record.getMessage()]
-    assert [record.getMessage()[:37] for record in logged] == [
-        "the Wi-Fi report for 2026-09-27 could",
-        "the Wi-Fi report for 2026-09-28 could",
+    assert [record.getMessage().partition(":")[0] for record in logged] == [
+        f"the Wi-Fi report for 2026-09-27 could not be {what} and stays owed",
+        f"the Wi-Fi report for 2026-09-28 could not be {what} and stays owed",
     ]
     for record in logged:
         assert record.levelno == logging.ERROR

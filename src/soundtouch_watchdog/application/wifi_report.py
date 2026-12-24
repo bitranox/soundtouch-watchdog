@@ -266,23 +266,23 @@ class WifiReporter:
         self._told = day
         self._built = None
 
-    def failed(self, day: date, exc: Exception) -> None:
-        """Log an error nobody foresaw while ``day``'s report was built or put into a message.
+    def not_composed(self, day: date, exc: Exception) -> None:
+        """Log an error nobody foresaw while ``day``'s built report was put into a message.
 
         Args:
             day: The day the report is for.
             exc: What was raised.
         """
-        self._log(day, exc, reason=describe_exception(exc), level=logging.ERROR)
+        self._log(day, exc, what="put into a message", reason=describe_exception(exc), level=logging.ERROR)
 
     def _build(self, day: date) -> WifiReport | None:
         try:
             return self._read(day)
         except (*WIFI_STORE_REFUSALS, WifiReportTooSlowError) as exc:
-            self._log(day, exc, reason=exception_text(exc), level=logging.WARNING)
+            self._log(day, exc, what="built", reason=exception_text(exc), level=logging.WARNING)
         except Exception as exc:
             # The pass waits with its alerts: whatever this is, it costs the report alone.
-            self.failed(day, exc)
+            self._log(day, exc, what="built", reason=describe_exception(exc), level=logging.ERROR)
         return None
 
     def _read(self, day: date) -> WifiReport:
@@ -294,7 +294,7 @@ class WifiReporter:
                 site=self._config.site, interval_s=self._config.interval_s, limits=self._config.limits, windows=windows
             )
 
-    def _log(self, day: date, exc: Exception, *, reason: str, level: int) -> None:
+    def _log(self, day: date, exc: Exception, *, what: str, reason: str, level: int) -> None:
         # Once per day and reason; an earlier day's reasons are of no use any more.
         self._logged = {told for told in self._logged if told[0] == day}
         if (day, reason) in self._logged:
@@ -302,8 +302,9 @@ class WifiReporter:
         self._logged.add((day, reason))
         logger.log(
             level,
-            "the Wi-Fi report for %s could not be built and stays owed: %s",
+            "the Wi-Fi report for %s could not be %s and stays owed: %s",
             day,
+            what,
             without_url_secrets(reason),
             extra={"wifi_report_traceback": scrubbed_traceback(exc)},
         )

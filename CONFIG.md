@@ -1598,7 +1598,7 @@ name. The report shows the name from `[watchdog.wifi.access_points]` when there 
 access points give their radios addresses that differ from their own network address only in the
 last digits, by 2 at most. That is a rule of thumb taken from one maker's devices. When exactly one
 neighbour is nearest, the name service is asked for the name of its address. To find a neighbour
-the host has not talked to lately, one empty datagram goes to each address of the speakers' network
+the host has not talked to lately, one byte (UDP) goes to each address of the speakers' network
 (at most 254, in the host's own subnet), at most once per report. All of it takes 5 seconds at most.
 When it finds no name, the report shows the last two digits, such as `..1f`: look the full address
 up with `wifi report --json` and name it by hand:

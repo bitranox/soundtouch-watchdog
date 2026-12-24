@@ -3,8 +3,8 @@
 No login anywhere: the kernel already knows the LAN address of every device this host has spoken to
 (``/proc/net/arp``, IPv4), and the name service knows many of those devices by name. A device this
 host has not spoken to lately is missing from the table, so when a radio finds no owner there, one
-empty datagram goes to each address of the speaker's own subnet, at most a /24, and the table is
-read once more: the kernel has to ask for each address before it can send.
+byte goes to each address of the speaker's own subnet, at most a /24, and the table is read once
+more: the kernel has to ask for each address before it can send.
 
 Every step can fail or hang without harm: the work runs on a thread of its own that is given up
 after a fixed time, and what it found by then counts.

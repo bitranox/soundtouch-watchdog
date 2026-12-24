@@ -580,7 +580,8 @@ class SpeakerReport:
 
     Attributes:
         device_id: Its device id.
-        name: Its latest name in the window.
+        name: What the report calls it: its latest name in the window, cut at 60 characters; its
+            device id when it has none, and "unnamed speaker" when that is not readable either.
         address: Its latest address, which says which of this host's networks it is on.
         days: Its days, oldest first; the last one is the day the report is for.
         runs: The radios it was on, in order, covering the window without a gap; hour by hour when
