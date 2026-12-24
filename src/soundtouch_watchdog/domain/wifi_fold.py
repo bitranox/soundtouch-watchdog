@@ -29,6 +29,7 @@ from .wifi_report import (
     Span,
     SpeakerReport,
     coarser_runs,
+    silent_for_long,
 )
 
 if TYPE_CHECKING:
@@ -383,16 +384,22 @@ def fold_speaker(device_id: str, readings: Iterable[Reading], *, rules: FoldRule
     return fold.report(device_id)
 
 
-def ranked(speakers: Sequence[SpeakerReport]) -> tuple[SpeakerReport, ...]:
-    """The speakers in the order a reader should meet them.
+def ranked(speakers: Sequence[SpeakerReport], *, interval_s: int) -> tuple[SpeakerReport, ...]:
+    """The speakers in the order a reader should meet them, by their last day.
 
-    Most minutes without Wi-Fi on the last day first, then a speaker with no sample that day, then
-    the weaker signal, then by name.
+    Most minutes without Wi-Fi first; then the longest silence, when it was long enough to be
+    trouble; then a speaker with no sample, then one with no signal reading; then the weaker
+    signal, then by name.
+
+    Args:
+        speakers: The speakers.
+        interval_s: Seconds between two samples.
     """
 
-    def order(speaker: SpeakerReport) -> tuple[int, bool, int, str, str]:
+    def order(speaker: SpeakerReport) -> tuple[int, int, bool, bool, int, str, str]:
         day = speaker.last_day
-        median = _STRONGEST_DBM if day.median_dbm is None else day.median_dbm
-        return (-day.lost, day.samples > 0, median, speaker.name, speaker.device_id)
+        silent = day.silent if silent_for_long(day, interval_s=interval_s) else 0
+        known = day.median_dbm is not None
+        return (-day.lost, -silent, day.samples > 0, known, day.median_dbm or 0, speaker.name, speaker.device_id)
 
     return tuple(sorted(speakers, key=order))

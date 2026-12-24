@@ -54,6 +54,12 @@ def _fill(cell: Element, row: Element) -> str | None:
     return cell.fill or row.fill
 
 
+def _silence(minutes: int, **changed: Any) -> list[Reading]:
+    """A day on Wi-Fi with a good signal whose first ``minutes`` minutes nothing answered."""
+    start = day_windows(DAY, days=1, tz=VIENNA)[0].start
+    return [reading(start + minute * 60, reachable=minute >= minutes, **changed) for minute in range(1440)]
+
+
 # --- what is on the page ------------------------------------------------------------------------
 
 
@@ -94,8 +100,12 @@ def test_the_page_opens_with_a_line_per_speaker_the_one_in_trouble_first_then_th
         ([reading(at("10:00"), signal_dbm=-70)], "\u2713 OK"),
         ([reading(at("10:00"), outcome=SshOutcome.REFUSED, link=None, signal_dbm=None)], "NO LOGIN"),
         ([lost(at("10:00")), reading(at("10:01"), signal_dbm=-80)], "\u00d7 DROPOUTS"),
+        (_silence(1440), "! NO ANSWER"),
+        (_silence(15), "! NO ANSWER"),
+        (_silence(14), "\u2713 OK"),
+        ([lost(at("10:00", DAY)), *_silence(20)], "\u00d7 DROPOUTS"),
     ],
-    ids=["weak", "fair", "no-login", "lost-and-weak"],
+    ids=["weak", "fair", "no-login", "lost-and-weak", "silent-all-day", "silent-15", "silent-14", "lost-and-silent"],
 )
 def test_the_badge_says_the_worst_of_yesterday_in_words(seen: list[Reading], badge: str) -> None:
     assert [span.text for span in _card(seen).all("span") if "st-badge" in span.classes] == [badge]
@@ -113,6 +123,33 @@ def test_the_figures_give_minutes_not_samples() -> None:
     seen.append(reading(at("12:00"), signal_dbm=-74))
     card = _card(seen, days=2, interval_s=120)
     assert "Weakest -74 dBm. No Wi-Fi: 4 min yesterday, 6 min in 2 days." in card.text
+
+
+def test_a_speaker_that_was_silent_all_day_says_so_everywhere_a_reader_looks() -> None:
+    page = _page(report_of({A: _silence(1440), B: _silence(0, name="Speaker B", signal_dbm=-62)}))
+    summary, _legend, first, second = _cards(page)
+    rows = [" ".join(row.text.split()) for row in list(summary.all("tr"))[1:]]
+    assert rows == ["Speaker A-60 dBm, good, ! 1440 min no answer", "Speaker B-62 dBm, good"]
+    badge = next(span for span in first.all("span") if "st-badge" in span.classes)
+    assert f"background:{VIOLET}" in badge.attrs["style"]
+    assert "No Wi-Fi: 0 min yesterday, 0 min in 1 day. No answer: 1440 min yesterday, 1440 min in 1 day." in first.text
+    assert "No answer" not in second.text
+    assert "Wi-Fi report: 0 dropouts, 1440 min without an answer yesterday" in read_page(page).text
+
+
+def test_one_silent_minute_is_in_the_figures_though_the_badge_stays_ok() -> None:
+    card = _card(_silence(1))
+    assert "No answer: 1 min yesterday, 1 min in 1 day." in card.text
+    assert "\u2713 OK" in card.text
+
+
+def test_a_speaker_cut_to_a_short_card_still_says_it_did_not_answer() -> None:
+    report = report_of({A: _silence(1440)})
+    [_, _, card] = [read_page(section) for section in html_wifi.wifi_sections(report, room=5000)]
+    text = card.text
+    assert "hour by hour" not in text
+    assert "! NO ANSWER" in text
+    assert "No answer: 1440 min yesterday" in text
 
 
 def test_a_window_without_any_sample_asks_whether_sampling_runs() -> None:

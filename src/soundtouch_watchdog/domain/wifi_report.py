@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from datetime import tzinfo
 
 __all__ = [
+    "LONG_SILENCE_MIN",
     "OTHER_LINKS",
     "DayRow",
     "DayWindow",
@@ -42,7 +43,13 @@ __all__ = [
     "coarser_runs",
     "day_windows",
     "radio_link",
+    "sampled_minutes",
+    "silent_for_long",
 ]
+
+#: Minutes on Wi-Fi without an answer from which a day's silence is trouble, about 1% of it. A
+#: healthy speaker misses a few minutes a day (it starts anew, or a check comes at a bad moment).
+LONG_SILENCE_MIN = 15
 
 _CLOCK_HOURS = 24
 #: The MHz a band's channel numbers count from, by the lowest frequency of the band.
@@ -391,6 +398,26 @@ class DayRow:
     login_error_ts: int
 
 
+def sampled_minutes(samples: int, *, interval_s: int) -> int:
+    """How long ``samples`` samples stand for, in minutes, rounded up so a hit never reads as 0.
+
+    Args:
+        samples: The samples.
+        interval_s: Seconds between two of them.
+    """
+    return -(-samples * interval_s // 60)
+
+
+def silent_for_long(day: DayRow, *, interval_s: int) -> bool:
+    """Whether a speaker was on Wi-Fi without an answer for so long that it is that day's trouble.
+
+    Args:
+        day: The speaker's day.
+        interval_s: Seconds between two samples.
+    """
+    return sampled_minutes(day.silent, interval_s=interval_s) >= LONG_SILENCE_MIN
+
+
 @dataclass(frozen=True, slots=True)
 class LinkRun:
     """A stretch of time on one radio.
@@ -432,6 +459,11 @@ class SpeakerReport:
     def lost(self) -> int:
         """Samples without Wi-Fi in the whole window."""
         return sum(day.lost for day in self.days)
+
+    @property
+    def silent(self) -> int:
+        """Samples on Wi-Fi without an answer in the whole window."""
+        return sum(day.silent for day in self.days)
 
     @property
     def change_count(self) -> int:
@@ -483,6 +515,10 @@ class WifiReport:
         """Whether any speaker has a sample on that day."""
         return any(speaker.last_day.samples for speaker in self.speakers)
 
+    def silent_for_long(self, day: DayRow) -> bool:
+        """Whether that day's silence is trouble; see :func:`silent_for_long`."""
+        return silent_for_long(day, interval_s=self.interval_s)
+
     def minutes(self, samples: int) -> int:
         """How long ``samples`` samples stand for, in minutes, rounded up so a hit never reads as 0.
 
@@ -491,7 +527,7 @@ class WifiReport:
             >>> report.minutes(0), report.minutes(3)
             (0, 2)
         """
-        return -(-samples * self.interval_s // 60)
+        return sampled_minutes(samples, interval_s=self.interval_s)
 
     def access_point(self, link: Link) -> str:
         """The name shown for a radio's access point: its name, else ``..`` and its last byte.

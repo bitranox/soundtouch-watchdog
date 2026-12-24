@@ -85,7 +85,7 @@ def report_of(
         "interval_s": 60,
         "limits": SignalLimits(),
         "windows": day_windows(last, days=days, tz=VIENNA),
-        "speakers": ranked([row for row in rows if row is not None]),
+        "speakers": ranked([row for row in rows if row is not None], interval_s=60),
     }
     return WifiReport(**{**fields, **changed})
 

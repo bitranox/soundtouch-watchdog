@@ -97,7 +97,7 @@ def _report(
         interval_s=_INTERVAL_S,
         limits=SignalLimits(),
         windows=windows,
-        speakers=ranked([speaker for speaker in folded if speaker is not None]),
+        speakers=ranked([speaker for speaker in folded if speaker is not None], interval_s=_INTERVAL_S),
         access_points=_NAMES,
     )
 

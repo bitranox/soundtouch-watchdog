@@ -319,15 +319,28 @@ def test_lanes_get_coarser_only_as_far_as_the_limit_asks() -> None:
 
 def test_the_speaker_that_needs_attention_comes_first() -> None:
     names = {
-        "ok": [reading(at("08:00"), name="ok")],
+        "ok": [reading(at("08:00"), name="ok"), silent(at("08:01"))],
+        "no-login": [reading(at("08:00"), outcome=SshOutcome.REFUSED, link=None, signal_dbm=None)],
+        "silent-15": [silent(at(f"08:{minute:02d}")) for minute in range(15)],
+        "silent-20": [silent(at(f"08:{minute:02d}")) for minute in range(20)],
         "weak": [reading(at("08:00"), name="weak", signal_dbm=-80)],
         "gone": [reading(at("08:00", DAY_BEFORE), name="gone")],
         "lost-1": [lost(at("08:00"))],
         "lost-2": [lost(at("08:00")), lost(at("08:01"))],
     }
     reports = [fold_speaker(name, seen, rules=rules(days=2)) for name, seen in names.items()]
-    order = ranked([report for report in reports if report is not None])
-    assert [report.device_id for report in order] == ["lost-2", "lost-1", "gone", "weak", "ok"]
+    order = ranked([report for report in reports if report is not None], interval_s=60)
+    assert [report.device_id for report in order] == [
+        "lost-2", "lost-1", "silent-20", "silent-15", "gone", "no-login", "weak", "ok",
+    ]  # fmt: skip
+
+
+def test_a_few_silent_minutes_do_not_move_a_speaker_up() -> None:
+    few = fold_speaker("few", [silent(at(f"08:{minute:02d}")) for minute in range(14)], rules=rules())
+    weaker = fold_speaker("weaker", [reading(at("08:00"), signal_dbm=-61)], rules=rules())
+    assert few is not None
+    assert weaker is not None
+    assert [speaker.device_id for speaker in ranked([few, weaker], interval_s=60)] == ["weaker", "few"]
 
 
 @pytest.mark.parametrize(

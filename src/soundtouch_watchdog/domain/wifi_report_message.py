@@ -65,5 +65,7 @@ def _figures(report: WifiReport) -> str:
 def _note(report: WifiReport) -> str:
     if not report.sampled:
         return "Wi-Fi report: no samples yesterday"
-    dropouts = sum(speaker.last_day.lost_span_count for speaker in report.speakers)
-    return f"Wi-Fi report: {plural(dropouts, 'dropout')} yesterday"
+    days = [speaker.last_day for speaker in report.speakers]
+    silent = report.minutes(sum(day.silent for day in days))
+    unanswered = f", {silent} min without an answer" if silent else ""
+    return f"Wi-Fi report: {plural(sum(day.lost_span_count for day in days), 'dropout')}{unanswered} yesterday"

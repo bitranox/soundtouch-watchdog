@@ -155,6 +155,8 @@ def _summary_card(report: WifiReport) -> str:
 def _summary_row(speaker: SpeakerReport, report: WifiReport) -> str:
     day = speaker.last_day
     lost = f", <strong>{report.minutes(day.lost)} min lost</strong>" if day.lost else ""
+    if day.silent:
+        lost += f", {_mark(HourState.SILENT)} <strong>{report.minutes(day.silent)} min no answer</strong>"
     return (
         f"<tr><td>{_swatch(day, report)}&nbsp; <strong>{escape(speaker.name)}</strong></td>"
         f"<td align=right>{_signal_words(day, report)}{lost}</td></tr>"
@@ -213,6 +215,9 @@ def _title(speaker: SpeakerReport, report: WifiReport) -> str:
 def _badge(day: DayRow, report: WifiReport) -> tuple[str, str, Paint]:
     if day.lost:
         return "&#215; ", "DROPOUTS", Paint(INK, "#ffffff")
+    silence = MARKS[HourState.SILENT]
+    if report.silent_for_long(day) and silence.paint is not None:
+        return f"{silence.glyph} ", "NO ANSWER", silence.paint
     if day.median_dbm is None:
         return "", "NO LOGIN" if day.samples else "NO SAMPLES", _UNKNOWN
     if _level(day, report) in (SignalLevel.WEAK, SignalLevel.VERY_WEAK):
@@ -225,11 +230,14 @@ def _figures(speaker: SpeakerReport, report: WifiReport) -> str:
     usual = "" if day.median_dbm is None else f"<strong style=font-size:28px>{day.median_dbm} dBm</strong> "
     words = _signal_words(day, report).rpartition(", ")[2]
     weakest = "" if day.weakest_dbm is None else f"Weakest {day.weakest_dbm} dBm. "
-    lost = f"{report.minutes(day.lost)} min yesterday, {report.minutes(speaker.lost)} min in"
-    return (
-        f"<div>{usual}{_swatch(day, report)} {words}</div>"
-        f"{_muted(f'{weakest}No Wi-Fi: {lost} {plural(len(report.windows), "day")}.')}"
-    )
+    lost = f"No Wi-Fi: {_yesterday_and_window(day.lost, speaker.lost, report)}"
+    silent = f" No answer: {_yesterday_and_window(day.silent, speaker.silent, report)}" if speaker.silent else ""
+    return f"<div>{usual}{_swatch(day, report)} {words}</div>{_muted(f'{weakest}{lost}{silent}')}"
+
+
+def _yesterday_and_window(yesterday: int, window: int, report: WifiReport) -> str:
+    days = plural(len(report.windows), "day")
+    return f"{report.minutes(yesterday)} min yesterday, {report.minutes(window)} min in {days}."
 
 
 def _heading(words: str) -> str:

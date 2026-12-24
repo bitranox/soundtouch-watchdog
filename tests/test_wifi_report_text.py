@@ -136,7 +136,7 @@ def test_the_report_alone_names_each_speaker_by_name_with_its_figures() -> None:
     assert not message.urgent
     assert message.document is not None
     assert message.document.parts == {MessagePart.WIFI_REPORT}
-    assert message.document.summary.notes == ("Wi-Fi report: 1 dropout yesterday",)
+    assert message.document.summary.notes == ("Wi-Fi report: 1 dropout, 1 min without an answer yesterday",)
 
 
 @pytest.mark.parametrize("urgent", [True, False])
