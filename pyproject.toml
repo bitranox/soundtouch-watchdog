@@ -56,7 +56,7 @@ dev = [
   "pytest-cov>=7.1.0",
   "pytest-httpserver>=1.2.1",
   "pytest-xdist>=3.9.0",
-  "hypothesis>=6.177.0",
+  "hypothesis>=6.177.1",
   "ruff>=0.17.7",
   "pyright[nodejs]>=1.1.414",
   "types-lxml>=2026.2.16",
@@ -78,7 +78,7 @@ dev = [
   # Transitive CVE pins
   "click>=8.5.1",                # CVE-2026-7246
   "jaraco-context>=6.1.2",       # CVE-2025-23949
-  "python-multipart>=0.0.34",    # CVE-2025-24486
+  "python-multipart>=0.0.35",    # CVE-2025-24486
   "wheel>=0.48.0",               # CVE-2025-24049
   "pynacl>=1.6.2",               # CVE-2025-69277
   "urllib3>=2.8.1",              # CVE-2025-66471, CVE-2025-66418
