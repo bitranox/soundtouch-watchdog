@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
 ### Added
 - A daily Wi-Fi report while `[watchdog.wifi] enabled` is on: from `report_at` (07:00 in
   `[watchdog.alerts] timezone`) each speaker's signal, dropouts, channels and access points of the last
@@ -37,6 +39,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - Once a day of the report is settled, the state file has a key (`wifi_reported_day`) 0.4.6 does not
   know: a rollback then sets the file aside and starts with an empty state, so every last-known-good,
   repair window and latch is forgotten. Without sampling the key is never written.
+
+### Fixed
+- The Quickstart notebook ran into an assertion since 0.4.6: it expected exit code 1 of a command that
+  fails, which is 2 now.
 
 ## [0.4.6] - 2026-12-24
 
