@@ -335,6 +335,9 @@ def test_a_radio_too_short_to_draw_says_so_and_on_how_many_days_it_was_used() ->
     words = "3% of the time, on 7 of 7 days, each time too short to draw"
     assert (len(_charts(drawn)[3:]), "too short" in drawn.text, "drawn coarser" in drawn.text) == (2, False, False)
     assert (len(_charts(thinned)[3:]), words in thinned.text, "drawn coarser" in thinned.text) == (1, True, True)
+    # The days stand right under the lane they belong to.
+    lanes = thinned.text.split("56 changes")[1].split("What happened")[0]
+    assert lanes.index("97% of the time") < lanes.index("Sat 28") < lanes.index("Channel 6 ")
 
 
 def test_a_radio_used_for_a_moment_leaves_no_radio_with_all_of_the_time() -> None:

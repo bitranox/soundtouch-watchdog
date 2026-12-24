@@ -270,18 +270,24 @@ def _lanes(speaker: SpeakerReport, runs: Sequence[LinkRun], report: WifiReport, 
     drawn: Counter[Link | None] = Counter()
     for run in runs:
         drawn[run.link] += run.seconds
+    words = {link: f"{_share(used[link], total)} of the time" for link in used if link in shown}
     lanes = "".join(
-        _lane_words(link, f"{_share(used[link], total)} of the time{_undrawn(link, speaker, drawn)}", report)
-        + (lane_table(link, runs, paints[link]) if drawn[link] else "")
-        for link in used
-        if link in shown
+        _lane_words(link, share, report) + lane_table(link, runs, paints[link])
+        for link, share in words.items()
+        if drawn[link]
+    )
+    undrawn = "".join(
+        _lane_words(link, f"{share}{_too_short(link, speaker)}", report)
+        for link, share in words.items()
+        if not drawn[link]
     )
     notes: list[str] = []
     if any(drawn[link] != seconds for link, seconds in used.items()):
         notes.append("The lanes are drawn coarser than the changes came; the shares count every minute.")
     if rest := [f"{_radio(link, report)} {_share(used[link], total)}" for link in used if link not in shown]:
         notes.append(f"Also used: {', '.join(rest)}.")
-    return f"{lanes}{_day_axis(report)}{_muted(' '.join(notes)) if notes else ''}"
+    axis = _day_axis(report) if lanes else ""
+    return f"{lanes}{axis}{undrawn}{_muted(' '.join(notes)) if notes else ''}"
 
 
 def _share(seconds: int, total: int) -> str:
@@ -291,10 +297,8 @@ def _share(seconds: int, total: int) -> str:
     return f"{percent or 'under 1'}%"
 
 
-def _undrawn(link: Link, speaker: SpeakerReport, drawn: Mapping[Link | None, int]) -> str:
+def _too_short(link: Link, speaker: SpeakerReport) -> str:
     # A radio that never led for a whole step of the lanes has no colour in them: its days say where.
-    if drawn[link]:
-        return ""
     days = sum(any(share.link == link for share in day.links) for day in speaker.days)
     return f", on {days} of {plural(len(speaker.days), 'day')}, each time too short to draw"
 
