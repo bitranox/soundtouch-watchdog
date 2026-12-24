@@ -9,6 +9,7 @@ from .mail_document import Document, Summary
 from .mail_text import render_text
 from .message_part import MessagePart
 from .text import clip, plural
+from .wifi_report import TimeSpent, whole_minutes
 
 if TYPE_CHECKING:
     from .wifi_report import SpeakerReport, WifiReport
@@ -57,22 +58,32 @@ def _figures(report: WifiReport) -> str:
     if not report.sampled:
         return "NO SAMPLES - is sampling running?"
     # In the page's order, so the ones cut are never those in most trouble.
-    told = [_speaker_figures(speaker, report) for speaker in report.speakers[:_NAMED]]
+    told = [_speaker_figures(speaker) for speaker in report.speakers[:_NAMED]]
     more = len(report.speakers) - len(told)
     return ", ".join([*told, *([f"+{more} more"] if more else [])])
 
 
-def _speaker_figures(speaker: SpeakerReport, report: WifiReport) -> str:
+def _speaker_figures(speaker: SpeakerReport) -> str:
     day, name = speaker.last_day, clip(speaker.name, _NAME_CHARS)
     if not day.samples:
         return f"{name} no samples"
-    return f"{name} lost {report.minutes(day.lost)} slow {report.minutes(day.silent)}"
+    remarks = f" ({', '.join(day.remarks())})" if day.remarks() else ""
+    return f"{name} lost {whole_minutes(day.time.lost)} slow {whole_minutes(day.time.silent)}{remarks}"
 
 
 def _note(report: WifiReport) -> str:
     if not report.sampled:
         return f"Wi-Fi report: no samples on {report.day}"
     days = [speaker.last_day for speaker in report.speakers]
-    silent = report.minutes(sum(day.silent for day in days))
-    unanswered = f", {silent} min without an answer" if silent else ""
-    return f"Wi-Fi report: {plural(sum(day.lost_span_count for day in days), 'dropout')}{unanswered} on {report.day}"
+    spent = sum((day.time for day in days), start=TimeSpent())
+    # A few unknown minutes of each speaker are noise; they must not add up to a remark.
+    unknown = sum((day.time for day in days if day.unknown_for_long), start=TimeSpent())
+    told = [
+        ("without an answer", spent.silent),
+        ("not on Wi-Fi", spent.off_wifi),
+        ("without a login", unknown.no_login),
+        ("without samples", unknown.missing),
+    ]
+    figures = [plural(sum(day.lost_span_count for day in days), "dropout")]
+    figures += [f"{whole_minutes(seconds)} min {how}" for how, seconds in told if seconds]
+    return f"Wi-Fi report: {', '.join(figures)} on {report.day}"

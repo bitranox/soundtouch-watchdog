@@ -146,6 +146,26 @@ def test_the_envelope_holds_each_day_with_its_hours_and_events(cli_runner: CliRu
     assert day["dropouts"] == {"count": 0, "first": []}
 
 
+def test_the_envelope_tells_how_a_day_was_spent_in_minutes(cli_runner: CliRunner, tmp_path: Path) -> None:
+    path = _state(tmp_path).parent / DB_FILE_NAME
+    no_answer = {"bssid": None, "freq_mhz": None, "signal_dbm": None}
+    offline = {"ssh_outcome": SshOutcome.OK, "connected": False, **no_answer}
+    refused = {"ssh_outcome": SshOutcome.REFUSED, "connected": None, **no_answer}
+    start = at("00:00")
+    with WatchdogDb.open(path) as database:
+        for index in range(288):
+            changed = offline if index < 4 else refused if index < 10 else {}
+            if index < 280:
+                database.write_round([dataclasses.replace(_sample(start + 300 * index), **changed)])
+    [day] = pydantic_core.from_json(_run(cli_runner, tmp_path, "--days", "1", "--json").stdout)["data"]["speakers"][0][
+        "days"
+    ]
+    assert day["minutes"] == {"lost": 0, "not_reachable": 0, "not_on_wifi": 20, "no_login": 30, "no_samples": 40}
+    assert (day["samples"], day["expected"], day["sample_intervals_s"]) == (280, 288, [300])
+    assert (day["not_on_wifi_samples"], day["mostly_unknown"]) == (4, False)
+    assert day["hours"][0]["state"] == "not on wi-fi"
+
+
 def test_every_count_of_the_envelope_says_whether_it_counts_minutes_or_samples(
     cli_runner: CliRunner, tmp_path: Path
 ) -> None:

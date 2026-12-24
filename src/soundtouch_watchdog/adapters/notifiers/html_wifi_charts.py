@@ -42,6 +42,7 @@ __all__ = [
     "LINKS",
     "MARKS",
     "MUTED",
+    "NO_READING",
     "WIFI_STYLE",
     "Mark",
     "Paint",
@@ -104,13 +105,15 @@ MARKS: Final[Mapping[HourState, Mark]] = MappingProxyType(
     {
         HourState.LOST: Mark("&#215;", Paint(INK, _WHITE), "no Wi-Fi"),
         HourState.SILENT: Mark("!", Paint("#6a4ce2", _WHITE), "on Wi-Fi, no answer"),
+        HourState.OFF_WIFI: Mark("&#9675;", Paint("#cfe8e4", _BLACK), "answered, not on Wi-Fi"),
         HourState.CHANGED: Mark("&#8644;", None, "changed channel or access point"),
         HourState.NO_LOGIN: Mark("?", Paint("#9c9890", _BLACK), "no ssh login, signal unknown"),
         HourState.OK: Mark("", None, "fine"),
         HourState.NO_SAMPLES: Mark("&#8211;", Paint("#e6e4df", _BLACK), "no samples"),
     }
 )
-_NO_READING = Paint("#e6e4df", _BLACK)
+#: An hour that was fine and still has no signal reading.
+NO_READING = Paint("#e6e4df", _BLACK)
 #: The radios' colours, none of them one of the signal's; a seventh radio starts again at the first.
 LINKS: Final = (
     Paint("#2370cd", _WHITE),
@@ -176,7 +179,7 @@ def _cell_look(cell: HourCell | None, report: WifiReport) -> tuple[str, Paint] |
     mark = MARKS[cell.state]
     if mark.paint is not None:
         return mark.glyph, mark.paint
-    return mark.glyph, _NO_READING if cell.median_dbm is None else LEVELS[report.limits.level(cell.median_dbm)]
+    return mark.glyph, NO_READING if cell.median_dbm is None else LEVELS[report.limits.level(cell.median_dbm)]
 
 
 def _filled(glyph: str, paint: Paint, *, row: Paint) -> str:

@@ -98,7 +98,7 @@ def _report(
         interval_s=_INTERVAL_S,
         limits=SignalLimits(),
         windows=windows,
-        speakers=ranked([speaker for speaker in folded if speaker is not None], interval_s=_INTERVAL_S),
+        speakers=ranked([speaker for speaker in folded if speaker is not None]),
         access_points=_NAMES,
     )
 
@@ -112,6 +112,7 @@ def _well(ts: int, speaker: int, name: str) -> Reading:
         ip=f"192.0.2.{speaker + 1}",
         reachable=True,
         outcome=SshOutcome.OK,
+        connected=True,
         link=(_HALL_5, _HALL_2)[speaker % 2],
         signal_dbm=-58 - 4 * (speaker % 4) - (hour * (speaker + 3)) % 7,
         tx_failed=hour,
@@ -142,7 +143,7 @@ def _worst(hour: _Hour, minute: int, well: Reading) -> Reading | None:
         case 2:
             return replace(moved, reachable=False) if minute in range(10) else moved
         case 3:
-            return replace(_lost(well), outcome=SshOutcome.REFUSED, error=_LOGIN_ERROR)
+            return replace(_lost(well), outcome=SshOutcome.REFUSED, connected=None, error=_LOGIN_ERROR)
         case 4:
             return None
         case _:
@@ -150,4 +151,6 @@ def _worst(hour: _Hour, minute: int, well: Reading) -> Reading | None:
 
 
 def _lost(well: Reading) -> Reading:
-    return replace(well, reachable=False, outcome=SshOutcome.LOST, link=None, signal_dbm=None, tx_failed=None)
+    return replace(
+        well, reachable=False, outcome=SshOutcome.LOST, connected=None, link=None, signal_dbm=None, tx_failed=None
+    )

@@ -16,7 +16,7 @@ from html import escape
 from typing import TYPE_CHECKING, Final
 
 from soundtouch_watchdog.domain.text import plural
-from soundtouch_watchdog.domain.wifi_report import OTHER_LINKS, HourState, SignalLevel, coarser_runs
+from soundtouch_watchdog.domain.wifi_report import OTHER_LINKS, HourState, SignalLevel, coarser_runs, whole_minutes
 
 from .html_wifi_charts import (
     CARD,
@@ -27,6 +27,7 @@ from .html_wifi_charts import (
     LEVELS,
     MARKS,
     MUTED,
+    NO_READING,
     Paint,
     chip,
     day_chart,
@@ -131,24 +132,25 @@ def _muted(markup: str) -> str:
 
 
 def _swatch(day: DayRow, report: WifiReport) -> str:
-    # As in an hour's cell, a sample without Wi-Fi counts before one that could not log in.
-    without = HourState.LOST if day.lost else HourState.NO_LOGIN if day.samples else HourState.NO_SAMPLES
-    unknown = MARKS[without]
-    if day.median_dbm is None and unknown.paint is not None:
-        return chip(unknown.glyph, unknown.paint)
-    return chip("", LEVELS[_level(day, report)])
-
-
-def _level(day: DayRow, report: WifiReport) -> SignalLevel:
-    return SignalLevel.VERY_WEAK if day.median_dbm is None else report.limits.level(day.median_dbm)
+    if day.mostly_unknown:
+        return _mark(day.most_unknown_by)
+    if day.median_dbm is not None:
+        return chip("", LEVELS[report.limits.level(day.median_dbm)])
+    # As in an hour's cell, the worst sample decides.
+    seen = ((HourState.LOST, day.lost), (HourState.OFF_WIFI, day.off_wifi), (HourState.NO_LOGIN, day.no_login))
+    return next((_mark(state) for state, samples in seen if samples), chip("", NO_READING))
 
 
 def _signal_words(day: DayRow, report: WifiReport) -> str:
-    if day.median_dbm is None:
-        if day.lost and day.lost == day.samples:
-            return "no Wi-Fi"
-        return "signal unknown" if day.samples else "no samples"
-    return f"{day.median_dbm} dBm, {_level(day, report)}"
+    if not day.samples:
+        return "no samples"
+    if day.mostly_unknown:
+        return "mostly unknown"
+    if day.median_dbm is not None:
+        return f"{day.median_dbm} dBm, {report.limits.level(day.median_dbm)}"
+    if day.lost == day.samples:
+        return "no Wi-Fi"
+    return "not on Wi-Fi" if day.off_wifi == day.samples else "signal unknown"
 
 
 def _summary_card(report: WifiReport) -> str:
@@ -164,12 +166,16 @@ def _summary_card(report: WifiReport) -> str:
 
 def _summary_row(speaker: SpeakerReport, report: WifiReport) -> str:
     day = speaker.last_day
-    lost = f", <strong>{report.minutes(day.lost)} min lost</strong>" if day.lost else ""
-    if day.silent:
-        lost += f", {_mark(HourState.SILENT)} <strong>{report.minutes(day.silent)} min no answer</strong>"
+    told = [("", day.time.lost, "lost"), (_mark(HourState.SILENT) + " ", day.time.silent, "no answer")]
+    told.append((_mark(HourState.OFF_WIFI) + " ", day.time.off_wifi, "not on Wi-Fi"))
+    if day.samples and day.mostly_unknown:
+        told += [("", day.time.no_login, "no login"), ("", day.time.missing, "no samples")]
+    figures = "".join(
+        f", {mark}<strong>{whole_minutes(seconds)} min {what}</strong>" for mark, seconds, what in told if seconds
+    )
     return (
         f"<tr><td>{_swatch(day, report)}&nbsp; <strong>{escape(speaker.name)}</strong></td>"
-        f"<td align=right>{_signal_words(day, report)}{lost}</td></tr>"
+        f"<td align=right>{_signal_words(day, report)}{figures}</td></tr>"
     )
 
 
@@ -177,15 +183,27 @@ def _legend(report: WifiReport) -> str:
     levels = [f"{chip('', LEVELS[level])} {level} {_muted(words)}" for level, words in report.limits.ranges()]
     marks = [
         f"{chip(mark.glyph, mark.paint or LEVELS[SignalLevel.FAIR])} {mark.words}"
-        for mark in MARKS.values()
-        if mark.glyph
+        for state, mark in MARKS.items()
+        if mark.glyph and (state is not HourState.OFF_WIFI or _any_off_wifi(report))
     ]
+    if _any_signal_unsaid(report):
+        marks.append(f"{chip('', NO_READING)} answered, signal unknown")
     items = ["".join(f'<span style="display:inline-block;margin:0 12px 4px 0;">{i}</span>' for i in part)
              for part in (levels, marks)]  # fmt: skip
     return (
         f"{_CARD_OPEN}<strong>How to read the colours</strong> (signal in dBm, closer to 0 is stronger)<br>"
         f"{'<br>'.join(items)}{_CARD_CLOSE}"
     )
+
+
+def _any_off_wifi(report: WifiReport) -> bool:
+    return any(day.off_wifi for speaker in report.speakers for day in speaker.days)
+
+
+def _any_signal_unsaid(report: WifiReport) -> bool:
+    """Whether an hour is drawn in the colour of a login that worked and named no signal."""
+    cells = (cell for speaker in report.speakers for day in speaker.days for cell in day.cells)
+    return any(cell.median_dbm is None and MARKS[cell.state].paint is None for cell in cells)
 
 
 def _speaker_card(
@@ -221,29 +239,49 @@ def _badge(day: DayRow, report: WifiReport) -> tuple[str, str, Paint]:
     if day.lost:
         return "&#215; ", "DROPOUTS", Paint(INK, "#ffffff")
     silence = MARKS[HourState.SILENT]
-    if report.silent_for_long(day) and silence.paint is not None:
+    if day.silent_for_long and silence.paint is not None:
         return f"{silence.glyph} ", "NO ANSWER", silence.paint
+    if day.mostly_unknown:
+        return "", "NO LOGIN" if day.most_unknown_by is HourState.NO_LOGIN else "NO SAMPLES", _UNKNOWN
+    offline = MARKS[HourState.OFF_WIFI]
+    if day.off_wifi_for_long and offline.paint is not None:
+        return f"{offline.glyph} ", "NOT ON WI-FI", offline.paint
+    return _signal_badge(day, report)
+
+
+def _signal_badge(day: DayRow, report: WifiReport) -> tuple[str, str, Paint]:
     if day.median_dbm is None:
-        return "", "NO LOGIN" if day.samples else "NO SAMPLES", _UNKNOWN
-    if _level(day, report) in (SignalLevel.WEAK, SignalLevel.VERY_WEAK):
+        return "", "SIGNAL UNKNOWN", _UNKNOWN
+    if report.limits.level(day.median_dbm) in (SignalLevel.WEAK, SignalLevel.VERY_WEAK):
         return "", "WEAK SIGNAL", _WEAK
     return "&#10003; ", "OK", _FINE
 
 
 def _figures(speaker: SpeakerReport, report: WifiReport) -> str:
     day = speaker.last_day
-    usual = "" if day.median_dbm is None else f"<strong style=font-size:28px>{day.median_dbm} dBm</strong> "
+    usual = weakest = ""
+    if day.median_dbm is not None and day.mostly_unknown:
+        weakest = f"Where it is known, {day.median_dbm} dBm, at the weakest {day.weakest_dbm} dBm. "
+    elif day.median_dbm is not None:
+        usual = f"<strong style=font-size:28px>{day.median_dbm} dBm</strong> "
+        weakest = f"Weakest {day.weakest_dbm} dBm. "
     words = _signal_words(day, report).rpartition(", ")[2]
-    weakest = "" if day.weakest_dbm is None else f"Weakest {day.weakest_dbm} dBm. "
-    lost = f"No Wi-Fi: {_day_and_window(day.lost, speaker.lost, report)}"
-    silent = f" No answer: {_day_and_window(day.silent, speaker.silent, report)}" if speaker.silent else ""
-    return f"<div>{usual}{_swatch(day, report)} {words}</div>{_muted(f'{weakest}{lost}{silent}')}"
+    spent = speaker.time
+    told = [("No Wi-Fi", day.time.lost, spent.lost, True), ("No answer", day.time.silent, spent.silent, False)]
+    told.append(("Not on Wi-Fi", day.time.off_wifi, spent.off_wifi, False))
+    if day.mostly_unknown:
+        told.append(("No login", day.time.no_login, spent.no_login, False))
+        told.append(("No samples", day.time.missing, spent.missing, False))
+    figures = " ".join(
+        f"{what}: {_day_and_window(on_day, whole, report)}" for what, on_day, whole, always in told if whole or always
+    )
+    return f"<div>{usual}{_swatch(day, report)} {words}</div>{_muted(f'{weakest}{figures}')}"
 
 
-def _day_and_window(day: int, window: int, report: WifiReport) -> str:
+def _day_and_window(day_s: int, window_s: int, report: WifiReport) -> str:
     # The day by name: a report sent after midnight but before its time of day is not about yesterday.
     days = plural(len(report.windows), "day")
-    return f"{report.minutes(day)} min on {_short_day(report.day)}, {report.minutes(window)} min in {days}."
+    return f"{whole_minutes(day_s)} min on {_short_day(report.day)}, {whole_minutes(window_s)} min in {days}."
 
 
 def _heading(words: str) -> str:
@@ -358,18 +396,29 @@ def _events(speaker: SpeakerReport, report: WifiReport, *, told: int) -> str:
     days: list[str] = []
     fix_told = ""
     for day in speaker.days[::-1]:
-        lines = _day_lines(day, report, same_fix=day.login_error == fix_told)
+        same_fix = day.login_error == fix_told
+        lines = _day_lines(day, report, same_fix=same_fix)
         fix_told = day.login_error or fix_told
         if lines:
             days.append(_day_events(day, lines, told=told))
     if not days:
-        return _muted(f"No errors and no change of access point in {plural(len(report.windows), 'day')}.")
+        return _muted(_nothing_happened(speaker))
     return "".join(days)
+
+
+def _nothing_happened(speaker: SpeakerReport) -> str:
+    unknown = sum(day.mostly_unknown for day in speaker.days)
+    known = len(speaker.days) - unknown
+    if not known:
+        return f"Too little is known of {plural(unknown, 'day')} to say whether anything happened."
+    rest = f"; too little is known of the other {plural(unknown, 'day')} to say" if unknown else ""
+    return f"No errors and no change of access point in {plural(known, 'day')}{rest}."
 
 
 def _day_events(day: DayRow, lines: Sequence[str], *, told: int) -> str:
     changes = day.change_count if day.change_count < _MANY_CHANGES else 1
-    more = day.spell_count + changes + (day.login_error is not None) - min(told, len(lines))
+    count = day.spell_count + changes + (day.off_wifi > 0) + (day.login_error is not None)
+    more = count - min(told, len(lines))
     counted = f"<br>{_muted(f'+{more} more')}" if more and told else f": {plural(more, 'event')}" if more else ""
     return (
         f'<div style="margin:6px 0 0;font-size:14px;"><strong>{_long_day(day.window.day)}</strong>'
@@ -378,25 +427,33 @@ def _day_events(day: DayRow, lines: Sequence[str], *, told: int) -> str:
 
 
 def _day_lines(day: DayRow, report: WifiReport, *, same_fix: bool) -> list[str]:
-    lines = [(spell.ts, _spell(spell, report)) for spell in day.spells]
+    lines = [(spell.ts, _spell(spell)) for spell in day.spells]
     if day.change_count >= _MANY_CHANGES:
         lines.append((day.changes[0].ts, _many_changes(day, report)))
     else:
         lines += [(change.ts, _change(change, report)) for change in day.changes]
+    if day.off_wifi:
+        minutes = whole_minutes(day.time.off_wifi)
+        words = f"{_mark(HourState.OFF_WIFI)} {day.off_wifi_at}: answered, but not on Wi-Fi, {minutes} min in all"
+        lines.append((day.off_wifi_ts, words))
     if day.login_error is not None:
-        why = "as above" if same_fix else escape(day.login_error)
-        lines.append((day.login_error_ts, f"{_mark(HourState.NO_LOGIN)} {day.login_error_at}: no ssh login, {why}"))
+        lines.append((day.login_error_ts, _login_line(day, same_fix=same_fix)))
     return [words for _, words in sorted(lines)]
+
+
+def _login_line(day: DayRow, *, same_fix: bool) -> str:
+    why = "as above" if same_fix else escape(day.login_error or "")
+    return f"{_mark(HourState.NO_LOGIN)} {day.login_error_at}: no ssh login, {why}"
 
 
 def _mark(state: HourState) -> str:
     return chip(MARKS[state].glyph, MARKS[state].paint or CHANGE_CHIP)
 
 
-def _spell(spell: Span, report: WifiReport) -> str:
+def _spell(spell: Span) -> str:
     until = "" if spell.start == spell.end else f" to {spell.end}"
-    what = [f"no Wi-Fi for {report.minutes(spell.lost)} min"] if spell.lost else []
-    what += [f"on Wi-Fi but no answer for {report.minutes(spell.silent)} min"] if spell.silent else []
+    what = [f"no Wi-Fi for {whole_minutes(spell.time.lost)} min"] if spell.lost else []
+    what += [f"on Wi-Fi but no answer for {whole_minutes(spell.time.silent)} min"] if spell.silent else []
     return f"{_mark(HourState.LOST if spell.lost else HourState.SILENT)} {spell.start}{until}: {', '.join(what)}"
 
 

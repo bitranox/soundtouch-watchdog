@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "LONG_SILENCE_MIN",
+    "LONG_UNKNOWN_MIN",
     "OTHER_LINKS",
     "DayRow",
     "DayWindow",
@@ -40,19 +41,24 @@ __all__ = [
     "SignalLimits",
     "Span",
     "SpeakerReport",
+    "TimeSpent",
     "WifiReport",
     "by_clock_hour",
     "coarser_runs",
     "day_windows",
     "leading_link",
     "radio_link",
-    "sampled_minutes",
-    "silent_for_long",
+    "whole_minutes",
 ]
 
-#: Minutes on Wi-Fi without an answer from which a day's silence is trouble, about 1% of it. A
-#: healthy speaker misses a few minutes a day (it starts anew, or a check comes at a bad moment).
+#: Minutes without an answer, or answering while on no Wi-Fi, from which that is a day's trouble,
+#: about 1% of it. A healthy speaker misses a few minutes a day (it starts anew, or a check comes at
+#: a bad moment).
 LONG_SILENCE_MIN = 15
+#: Minutes of a day nothing is known of, from which the report's figures say so, about 1% of it. An
+#: update of the watchdog or one slow round costs a healthy site a few, which would be noise in
+#: every subject.
+LONG_UNKNOWN_MIN = 15
 
 _CLOCK_HOURS = 24
 #: The MHz a band's channel numbers count from, by the lowest frequency of the band.
@@ -120,14 +126,17 @@ class HourState(StrEnum):
     Attributes:
         LOST: The Wi-Fi link was gone in at least one sample.
         SILENT: The link was up and port 8090 did not answer.
+        OFF_WIFI: The login worked and the speaker said its radio is on no network.
         CHANGED: The access point or the channel changed.
         NO_LOGIN: ssh was refused or could not run, so nothing is known of the link.
-        OK: Every sample was fine, on one link.
+        OK: Every sample was fine, on one link; the signal may still be missing, when the speaker
+            did not say it.
         NO_SAMPLES: Nothing was recorded.
     """
 
     LOST = "lost"
     SILENT = "silent"
+    OFF_WIFI = "not on wi-fi"
     CHANGED = "changed"
     NO_LOGIN = "no login"
     OK = "ok"
@@ -222,6 +231,7 @@ class Reading:
         ip: The address probed.
         reachable: Whether port 8090 took a connect.
         outcome: How the ssh call ended.
+        connected: Whether the speaker said it is on a network; ``None`` when it was not asked.
         link: The radio, when the sample names both its address and its frequency.
         signal_dbm: The signal level.
         tx_failed: The driver's count of failed transmits since association.
@@ -233,6 +243,7 @@ class Reading:
     ip: str
     reachable: bool
     outcome: SshOutcome
+    connected: bool | None
     link: Link | None
     signal_dbm: int | None
     tx_failed: int | None
@@ -245,6 +256,9 @@ class Reading:
             return HourState.LOST
         if self.outcome != SshOutcome.OK:
             return HourState.NO_LOGIN
+        if self.connected is False:
+            # It answered over ssh, so whether port 8090 did as well adds nothing.
+            return HourState.OFF_WIFI
         return HourState.OK if self.reachable else HourState.SILENT
 
 
@@ -266,6 +280,11 @@ class DayWindow:
     def hours(self) -> int:
         """How many hourly cells it has: 23, 24 or 25 for a whole day."""
         return -((self.start - self.end) // HOUR_S)
+
+    @property
+    def seconds(self) -> int:
+        """How long it is."""
+        return self.end - self.start
 
 
 def _midnight(day: date, tz: tzinfo | None) -> int:
@@ -312,6 +331,52 @@ class HourCell:
     link: Link | None = None
 
 
+def whole_minutes(seconds: int) -> int:
+    """A time in minutes, rounded up so that a single sample never reads as 0.
+
+    Examples:
+        >>> whole_minutes(0), whole_minutes(90)
+        (0, 2)
+    """
+    return -(-seconds // 60)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TimeSpent:
+    """How much of a stretch of time was spent how, in seconds; the rest of it was fine.
+
+    Seconds and not samples, because the interval between two samples is a setting that changes.
+
+    Attributes:
+        lost: Without Wi-Fi.
+        silent: On Wi-Fi without an answer.
+        off_wifi: Answering, but on no Wi-Fi network.
+        no_login: With samples whose ssh login failed.
+        missing: Without samples.
+    """
+
+    lost: int = 0
+    silent: int = 0
+    off_wifi: int = 0
+    no_login: int = 0
+    missing: int = 0
+
+    @property
+    def unknown(self) -> int:
+        """The time nothing is known of the Wi-Fi."""
+        return self.no_login + self.missing
+
+    def __add__(self, other: TimeSpent) -> TimeSpent:
+        """Both together."""
+        return TimeSpent(
+            lost=self.lost + other.lost,
+            silent=self.silent + other.silent,
+            off_wifi=self.off_wifi + other.off_wifi,
+            no_login=self.no_login + other.no_login,
+            missing=self.missing + other.missing,
+        )
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Span:
     """A run of bad samples of one day, hits a few minutes apart joined.
@@ -323,6 +388,7 @@ class Span:
         minutes: How long it lasted, both ends included.
         lost: Samples in it without Wi-Fi.
         silent: Samples in it on Wi-Fi without an answer.
+        time: The time those samples stand for.
     """
 
     ts: int
@@ -331,6 +397,7 @@ class Span:
     minutes: int
     lost: int = 0
     silent: int = 0
+    time: TimeSpent = TimeSpent()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -366,9 +433,12 @@ class DayRow:
         window: The day.
         cells: Its hours, from its first moment.
         samples: The samples recorded.
-        expected: The samples a day this long should have.
+        expected: The samples it should have, at the interval sampling ran at.
+        intervals_s: The seconds between two samples that day, ascending; several when it changed.
+        time: How the day was spent.
         lost: Samples without Wi-Fi.
         silent: Samples on Wi-Fi without an answer (the text calls them slow).
+        off_wifi: Samples that answered and said the radio is on no network.
         no_login: Samples whose ssh login failed.
         tx_failed: Failed transmits, summed across counter resets.
         resets: How often that counter started again.
@@ -384,6 +454,9 @@ class DayRow:
         changes: The changes of radio, capped.
         change_count: How many changes there were in all.
         last_change_at: The day's last change as local "HH:MM"; empty without one.
+        off_wifi_at: The minute of the day's first sample on no network as local "HH:MM"; empty
+            without one.
+        off_wifi_ts: The same minute, epoch seconds.
         login_error: Why the day's first failed login failed; ``None`` without one.
         login_error_at: Its minute as local "HH:MM".
         login_error_ts: The same minute, epoch seconds.
@@ -393,8 +466,11 @@ class DayRow:
     cells: tuple[HourCell, ...]
     samples: int
     expected: int
+    intervals_s: tuple[int, ...]
+    time: TimeSpent
     lost: int
     silent: int
+    off_wifi: int
     no_login: int
     tx_failed: int
     resets: int
@@ -410,29 +486,43 @@ class DayRow:
     changes: tuple[LinkChange, ...]
     change_count: int
     last_change_at: str
+    off_wifi_at: str
+    off_wifi_ts: int
     login_error: str | None
     login_error_at: str
     login_error_ts: int
 
+    @property
+    def silent_for_long(self) -> bool:
+        """Whether it was on Wi-Fi without an answer for so long that it is the day's trouble."""
+        return whole_minutes(self.time.silent) >= LONG_SILENCE_MIN
 
-def sampled_minutes(samples: int, *, interval_s: int) -> int:
-    """How long ``samples`` samples stand for, in minutes, rounded up so a hit never reads as 0.
+    @property
+    def off_wifi_for_long(self) -> bool:
+        """Whether it answered on no network for so long that it is the day's trouble."""
+        return whole_minutes(self.time.off_wifi) >= LONG_SILENCE_MIN
 
-    Args:
-        samples: The samples.
-        interval_s: Seconds between two of them.
-    """
-    return -(-samples * interval_s // 60)
+    @property
+    def mostly_unknown(self) -> bool:
+        """Whether nothing is known of the Wi-Fi for more than half of the day."""
+        return 2 * self.time.unknown > self.window.seconds
 
+    @property
+    def most_unknown_by(self) -> HourState:
+        """What took more of the unknown time: failed logins, or samples not taken."""
+        return HourState.NO_LOGIN if self.time.no_login > self.time.missing else HourState.NO_SAMPLES
 
-def silent_for_long(day: DayRow, *, interval_s: int) -> bool:
-    """Whether a speaker was on Wi-Fi without an answer for so long that it is that day's trouble.
+    @property
+    def unknown_for_long(self) -> bool:
+        """Whether so much of the day is unknown that its figures have to say so."""
+        return whole_minutes(self.time.unknown) >= LONG_UNKNOWN_MIN
 
-    Args:
-        day: The speaker's day.
-        interval_s: Seconds between two samples.
-    """
-    return sampled_minutes(day.silent, interval_s=interval_s) >= LONG_SILENCE_MIN
+    def remarks(self) -> tuple[str, ...]:
+        """What "lost" and "slow" leave out, in words; nothing for a day that went well."""
+        told = [("not on Wi-Fi", self.time.off_wifi)]
+        if self.unknown_for_long:
+            told += [("no login", self.time.no_login), ("no samples", self.time.missing)]
+        return tuple(f"{what} {whole_minutes(seconds)} min" for what, seconds in told if seconds)
 
 
 @dataclass(frozen=True, slots=True)
@@ -480,14 +570,9 @@ class SpeakerReport:
         return self.days[-1]
 
     @property
-    def lost(self) -> int:
-        """Samples without Wi-Fi in the whole window."""
-        return sum(day.lost for day in self.days)
-
-    @property
-    def silent(self) -> int:
-        """Samples on Wi-Fi without an answer in the whole window."""
-        return sum(day.silent for day in self.days)
+    def time(self) -> TimeSpent:
+        """How the whole window was spent."""
+        return sum((day.time for day in self.days), start=TimeSpent())
 
     @property
     def change_count(self) -> int:
@@ -506,7 +591,7 @@ class WifiReport:
 
     Attributes:
         site: The site's name.
-        interval_s: Seconds between two samples, which turns samples into minutes.
+        interval_s: Seconds between two samples by today's setting; a day says which it had.
         limits: The signal levels' limits.
         speakers: The speakers, the one that needs attention first (:func:`.wifi_fold.ranked`).
         access_points: A name per radio address; a radio without one is shown by its last byte.
@@ -534,19 +619,11 @@ class WifiReport:
         """Whether any speaker has a sample on that day."""
         return any(speaker.last_day.samples for speaker in self.speakers)
 
-    def silent_for_long(self, day: DayRow) -> bool:
-        """Whether that day's silence is trouble; see :func:`silent_for_long`."""
-        return silent_for_long(day, interval_s=self.interval_s)
-
-    def minutes(self, samples: int) -> int:
-        """How long ``samples`` samples stand for, in minutes, rounded up so a hit never reads as 0.
-
-        Examples:
-            >>> report = WifiReport(site="home", interval_s=30, limits=SignalLimits(), windows=())
-            >>> report.minutes(0), report.minutes(3)
-            (0, 2)
-        """
-        return sampled_minutes(samples, interval_s=self.interval_s)
+    @property
+    def intervals_s(self) -> tuple[int, ...]:
+        """The seconds between two samples in the days covered, ascending; the setting without one."""
+        seen = {seconds for speaker in self.speakers for day in speaker.days for seconds in day.intervals_s}
+        return tuple(sorted(seen)) or (self.interval_s,)
 
     def access_point(self, link: Link) -> str:
         """The name shown for a radio's access point: its name, else ``..`` and its last byte.

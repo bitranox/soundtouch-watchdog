@@ -808,6 +808,7 @@ def test_readings_gives_one_speakers_span_in_time_order_with_its_end_left_out(tm
         ip="192.0.2.5",
         reachable=True,
         outcome=SshOutcome.OK,
+        connected=True,
         link=Link("f0:f0:00:00:00:1f", 5300),
         signal_dbm=-61,
         tx_failed=1,
@@ -824,7 +825,8 @@ def test_readings_of_a_lost_minute_has_no_link_and_keeps_its_error(tmp_path: Pat
     with _open(path) as db:
         db.write_round([lost])
         [read] = db.readings(SPEAKER_1, since=0, until=NOW * 2)
-    assert (read.reachable, read.outcome, read.link, read.signal_dbm) == (False, SshOutcome.LOST, None, None)
+    assert (read.reachable, read.outcome, read.connected) == (False, SshOutcome.LOST, None)
+    assert (read.link, read.signal_dbm) == (None, None)
     assert (read.tx_failed, read.error) == (None, "timed out")
 
 
@@ -856,6 +858,7 @@ _DAMAGE = {
     "ip": "UPDATE sample SET ip = x'4142' WHERE ts = ?",
     "reachable": "UPDATE sample SET reachable = 'yes' WHERE ts = ?",
     "ssh_outcome": "UPDATE sample SET ssh_outcome = 'gone' WHERE ts = ?",
+    "connected": "UPDATE sample SET connected = 'yes' WHERE ts = ?",
     "bssid": "UPDATE sample SET bssid = x'4142' WHERE ts = ?",
     "freq_mhz": "UPDATE sample SET freq_mhz = '5300 MHz' WHERE ts = ?",
     "signal_dbm": "UPDATE sample SET signal_dbm = 'weak' WHERE ts = ?",

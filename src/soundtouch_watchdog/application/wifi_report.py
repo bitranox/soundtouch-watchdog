@@ -150,7 +150,7 @@ def _speakers(reader: SampleReader, rules: FoldRules, limit: _ReadLimit) -> tupl
         fold_speaker(device_id, limit.over(reader.readings(device_id, since=since, until=until)), rules=rules)
         for device_id in reader.device_ids()
     )
-    return ranked([speaker for speaker in folded if speaker is not None], interval_s=rules.interval_s)
+    return ranked([speaker for speaker in folded if speaker is not None])
 
 
 def _names(

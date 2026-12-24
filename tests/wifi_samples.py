@@ -45,6 +45,7 @@ def reading(ts: int, **changed: Any) -> Reading:
         "ip": "192.0.2.21",
         "reachable": True,
         "outcome": SshOutcome.OK,
+        "connected": True,
         "link": HALL_5,
         "signal_dbm": -60,
         "tx_failed": None,
@@ -55,12 +56,33 @@ def reading(ts: int, **changed: Any) -> Reading:
 
 def lost(ts: int) -> Reading:
     """A minute without Wi-Fi."""
-    return reading(ts, reachable=False, outcome=SshOutcome.LOST, link=None, signal_dbm=None)
+    return reading(ts, reachable=False, outcome=SshOutcome.LOST, connected=None, link=None, signal_dbm=None)
+
+
+def refused(ts: int) -> Reading:
+    """A minute whose login failed."""
+    return reading(ts, outcome=SshOutcome.REFUSED, connected=None, link=None, signal_dbm=None, error="login refused")
+
+
+def off_wifi(ts: int) -> Reading:
+    """A minute the speaker answered, and said its radio is on no network."""
+    return reading(ts, connected=False, link=None, signal_dbm=None)
 
 
 def silent(ts: int) -> Reading:
     """A minute on Wi-Fi without an answer."""
     return reading(ts, reachable=False)
+
+
+def filled(readings: Iterable[Reading], *, last: date = DAY, days: int = 1, every_s: int = 60) -> Iterator[Reading]:
+    """``readings``, and a good one like the first of them in every other round of the days."""
+    seen = {each.ts: each for each in readings}
+    like = next(iter(seen.values()))
+    windows = day_windows(last, days=days, tz=VIENNA)
+    grid = range(windows[0].start, windows[-1].end, every_s)
+    well = replace(like, reachable=True, outcome=SshOutcome.OK, connected=True, link=like.link or HALL_5, error=None)
+    for ts in sorted({*grid, *seen}):
+        yield seen.get(ts) or replace(well, ts=ts, signal_dbm=-60 if like.signal_dbm is None else like.signal_dbm)
 
 
 def rules(*, last: date = DAY, days: int = 1, interval_s: int = 60) -> FoldRules:
@@ -79,13 +101,14 @@ def report_of(
     speakers: Mapping[str, Iterable[Reading]], *, last: date = DAY, days: int = 1, **changed: Any
 ) -> WifiReport:
     """The report of the speakers named by their ids, those without a sample left out."""
-    rows = [fold_speaker(device, seen, rules=rules(last=last, days=days)) for device, seen in speakers.items()]
+    ruled = rules(last=last, days=days, interval_s=changed.get("interval_s", 60))
+    rows = [fold_speaker(device, seen, rules=ruled) for device, seen in speakers.items()]
     fields: dict[str, Any] = {
         "site": "home",
         "interval_s": 60,
         "limits": SignalLimits(),
         "windows": day_windows(last, days=days, tz=VIENNA),
-        "speakers": ranked([row for row in rows if row is not None], interval_s=60),
+        "speakers": ranked([row for row in rows if row is not None]),
     }
     return WifiReport(**{**fields, **changed})
 
@@ -156,7 +179,7 @@ def troubled(speaker: int, *, trouble: int, days: int = 7, every_s: int = 300) -
                 yield replace(seen, reachable=False)
             elif what == 3:
                 fix = f"the host key changed; run: ssh-keygen -f /var/lib/x/known_hosts -R 192.0.2.{speaker}"
-                yield replace(seen, outcome=SshOutcome.HOSTKEY, link=None, signal_dbm=None, error=fix)
+                yield replace(seen, outcome=SshOutcome.HOSTKEY, connected=None, link=None, signal_dbm=None, error=fix)
             elif what != 4:
                 yield seen
 

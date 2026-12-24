@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from soundtouch_watchdog.domain.wifi_report import OTHER_LINKS
+from soundtouch_watchdog.domain.wifi_report import OTHER_LINKS, whole_minutes
 
 if TYPE_CHECKING:
     from soundtouch_watchdog.domain.wifi_report import (
@@ -24,7 +24,8 @@ __all__ = ["wifi_report_json"]
 def wifi_report_json(report: WifiReport) -> dict[str, Any]:
     """The report's data; a time of day is epoch seconds.
 
-    What counts samples (``sample_interval_s`` apart) says so in its key; ``minutes`` is a time.
+    What counts samples says so in its key; ``minutes`` is a time. ``sample_interval_s`` is today's
+    setting, and a day's ``sample_intervals_s`` the ones its samples were taken at.
 
     Examples:
         >>> from soundtouch_watchdog.domain.wifi_report import SignalLimits, WifiReport
@@ -54,8 +55,18 @@ def _day(day: DayRow) -> dict[str, Any]:
         "day": str(day.window.day),
         "samples": day.samples,
         "expected": day.expected,
+        "sample_intervals_s": list(day.intervals_s),
+        "minutes": {
+            "lost": whole_minutes(day.time.lost),
+            "not_reachable": whole_minutes(day.time.silent),
+            "not_on_wifi": whole_minutes(day.time.off_wifi),
+            "no_login": whole_minutes(day.time.no_login),
+            "no_samples": whole_minutes(day.time.missing),
+        },
+        "mostly_unknown": day.mostly_unknown,
         "lost_samples": day.lost,
         "not_reachable_samples": day.silent,
+        "not_on_wifi_samples": day.off_wifi,
         "no_login_samples": day.no_login,
         "tx_failed": day.tx_failed,
         "counter_resets": day.resets,

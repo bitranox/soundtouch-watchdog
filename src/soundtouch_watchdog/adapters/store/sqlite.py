@@ -175,7 +175,7 @@ _SQLITE_INTEGER = range(-(2**63), 2**63)
 _INTEGER_READINGS = frozenset(name for name, hint in get_type_hints(Sample).items() if hint == int | None)
 #: One speaker's samples of a span in time order: a range of the primary key, so nothing is sorted.
 _READINGS = (
-    "SELECT ts, name, ip, reachable, ssh_outcome, bssid, freq_mhz, signal_dbm, tx_failed, error "
+    "SELECT ts, name, ip, reachable, ssh_outcome, connected, bssid, freq_mhz, signal_dbm, tx_failed, error "
     "FROM sample WHERE device_id = ? AND ts >= ? AND ts < ? ORDER BY ts"
 )
 #: What each column of :data:`_READINGS` holds, in its order. SQLite keeps a text in a number column,
@@ -187,6 +187,7 @@ _READING_COLUMNS: Final[Mapping[str, type | UnionType]] = MappingProxyType(
         "ip": str,
         "reachable": int,
         "ssh_outcome": str,
+        "connected": int | None,
         "bssid": str | None,
         "freq_mhz": int | None,
         "signal_dbm": int | None,
@@ -543,13 +544,14 @@ def _reading(row: tuple[Any, ...]) -> Reading:
     for (column, kind), value in zip(_READING_COLUMNS.items(), row, strict=True):
         if not isinstance(value, kind):
             raise _damaged_sample(column)
-    ts, name, ip, reachable, outcome, bssid, freq_mhz, signal_dbm, tx_failed, error = row
+    ts, name, ip, reachable, outcome, connected, bssid, freq_mhz, signal_dbm, tx_failed, error = row
     return Reading(
         ts=ts,
         name=name,
         ip=ip,
         reachable=bool(reachable),
         outcome=_outcome(outcome),
+        connected=None if connected is None else bool(connected),
         link=radio_link(bssid, freq_mhz),
         signal_dbm=signal_dbm,
         tx_failed=tx_failed,

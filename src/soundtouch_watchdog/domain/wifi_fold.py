@@ -1,10 +1,10 @@
 """One pass over a speaker's stored samples, into the records of the daily Wi-Fi report.
 
 :func:`fold_speaker` takes the samples one at a time, oldest first, and keeps none of them: per
-speaker it holds the sample before, one open hour and one open day (each a count per whole dBm value
-of a fixed range, and a few counters), the finished days' records and the capped lists of
-:class:`FoldRules`. So its memory grows with the days asked for, never with the samples or with how
-often a speaker drops or changes its radio.
+speaker it holds the dozen samples :func:`.wifi_pace.paced` looks ahead, the sample before, one open
+hour and one open day (each a count per whole dBm value of a fixed range, and a few counters), the
+finished days' records and the capped lists of :class:`FoldRules`. So its memory grows with the days
+asked for, never with the samples or with how often a speaker drops or changes its radio.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from .text import clip, strip_control_characters
 from .wifi import HOUR_S
+from .wifi_pace import paced
 from .wifi_report import (
     OTHER_LINKS,
     DayRow,
@@ -28,15 +29,17 @@ from .wifi_report import (
     LinkShare,
     Span,
     SpeakerReport,
+    TimeSpent,
     coarser_runs,
     leading_link,
-    silent_for_long,
+    whole_minutes,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
     from datetime import tzinfo
 
+    from .wifi_pace import PacedReading
     from .wifi_report import DayWindow, Reading
 
 __all__ = ["RUNS_KEPT", "FoldRules", "fold_speaker", "ranked"]
@@ -66,7 +69,8 @@ class FoldRules:
 
     Attributes:
         windows: The days to report, oldest first, one after the other.
-        interval_s: Seconds between two samples.
+        interval_s: Seconds between two samples by today's setting; samples taken at another one
+            say so themselves (:func:`.wifi_pace.paced`).
         tz: The zone times are shown in; ``None`` for the host's own.
     """
 
@@ -100,31 +104,41 @@ class _Signal:
 
 
 class _Spans:
-    """Runs of bad samples, hits at most ``gap_s`` apart joined; the first few kept, all counted."""
+    """Runs of bad samples, hits at most ``gap_s`` or one interval apart joined; the first few kept."""
 
-    __slots__ = ("_gap_s", "_last", "_lost", "_silent", "_start", "count", "kept")
+    __slots__ = ("_gap_s", "_open", "count", "kept")
 
     def __init__(self, gap_s: int) -> None:
         self._gap_s = gap_s
-        self._start = self._last = -1
-        self._lost = self._silent = 0
+        self._open: _Run | None = None
         self.count = 0
-        self.kept: list[tuple[int, int, int, int]] = []
+        self.kept: list[_Run] = []
 
-    def add(self, ts: int, *, lost: bool) -> None:
-        if self.count == 0 or ts - self._last > self._gap_s:
+    def add(self, ts: int, stands_s: int, *, lost: bool) -> None:
+        run = self._open
+        if run is None or ts - run.last > max(self._gap_s, run.last_stands_s):
             self.close()
             self.count += 1
-            self._start, self._lost, self._silent = ts, 0, 0
-        self._last = ts
-        self._lost += lost
-        self._silent += not lost
+            run = self._open = _Run(ts)
+        run.last, run.last_stands_s = ts, stands_s
+        state = HourState.LOST if lost else HourState.SILENT
+        run.samples[state] += 1
+        run.seconds[state] += stands_s
 
     def close(self) -> None:
         """Keep the open run, while there is room for it."""
-        if self._start >= 0 and len(self.kept) < _KEPT_PER_DAY:
-            self.kept.append((self._start, self._last, self._lost, self._silent))
-        self._start = -1
+        if self._open is not None and len(self.kept) < _KEPT_PER_DAY:
+            self.kept.append(self._open)
+        self._open = None
+
+
+@dataclass(slots=True)
+class _Run:
+    start: int
+    last: int = 0
+    last_stands_s: int = 0
+    samples: Counter[HourState] = field(default_factory=Counter[HourState])
+    seconds: Counter[HourState] = field(default_factory=Counter[HourState])
 
 
 @dataclass(slots=True)
@@ -148,37 +162,53 @@ class _Day:
         self._cells: list[HourCell] = []
         self._hour = _Hour()
         self._counts: Counter[HourState] = Counter()
+        self._seconds: Counter[HourState] = Counter()
+        self._missed = 0
+        self._intervals: set[int] = set()
         self._signal = _Signal()
         self._links: Counter[Link] = Counter()
-        self._lost = _Spans(max(_SPAN_GAP_S, rules.interval_s))
-        self._silent = _Spans(max(_SPAN_GAP_S, rules.interval_s))
-        self._spells = _Spans(max(_SPELL_GAP_S, rules.interval_s))
+        self._lost = _Spans(_SPAN_GAP_S)
+        self._silent = _Spans(_SPAN_GAP_S)
+        self._spells = _Spans(_SPELL_GAP_S)
         self._changes: list[LinkChange] = []
         self._change_count = 0
         self._last_change = 0
         self._tx_failed = self._resets = 0
+        self._off_wifi_ts: int | None = None
         self._login_error: tuple[int, str] | None = None
 
-    def add(self, reading: Reading, *, link: Link | None) -> None:
+    def missed(self, seconds: int, *, interval_s: int) -> None:
+        """Count a stretch without samples, at the interval they should have come at."""
+        self._seconds[HourState.NO_SAMPLES] += seconds
+        self._missed += seconds // interval_s
+        self._intervals.add(interval_s)
+
+    def add(self, sample: PacedReading, *, link: Link | None) -> None:
+        reading = sample.reading
         self._open_hour(reading.ts)
         state = reading.state
         self._counts[state] += 1
+        self._seconds[state] += sample.stands_s
+        self._intervals.add(sample.interval_s)
         self._hour.states.add(state)
-        if reading.signal_dbm is not None:
+        # A signal beside "on no network" is one of the connection it just lost.
+        if reading.signal_dbm is not None and state is not HourState.OFF_WIFI:
             self._hour.signal.add(reading.signal_dbm)
             self._signal.add(reading.signal_dbm)
         if link is not None:
             self._hour.links[link] += 1
             self._links[link] += 1
-        self._note_trouble(reading, state)
+        self._note_trouble(reading, state, sample.stands_s)
 
-    def _note_trouble(self, reading: Reading, state: HourState) -> None:
+    def _note_trouble(self, reading: Reading, state: HourState, stands_s: int) -> None:
         if state is HourState.LOST:
-            self._lost.add(reading.ts, lost=True)
-            self._spells.add(reading.ts, lost=True)
+            self._lost.add(reading.ts, stands_s, lost=True)
+            self._spells.add(reading.ts, stands_s, lost=True)
         elif state is HourState.SILENT:
-            self._silent.add(reading.ts, lost=False)
-            self._spells.add(reading.ts, lost=False)
+            self._silent.add(reading.ts, stands_s, lost=False)
+            self._spells.add(reading.ts, stands_s, lost=False)
+        elif state is HourState.OFF_WIFI and self._off_wifi_ts is None:
+            self._off_wifi_ts = reading.ts
         elif state is HourState.NO_LOGIN and self._login_error is None:
             said = clip(strip_control_characters(reading.error or ""), _ERROR_CHARS)
             self._login_error = (reading.ts, said or reading.outcome.value)
@@ -210,27 +240,38 @@ class _Day:
         spans.close()
         return tuple(
             Span(
-                ts=start,
-                start=self._clock(start),
-                end=self._clock(last),
-                minutes=(last - start + self._rules.interval_s + 59) // 60,
-                lost=lost,
-                silent=silent,
+                ts=run.start,
+                start=self._clock(run.start),
+                end=self._clock(run.last),
+                minutes=whole_minutes(run.last - run.start + run.last_stands_s),
+                lost=run.samples[HourState.LOST],
+                silent=run.samples[HourState.SILENT],
+                time=TimeSpent(lost=run.seconds[HourState.LOST], silent=run.seconds[HourState.SILENT]),
             )
-            for start, last, lost, silent in spans.kept
+            for run in spans.kept
         )
 
     def row(self) -> DayRow:
         while len(self._cells) < self._window.hours:
             self._close_hour()
         failed_at, error = self._login_error or (0, None)
+        off_wifi_ts = self._off_wifi_ts
         return DayRow(
             window=self._window,
             cells=tuple(self._cells),
             samples=self._counts.total(),
-            expected=(self._window.end - self._window.start) // self._rules.interval_s,
+            expected=self._counts.total() + self._missed,
+            intervals_s=tuple(sorted(self._intervals)),
+            time=TimeSpent(
+                lost=self._seconds[HourState.LOST],
+                silent=self._seconds[HourState.SILENT],
+                off_wifi=self._seconds[HourState.OFF_WIFI],
+                no_login=self._seconds[HourState.NO_LOGIN],
+                missing=self._seconds[HourState.NO_SAMPLES],
+            ),
             lost=self._counts[HourState.LOST],
             silent=self._counts[HourState.SILENT],
+            off_wifi=self._counts[HourState.OFF_WIFI],
             no_login=self._counts[HourState.NO_LOGIN],
             tx_failed=self._tx_failed,
             resets=self._resets,
@@ -246,6 +287,8 @@ class _Day:
             changes=tuple(self._changes),
             change_count=self._change_count,
             last_change_at=self._clock(self._last_change) if self._change_count else "",
+            off_wifi_at="" if off_wifi_ts is None else self._clock(off_wifi_ts),
+            off_wifi_ts=off_wifi_ts or 0,
             login_error=error,
             login_error_at="" if error is None else self._clock(failed_at),
             login_error_ts=failed_at,
@@ -255,17 +298,16 @@ class _Day:
 class _Runs:
     """The stretches of one radio over the window; dropped once there are too many.
 
-    Only a sample that tells the radio counts: one that names it, or one without Wi-Fi, from which
-    on the speaker is on none. The time between two of them stays with the radio before when it is
-    short, whatever the samples in it were; past :data:`_LINK_HELD_S` no radio is known for it.
+    Only a sample that tells the radio counts: one that names it, or one without Wi-Fi or on
+    no network, from which on the speaker is on none. The time between two of them stays with the
+    radio before when it is short, whatever the samples in it were; past :data:`_LINK_HELD_S` no radio is known for it.
 
     The time on each radio and the radio of each hour are kept beside the stretches and stay whole
     when those are dropped: the fold tells few radios apart, and a window has few hours.
     """
 
     def __init__(self, rules: FoldRules) -> None:
-        self._interval_s = rules.interval_s
-        self._held_s = max(_LINK_HELD_S, rules.interval_s)
+        self._held_s = _LINK_HELD_S
         self._until = rules.windows[0].start
         self._end = rules.windows[-1].end
         self._link: Link | None = None
@@ -278,11 +320,12 @@ class _Runs:
         self._hourly: list[Link | None] = []
         self.overflowed = False
 
-    def tell(self, ts: int, link: Link | None) -> None:
-        """Say which radio the sample at ``ts`` found in use; ``None`` for no Wi-Fi."""
-        self._settle(ts)
+    def tell(self, sample: PacedReading, link: Link | None) -> None:
+        """Say which radio a sample found in use; ``None`` for none."""
+        self._settle(sample.reading.ts)
         self._link = link
-        self._told_until = ts + self._interval_s
+        self._told_until = sample.reading.ts + sample.stands_s
+        self._held_s = max(_LINK_HELD_S, sample.stands_s)
 
     def close(self) -> None:
         """Count the time up to the window's end."""
@@ -346,19 +389,25 @@ class _SpeakerFold:
         self._known: set[Link] = set()
         self._link: Link | None = None
         self._tx_failed: int | None = None
+        self._covered = rules.windows[0].start
+        self._interval_s: int | None = None
         self.latest: Reading | None = None
 
-    def add(self, reading: Reading) -> None:
+    def add(self, sample: PacedReading) -> None:
+        reading = sample.reading
         inside = self._rules.windows[0].start <= reading.ts < self._rules.windows[-1].end
         if inside:
-            self._open_day(reading.ts)
+            # Before the first sample, the interval is the one that sample came at.
+            self._open_day(reading.ts, interval_s=self._interval_s or sample.interval_s)
             self.latest = reading
-        lost = reading.state is HourState.LOST
-        link = None if lost else self._told_apart(reading.link)
-        if link is not None or lost:
-            self._runs.tell(reading.ts, link)
+        self._covered = max(self._covered, reading.ts + sample.stands_s)
+        self._interval_s = sample.interval_s
+        offline = reading.state in (HourState.LOST, HourState.OFF_WIFI)
+        link = None if offline else self._told_apart(reading.link)
+        if link is not None or offline:
+            self._runs.tell(sample, link)
         if inside:
-            self._day.add(reading, link=link)
+            self._day.add(sample, link=link)
             if link is not None and self._link is not None and link != self._link:
                 self._day.changed(reading.ts, before=self._link, after=link)
         self._link = link or self._link
@@ -380,15 +429,25 @@ class _SpeakerFold:
             self._day.failed_transmits(count if reset else count - self._tx_failed, reset=reset)
         self._tx_failed = count
 
-    def _open_day(self, ts: int) -> None:
-        while ts >= self._rules.windows[len(self._rows)].end:
+    def _open_day(self, ts: int, *, interval_s: int) -> None:
+        """Close the days before the one ``ts`` is in, and count what no sample covers up to it."""
+        while ts >= (end := self._rules.windows[len(self._rows)].end):
+            self._miss(end, interval_s=interval_s)
             self._rows.append(self._day.row())
             self._day = _Day(self._rules.windows[len(self._rows)], self._rules)
+        self._miss(ts, interval_s=interval_s)
+
+    def _miss(self, until: int, *, interval_s: int) -> None:
+        if until > self._covered:
+            self._day.missed(until - self._covered, interval_s=interval_s)
+            self._covered = until
 
     def report(self, device_id: str) -> SpeakerReport | None:
         if self.latest is None:
             return None
-        self._open_day(self._rules.windows[-1].start)
+        interval_s = self._interval_s or self._rules.interval_s
+        self._open_day(self._rules.windows[-1].start, interval_s=interval_s)
+        self._miss(self._rules.windows[-1].end, interval_s=interval_s)
         self._rows.append(self._day.row())
         self._runs.close()
         report = SpeakerReport(
@@ -422,7 +481,7 @@ def fold_speaker(device_id: str, readings: Iterable[Reading], *, rules: FoldRule
         >>> from .wifi_report import Link, Reading, day_windows
         >>> rules = FoldRules(windows=day_windows(date(1970, 1, 1), days=1, tz=UTC), interval_s=60, tz=UTC)
         >>> lost = Reading(
-        ...     ts=60, name="A", ip="192.0.2.1", reachable=False, outcome=SshOutcome.LOST,
+        ...     ts=60, name="A", ip="192.0.2.1", reachable=False, outcome=SshOutcome.LOST, connected=None,
         ...     link=None, signal_dbm=None, tx_failed=None, error=None,
         ... )  # fmt: skip
         >>> report = fold_speaker("F0F000000001", [lost], rules=rules)
@@ -430,27 +489,35 @@ def fold_speaker(device_id: str, readings: Iterable[Reading], *, rules: FoldRule
         (1, '00:01', 1440)
     """
     fold = _SpeakerFold(rules)
-    for reading in readings:
-        fold.add(reading)
+    for sample in paced(readings, usual_s=rules.interval_s):
+        fold.add(sample)
     return fold.report(device_id)
 
 
-def ranked(speakers: Sequence[SpeakerReport], *, interval_s: int) -> tuple[SpeakerReport, ...]:
+def ranked(speakers: Sequence[SpeakerReport]) -> tuple[SpeakerReport, ...]:
     """The speakers in the order a reader should meet them, by their last day.
 
     Most minutes without Wi-Fi first; then the longest silence, when it was long enough to be
-    trouble; then a speaker with no sample, then one with no signal reading; then the weaker
-    signal, then by name.
+    trouble; then the day least is known of, when that is most of it, one without a sample before
+    one without a login; then the longest time on no network, when it was long enough; then a
+    speaker with no signal reading; then the weaker signal, then by name.
 
     Args:
         speakers: The speakers.
-        interval_s: Seconds between two samples.
     """
+    return tuple(sorted(speakers, key=_rank))
 
-    def order(speaker: SpeakerReport) -> tuple[int, int, bool, bool, int, str, str]:
-        day = speaker.last_day
-        silent = day.silent if silent_for_long(day, interval_s=interval_s) else 0
-        known = day.median_dbm is not None
-        return (-day.lost, -silent, day.samples > 0, known, day.median_dbm or 0, speaker.name, speaker.device_id)
 
-    return tuple(sorted(speakers, key=order))
+def _rank(speaker: SpeakerReport) -> tuple[int, int, int, bool, int, bool, int, str, str]:
+    day = speaker.last_day
+    return (
+        -day.time.lost,
+        -day.time.silent if day.silent_for_long else 0,
+        -day.time.unknown if day.mostly_unknown else 0,
+        day.samples > 0,
+        -day.time.off_wifi if day.off_wifi_for_long else 0,
+        day.median_dbm is not None,
+        day.median_dbm or 0,
+        speaker.name,
+        speaker.device_id,
+    )

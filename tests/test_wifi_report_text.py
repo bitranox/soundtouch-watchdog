@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-from wifi_samples import ATTIC_5, DAY, HALL_2, HALL_5, at, lost, reading, report_of, silent
+from wifi_samples import ATTIC_5, DAY, HALL_2, HALL_5, at, filled, lost, off_wifi, reading, refused, report_of, silent
 
 from soundtouch_watchdog.domain.digest import Message
 from soundtouch_watchdog.domain.mail_document import Document, Note, Summary
@@ -19,6 +19,8 @@ from soundtouch_watchdog.domain.wifi_report_message import with_wifi_report
 from soundtouch_watchdog.domain.wifi_report_text import wifi_report_lines
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from soundtouch_watchdog.domain.wifi_report import Link, Reading, WifiReport
 
 DAY_BEFORE = DAY - timedelta(days=1)
@@ -41,8 +43,8 @@ Access points: 1c = ap-hall
 
 Speaker A
               0     6     12    18   23
-  2026-12-04  ..-.D...NCC.-----------?  lost 2  slow 1  links 1c@5300:10 1e@2437:1
-  2026-12-03  -----------------------.  lost 0  slow 0  links 1c@5300:1
+  2026-12-04  ..-.D...NCC.-----------?  lost 2  slow 1  links 1c@5300:10 1e@2437:1  no login 1 min, no samples 1426 min
+  2026-12-03  -----------------------.  lost 0  slow 0  links 1c@5300:1  no samples 1439 min
   events 2026-12-04:
     04:00-04:03 dropout, 2 of 4 minutes lost
     08:00 not reachable, 1 of 1 minutes without an answer
@@ -52,8 +54,8 @@ Speaker A
 
 Speaker B
               0     6     12    18   23
-  2026-12-04  ------------------------  lost 0  slow 0  links none
-  2026-12-03  ------------.-----------  lost 0  slow 0  links 1f@5300:1
+  2026-12-04  ------------------------  lost 0  slow 0  links none  no samples 1440 min
+  2026-12-03  ------------.-----------  lost 0  slow 0  links 1f@5300:1  no samples 1439 min
 
 day         speaker    samples  median  weakest  lost  slow  nologin  tx_failed+  resets  links
 2026-12-04  Speaker A  14/1440  -60     -83      2     1     1        7           0       1c@5300:10 1e@2437:1
@@ -63,7 +65,8 @@ day         speaker    samples  median  weakest  lost  slow  nologin  tx_failed+
 
 
 def _golden_report() -> WifiReport:
-    hours = [reading(at(f"{hour:02d}:00")) for hour in (0, 1, 3, 5, 6, 7)]
+    # A few samples a day, at uneven times: an even hour apart they would read as sampled hourly.
+    hours = [reading(at(clock)) for clock in ("00:00", "01:00", "03:00", "05:00", "06:07", "07:01")]
     first = [
         reading(at("23:00", DAY_BEFORE), tx_failed=5),
         *hours,
@@ -73,7 +76,7 @@ def _golden_report() -> WifiReport:
         silent(at("08:00")),
         reading(at("09:00"), link=HALL_2),
         reading(at("10:00"), link=HALL_5, tx_failed=12),
-        reading(at("11:00"), signal_dbm=-83),
+        reading(at("11:07"), signal_dbm=-83),
         reading(at("23:30"), outcome=SshOutcome.REFUSED, link=None, error="ssh refused"),
     ]
     first.sort(key=lambda seen: seen.ts)
@@ -144,13 +147,17 @@ def test_a_window_without_any_sample_asks_whether_sampling_runs() -> None:
 
 def test_the_report_alone_names_each_speaker_by_name_with_its_figures() -> None:
     message = with_wifi_report(None, _golden_report())
-    headline = "Wi-Fi 2026-12-04: Speaker A lost 2 slow 1, Speaker B no samples"
+    figures = "Speaker A lost 2 slow 1 (no login 1 min, no samples 1426 min), Speaker B no samples"
+    headline = f"Wi-Fi 2026-12-04: {figures}"
     assert message.subject == f"[home] soundtouch-watchdog: {headline}"
     assert message.body == "\n".join(wifi_report_lines(_golden_report()))
     assert not message.urgent
     assert message.document is not None
     assert message.document.parts == {MessagePart.WIFI_REPORT}
-    assert message.document.summary.notes == ("Wi-Fi report: 1 dropout, 1 min without an answer on 2026-12-04",)
+    assert message.document.summary.notes == (
+        "Wi-Fi report: 1 dropout, 1 min without an answer, 1 min without a login, 2866 min without samples"
+        " on 2026-12-04",
+    )
 
 
 @pytest.mark.parametrize("urgent", [True, False])
@@ -158,7 +165,7 @@ def test_the_report_follows_a_message_and_keeps_its_urgency(*, urgent: bool) -> 
     document = Document(title="s", summary=Summary(site="home", alerts=1), blocks=(Note(("x",)),))
     first = Message(subject="s", body=render_text(document), urgent=urgent, document=document)
     both = with_wifi_report(first, _golden_report())
-    assert both.subject == "s; Wi-Fi 2026-12-04: Speaker A lost 2 slow 1, Speaker B no samples"
+    assert both.subject.startswith("s; Wi-Fi 2026-12-04: Speaker A lost 2 slow 1 (")
     assert both.body.startswith("x\n\nWi-Fi per speaker and day on home")
     assert both.urgent is urgent
 
@@ -172,11 +179,11 @@ def test_a_day_without_a_sample_says_so_although_the_window_has_some() -> None:
 
 
 def test_a_subject_names_the_speakers_in_trouble_before_the_healthy_ones_it_cuts() -> None:
-    crowd = {f"F0F0000001{i:02d}": [reading(at("08:00"), name=f"Attic {i:02d}")] for i in range(12)}
+    crowd = {f"F0F0000001{i:02d}": filled([reading(at("08:00"), name=f"Attic {i:02d}")]) for i in range(12)}
     seen = {
         **crowd,
-        A: [silent(at("08:00") + 60 * minute) for minute in range(20)],
-        B: [replace(lost(at("08:00")), name="Workshop")],
+        A: filled(silent(at("08:00") + 60 * minute) for minute in range(20)),
+        B: filled([replace(lost(at("08:00")), name="Workshop")]),
     }
     subject = with_wifi_report(None, report_of(seen)).subject
     assert "Wi-Fi 2026-12-04: Workshop lost 1 slow 0, Speaker A lost 0 slow 20, Attic 00 lost 0 slow 0" in subject
@@ -185,15 +192,73 @@ def test_a_subject_names_the_speakers_in_trouble_before_the_healthy_ones_it_cuts
 
 def test_a_subject_counts_minutes_as_the_page_does() -> None:
     seen = [*(lost(at(f"08:{minute:02d}")) for minute in range(0, 60, 5)), silent(at("09:00"))]
-    subject = with_wifi_report(None, report_of({A: seen}, interval_s=300)).subject
+    subject = with_wifi_report(None, report_of({A: filled(seen, every_s=300)}, interval_s=300)).subject
     assert subject.endswith("Speaker A lost 60 slow 5")
 
 
 def test_a_subject_names_eight_speakers_with_short_names_and_counts_the_rest() -> None:
-    report = report_of({A: [reading(at("08:00"))]})
+    report = report_of({A: filled([reading(at("08:00"))])})
     [speaker] = report.speakers
     crowd = tuple(replace(speaker, device_id=str(i), name=f"Speaker {i} {'x' * 40}") for i in range(10))
     subject = with_wifi_report(None, replace(report, speakers=crowd)).subject
     assert subject.count(" lost ") == 8
     assert subject.endswith(", +2 more")
     assert max(len(name) for name in subject.split(": ")[-1].split(", ")) <= 24 + len(" lost 0 slow 0")
+
+
+# --- a day little is known of, a speaker on no network ------------------------------------------
+
+
+def _day(each: Callable[[int], Reading], *, minutes: range = range(1440)) -> list[Reading]:
+    return [each(at("00:00") + 60 * minute) for minute in minutes]
+
+
+def test_a_subject_names_the_unknown_time_from_fifteen_minutes_on() -> None:
+    well = _day(reading)
+    subjects = [
+        with_wifi_report(None, report_of({A: seen})).subject.partition(": Speaker A ")[2]
+        for seen in (well, well[14:], well[15:], [*_day(refused)[:10], *well[15:]], [*well[:5], *_day(refused)[5:]])
+    ]
+    assert subjects == [
+        "lost 0 slow 0",
+        "lost 0 slow 0",
+        "lost 0 slow 0 (no samples 15 min)",
+        "lost 0 slow 0 (no login 10 min, no samples 5 min)",
+        "lost 0 slow 0 (no login 1435 min)",
+    ]
+
+
+def test_a_headline_leaves_out_the_few_unknown_minutes_of_each_speaker() -> None:
+    crowd = {f"F0F0000001{i:02d}": _day(reading)[14:] for i in range(3)}
+    few = with_wifi_report(None, report_of(crowd)).document
+    much = with_wifi_report(None, report_of({**crowd, A: _day(refused)})).document
+    assert few is not None
+    assert much is not None
+    assert few.summary.notes == ("Wi-Fi report: 0 dropouts on 2026-12-04",)
+    assert much.summary.notes == ("Wi-Fi report: 0 dropouts, 1440 min without a login on 2026-12-04",)
+
+
+def test_the_text_tells_a_speaker_on_no_network_apart_and_explains_the_letter() -> None:
+    seen = [*_day(off_wifi)[:120], *_day(reading)[120:]]
+    report = report_of({A: seen})
+    lines = wifi_report_lines(report)
+    assert f"  {DAY}  WW{'.' * 22}  lost 0  slow 0  links 1c@5300:1320  not on Wi-Fi 120 min" in lines
+    assert "    00:00 answered while on no Wi-Fi, 120 minutes in all" in lines
+    assert "        W not on Wi-Fi (it answered, and its radio is on no network)" in lines
+    head, row = (line.split() for line in lines[-2:])
+    assert dict(zip(head, [*row[:1], " ".join(row[1:3]), *row[3:]], strict=False))["offwifi"] == "120"
+    message = with_wifi_report(None, report)
+    assert message.subject.endswith("Speaker A lost 0 slow 0 (not on Wi-Fi 120 min)")
+    assert message.document is not None
+    assert message.document.summary.notes == ("Wi-Fi report: 0 dropouts, 120 min not on Wi-Fi on 2026-12-04",)
+
+
+def test_an_ordinary_report_does_not_mention_a_speaker_on_no_network() -> None:
+    text = "\n".join(wifi_report_lines(report_of({A: _day(reading)})))
+    assert not [words for words in ("not on Wi-Fi", "offwifi", "no Wi-Fi,") if words in text]
+
+
+def test_the_minutes_on_no_network_count_among_the_events_left_out() -> None:
+    drops = [lost(at(f"{hour:02d}:{hour:02d}")) for hour in range(10)]
+    lines = wifi_report_lines(report_of({A: [*drops, off_wifi(at("23:00"))]}))
+    assert "    +3 more events" in lines

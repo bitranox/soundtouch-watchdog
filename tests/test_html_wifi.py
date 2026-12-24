@@ -10,7 +10,22 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from mail_page import Element, contrast, dark_rules, read_page, shown_colours
-from wifi_samples import ATTIC_5, DAY, HALL_2, HALL_5, VIENNA, at, lost, reading, report_of, silent, troubled_report
+from wifi_samples import (
+    ATTIC_5,
+    DAY,
+    HALL_2,
+    HALL_5,
+    VIENNA,
+    at,
+    filled,
+    lost,
+    off_wifi,
+    reading,
+    refused,
+    report_of,
+    silent,
+    troubled_report,
+)
 
 from soundtouch_watchdog.adapters.notifiers import html_wifi, html_wifi_charts
 from soundtouch_watchdog.adapters.notifiers.html_mail import PAGE_BYTES, MailFooter, render_html
@@ -67,9 +82,9 @@ def _silence(minutes: int, **changed: Any) -> list[Reading]:
 def test_the_page_opens_with_a_line_per_speaker_the_one_in_trouble_first_then_the_legend() -> None:
     report = report_of(
         {
-            A: [reading(at("10:00"), signal_dbm=-50)],
-            B: [reading(at("10:00"), name="Speaker B", signal_dbm=-68)],
-            C: [reading(at("10:00"), name="Speaker C"), lost(at("10:01")), reading(at("10:02"), name="Speaker C")],
+            A: filled([reading(at("10:00"), signal_dbm=-50)]),
+            B: filled([reading(at("10:00"), name="Speaker B", signal_dbm=-68)]),
+            C: filled([reading(at("10:00"), name="Speaker C"), lost(at("10:01"))]),
         }
     )
     summary, legend, *cards = _cards(_page(report))
@@ -97,9 +112,9 @@ def test_the_page_opens_with_a_line_per_speaker_the_one_in_trouble_first_then_th
 @pytest.mark.parametrize(
     ("seen", "badge"),
     [
-        ([reading(at("10:00"), signal_dbm=-71)], "WEAK SIGNAL"),
-        ([reading(at("10:00"), signal_dbm=-70)], "\u2713 OK"),
-        ([reading(at("10:00"), outcome=SshOutcome.REFUSED, link=None, signal_dbm=None)], "NO LOGIN"),
+        ([*filled([reading(at("10:00"), signal_dbm=-71)])], "WEAK SIGNAL"),
+        ([*filled([reading(at("10:00"), signal_dbm=-70)])], "\u2713 OK"),
+        ([refused(at("00:00") + 60 * minute) for minute in range(1440)], "NO LOGIN"),
         ([lost(at("10:00")), reading(at("10:01"), signal_dbm=-80)], "\u00d7 DROPOUTS"),
         (_silence(1440), "! NO ANSWER"),
         (_silence(15), "! NO ANSWER"),
@@ -138,9 +153,8 @@ def test_a_speaker_without_a_sample_yesterday_says_so() -> None:
 
 def test_the_figures_give_minutes_not_samples() -> None:
     before = DAY - timedelta(days=1)
-    seen = [lost(at("09:00", before)), reading(at("10:00"), signal_dbm=-60), lost(at("11:00")), lost(at("11:01"))]
-    seen.append(reading(at("12:00"), signal_dbm=-74))
-    card = _card(seen, days=2, interval_s=120)
+    seen = [lost(at("09:00", before)), lost(at("11:00")), lost(at("11:02")), reading(at("12:00"), signal_dbm=-74)]
+    card = _card([*filled(seen, days=2, every_s=120)], days=2, interval_s=120)
     assert "Weakest -74 dBm. No Wi-Fi: 4 min on 4 December, 6 min in 2 days." in card.text
 
 
@@ -452,7 +466,7 @@ def test_a_day_tells_its_spells_and_changes_in_order_and_names_what_changed() ->
     seen = [
         reading(at("01:00")), lost(at("02:00")), silent(at("02:05")), lost(at("02:14")), reading(at("02:20")),
         reading(at("03:00"), link=ATTIC_5), reading(at("04:00"), link=HALL_2),
-        reading(at("05:00"), link=HALL_2, reachable=False),
+        reading(at("05:00"), link=HALL_2, reachable=False), reading(at("05:01"), link=HALL_2),
         reading(at("06:00"), outcome=SshOutcome.REFUSED, link=None, error="ssh refused <b>"),
     ]  # fmt: skip
     assert _happened(_card(seen)) == [
@@ -473,7 +487,7 @@ def test_three_changes_a_day_are_told_in_one_line() -> None:
 
 
 def test_a_day_tells_eight_lines_and_counts_the_rest() -> None:
-    lines = _happened(_card([lost(at(f"{hour:02d}:00")) for hour in range(11)]))
+    lines = _happened(_card([*filled(lost(at(f"{hour:02d}:00")) for hour in range(11))]))
     assert len(lines) == 1 + 8 + 1
     assert lines[-1] == "+3 more"
 
@@ -488,7 +502,103 @@ def test_the_same_login_error_is_told_once_and_then_pointed_at() -> None:
 
 
 def test_a_quiet_week_says_so() -> None:
-    assert "No errors and no change of access point in 7 days." in _card(_hourly([HALL_5]), days=7).text
+    week = [*filled(_hourly([HALL_5]), days=7)]
+    assert "No errors and no change of access point in 7 days." in _card(week, days=7).text
+
+
+# --- a day little is known of --------------------------------------------------------------------
+
+
+def _all_day(each: Callable[[int], Reading], *, day: date = DAY) -> list[Reading]:
+    start = at("00:00", day)
+    return [each(start + 60 * minute) for minute in range(1440)]
+
+
+def _badge(card: Element) -> str:
+    return next(span.text for span in card.all("span") if "st-badge" in span.classes)
+
+
+def _key_changed_at_five_past() -> list[Reading]:
+    return [reading(each.ts) if each.ts < at("00:05") else each for each in _all_day(refused)]
+
+
+@pytest.mark.parametrize(
+    ("seen", "badge", "told"),
+    [
+        (_key_changed_at_five_past(), "NO LOGIN", "1435 min no login"),
+        (_all_day(refused), "NO LOGIN", "1440 min no login"),
+        ([reading(at(clock)) for clock in ("08:00", "12:01", "17:07")], "NO SAMPLES", "1437 min no samples"),
+        ([*_all_day(refused)[:900], *_all_day(reading)[1380:]], "NO LOGIN", "900 min no login, 480 min no samples"),
+    ],
+    ids=["key-changed", "no-login-all-day", "three-samples", "both"],
+)
+def test_a_day_little_is_known_of_does_not_read_as_healthy(seen: list[Reading], badge: str, told: str) -> None:
+    summary, _, card = _cards(_page(report_of({A: seen})))
+    [row] = list(summary.all("tr"))[1:]
+    assert _badge(card) == badge
+    assert " ".join(row.text.split()).endswith(f"mostly unknown, {told}")
+    assert "mostly unknown" in card.text
+    assert "good" not in card.text.partition("The day")[0].partition("No Wi-Fi")[0].replace("Where it is known", "")
+    assert "No errors and no change" not in card.text
+
+
+def test_half_a_day_of_samples_is_enough_to_call_it_ok() -> None:
+    half = _all_day(reading)[720:]
+    assert _badge(_card(half)) == "\u2713 OK"
+    assert _badge(_card(half[1:])) == "NO SAMPLES"
+
+
+def test_trouble_wins_over_a_day_little_is_known_of() -> None:
+    unknown = _all_day(refused)
+    assert _badge(_card([lost(unknown[0].ts), *unknown[1:]])) == "\u00d7 DROPOUTS"
+    assert _badge(_card([*(silent(each.ts) for each in unknown[:15]), *unknown[15:]])) == "! NO ANSWER"
+
+
+def test_a_window_mostly_unknown_says_what_is_known_of_it() -> None:
+    week = filled([reading(at("10:00"))], days=7)
+    two = _card([each for each in week if each.ts >= at("00:00", DAY - timedelta(days=1))], days=7)
+    assert (
+        "No errors and no change of access point in 2 days; too little is known of the other 5 days to say." in two.text
+    )
+    assert (
+        "Too little is known of 7 days to say whether anything happened." in _card([reading(at("10:00"))], days=7).text
+    )
+
+
+# --- a speaker that answers without its Wi-Fi ---------------------------------------------------
+
+
+def test_a_speaker_that_answers_on_no_network_is_told_as_that_everywhere_on_the_page() -> None:
+    summary, legend, card = _cards(_page(report_of({A: _all_day(off_wifi)})))
+    [row] = list(summary.all("tr"))[1:]
+    assert " ".join(row.text.split()) == "\u25cb Speaker Anot on Wi-Fi, \u25cb 1440 min not on Wi-Fi"
+    assert _badge(card) == "\u25cb NOT ON WI-FI"
+    assert "Not on Wi-Fi: 1440 min on 4 December, 1440 min in 1 day." in card.text
+    assert "answered, not on Wi-Fi" in legend.text
+    assert _happened(card) == [
+        "Friday 4 December",
+        "\u25cb 00:00: answered, but not on Wi-Fi, 1440 min in all",
+    ]
+    assert not [words for words in ("NO LOGIN", "signal unknown", "no ssh login") if words in card.text]
+
+
+def test_a_few_minutes_on_no_network_stand_in_the_figures_only() -> None:
+    some = [off_wifi(each.ts) if index < 14 else each for index, each in enumerate(_all_day(reading))]
+    card = _card(some)
+    assert _badge(card) == "\u2713 OK"
+    assert "Not on Wi-Fi: 14 min on 4 December" in card.text
+
+
+def test_a_report_without_such_a_minute_does_not_explain_it() -> None:
+    page = read_page(_page(report_of({A: _all_day(reading)}))).text
+    assert "not on Wi-Fi" not in page
+    assert "answered, signal unknown" not in page
+
+
+def test_a_login_that_named_no_signal_is_not_told_as_a_failed_one() -> None:
+    _, legend, card = _cards(_page(report_of({A: _all_day(lambda ts: reading(ts, link=None, signal_dbm=None))})))
+    assert _badge(card) == "SIGNAL UNKNOWN"
+    assert "answered, signal unknown" in legend.text
 
 
 # --- safe in a mail app -------------------------------------------------------------------------

@@ -18,7 +18,9 @@ from wifi_samples import (
     at,
     folded,
     lost,
+    off_wifi,
     reading,
+    refused,
     rules,
     silent,
 )
@@ -210,7 +212,7 @@ def test_the_first_eight_events_of_a_day_are_kept_and_the_rest_counted() -> None
         seen += [
             lost(at(f"{hour:02d}:00")),
             silent(at(f"{hour:02d}:20")),
-            reading(at(f"{hour:02d}:40"), link=link),
+            reading(at(f"{hour:02d}:41"), link=link),
         ]
     day = folded(seen).last_day
     kept = (day.lost_spans, day.silent_spans, day.spells, day.changes)
@@ -328,6 +330,45 @@ def test_every_kind_of_sample_that_tells_no_radio_keeps_the_one_before_for_ten_m
     assert folded(seen).runs == (whole if held else cut)
 
 
+def test_a_sample_on_no_network_ends_the_radio_at_once() -> None:
+    seen = [
+        off_wifi(at("10:00")) if ts == at("10:00") else reading(ts) for ts in range(at("00:00"), at("23:59") + 60, 60)
+    ]
+    assert folded(seen).runs == (LinkRun(HALL_5, 36_000), LinkRun(None, 60), LinkRun(HALL_5, 50_340))
+
+
+def test_a_signal_beside_no_network_is_no_reading_of_the_day() -> None:
+    left_over = reading(at("08:00"), connected=False, signal_dbm=-90, reachable=False)
+    day = folded([left_over, reading(at("08:01"), signal_dbm=-70)]).last_day
+    assert left_over.state is HourState.OFF_WIFI
+    assert (day.off_wifi, day.silent, day.median_dbm) == (1, 0, -70)
+
+
+def test_an_hour_shows_the_worst_of_silence_no_network_and_a_change() -> None:
+    changed = [reading(at("08:00")), reading(at("08:01"), link=HALL_2)]
+    assert _cell([*changed, off_wifi(at("08:02"))]) is HourState.OFF_WIFI
+    assert _cell([*changed, off_wifi(at("08:02")), silent(at("08:03"))]) is HourState.SILENT
+
+
+def _cell(seen: list[Reading]) -> HourState:
+    return folded(seen).last_day.cells[8].state
+
+
+def test_a_speaker_little_is_known_of_ranks_below_trouble_and_above_the_healthy() -> None:
+    minutes = [at("00:00") + 60 * minute for minute in range(1440)]
+    names = {
+        "a-healthy": [reading(ts) for ts in minutes],
+        "z-few-samples": [reading(at("08:00"), signal_dbm=-40), reading(at("09:07"), signal_dbm=-40)],
+        "y-no-login": [reading(ts, signal_dbm=-40) if ts < at("00:05") else refused(ts) for ts in minutes],
+        "x-off-wifi": [off_wifi(ts) if ts < at("01:00") else reading(ts, signal_dbm=-40) for ts in minutes],
+        "silent": [silent(ts) for ts in minutes],
+        "lost": [lost(ts) for ts in minutes],
+    }
+    reports = [fold_speaker(name, seen, rules=rules()) for name, seen in names.items()]
+    order = [report.device_id for report in ranked([report for report in reports if report is not None])]
+    assert order == ["lost", "silent", "z-few-samples", "y-no-login", "x-off-wifi", "a-healthy"]
+
+
 def test_one_sample_that_tells_no_radio_cuts_no_lane_whatever_the_interval() -> None:
     seen = [_no_login(at("00:00") + 1800 * i) if i == 20 else reading(at("00:00") + 1800 * i) for i in range(48)]
     assert folded(seen, interval_s=1800).runs == (LinkRun(HALL_5, 24 * 3600),)
@@ -380,7 +421,8 @@ def test_the_time_on_each_radio_is_exact_however_coarse_the_runs_are() -> None:
     coarse = folded(sorted(seen, key=lambda reading: reading.ts))
     assert ATTIC_5 not in {run.link for run in coarse.runs}
     assert coarse.radio_time == (
-        LinkRun(HALL_5, 24 * 600 + 60),
+        # The last sample stands for as long as the closest two before it were apart.
+        LinkRun(HALL_5, 24 * 600 + 300),
         LinkRun(HALL_2, 24 * 600 - 300),
         LinkRun(ATTIC_5, 300),
     )
@@ -423,7 +465,7 @@ def test_the_speaker_that_needs_attention_comes_first() -> None:
         "lost-2": [lost(at("08:00")), lost(at("08:01"))],
     }
     reports = [fold_speaker(name, seen, rules=rules(days=2)) for name, seen in names.items()]
-    order = ranked([report for report in reports if report is not None], interval_s=60)
+    order = ranked([report for report in reports if report is not None])
     assert [report.device_id for report in order] == [
         "lost-2", "lost-1", "silent-20", "silent-15", "gone", "no-login", "weak", "ok",
     ]  # fmt: skip
@@ -434,7 +476,7 @@ def test_a_few_silent_minutes_do_not_move_a_speaker_up() -> None:
     weaker = fold_speaker("weaker", [reading(at("08:00"), signal_dbm=-61)], rules=rules())
     assert few is not None
     assert weaker is not None
-    assert [speaker.device_id for speaker in ranked([few, weaker], interval_s=60)] == ["weaker", "few"]
+    assert [speaker.device_id for speaker in ranked([few, weaker])] == ["weaker", "few"]
 
 
 @pytest.mark.parametrize(
