@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-25
+
 ### Fixed
 - With several mail recipients of which the mail server refused one, the others got the same alert
   again with every pass, without end where an address was wrong. A message now counts as delivered
