@@ -226,9 +226,10 @@ from .wifi_report_retry import ReportRetry, rest_within
 from .wifi_set import WifiSetRecorder
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Mapping
+    from collections.abc import Callable, Collection, Iterable, Mapping
     from contextlib import AbstractContextManager
     from datetime import date
+    from enum import StrEnum
     from pathlib import Path
 
     from ..domain.account_repair import RepairLatch
@@ -498,6 +499,29 @@ def _log_quiet_start(start: Start) -> None:
         "no pass has completed before" if gap_s is None else f"the last pass completed {gap_s} s before",
         extra={"start_gap_s": gap_s},
     )
+
+
+class _RepairEnd(Protocol):
+    @property
+    def at(self) -> int: ...
+    @property
+    def result(self) -> StrEnum: ...
+
+
+class _RepairReport(Protocol):
+    @property
+    def key(self) -> tuple[str, int]: ...
+    @property
+    def record(self) -> _RepairEnd: ...
+
+
+def _unsent[R: _RepairReport](
+    reports: Iterable[R], *, told: Iterable[Collection[tuple[str, int]]], of: Callable[[R], str]
+) -> list[str]:
+    # What the log says of each report of one kind that is in no notifier's message; told holds each
+    # message's keys of that same kind.
+    keys = {key for message in told for key in message}
+    return [f"{of(r)} at {r.record.at}: {r.record.result.value}" for r in reports if r.key not in keys]
 
 
 def _log_unsent(noun: str, extra_key: str, unsent: list[str], *, carried: bool) -> None:
@@ -1019,31 +1043,24 @@ class ServeLoop:
                 extra={extra_key: str(notice.moved_to)},
             )
 
-    def _log_uncarried_repairs(self, outcome: PassOutcome) -> None:
+    def _log_unsent_repairs(self, outcome: PassOutcome) -> None:
         # A report no notifier is sent is settled without a message, so the log is the only place
         # left that says the repair happened: a warning when none carries repairs, no more than a
-        # note when each is told of failed ones only.
-        sent = outcome.routed.values()
-        told = {key for r in sent for key in (*r.clock_repairs, *r.account_repairs, *r.wedge_repairs)}
+        # note when each is told of failed ones only. Each kind looks at its own keys: a clock and a
+        # wedge repair of one speaker at one moment have equal ones.
+        routed = tuple(outcome.routed.values())
+        clock = _unsent(outcome.clock_reports, told=(r.clock_repairs for r in routed), of=lambda r: r.device_id)
+        account = _unsent(
+            outcome.account_reports, told=(r.account_repairs for r in routed), of=lambda r: f"account {r.shown}"
+        )
+        wedge = _unsent(outcome.wedge_reports, told=(r.wedge_repairs for r in routed), of=lambda r: r.device_id)
         carried = bool(self._config.passes.routing.carriers(MessagePart.REPAIRS))
-        clock = [
-            f"{r.device_id} at {r.record.at}: {r.record.result.value}"
-            for r in outcome.clock_reports
-            if r.key not in told
-        ]
-        _log_unsent("clock repair", "clock_reports_unsent", clock, carried=carried)
-        account = [
-            f"account {r.shown} at {r.record.at}: {r.record.result.value}"
-            for r in outcome.account_reports
-            if r.key not in told
-        ]
-        _log_unsent("preset repair", "account_reports_unsent", account, carried=carried)
-        wedge = [
-            f"{r.device_id} at {r.record.at}: {r.record.result.value}"
-            for r in outcome.wedge_reports
-            if r.key not in told
-        ]
-        _log_unsent("wedge repair", "wedge_reports_unsent", wedge, carried=carried)
+        for noun, extra_key, unsent in (
+            ("clock repair", "clock_reports_unsent", clock),
+            ("preset repair", "account_reports_unsent", account),
+            ("wedge repair", "wedge_reports_unsent", wedge),
+        ):
+            _log_unsent(noun, extra_key, unsent, carried=carried)
 
     def _record_start(self, sent: SendRecord, guard: PassGuard) -> None:
         # The start message's outcomes teach the notifier health as a pass's do: the first start
@@ -1139,7 +1156,7 @@ class ServeLoop:
         wifi = self._wifi_owed(outcome, guard)
         plain = self._with_notes(outcome.routed, carried)
         self._log_uncarried_corrupt(carried, where="pass")
-        self._log_uncarried_repairs(outcome)
+        self._log_unsent_repairs(outcome)
         with_report, wifi = self._with_wifi_report(plain, wifi)
         first = self._send(self._gate(with_report, kind=FloorKind.MESSAGE), guard)
         # What a refused report kept from its notifier goes out now; everything below but the

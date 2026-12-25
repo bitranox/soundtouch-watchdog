@@ -79,6 +79,7 @@ from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.floor import MessageFloor
 from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak, SendOutcome
 from soundtouch_watchdog.domain.watch import AlertKey
+from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgeRecord, WedgeResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
@@ -1665,6 +1666,35 @@ def test_on_error_a_repair_that_failed_is_sent(home_site: FakeSite, tmp_path: Pa
     ntfy = SpyNotifier("ntfy")
     rig.loop(ntfy).run(ClockedStop(rig.clock, waits=0))
     assert len(_reports(ntfy)) == 1
+
+
+@pytest.mark.parametrize(
+    ("clock", "wedge"),
+    [
+        (ClockRepairResult.DID_NOT_HOLD, WedgeResult.HELD),
+        (ClockRepairResult.HELD, WedgeResult.DID_NOT_HOLD),
+    ],
+    ids=["the-clock-is-told", "the-press-is-told"],
+)
+def test_a_repair_that_was_sent_does_not_hide_another_kind_of_the_same_speaker_and_moment(
+    home_site: FakeSite,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    clock: ClockRepairResult,
+    wedge: WedgeResult,
+) -> None:
+    quiet: dict[str, object] = {"repairs": "on_error", **NO_SUMMARY}
+    rig = _rig(home_site, tmp_path, messages=_messages(quiet, quiet))
+    _repaired(rig, replace(REPAIRED, result=clock))
+    pressed = WedgeRecord(at=REPAIRED.at, name="Speaker 1", account=None, result=wedge, after=AfterPress.STANDBY)
+    rig.save(lambda s: replace(s, account_repairs=replace(s.account_repairs, wedges={ONE: pressed})))
+    ntfy = SpyNotifier("ntfy")
+    with caplog.at_level(logging.INFO):
+        rig.loop(ntfy).run(ClockedStop(rig.clock, waits=0))
+    assert len(ntfy.sent) == 1
+    [note] = [r for r in caplog.records if "report(s) settled unsent" in r.getMessage()]
+    unsent = "wedge_reports_unsent" if wedge is WedgeResult.HELD else "clock_reports_unsent"
+    assert note.__dict__[unsent] == [f"{ONE} at {NOW - 60}: held"]
 
 
 def test_on_error_a_restart_sends_nothing_and_a_start_after_an_outage_does(home_site: FakeSite, tmp_path: Path) -> None:
