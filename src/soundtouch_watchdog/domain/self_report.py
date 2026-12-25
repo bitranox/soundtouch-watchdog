@@ -97,19 +97,25 @@ class Start:
 
         Returns:
             ``False`` for a restart after a short gap, and for the first start of all, which has
-            no pass to look back on.
+            no pass to look back on. A last pass later than the start is trouble: the host's clock is
+            behind, so how long the watchdog was away is not known.
 
         Examples:
             >>> first = Start(started_at=9000, last_pass_at=None, state_read=True, corrupt=None)
             >>> first.troubled(outage_s=3600)
             False
             >>> from dataclasses import replace
-            >>> [replace(first, last_pass_at=at).troubled(outage_s=3600) for at in (5400, 5399)]
-            [False, True]
+            >>> [replace(first, last_pass_at=at).troubled(outage_s=3600) for at in (9001, 9000, 5400, 5399)]
+            [True, False, False, True]
         """
         if self.corrupt is not None or self.db_corrupt is not None or not self.state_read:
             return True
-        return self.last_pass_at is not None and self.started_at - self.last_pass_at > outage_s
+        return self.gap_s is not None and not 0 <= self.gap_s <= outage_s
+
+    @property
+    def gap_s(self) -> int | None:
+        """Seconds since the last completed pass, below zero with a clock behind it; ``None`` without a pass."""
+        return None if self.last_pass_at is None else self.started_at - self.last_pass_at
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -284,6 +290,10 @@ def _watchdog_message(
 
 def _gap_line(start: Start, tz: tzinfo | None) -> str:
     now = shown_at(start.started_at, tz)
+    if start.last_pass_at is not None and start.last_pass_at > start.started_at:
+        later = shown_at(start.last_pass_at, tz)
+        unknown = f"Started at {now}; how long it was not running is not known"
+        return f"{unknown}: its last completed pass is dated later, {later}."
     if start.last_pass_at is not None:
         return f"Was not running from {shown_at(start.last_pass_at, tz)} (its last completed pass) to {now}."
     if start.corrupt is not None:

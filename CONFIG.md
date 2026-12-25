@@ -770,7 +770,11 @@ With `start` at `"on_error"`, the start message is sent when no pass completed f
 `[watchdog.messages] start_outage_s` seconds (`3600`, `60..604800`), when the state could not be read,
 or when the state file or the Wi-Fi sample database was damaged. A shorter stop, an update for
 example, and the very first start send nothing. A gap that `self-check` does not call stale yet
-(`stale_after_site_intervals` times `site_pass_s`) never counts as an outage.
+(`stale_after_site_intervals` times `site_pass_s`) never counts as an outage. The gap is read off the
+host's clock. A clock behind the last completed pass counts as an outage, since the gap is then not
+known. A clock that comes back after a power cut at about the time the power went (a host without a
+battery-backed clock, before its time is synchronised) makes the gap look short, and no start message
+is sent. `serve` logs the gap it saw for every start message left out because nothing was wrong.
 
 `[watchdog.messages] updates` (a level, `"on_error"` by default) is for a script of your own that updates
 the watchdog and mails the result; the watchdog sends no such message itself. The script reads the

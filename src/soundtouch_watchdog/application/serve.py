@@ -61,6 +61,8 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
   store moved aside. Each notifier is sent its own: the gap where its ``start`` switch is on, and
   the corrupt notice where its ``corrupt_state`` switch is on (alone when ``start`` is off, as a
   line of the start message when it is on); a notifier that carries neither is sent nothing. A
+  start nobody is sent because nothing was wrong (every carrier at ``on_error``) is logged with the
+  gap it was judged by. A
   corrupt notice no notifier carries is settled at once. The start's delivery is recorded under
   the lock taken again (:func:`started_state`): the notifier health learns each outcome of a
   notifier it was sent to by the rule a pass's record uses, so a notifier the start message
@@ -485,6 +487,16 @@ def _due(outcome: PassOutcome, carried: Carried, *, wifi_report: bool) -> DuePar
         account_repairs=frozenset(report.key for report in outcome.account_reports),
         wedge_repairs=frozenset(report.key for report in outcome.wedge_reports),
         wifi_report=wifi_report,
+    )
+
+
+def _log_quiet_start(start: Start) -> None:
+    # The gap is what the start was judged by: with a clock set to a wrong time it can look short.
+    gap_s = start.gap_s
+    logger.info(
+        "serve start: no start message is sent: nothing was wrong, and start is on_error; %s",
+        "no pass has completed before" if gap_s is None else f"the last pass completed {gap_s} s before",
+        extra={"start_gap_s": gap_s},
     )
 
 
@@ -969,6 +981,8 @@ class ServeLoop:
         carried = opening.carried
         due = DueParts(corrupt=carried.corrupt)
         self._log_uncarried_corrupt(carried, where="serve start")
+        if passes.routing.holds_back_start(start):
+            _log_quiet_start(start)
         delivery = None
         if messages:
             self._for_delivery(guard)

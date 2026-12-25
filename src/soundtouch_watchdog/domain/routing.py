@@ -198,6 +198,16 @@ class MessageRouting:
         trouble = report.tells_of_trouble(settled=settled)
         return any(s.sends(MessagePart.WIFI_REPORT, trouble=trouble) for s in self.by_notifier.values())
 
+    def holds_back_start(self, start: Start) -> bool:
+        """Whether nobody is sent this start message although some notifier carries it: nothing was wrong.
+
+        Args:
+            start: What the start knows about the time before it.
+        """
+        trouble = start.troubled(outage_s=self.start_outage_s)
+        sent = any(s.sends(MessagePart.START, trouble=trouble) for s in self.by_notifier.values())
+        return bool(self.carriers(MessagePart.START)) and not sent
+
     def heard_from(self) -> tuple[str, ...]:
         """The notifiers watched for health: those that carry anything, in configuration order.
 

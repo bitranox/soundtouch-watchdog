@@ -56,7 +56,7 @@ RESTARTED = Start(started_at=NOW, last_pass_at=NOW - 600, state_read=True, corru
         pytest.param({"last_pass_at": NOW - OUTAGE_S}, False, id="at-the-limit"),
         pytest.param({"last_pass_at": NOW - OUTAGE_S - 1}, True, id="past-the-limit"),
         pytest.param({"last_pass_at": None}, False, id="the-first-start-of-all"),
-        pytest.param({"last_pass_at": NOW + 7200}, False, id="a-clock-set-back"),
+        pytest.param({"last_pass_at": NOW + 1}, True, id="a-clock-behind-the-last-pass"),
         pytest.param({"last_pass_at": None, "state_read": False}, True, id="state-not-readable"),
         pytest.param({"corrupt": CORRUPT}, True, id="state-damaged"),
         pytest.param({"db_corrupt": CORRUPT}, True, id="samples-damaged"),

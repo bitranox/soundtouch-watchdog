@@ -1679,6 +1679,58 @@ def test_on_error_a_restart_sends_nothing_and_a_start_after_an_outage_does(home_
     assert started == [0, 0, 1]
 
 
+def test_on_error_a_start_whose_clock_is_behind_the_last_pass_is_sent_and_says_the_gap_is_not_known(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    quiet: dict[str, object] = {"start": "on_error", **NO_SUMMARY}
+    rig = _started_rig(home_site, tmp_path, messages=_messages(quiet, quiet))
+    rig.save(lambda s: replace(s, watch=replace(s.watch, last_pass_at=NOW + 7200)))
+    ntfy = SpyNotifier("ntfy")
+    rig.loop(ntfy).run(ClockedStop(rig.clock, waits=0))
+    assert ntfy.sent[0].body.splitlines()[0] == (
+        "Started at 2026-09-27 16:25 CEST; how long it was not running is not known: its last completed "
+        "pass is dated later, 2026-09-27 18:25 CEST."
+    )
+
+
+@pytest.mark.parametrize(
+    ("last_pass_at", "gap"),
+    [(None, "no pass has completed before"), (NOW - 600, "the last pass completed 600 s before")],
+    ids=["the-first-start", "a-short-stop"],
+)
+def test_on_error_a_start_not_sent_since_nothing_was_wrong_is_logged_with_its_gap(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture, last_pass_at: int | None, gap: str
+) -> None:
+    levels = _messages({"start": "on_error", **NO_SUMMARY}, {"start": "never", **NO_SUMMARY})
+    rig = _started_rig(home_site, tmp_path, messages=levels)
+    rig.save(lambda s: replace(s, watch=replace(s.watch, last_pass_at=last_pass_at)))
+    email, ntfy = SpyNotifier("email"), SpyNotifier("ntfy")
+    with caplog.at_level(logging.INFO):
+        rig.loop(email, ntfy).run(ClockedStop(rig.clock, waits=0))
+    assert email.sent == [] == ntfy.sent
+    [line] = [r for r in caplog.records if "no start message is sent" in r.getMessage()]
+    assert line.levelno == logging.INFO
+    assert line.getMessage() == (
+        f"serve start: no start message is sent: nothing was wrong, and start is on_error; {gap}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("email", "sent"), [("never", 0), ("always", 1)], ids=["nobody-carries-it", "somebody-is-sent-it"]
+)
+def test_a_start_that_is_sent_or_switched_off_is_not_logged_as_one_with_nothing_wrong(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture, email: str, sent: int
+) -> None:
+    ntfy = "never" if email == "never" else "on_error"
+    levels = _messages({"start": email, **NO_SUMMARY}, {"start": ntfy, **NO_SUMMARY})
+    rig = _started_rig(home_site, tmp_path, messages=levels)
+    mail = SpyNotifier("email")
+    with caplog.at_level(logging.INFO):
+        rig.loop(mail, SpyNotifier("ntfy")).run(ClockedStop(rig.clock, waits=0))
+    assert sum("started" in m.subject for m in mail.sent) == sent
+    assert not [r for r in caplog.records if "no start message is sent" in r.getMessage()]
+
+
 def test_a_clock_repair_report_no_notifier_carries_is_settled_at_once_and_logged(
     home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

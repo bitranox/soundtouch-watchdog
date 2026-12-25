@@ -20,7 +20,8 @@
 [watchdog.messages]
 # Purpose: With start at "on_error", the start message is sent when no pass completed for longer
 #          than this many seconds. A gap self-check would not call stale yet (intervals.
-#          stale_after_site_intervals times intervals.site_pass_s) never counts as an outage.
+#          stale_after_site_intervals times intervals.site_pass_s) never counts as an outage; a
+#          host clock behind the last completed pass always does.
 # Type: integer, 60..604800
 start_outage_s = 3600
 
