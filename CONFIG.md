@@ -749,7 +749,8 @@ Each configured notifier has its own table, `[watchdog.messages.email]` and
   except `wifi_report` for ntfy, which is `"never"`: its text is far longer than a push message.
 - `"never"`: not sent to this notifier.
 
-`true` and `false` still work and mean `"always"` and `"never"`. A message kept from one notifier
+`true` and `false` still work and mean `"always"` and `"never"`, and so do `1` and `0`, `on` and `off`,
+`yes` and `no`, as an environment variable or a `.env` line may spell them. A message kept from one notifier
 still goes to the other. A table for a notifier that is not configured has no effect. The shipped
 file is `64-watchdog-messages.toml`.
 

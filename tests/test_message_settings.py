@@ -45,7 +45,17 @@ def test_a_level_is_one_of_three_words_and_true_and_false_still_work(said: objec
     assert (settings.messages.ntfy.wifi_report.value, settings.messages.ntfy.start.value) == (level, level)
 
 
-@pytest.mark.parametrize("said", ["sometimes", "", 1, 0, None])
+@pytest.mark.parametrize(
+    ("said", "level"),
+    [(said, "always") for said in (1, "1", "on", "ON", "yes", "Yes", "t", "T", "y", "TRUE")]
+    + [(said, "never") for said in (0, "0", "off", "Off", "no", "NO", "f", "F", "n", "FALSE")],
+)
+def test_every_spelling_of_yes_and_no_a_switch_takes_is_always_or_never(said: object, level: str) -> None:
+    settings = WatchdogSettings.model_validate({"messages": {"updates": said, "email": {"start": said}}})
+    assert (settings.messages.updates.value, settings.messages.email.start.value) == (level, level)
+
+
+@pytest.mark.parametrize("said", ["sometimes", "", 2, 0.5, None])
 def test_any_other_level_is_refused_by_its_key_naming_the_three(said: object) -> None:
     [line] = _refused({"messages": {"email": {"start": said}}})
     assert line.startswith("watchdog.messages.email.start:")

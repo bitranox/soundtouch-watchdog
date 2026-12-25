@@ -397,17 +397,20 @@ class HeartbeatSettings(BaseModel, frozen=True, extra="forbid", hide_input_in_er
         return bool(self.secret_url.get_secret_value())
 
 
+_YES_OR_NO = TypeAdapter(bool)
+
+
 def _level(value: object) -> object:
-    # The switches were true and false before they had three levels, and a site's file may still say so.
+    # A site's file, .env line or environment variable may hold a yes or no in any spelling a bool
+    # setting takes; pydantic's own parser says which those are. "on_error" is none of them.
     said = value.strip().lower() if isinstance(value, str) else value
-    if said is True or said == "true":
-        return MessageLevel.ALWAYS
-    if said is False or said == "false":
-        return MessageLevel.NEVER
-    return said
+    try:
+        return MessageLevel.ALWAYS if _YES_OR_NO.validate_python(said) else MessageLevel.NEVER
+    except ValidationError:
+        return said
 
 
-#: ``always``, ``on_error`` or ``never``; ``true`` and ``false`` stand for the first and the last.
+#: ``always``, ``on_error`` or ``never``; a yes or no in any spelling stands for the first or the last.
 _Level = Annotated[MessageLevel, BeforeValidator(_level)]
 
 

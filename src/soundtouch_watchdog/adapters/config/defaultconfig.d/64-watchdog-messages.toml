@@ -7,7 +7,7 @@
 #   "on_error"  sent only when it tells of something wrong (the default); each key below says what
 #               that means for it
 #   "never"     not sent to this notifier
-# true and false still work and mean "always" and "never".
+# true and false still work and mean "always" and "never", and so do 1 and 0, on and off, yes and no.
 #
 # A message kept from one notifier still goes to the other. What no notifier is sent is settled at
 # once: the pass's log line counts the recoveries settled that way, and a corrupt notice no notifier

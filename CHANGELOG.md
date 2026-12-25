@@ -9,7 +9,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 ### Added
 - Each message of `[watchdog.messages.email]` and `[watchdog.messages.ntfy]` has three levels: `"always"`,
   `"on_error"` (only when it tells of something wrong) and `"never"`. `true` and `false` still work and mean
-  `"always"` and `"never"`.
+  `"always"` and `"never"`, in every spelling a switch took before (`1`, `0`, `on`, `off`, `yes`, `no`).
 - `[watchdog.messages] start_outage_s` (3600): with `start` at `"on_error"`, how long no pass must have
   completed before a start is reported.
 - `[watchdog.messages] updates`: the level a script of your own that updates the watchdog can read with
