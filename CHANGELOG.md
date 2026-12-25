@@ -21,6 +21,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   daily Wi-Fi report for a day with nothing wrong. Alerts, recoveries, reports of failed repairs and of dry runs, and the
   watchdog's own trouble are sent as before. To get everything, set the keys to `"always"`. A key set to `true` or
   `false` in your configuration keeps its meaning.
+- With fewer messages, a mail account or ntfy topic that stopped working is by default noticed only when a
+  message is due. `soundtouch-watchdog test-alert` checks it at any time.
 - The mail's footer names the keys to set to `"never"`.
 
 ## [0.6.0] - 2026-12-25
