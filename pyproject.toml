@@ -16,9 +16,9 @@ dependencies = [
     "pydantic>=2.14.4",
     "httpx2>=2.18.1",
     "lxml>=6.2.1",
-    "platformdirs>=4.15.1",
+    "platformdirs>=4.16.0",
     "tzdata>=2026.6",
-    "filelock>=4.6.1",
+    "filelock>=4.6.2",
     "tomlkit>=0.15.3",
     # Imported directly, not only through another dependency: rich (adapters/config/display.py),
     # pydantic-core (adapters/config/watchdog.py, JSON everywhere), httpcore2 (adapters/deadline_transport.py).
@@ -57,7 +57,7 @@ dev = [
   "pytest-httpserver>=1.2.1",
   "pytest-xdist>=3.9.0",
   "hypothesis>=6.177.1",
-  "ruff>=0.17.7",
+  "ruff>=0.17.8",
   "pyright[nodejs]>=1.1.414",
   "types-lxml>=2026.2.16",
   "bandit>=1.9.4",
@@ -72,17 +72,17 @@ dev = [
   # "codecov-cli>=11.2.8",
   "pip-audit>=2.10.1",
   "textual>=8.2.8",
-  "import-linter>=2.17",
+  "import-linter>=2.18",
   "ruamel.yaml>=0.19.1",
   "rtoml>=0.14.0",
   # Transitive CVE pins
   "click>=8.5.1",                # CVE-2026-7246
   "jaraco-context>=6.1.2",       # CVE-2025-23949
-  "python-multipart>=0.0.35",    # CVE-2025-24486
+  "python-multipart>=0.0.36",    # CVE-2025-24486
   "wheel>=0.48.0",               # CVE-2025-24049
   "pynacl>=1.6.2",               # CVE-2025-69277
   "urllib3>=2.8.1",              # CVE-2025-66471, CVE-2025-66418
-  "virtualenv>=21.18.1",         # CVE-2025-22702
+  "virtualenv>=21.19.0",         # CVE-2025-22702
 ]
 
 [project.scripts]
