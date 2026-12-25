@@ -72,12 +72,13 @@ from soundtouch_watchdog.application.serve import (
 from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses
 from soundtouch_watchdog.application.watch_pass import PassKind, PassPorts, run_pass
 from soundtouch_watchdog.composition import build_testing
-from soundtouch_watchdog.domain.account_repair import LatchReason, RepairLatch
+from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, LatchReason, RepairLatch
 from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
 from soundtouch_watchdog.domain.errors import StartMessageUndeliveredError, StateLockBusyError, StateLockTimeoutError
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.floor import MessageFloor
 from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak, SendOutcome
+from soundtouch_watchdog.domain.repair_types import RepairResult
 from soundtouch_watchdog.domain.watch import AlertKey
 from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgeRecord, WedgeResult
 
@@ -1759,6 +1760,120 @@ def test_a_start_that_is_sent_or_switched_off_is_not_logged_as_one_with_nothing_
         rig.loop(mail, SpyNotifier("ntfy")).run(ClockedStop(rig.clock, waits=0))
     assert sum("started" in m.subject for m in mail.sent) == sent
     assert not [r for r in caplog.records if "no start message is sent" in r.getMessage()]
+
+
+# --- what the shipped levels send ---------------------------------------------------------------
+
+
+def _shipped_rig(site: FakeSite, tmp_path: Path, *, messages: MessagesSettings | None = None) -> Rig:
+    """A rig at the shipped levels, thresholds, confirm hold and hourly floor."""
+    hold_s = AlertSettings().confirm_hold_s
+    return _rig(site, tmp_path, hold_s=hold_s, floor_s=None, messages=messages or MessagesSettings())
+
+
+def test_the_shipped_levels_send_an_alert_and_its_recovery_and_nothing_else(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _shipped_rig(home_site, tmp_path)
+    home_site.service_up = False
+    email = SpyNotifier("email", on_send=lambda _m: _service_up(home_site))
+    ntfy = SpyNotifier("ntfy")
+    rig.loop(email, ntfy, holds=True).run(ClockedStop(rig.clock, waits=30))
+    for notifier in (email, ntfy):
+        assert [m.urgent for m in notifier.sent] == [True, False]
+    assert _not_alerted(rig)
+
+
+def test_the_shipped_levels_send_a_failing_streak_and_its_end_and_nothing_else(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _shipped_rig(home_site, tmp_path)
+    email, ntfy = SpyNotifier("email"), SpyNotifier("ntfy")
+    loop = rig.loop(email, ntfy, open_site=_failing_first(rig, 4, error="down"))
+    loop.run(ClockedStop(rig.clock, waits=30))
+    for notifier in (email, ntfy):
+        report, recovered = notifier.sent
+        assert report.subject.endswith("3 passes failed in a row")
+        assert recovered.subject.endswith("passes complete again")
+
+
+def test_the_shipped_levels_send_a_corrupt_file_found_before_the_start_and_one_found_after_it(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = _shipped_rig(home_site, tmp_path)
+    before = _corrupt(rig)
+    after = CorruptNotice(moved_to=rig.store.path.with_name("state.json.corrupt-200"), found_at=200)
+    rig.save(lambda s: replace(s, corrupt_notice=before))
+
+    def another_corruption(_message: Message) -> None:
+        # Found while the start message is sent, so it is the pass that tells of it.
+        if len(ntfy.sent) == 1:
+            rig.save(lambda s: replace(s, corrupt_notice=after))
+
+    ntfy = SpyNotifier("ntfy", on_send=another_corruption)
+    rig.loop(ntfy).run(ClockedStop(rig.clock, waits=1))
+    start, in_pass = ntfy.sent
+    assert "state.json.corrupt-100" in start.body
+    assert "state.json.corrupt-200" in in_pass.body
+    assert rig.state().corrupt_notice is None
+    assert not [r for r in caplog.records if "no notifier carries corrupt_state" in r.getMessage()]
+
+
+def test_a_start_is_sent_only_after_the_configured_outage(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _shipped_rig(home_site, tmp_path, messages=MessagesSettings(start_outage_s=7200))
+    started: list[int] = []
+    for wait_s in (0, 5000, 7201):
+        rig.clock.advance(wait_s)
+        ntfy = SpyNotifier("ntfy")
+        rig.loop(ntfy).run(ClockedStop(rig.clock, waits=0))
+        started.append(len(ntfy.sent))
+    assert started == [0, 0, 1]
+
+
+def _clock_repair_ended(rig: Rig, result: str) -> None:
+    _repaired(rig, replace(REPAIRED, result=ClockRepairResult(result)))
+
+
+def _preset_repair_ended(rig: Rig, result: str) -> None:
+    record = AccountRepairRecord(
+        at=NOW - 60,
+        result=RepairResult(result),
+        target=ONE,
+        writes=(),
+        before={},
+        after={},
+        pending_verify=(),
+        detail="",
+    )
+    rig.save(lambda s: replace(s, account_repairs=replace(s.account_repairs, records={"1000001": record})))
+
+
+def _press_ended(rig: Rig, result: str) -> None:
+    after = None if result == WedgeResult.DRY_RUN else AfterPress.STANDBY
+    record = WedgeRecord(at=NOW - 60, name="Speaker 1", account=None, result=WedgeResult(result), after=after)
+    rig.save(lambda s: replace(s, account_repairs=replace(s.account_repairs, wedges={ONE: record})))
+
+
+@pytest.mark.parametrize("result", ["did-not-hold", "dry-run"])
+@pytest.mark.parametrize(
+    "ended", [_clock_repair_ended, _preset_repair_ended, _press_ended], ids=["clock", "preset", "press"]
+)
+def test_the_shipped_levels_send_a_failed_repair_and_a_dry_run_and_do_not_log_them_as_unsent(
+    home_site: FakeSite,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    ended: Callable[[Rig, str], None],
+    result: str,
+) -> None:
+    rig = _shipped_rig(home_site, tmp_path)
+    ended(rig, result)
+    email, ntfy = SpyNotifier("email"), SpyNotifier("ntfy")
+    with caplog.at_level(logging.INFO):
+        rig.loop(email, ntfy).run(ClockedStop(rig.clock, waits=1))
+    for notifier in (email, ntfy):
+        [report] = notifier.sent
+        assert result in report.body
+    assert not [r for r in caplog.records if "settled unsent" in r.getMessage()]
 
 
 def test_a_clock_repair_report_no_notifier_carries_is_settled_at_once_and_logged(

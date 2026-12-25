@@ -36,7 +36,10 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.os_agnostic
 
-QUIET = NotifierSwitches(parts=frozenset(MessagePart), on_error=frozenset(MessagePart))
+#: Every message at on_error, built the way the settings build it.
+QUIET = NotifierSwitches.at_levels(
+    dict.fromkeys(MessagePart, MessageLevel.ON_ERROR), muted_kinds=frozenset(), repair_on=True, wifi_on=True
+)
 LOUD = NotifierSwitches()
 OFF = NotifierSwitches(parts=frozenset())
 OUTAGE_S = 3600

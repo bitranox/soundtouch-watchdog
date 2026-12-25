@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from soundtouch_watchdog.adapters.cli.config_load import rejection_problems
-from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings, message_routing
+from soundtouch_watchdog.adapters.config.watchdog import MessagesSettings, WatchdogSettings, message_routing
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.routing import MessagePart, NotifierSwitches
 
@@ -63,17 +63,32 @@ def test_any_other_level_is_refused_by_its_key_naming_the_three(said: object) ->
 
 
 @pytest.mark.parametrize(
-    ("start_outage_s", "site_pass_s", "outage_s"),
-    [(3600, 600, 3600), (7200, 600, 7200), (3600, 7200, 14_400)],
-    ids=["shipped", "longer", "passes-far-apart"],
+    ("start_outage_s", "intervals", "outage_s"),
+    [
+        (3600, {"site_pass_s": 600}, 3600),
+        (7200, {"site_pass_s": 600}, 7200),
+        (3600, {"site_pass_s": 7200}, 14_400),
+        (3600, {"site_pass_s": 1500, "stale_after_site_intervals": 3}, 4500),
+    ],
+    ids=["shipped", "longer", "passes-far-apart", "stale-later"],
 )
 def test_an_outage_is_never_shorter_than_what_self_check_calls_stale(
-    start_outage_s: int, site_pass_s: int, outage_s: int
+    start_outage_s: int, intervals: dict[str, int], outage_s: int
 ) -> None:
-    settings = WatchdogSettings.model_validate(
-        {"messages": {"start_outage_s": start_outage_s}, "intervals": {"site_pass_s": site_pass_s}}
-    )
+    settings = WatchdogSettings.model_validate({"messages": {"start_outage_s": start_outage_s}, "intervals": intervals})
     assert message_routing(settings, notifiers=("email",)).start_outage_s == outage_s
+
+
+@pytest.mark.parametrize("taken", [60, 604_800])
+def test_an_outage_may_be_a_minute_to_a_week(taken: int) -> None:
+    assert MessagesSettings(start_outage_s=taken).start_outage_s == taken
+
+
+@pytest.mark.parametrize("refused", [59, 604_801])
+def test_an_outage_shorter_than_a_minute_or_longer_than_a_week_is_refused_by_its_key(refused: int) -> None:
+    with pytest.raises(ValidationError) as caught:
+        MessagesSettings(start_outage_s=refused)
+    assert [error["loc"] for error in caught.value.errors()] == [("start_outage_s",)]
 
 
 @pytest.mark.parametrize(
