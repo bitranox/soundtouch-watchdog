@@ -172,29 +172,58 @@ def _hours(kind: Callable[[int], Reading], count: int) -> list[Reading]:
 )
 def test_a_report_is_sent_on_error_only_when_a_speaker_was_not_fine(samples: Iterable[Reading], sent: bool) -> None:
     report = report_of({"F0F000000001": _day(), "F0F000000002": samples})
-    assert report.tells_of_trouble is sent
-    assert with_routed_wifi_report(Routed(message=None), switches=QUIET, report=report).wifi_report is sent
-    assert with_routed_wifi_report(Routed(message=None), switches=LOUD, report=report).wifi_report
+    assert report.tells_of_trouble(settled=None) is sent
+    assert (
+        with_routed_wifi_report(Routed(message=None), switches=QUIET, report=report, settled=None).wifi_report is sent
+    )
+    assert with_routed_wifi_report(Routed(message=None), switches=LOUD, report=report, settled=None).wifi_report
+
+
+@pytest.mark.parametrize(
+    ("settled", "sent"),
+    [
+        pytest.param(date(2026, 12, 1), True, id="unsettled"),
+        pytest.param(date(2026, 12, 2), False, id="settled"),
+        pytest.param(date(2026, 12, 3), False, id="a-later-day-settled"),
+        pytest.param(None, False, id="no-day-on-record"),
+    ],
+)
+def test_an_earlier_day_with_trouble_counts_until_it_is_settled(settled: date | None, *, sent: bool) -> None:
+    readings = filled([reading(at("08:00")), lost(at("09:00", date(2026, 12, 2)))], days=4)
+    report = report_of({"F0F000000001": readings}, days=4)
+    assert report.tells_of_trouble(settled=settled) is sent
+
+
+def test_the_days_before_a_new_speaker_s_first_sample_are_no_trouble_of_its_own() -> None:
+    report = report_of({"F0F000000001": filled([reading(at("08:00"))]), "F0F000000002": _day()}, days=4)
+    assert not report.tells_of_trouble(settled=date(2026, 12, 1))
+
+
+def test_a_day_without_samples_between_two_with_them_is_trouble() -> None:
+    before = filled([reading(at("08:00", date(2026, 12, 2)))], last=date(2026, 12, 2))
+    report = report_of({"F0F000000001": [*before, *_day()]}, days=4)
+    assert report.tells_of_trouble(settled=date(2026, 12, 2))
+    assert not report.tells_of_trouble(settled=date(2026, 12, 3))
 
 
 def test_a_speaker_that_is_no_longer_measured_is_no_trouble() -> None:
     report = report_of({"F0F000000001": _day()})
     [good] = report.speakers
     [bad] = report_of({"F0F000000002": _day(lost(at("09:00")))}).speakers
-    assert replace(report, speakers=(good, bad)).tells_of_trouble
+    assert replace(report, speakers=(good, bad)).tells_of_trouble(settled=None)
     assert not replace(
         report, speakers=(good, replace(bad, left=LeftSet(at("23:59"), date(2026, 12, 4))))
-    ).tells_of_trouble
+    ).tells_of_trouble(settled=None)
 
 
 def test_a_report_without_a_single_speaker_is_trouble() -> None:
-    assert report_of({}).tells_of_trouble
+    assert report_of({}).tells_of_trouble(settled=None)
 
 
 def test_a_report_that_could_not_be_made_is_sent_on_error_and_not_at_never() -> None:
     not_made = ReportNotMade(site="home", day=date(2026, 12, 4), reason="database is locked")
     carried = [
-        with_routed_wifi_report(Routed(message=None), switches=s, report=not_made).wifi_report
+        with_routed_wifi_report(Routed(message=None), switches=s, report=not_made, settled=None).wifi_report
         for s in (QUIET, LOUD, OFF)
     ]
     assert carried == [True, True, False]

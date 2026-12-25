@@ -14,7 +14,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
-from itertools import islice
+from itertools import dropwhile, islice
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -648,6 +648,20 @@ class SpeakerReport:
         """The day the report is for."""
         return self.days[-1]
 
+    def untold_days(self, settled: date | None) -> tuple[DayRow, ...]:
+        """The day the report is for, and the days between it and the last one settled.
+
+        Args:
+            settled: The last day settled; ``None`` without one, and then no earlier day counts.
+
+        Returns:
+            Those days, oldest first, from the speaker's first sample on: it may not have been there before.
+        """
+        if settled is None:
+            return self.days[-1:]
+        earlier = dropwhile(lambda day: not day.samples, self.days[:-1])
+        return (*(day for day in earlier if day.window.day > settled), self.last_day)
+
     @property
     def time(self) -> TimeSpent:
         """How the whole window was spent."""
@@ -708,13 +722,20 @@ class WifiReport:
         """Whether every speaker in the report has left the Wi-Fi set."""
         return bool(self.speakers) and not self.measured
 
-    @property
-    def tells_of_trouble(self) -> bool:
-        """Whether any speaker still measured was not fine on that day, or no speaker was sampled at all.
+    def tells_of_trouble(self, *, settled: date | None) -> bool:
+        """Whether a speaker still measured was not fine on a day nobody was told of, or none was sampled at all.
 
-        Speakers that left the Wi-Fi set are no trouble, not even when every one of them has.
+        Those days are the report's own and the ones before it that are not settled: a dropout whose
+        report reached nobody must not go unsaid because the day after it was fine. Speakers that
+        left the Wi-Fi set are no trouble, not even when every one of them has.
+
+        Args:
+            settled: The last day settled before this report; ``None`` without one, and then only
+                the report's own day counts.
         """
-        return not self.speakers or any(not speaker.last_day.fine(self.limits) for speaker in self.measured)
+        return not self.speakers or any(
+            not day.fine(self.limits) for speaker in self.measured for day in speaker.untold_days(settled)
+        )
 
     def has(self, state: HourState) -> bool:
         """Whether an hour of the days covered held a sample of this state.

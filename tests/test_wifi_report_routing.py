@@ -29,7 +29,9 @@ NO_REPORT = NotifierSwitches(parts=frozenset(MessagePart) - {MessagePart.WIFI_RE
 
 
 def test_the_report_rides_after_what_the_notifier_is_told_anyway() -> None:
-    routed = with_routed_wifi_report(Routed(message=ALERT, corrupt=True), switches=EVERYTHING, report=REPORT)
+    routed = with_routed_wifi_report(
+        Routed(message=ALERT, corrupt=True), switches=EVERYTHING, report=REPORT, settled=None
+    )
     assert routed.message is not None
     assert routed.message.subject.startswith(ALERT.subject)
     assert "Wi-Fi 2026-12-04" in routed.message.subject
@@ -40,7 +42,7 @@ def test_the_report_rides_after_what_the_notifier_is_told_anyway() -> None:
 
 
 def test_a_notifier_with_nothing_else_to_say_is_sent_the_report_alone() -> None:
-    routed = with_routed_wifi_report(Routed(message=None), switches=EVERYTHING, report=REPORT)
+    routed = with_routed_wifi_report(Routed(message=None), switches=EVERYTHING, report=REPORT, settled=None)
     assert routed.message is not None
     assert not routed.message.urgent
     assert routed.wifi_report
@@ -48,12 +50,12 @@ def test_a_notifier_with_nothing_else_to_say_is_sent_the_report_alone() -> None:
 
 def test_a_notifier_whose_switch_is_off_keeps_its_message_as_it_was() -> None:
     quiet = Routed(message=ALERT)
-    assert with_routed_wifi_report(quiet, switches=NO_REPORT, report=REPORT) == quiet
+    assert with_routed_wifi_report(quiet, switches=NO_REPORT, report=REPORT, settled=None) == quiet
 
 
 def test_without_a_report_nothing_changes() -> None:
     quiet = Routed(message=None)
-    assert with_routed_wifi_report(quiet, switches=EVERYTHING, report=None) == quiet
+    assert with_routed_wifi_report(quiet, switches=EVERYTHING, report=None, settled=None) == quiet
 
 
 def test_one_carrier_that_took_it_settles_the_report() -> None:
@@ -81,7 +83,7 @@ SHUT = MessageFloor(last_sent_at=1000)
 
 def _report_after(message: Message | None) -> dict[str, Routed]:
     routed = Routed(message=message, corrupt=message is not None)
-    return {"email": with_routed_wifi_report(routed, switches=EVERYTHING, report=REPORT)}
+    return {"email": with_routed_wifi_report(routed, switches=EVERYTHING, report=REPORT, settled=None)}
 
 
 def test_the_report_goes_out_while_the_message_floor_is_shut_and_leaves_that_floor_as_it_was() -> None:

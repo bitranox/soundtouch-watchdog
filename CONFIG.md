@@ -763,7 +763,7 @@ file is `64-watchdog-messages.toml`.
 | `failing_passes` | level | Several passes in a row failed (the watchdog itself is in trouble) | as `"always"` |
 | `passes_complete_again` | level | Passes complete again after that report | as `"always"` |
 | `repairs` | level | Every result of the clock, preset and POWER repairs, dry runs included (see "Repair: the speaker clock") | every result but a repair that worked; a dry run repaired nothing, so its report is sent |
-| `wifi_report` | level | The daily Wi-Fi report, or why it could not be made, while `[watchdog.wifi] enabled` is on (see "Wi-Fi sampling") | only when a speaker's badge for the day it is about is not `OK`, or the report could not be made |
+| `wifi_report` | level | The daily Wi-Fi report, or why it could not be made, while `[watchdog.wifi] enabled` is on (see "Wi-Fi sampling") | only when a speaker's badge is not `OK` for the day it is about, or for an earlier day no notifier was told of (it refused that report, or the report could not be made), or when the report could not be made |
 | `muted_kinds` | list | Alert kinds this notifier never sends, nor their recoveries (`"unreachable"`) |  |
 
 With `start` at `"on_error"`, the start message is sent when no pass completed for more than
@@ -793,7 +793,8 @@ How serve routes by these levels ("on" below means a level other than `"never"`)
   found and logged, but never held, alerted or recovered.
 - The daily Wi-Fi report stays owed until a notifier it goes to took it. With
   `wifi_report` off everywhere it is neither built nor owed. A day with nothing wrong that every
-  notifier leaves out is settled without a message, and logged. A notifier that refuses it is sent
+  notifier leaves out is settled without a message, and logged. A day with something wrong is not
+  dropped because its report reached nobody: the next day's report is sent even if that day was fine. A notifier that refuses it is sent
   whatever else was due without it, in the same pass ("The daily Wi-Fi report").
 - The start message goes to each notifier whose `start` has it sent, and the corrupt-state notice to each
   whose `corrupt_state` is on, alone when `start` is off. While Wi-Fi sampling is on, `serve`'s

@@ -82,9 +82,9 @@ repairs = "on_error"
 # Purpose: The daily report on the Wi-Fi speakers' link (signal, dropouts, access points), owed
 #          from [watchdog.wifi] report_at, or why it could not be made. on_error: only
 #          when a speaker was not fine on that day (a dropout, a weak or unknown signal, long without
-#          an answer or off the Wi-Fi, or too little measured), or when it could not be made. The
-#          report stays owed until
-#          a notifier that carries it takes it.
+#          an answer or off the Wi-Fi, or too little measured) or on an earlier day no notifier was
+#          told of, or when it could not be made. The report stays owed until a notifier that
+#          carries it takes it.
 #          Nothing is owed while [watchdog.wifi] enabled is false, and then this switch alone does
 #          not count: a notifier with every other switch off is silent.
 # Type: "always", "on_error" or "never"

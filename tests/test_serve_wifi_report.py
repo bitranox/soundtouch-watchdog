@@ -356,6 +356,89 @@ def test_on_error_a_day_with_a_dropout_is_sent(home_site: FakeSite, tmp_path: Pa
     assert rig.hours == ["28 07"]
 
 
+def _refusing_reports_until(rig: Rig, at: int) -> SpyNotifier:
+    notifier = rig.notifier()
+    note = notifier.on_send
+
+    def send(message: Message) -> None:
+        refused = "Wi-Fi 20" in message.subject and rig.clock.now() < at
+        notifier.fails_with = "the mail host is away" if refused else None
+        if note is not None and not refused:
+            note(message)
+
+    notifier.on_send = send
+    return notifier
+
+
+def test_on_error_a_dropout_nobody_was_told_of_is_sent_with_the_quiet_day_after_it(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _quiet_rig(home_site, tmp_path, at=_utc(TODAY, 7))
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    rig.samples.speakers = {SPEAKER: _all_day(lost(_utc(YESTERDAY, 9)))}
+    # An alert about the refusing notifier waits for confirmation throughout: look at it once an hour.
+    alerts = rig.settings.alerts.model_copy(update={"confirm_hold_s": HOUR})
+    rig.settings = rig.settings.model_copy(update={"alerts": alerts})
+    rig.run(passes=30, notifier=_refusing_reports_until(rig, _utc(TODAY, 7) + 24 * HOUR))
+    [(_, subject)] = rig.reports
+    assert "Wi-Fi 2026-09-28" in subject
+    assert rig.stored().wifi_reported_day == TODAY
+
+
+def test_on_error_a_dropout_whose_report_could_not_be_made_is_sent_with_the_quiet_day_after_it(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _quiet_rig(home_site, tmp_path, at=_utc(TODAY, 7))
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    rig.samples.speakers = {SPEAKER: _all_day(lost(_utc(YESTERDAY, 9)))}
+
+    def readable_from_the_next_report_time_on() -> None:
+        locked = rig.clock.now() < _utc(TODAY, 7) + 24 * HOUR
+        rig.samples.refuses = WifiStoreError("database is locked", fault=StoreFault.BUSY) if locked else None
+
+    rig.samples.on_open = readable_from_the_next_report_time_on
+    rig.run(passes=30)
+    assert sum("Wi-Fi 2026-09-28" in subject for _, subject in rig.reports) == 1
+    assert rig.stored().wifi_reported_day == TODAY
+
+
+def test_on_error_a_dropout_already_told_does_not_send_the_quiet_day_after_it(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _quiet_rig(home_site, tmp_path, at=_utc(TODAY, 7))
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    rig.samples.speakers = {SPEAKER: _all_day(lost(_utc(YESTERDAY, 9)))}
+    rig.run(passes=30)
+    assert rig.hours == ["28 07"]
+    assert rig.stored().wifi_reported_day == TODAY
+
+
+class _DiskFullFromTheReportOn(FileStateStore):
+    """The real store on a disk that takes no save between the first report and ``until``."""
+
+    rig: Rig
+    until: int
+
+    def save(self, state: StoredState) -> None:
+        if self.rig.reports and self.rig.clock.now() < self.until:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        super().save(state)
+
+
+def test_on_error_a_dropout_told_while_the_disk_was_full_does_not_send_the_quiet_day_after_it(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _quiet_rig(home_site, tmp_path, at=_utc(TODAY, 7))
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    rig.samples.speakers = {SPEAKER: _all_day(lost(_utc(YESTERDAY, 9)))}
+    disk = _DiskFullFromTheReportOn(rig.store.path, clock=rig.clock, create=True)
+    disk.rig, disk.until = rig, _utc(TODAY, 7) + 24 * HOUR
+    rig.store = disk
+    rig.run(passes=30)
+    assert rig.hours == ["28 07"]
+    assert rig.stored().wifi_reported_day == TODAY
+
+
 def test_a_quiet_day_one_notifier_wants_anyway_goes_to_that_one_only(home_site: FakeSite, tmp_path: Path) -> None:
     levels = every_message({"email": {"wifi_report": "always"}, "ntfy": {"wifi_report": "on_error"}})
     rig = _rig(home_site, tmp_path, at=_utc(TODAY, 6), messages=levels)

@@ -126,7 +126,10 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
   message with the report is sent the rest of it alone in the same pass, inside what is left of its
   budget, and what it then takes counts as delivered to it (:mod:`.wifi_report_retry`, also for the
   two failures after which there is no second send). The day stays owed either way; a report that
-  was refused or could not be built is tried again at most once per ``min_interval_s``.
+  was refused or could not be built is tried again at most once per ``min_interval_s``. A report no
+  notifier wants (:meth:`~..domain.wifi_report.WifiReport.tells_of_trouble`, every one of them at
+  ``on_error``) settles its day without a message; a day with trouble no notifier was told of still
+  has the next day's report sent.
 * After a completed pass whose message, if it had one, was delivered (by at least one notifier,
   decision 9) and recorded, the dead-man heartbeat is pinged. Never after a failing pass, an
   undelivered message or a delivery not recorded: a watchdog that cannot alert stops pinging.
@@ -1189,8 +1192,9 @@ class ServeLoop:
             return WifiOwed(due=due, after=after)
         self._for_delivery(guard)
         report = reporter.report(due.day)
-        if report is not None and not self._config.passes.routing.wants_wifi_report(report):
-            # Every speaker was fine and nobody asked to hear that: the day is over like a sent one.
+        settled = reporter.settled_before(due.day, recorded=after)
+        if report is not None and not self._config.passes.routing.wants_wifi_report(report, settled=settled):
+            # Nothing was wrong and nobody asked to hear that: the day is over like a sent one.
             reporter.made()
             reporter.delivered(due.day)
             logger.info(
@@ -1199,7 +1203,7 @@ class ServeLoop:
                 extra={"wifi_report_quiet_day": due.day.isoformat()},
             )
             return WifiOwed(due=ReportDue(settle=due.day), after=after)
-        return WifiOwed(due=due, report=report, offered_to=offered_to, after=after)
+        return WifiOwed(due=due, report=report, offered_to=offered_to, after=after, settled=settled)
 
     def _with_wifi_report(self, routed: Mapping[str, Routed], wifi: WifiOwed) -> tuple[Mapping[str, Routed], WifiOwed]:
         # The messages with the report in them, or with why there is none once that is worth telling.
@@ -1232,7 +1236,7 @@ class ServeLoop:
     ) -> Mapping[str, Routed]:
         switches = self._config.passes.routing.by_notifier
         with_part = {
-            name: with_routed_wifi_report(r, switches=switches[name], report=part)
+            name: with_routed_wifi_report(r, switches=switches[name], report=part, settled=wifi.settled)
             for name, r in routed.items()
             if name in wifi.offered_to
         }
@@ -1263,7 +1267,7 @@ class ServeLoop:
         elif delivered and reporter is not None and day is not None:
             reporter.delivered(day)
             self._log_wifi_told(day, delivery)
-        return wifi.settled(delivered=delivered)
+        return wifi.to_record(delivered=delivered)
 
     def _log_wifi_told(self, day: date, delivery: Delivery | None) -> None:
         # A recipient that was refused never gets this day's report, so the log is what says so.

@@ -19,7 +19,8 @@ The daily Wi-Fi report (:mod:`.wifi_report_message`) comes last, where the ``wif
 is on. It is one part, not one per speaker: a carrier that took the message settles its day.
 
 A part at the level ``on_error`` is sent only when it tells of something wrong: a start after an
-outage or with lost data, a repair that failed, a Wi-Fi report with a speaker that was not fine. What
+outage or with lost data, a repair that failed, a Wi-Fi report with a speaker that was not fine on a
+day nobody was told of yet. What
 is held back for that is settled like a part no notifier carries.
 """
 
@@ -40,7 +41,7 @@ from .wifi_report_message import ReportNotMade, with_wifi_report
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping
-    from datetime import tzinfo
+    from datetime import date, tzinfo
 
     from .account_report import AccountRepairKey, AccountReport
     from .clock_report import ClockReport, RepairKey
@@ -187,9 +188,14 @@ class MessageRouting:
         """The notifiers whose switch for ``part`` is on, in configuration order."""
         return tuple(name for name, switches in self.by_notifier.items() if switches.carries(part))
 
-    def wants_wifi_report(self, report: WifiReport) -> bool:
-        """Whether any notifier is to be sent this report."""
-        trouble = report.tells_of_trouble
+    def wants_wifi_report(self, report: WifiReport, *, settled: date | None) -> bool:
+        """Whether any notifier is to be sent this report.
+
+        Args:
+            report: The report.
+            settled: The last day settled before it.
+        """
+        trouble = report.tells_of_trouble(settled=settled)
         return any(s.sends(MessagePart.WIFI_REPORT, trouble=trouble) for s in self.by_notifier.values())
 
     def heard_from(self) -> tuple[str, ...]:
@@ -453,7 +459,7 @@ def with_routed_repairs(
 
 
 def with_routed_wifi_report(
-    routed: Routed, *, switches: NotifierSwitches, report: WifiReport | ReportNotMade | None
+    routed: Routed, *, switches: NotifierSwitches, report: WifiReport | ReportNotMade | None, settled: date | None
 ) -> Routed:
     """``routed`` with the daily Wi-Fi report after everything else, where this notifier carries it.
 
@@ -461,13 +467,14 @@ def with_routed_wifi_report(
         routed: The notifier's message so far.
         switches: The notifier's switches.
         report: The report owed, or why it could not be made; ``None`` when neither is to be told.
+        settled: The last day settled before it; the days since then decide whether it tells of trouble.
 
     Returns:
         The notifier's message, and whether the report is in it.
     """
     if report is None:
         return routed
-    trouble = isinstance(report, ReportNotMade) or report.tells_of_trouble
+    trouble = isinstance(report, ReportNotMade) or report.tells_of_trouble(settled=settled)
     if not switches.sends(MessagePart.WIFI_REPORT, trouble=trouble):
         return routed
     return replace(

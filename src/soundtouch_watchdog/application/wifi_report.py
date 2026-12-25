@@ -211,6 +211,7 @@ class WifiOwed:
         report: The report of that day; ``None`` when none is owed or tried, or it could not be built.
         offered_to: The notifiers it, or the note in its place, may be sent to in this pass.
         after: The day the state held.
+        settled: The last day settled before it, by the state or by what the loop knows was delivered.
         not_made: What is sent in the report's place, when it could not be made for long enough.
     """
 
@@ -218,6 +219,7 @@ class WifiOwed:
     report: WifiReport | None = None
     offered_to: frozenset[str] = frozenset()
     after: date | None = None
+    settled: date | None = None
     not_made: ReportNotMade | None = None
 
     @property
@@ -225,7 +227,7 @@ class WifiOwed:
         """It was to be sent to somebody and could not be built."""
         return self.due.day is not None and bool(self.offered_to) and self.report is None
 
-    def settled(self, *, delivered: bool) -> WifiSettled | None:
+    def to_record(self, *, delivered: bool) -> WifiSettled | None:
         """What to record: the day delivered, or the day settled without a report; ``None`` for nothing."""
         # The note about a report that could not be made settles nothing: the report stays owed.
         told = delivered and self.report is not None and self.not_made is None
@@ -275,6 +277,19 @@ class WifiReporter:
         """
         due = self._config.due.due(settled, now=now)
         return ReportDue(settle=due.day) if due.day is not None and due.day == self._told else due
+
+    def settled_before(self, day: date, *, recorded: date | None) -> date | None:
+        """The last day settled before ``day``.
+
+        Args:
+            day: The day owed.
+            recorded: The last day settled, as the state holds it.
+
+        Returns:
+            The recorded day, or the later one that was delivered while its record could not be written.
+        """
+        told = self._told
+        return told if told is not None and recorded is not None and recorded < told < day else recorded
 
     def report(self, day: date) -> WifiReport | None:
         """The report of ``day``, built once and kept; ``None`` when it cannot be built now.
