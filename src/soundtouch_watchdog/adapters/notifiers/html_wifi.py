@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Final
 
 from soundtouch_watchdog.domain.text import plural
 from soundtouch_watchdog.domain.wifi_report import OTHER_LINKS, HourState, SignalLevel, coarser_runs, whole_minutes
+from soundtouch_watchdog.domain.wifi_report_text import NOT_MEASURED_WHY
 
 from .html_wifi_charts import (
     CARD,
@@ -127,7 +128,7 @@ def _fitting_cards(report: WifiReport, *, room: int) -> list[str]:
         ]
         if sum(map(len, cards)) <= room:
             return cards
-    # The healthiest come last, so theirs are the first charts to go.
+    # Those no longer measured come last and the healthiest before them: theirs are the first charts to go.
     for index in range(len(cards) - 1, -1, -1):
         cards[index] = _ascii(_short_card(report.speakers[index], report))
         if sum(map(len, cards)) <= room:
@@ -216,6 +217,11 @@ def _summary_card(report: WifiReport) -> str:
 
 def _summary_row(speaker: SpeakerReport, report: WifiReport) -> str:
     day = speaker.last_day
+    if speaker.left is not None:
+        return (
+            f"<tr><td>{_mark(HourState.NO_SAMPLES)}&nbsp; <strong>{escape(speaker.name)}</strong></td>"
+            f"<td align=right>not measured since {_short_day(speaker.left.day)}</td></tr>"
+        )
     told = [("", day.time.lost, "lost"), (_mark(HourState.SILENT) + " ", day.time.silent, "no answer")]
     told.append((_mark(HourState.OFF_WIFI) + " ", day.time.off_wifi, "not on Wi-Fi"))
     if day.samples and day.mostly_unknown:
@@ -270,7 +276,10 @@ def _speaker_card(
 
 
 def _title(speaker: SpeakerReport, report: WifiReport) -> str:
-    glyph, words, paint = _badge(speaker.last_day, report)
+    if speaker.left is None:
+        glyph, words, paint = _badge(speaker.last_day, report)
+    else:
+        glyph, words, paint = "", "NOT MEASURED", _UNKNOWN
     lost = " x" if paint.fill == INK else ""
     return (
         "<table role=presentation class=i width=100% cellpadding=0 cellspacing=0 "
@@ -303,6 +312,13 @@ def _signal_badge(day: DayRow, report: WifiReport) -> tuple[str, str, Paint]:
 
 
 def _figures(speaker: SpeakerReport, report: WifiReport) -> str:
+    if speaker.left is None:
+        return _day_figures(speaker, report)
+    note = f"Not measured since {_short_day(speaker.left.day)}: {NOT_MEASURED_WHY}."
+    return f"<div><strong>{note}</strong></div>{_day_figures(speaker, report)}"
+
+
+def _day_figures(speaker: SpeakerReport, report: WifiReport) -> str:
     day = speaker.last_day
     usual = weakest = ""
     if day.median_dbm is not None and day.mostly_unknown:

@@ -182,7 +182,7 @@ import contextlib
 import dataclasses
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Protocol
 
 from ..domain.account_report import latch_line, mark_account_reported
@@ -230,6 +230,8 @@ if TYPE_CHECKING:
     from ..domain.notify import Reached
     from ..domain.repair_types import RepairMode
     from ..domain.routing import Settled
+    from ..domain.wifi_report import WifiReport
+    from ..domain.wifi_report_message import ReportNotMade
     from .delivery import Delivery
     from .floor_gate import Gated
     from .pass_guard import DeadlineBudget, StateLock
@@ -1101,7 +1103,8 @@ class ServeLoop:
         plain = self._with_notes(outcome.routed, carried)
         self._log_uncarried_corrupt(carried, where="pass")
         self._log_uncarried_repairs(outcome)
-        first = self._send(self._gate(self._with_wifi_report(plain, wifi), kind=FloorKind.MESSAGE), guard)
+        with_report, wifi = self._with_wifi_report(plain, wifi)
+        first = self._send(self._gate(with_report, kind=FloorKind.MESSAGE), guard)
         # What a refused report kept from its notifier goes out now; everything below but the
         # report's own bookkeeping counts what each notifier has in the end.
         sending = self._send_the_rest(plain, first)
@@ -1167,23 +1170,33 @@ class ServeLoop:
         self._for_delivery(guard)
         return WifiOwed(due=due, report=reporter.report(due.day), offered_to=offered_to, after=after)
 
-    def _with_wifi_report(self, routed: Mapping[str, Routed], wifi: WifiOwed) -> Mapping[str, Routed]:
+    def _with_wifi_report(self, routed: Mapping[str, Routed], wifi: WifiOwed) -> tuple[Mapping[str, Routed], WifiOwed]:
+        # The messages with the report in them, or with why there is none once that is worth telling.
         reporter, day = self._ports.wifi_report, wifi.due.day
-        if wifi.report is None or reporter is None or day is None:
-            return routed
+        if reporter is None or day is None or not wifi.offered_to:
+            return routed, wifi
+        if wifi.report is not None:
+            try:
+                return self._with_part(routed, wifi, wifi.report), wifi
+            except Exception as exc:
+                # The alerts are composed already and go as they are. The report stays built, so
+                # trying it again with the next pass costs no read.
+                reporter.not_composed(day, exc)
+        not_made = reporter.not_made(day, now=self._ports.clock.now())
+        if not_made is None:
+            return routed, wifi
+        return self._with_part(routed, wifi, not_made), replace(wifi, not_made=not_made)
+
+    def _with_part(
+        self, routed: Mapping[str, Routed], wifi: WifiOwed, part: WifiReport | ReportNotMade
+    ) -> Mapping[str, Routed]:
         switches = self._config.passes.routing.by_notifier
-        try:
-            with_report = {
-                name: with_routed_wifi_report(r, switches=switches[name], report=wifi.report)
-                for name, r in routed.items()
-                if name in wifi.offered_to
-            }
-        except Exception as exc:
-            # The alerts are composed already and go as they are. The report stays built, so
-            # trying it again with the next pass costs no read.
-            reporter.not_composed(day, exc)
-            return routed
-        return {**routed, **with_report}
+        with_part = {
+            name: with_routed_wifi_report(r, switches=switches[name], report=part)
+            for name, r in routed.items()
+            if name in wifi.offered_to
+        }
+        return {**routed, **with_part}
 
     def _learn_who_refused(self, wifi: WifiOwed, first: _Sending, sending: _Sending) -> None:
         had_it = {name for name, r in first.gated.routed.items() if r.wifi_report}
@@ -1192,8 +1205,9 @@ class ServeLoop:
         has_the_rest = _taken(sending.delivery)
         for name in refused_by:
             logger.warning(
-                "pass: %s did not take the Wi-Fi report for %s; %s",
+                "pass: %s did not take the %s for %s; %s",
                 name,
+                "Wi-Fi report" if wifi.not_made is None else "note on the missing Wi-Fi report",
                 wifi.due.day,
                 "it took the rest of that message without the report"
                 if name in has_the_rest
@@ -1203,7 +1217,10 @@ class ServeLoop:
 
     def _wifi_settled(self, wifi: WifiOwed, delivery: Delivery | None, *, delivered: bool) -> WifiSettled | None:
         reporter, day = self._ports.wifi_report, wifi.due.day
-        if delivered and reporter is not None and day is not None:
+        if delivered and reporter is not None and wifi.not_made is not None:
+            reporter.not_made_told()
+            logger.info("pass: the note on the missing Wi-Fi report for %s was delivered", day)
+        elif delivered and reporter is not None and day is not None:
             reporter.delivered(day)
             self._log_wifi_told(day, delivery)
         return wifi.settled(delivered=delivered)

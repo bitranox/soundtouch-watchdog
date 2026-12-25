@@ -130,6 +130,7 @@ class StoredSamples:
         opened: How often it was opened.
         is_open: Whether a reader is open now.
         read: The bounds of each read, in order.
+        in_set: The speakers in the Wi-Fi set; ``None`` for every one with readings.
     """
 
     speakers: Mapping[str, Sequence[Reading]] = field(default_factory=dict[str, "Sequence[Reading]"])
@@ -138,6 +139,7 @@ class StoredSamples:
     opened: int = 0
     is_open: bool = False
     read: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
+    in_set: tuple[str, ...] | None = None
 
     @contextmanager
     def __call__(self) -> Generator[StoredSamples]:
@@ -156,6 +158,10 @@ class StoredSamples:
     def device_ids(self) -> tuple[str, ...]:
         """The speakers that have samples."""
         return tuple(self.speakers)
+
+    def wifi_set_ids(self) -> frozenset[str]:
+        """The speakers sampling measures now."""
+        return frozenset(self.speakers if self.in_set is None else self.in_set)
 
     def readings(self, device_id: str, *, since: int, until: int) -> Iterator[Reading]:
         """One speaker's readings in the bounds."""

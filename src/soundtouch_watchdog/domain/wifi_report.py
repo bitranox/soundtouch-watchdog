@@ -33,6 +33,7 @@ __all__ = [
     "Failure",
     "HourCell",
     "HourState",
+    "LeftSet",
     "Link",
     "LinkChange",
     "LinkRun",
@@ -574,6 +575,19 @@ class LinkRun:
     seconds: int
 
 
+@dataclass(frozen=True, slots=True)
+class LeftSet:
+    """When a speaker was last measured that is no longer in the Wi-Fi set.
+
+    Attributes:
+        ts: Its last sample, epoch seconds.
+        day: That sample's local day.
+    """
+
+    ts: int
+    day: date
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SpeakerReport:
     """One speaker over the whole window.
@@ -593,6 +607,9 @@ class SpeakerReport:
             days; ``None`` where none is known for most of the hour.
         radio_unknown: The states of the time that is on no radio, worst first; ``OK`` for answers
             that named none.
+        left: Since when it is no longer measured: put on the cable, excluded or gone from the
+            site. ``None`` for a speaker still in the Wi-Fi set, one that is only off included, and
+            for one that left after the window.
     """
 
     device_id: str
@@ -603,6 +620,7 @@ class SpeakerReport:
     radio_time: tuple[LinkRun, ...]
     hourly: tuple[Link | None, ...]
     radio_unknown: tuple[HourState, ...]
+    left: LeftSet | None = None
 
     @property
     def last_day(self) -> DayRow:
@@ -655,9 +673,19 @@ class WifiReport:
         return self.windows[-1].day
 
     @property
+    def measured(self) -> tuple[SpeakerReport, ...]:
+        """The speakers still measured, which the subject and the preview are about."""
+        return tuple(speaker for speaker in self.speakers if speaker.left is None)
+
+    @property
     def sampled(self) -> bool:
-        """Whether any speaker has a sample on that day."""
-        return any(speaker.last_day.samples for speaker in self.speakers)
+        """Whether any speaker still measured has a sample on that day."""
+        return any(speaker.last_day.samples for speaker in self.measured)
+
+    @property
+    def none_measured(self) -> bool:
+        """Whether every speaker in the report has left the Wi-Fi set."""
+        return bool(self.speakers) and not self.measured
 
     def has(self, state: HourState) -> bool:
         """Whether an hour of the days covered held a sample of this state.

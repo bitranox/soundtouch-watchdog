@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
     from .wifi_report import DayRow, Span, SpeakerReport, WifiReport
 
-__all__ = ["wifi_report_lines"]
+__all__ = ["NOT_MEASURED_WHY", "wifi_report_lines"]
 
 _LETTERS: Final[Mapping[HourState, str]] = {
     HourState.LOST: "D",
@@ -51,6 +51,8 @@ _HOURS_HEAD = "              0     6     12    18   23"
 _TABLE_HEAD = (
     "day", "speaker", "samples", "median", "weakest", "lost", "slow", "nologin", "tx_failed+", "resets", "links",
 )  # fmt: skip
+#: Why a speaker is no longer measured, as every form of the report says it.
+NOT_MEASURED_WHY = "no longer among the Wi-Fi speakers the watchdog measures"
 _EVENTS_TOLD = 8
 _LINKS_TOLD = 4
 
@@ -109,7 +111,9 @@ def _access_points(report: WifiReport) -> list[str]:
 def _speaker_lines(speaker: SpeakerReport, report: WifiReport) -> list[str]:
     newest_first = speaker.days[::-1]
     lost, silent = (max(len(str(n)) for n in counts) for counts in _counts(newest_first))
-    lines = [speaker.name, _HOURS_HEAD]
+    left = speaker.left
+    note = [f"  not measured since {left.day}: {NOT_MEASURED_WHY}"] if left is not None else []
+    lines = [speaker.name, *note, _HOURS_HEAD]
     for day in newest_first:
         letters = "".join(_LETTERS[cell.state] for cell in day.cells)
         letters = f"{' ' * _hours_before(day)}{letters}".ljust(_USUAL_HOURS)

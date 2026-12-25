@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from .watch import AlertKey, Baseline
     from .wedge_report import WedgeRepairKey, WedgeReport
     from .wifi_report import WifiReport
+    from .wifi_report_message import ReportNotMade
 
 __all__ = [
     "DueParts",
@@ -402,13 +403,15 @@ def with_routed_repairs(
     )
 
 
-def with_routed_wifi_report(routed: Routed, *, switches: NotifierSwitches, report: WifiReport | None) -> Routed:
+def with_routed_wifi_report(
+    routed: Routed, *, switches: NotifierSwitches, report: WifiReport | ReportNotMade | None
+) -> Routed:
     """``routed`` with the daily Wi-Fi report after everything else, where this notifier carries it.
 
     Args:
         routed: The notifier's message so far.
         switches: The notifier's switches.
-        report: The report owed; ``None`` when none is.
+        report: The report owed, or why it could not be made; ``None`` when neither is to be told.
 
     Returns:
         The notifier's message, and whether the report is in it.

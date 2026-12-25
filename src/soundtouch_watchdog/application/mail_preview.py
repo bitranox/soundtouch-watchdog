@@ -51,7 +51,7 @@ from ..domain.self_report import (
 from ..domain.watch import AlertKey, Baseline, KeyState
 from ..domain.wedge_repair import AfterPress, WedgeRecord, WedgeResult
 from ..domain.wedge_report import WedgeReport, owed_wedge_reports, with_wedge_reports
-from ..domain.wifi_report_message import with_wifi_report
+from ..domain.wifi_report_message import ReportNotMade, with_wifi_report
 from .wifi_preview import usual_report, worst_report
 
 if TYPE_CHECKING:
@@ -197,6 +197,7 @@ def sample_messages(context: PreviewContext) -> tuple[Sample, ...]:
         "wifi-report": with_wifi_report(None, _usual_wifi(context)),
         "wifi-report-worst-case": with_wifi_report(None, _worst_wifi(context)),
         "wifi-report-with-alerts": with_wifi_report(alerts, _usual_wifi(context)),
+        "wifi-report-not-made": with_wifi_report(None, _no_wifi(context)),
         "worst-case": worst_case(context),
     }
     return tuple(_sample(name, message) for name, message in messages.items())
@@ -205,6 +206,10 @@ def sample_messages(context: PreviewContext) -> tuple[Sample, ...]:
 def _usual_wifi(context: PreviewContext) -> WifiReport:
     speakers = [(device_id, name) for device_id, name, _ in _SPEAKERS[:4]]
     return usual_report(speakers, site=context.site, now=context.now, tz=context.tz)
+
+
+def _no_wifi(context: PreviewContext) -> ReportNotMade:
+    return ReportNotMade(site=context.site, day=_usual_wifi(context).day, reason="database is locked")
 
 
 def _worst_wifi(context: PreviewContext) -> WifiReport:

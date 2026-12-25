@@ -6,6 +6,18 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+- When the daily Wi-Fi report still cannot be made an hour after the first try (its samples are locked
+  or damaged, or reading them takes too long), a short message says so, with the reason, once for that
+  day's report, to the notifiers that get the report. Until now only the log said it.
+- `wifi report --json` gives each speaker's `not_measured_since`: the time of its last sample when it is
+  no longer measured, else `null`.
+
+### Changed
+- In the Wi-Fi report a speaker that is no longer measured (put on the network cable, excluded or taken
+  away) comes after all others, with the badge `NOT MEASURED` and since when, and is left out of the
+  subject. It was shown as `NO SAMPLES`, first of all speakers, until its last sample left the report.
+
 ## [0.5.1] - 2026-12-25
 
 ### Fixed

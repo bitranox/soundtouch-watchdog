@@ -29,6 +29,7 @@ from ..domain.wifi_fold import FoldRules, fold_speaker, ranked
 from ..domain.wifi_pace import LOOK_AHEAD_S, LOOK_BACK_S
 from ..domain.wifi_report import OTHER_LINKS, WifiReport, day_windows
 from ..domain.wifi_report_due import ReportDue
+from ..domain.wifi_report_message import ReportNotMade
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "READ_BUDGET_S",
+    "TELL_AFTER_S",
     "WifiOwed",
     "WifiReportConfig",
     "WifiReportPorts",
@@ -52,6 +54,9 @@ logger = logging.getLogger(__name__)
 
 #: How long ``serve`` may read samples for one report.
 READ_BUDGET_S = 25.0
+#: How long a day's report has to have failed before the owner is told: a database locked for a
+#: moment is not worth a message.
+TELL_AFTER_S = 3600
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -149,8 +154,15 @@ def _speakers(reader: SampleReader, rules: FoldRules, limit: _ReadLimit) -> tupl
     # The samples around the window tell how far apart those inside were taken, whatever today's setting
     # is; the last one before it also says which radio the first day started on.
     since, until = rules.windows[0].start - LOOK_BACK_S, rules.windows[-1].end + LOOK_AHEAD_S
+    # Read first: a speaker that leaves while the samples are read is told so by the next report.
+    in_set = reader.wifi_set_ids()
     folded = (
-        fold_speaker(device_id, limit.over(reader.readings(device_id, since=since, until=until)), rules=rules)
+        fold_speaker(
+            device_id,
+            limit.over(reader.readings(device_id, since=since, until=until)),
+            rules=rules,
+            in_set=device_id in in_set,
+        )
         for device_id in reader.device_ids()
     )
     return ranked([speaker for speaker in folded if speaker is not None])
@@ -196,12 +208,14 @@ class WifiOwed:
         report: The report of that day; ``None`` when none is owed or tried, or it could not be built.
         offered_to: The notifiers it may be sent to in this pass.
         after: The day the state held.
+        not_made: What is sent in the report's place, when it could not be made for long enough.
     """
 
     due: ReportDue
     report: WifiReport | None = None
     offered_to: frozenset[str] = frozenset()
     after: date | None = None
+    not_made: ReportNotMade | None = None
 
     @property
     def unbuilt(self) -> bool:
@@ -210,8 +224,17 @@ class WifiOwed:
 
     def settled(self, *, delivered: bool) -> WifiSettled | None:
         """What to record: the day delivered, or the day settled without a report; ``None`` for nothing."""
-        day = self.due.day if delivered and self.report is not None else self.due.settle
+        # The note about a report that could not be made settles nothing: the report stays owed.
+        told = delivered and self.report is not None and self.not_made is None
+        day = self.due.day if told else self.due.settle
         return None if day is None else WifiSettled(day=day, after=self.after)
+
+
+@dataclass(slots=True, kw_only=True)
+class _Failing:
+    day: date
+    since: int
+    told: bool = False
 
 
 class WifiReporter:
@@ -228,6 +251,8 @@ class WifiReporter:
         self._built: WifiReport | None = None
         self._told: date | None = None
         self._logged: set[tuple[date, str]] = set()
+        self._why = ""
+        self._failing: _Failing | None = None
 
     @property
     def budget_s(self) -> float:
@@ -275,6 +300,31 @@ class WifiReporter:
         """
         self._log(day, exc, what="put into a message", reason=describe_exception(exc), level=logging.ERROR)
 
+    def not_made(self, day: date, *, now: int) -> ReportNotMade | None:
+        """What to tell the owner after a try at ``day``'s report that just failed.
+
+        Args:
+            day: The day the report is for.
+            now: Epoch seconds.
+
+        Returns:
+            Why there is no report, once the tries have failed for :data:`TELL_AFTER_S`; ``None``
+            before that and once the day's note was delivered.
+        """
+        failing = self._failing
+        if failing is None or failing.day != day:
+            failing = self._failing = _Failing(day=day, since=now)
+        # A clock set back starts the wait anew instead of stretching it.
+        failing.since = min(failing.since, now)
+        if failing.told or now - failing.since < TELL_AFTER_S:
+            return None
+        return ReportNotMade(site=self._config.site, day=day, reason=self._why)
+
+    def not_made_told(self) -> None:
+        """Remember that the note reached a notifier, so that day's is not sent again."""
+        if self._failing is not None:
+            self._failing.told = True
+
     def _build(self, day: date) -> WifiReport | None:
         try:
             return self._read(day)
@@ -295,6 +345,7 @@ class WifiReporter:
             )
 
     def _log(self, day: date, exc: Exception, *, what: str, reason: str, level: int) -> None:
+        reason = self._why = without_url_secrets(reason)
         # Once per day and reason; an earlier day's reasons are of no use any more.
         self._logged = {told for told in self._logged if told[0] == day}
         if (day, reason) in self._logged:
@@ -305,6 +356,6 @@ class WifiReporter:
             "the Wi-Fi report for %s could not be %s and stays owed: %s",
             day,
             what,
-            without_url_secrets(reason),
+            reason,
             extra={"wifi_report_traceback": scrubbed_traceback(exc)},
         )

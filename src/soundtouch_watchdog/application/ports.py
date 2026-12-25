@@ -452,6 +452,14 @@ class StateStore(Protocol):
 class SampleReader(Protocol):
     """The stored samples as the daily Wi-Fi report reads them."""
 
+    def wifi_set_ids(self) -> frozenset[str]:
+        """The speakers in the Wi-Fi set: those sampling measures now.
+
+        Raises:
+            WifiStoreError: The read was refused.
+        """
+        ...
+
     def device_ids(self) -> tuple[str, ...]:
         """The speakers that have samples.
 

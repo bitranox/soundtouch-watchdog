@@ -65,7 +65,12 @@ def _window(window: DayWindow) -> dict[str, Any]:
 
 
 def _speaker(speaker: SpeakerReport) -> dict[str, Any]:
-    return {"device_id": speaker.device_id, "name": speaker.name, "days": [_day(day) for day in speaker.days]}
+    return {
+        "device_id": speaker.device_id,
+        "name": speaker.name,
+        "not_measured_since": None if speaker.left is None else speaker.left.ts,
+        "days": [_day(day) for day in speaker.days],
+    }
 
 
 def _day(day: DayRow) -> dict[str, Any]:

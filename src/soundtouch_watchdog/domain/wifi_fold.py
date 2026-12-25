@@ -24,6 +24,7 @@ from .wifi_report import (
     Failure,
     HourCell,
     HourState,
+    LeftSet,
     Link,
     LinkChange,
     LinkRun,
@@ -512,7 +513,9 @@ def _shown_name(name: str, device_id: str) -> str:
     return clip(next(filter(None, lines), _UNNAMED), _NAME_CHARS)
 
 
-def fold_speaker(device_id: str, readings: Iterable[Reading], *, rules: FoldRules) -> SpeakerReport | None:
+def fold_speaker(
+    device_id: str, readings: Iterable[Reading], *, rules: FoldRules, in_set: bool = True
+) -> SpeakerReport | None:
     """Fold one speaker's samples into its part of the report.
 
     Args:
@@ -521,6 +524,8 @@ def fold_speaker(device_id: str, readings: Iterable[Reading], *, rules: FoldRule
             ``LOOK_AHEAD_S`` after the last. Those outside tell the interval of those inside, and
             the last one before says what came before: its radio and its transmit counter.
         rules: The days, the interval and the zone.
+        in_set: Whether it is in the Wi-Fi set now. One that is not, and has no sample after the
+            window, is told as no longer measured.
 
     Returns:
         The speaker's report, or ``None`` when no sample lies in the window.
@@ -541,18 +546,25 @@ def fold_speaker(device_id: str, readings: Iterable[Reading], *, rules: FoldRule
     fold = _SpeakerFold(rules)
     for sample in paced(readings, usual_s=rules.interval_s):
         if sample.reading.ts >= rules.windows[-1].end:
+            # Measured beyond the window: whenever it left, it was not in these days.
+            in_set = True
             break
         fold.add(sample)
-    return fold.report(device_id)
+    report = fold.report(device_id)
+    if report is None or fold.latest is None or in_set:
+        return report
+    last = fold.latest.ts
+    return replace(report, left=LeftSet(last, datetime.fromtimestamp(last, tz=rules.tz).date()))
 
 
 def ranked(speakers: Sequence[SpeakerReport]) -> tuple[SpeakerReport, ...]:
     """The speakers in the order a reader should meet them, by their last day.
 
-    Most minutes without Wi-Fi first; then the longest silence, when it was long enough to be
-    trouble; then the day least is known of, when that is most of it, one without a sample before
-    the others; then the longest time on no network, when it was long enough; then a
-    speaker with no signal reading; then the weaker signal, then by name.
+    One no longer measured comes after all others, whatever its last day held. Of the rest, most
+    minutes without Wi-Fi first; then the longest silence, when it was long enough to be trouble;
+    then the day least is known of, when that is most of it, one without a sample before the
+    others; then the longest time on no network, when it was long enough; then a speaker with no
+    signal reading; then the weaker signal, then by name.
 
     Args:
         speakers: The speakers.
@@ -560,9 +572,10 @@ def ranked(speakers: Sequence[SpeakerReport]) -> tuple[SpeakerReport, ...]:
     return tuple(sorted(speakers, key=_rank))
 
 
-def _rank(speaker: SpeakerReport) -> tuple[int, int, int, bool, int, bool, int, str, str]:
+def _rank(speaker: SpeakerReport) -> tuple[bool, int, int, int, bool, int, bool, int, str, str]:
     day = speaker.last_day
     return (
+        speaker.left is not None,
         -day.time.lost,
         -day.time.silent if day.silent_for_long else 0,
         -day.time.unknown if day.mostly_unknown else 0,

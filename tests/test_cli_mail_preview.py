@@ -61,6 +61,7 @@ KINDS = [
     "wifi-report",
     "wifi-report-worst-case",
     "wifi-report-with-alerts",
+    "wifi-report-not-made",
     "worst-case",
 ]
 

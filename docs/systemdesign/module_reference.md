@@ -158,6 +158,15 @@ graph LR
   with a value its column cannot mean is one of them. **Why:** a refusal missing in one of the two
   would end as a crash there, in `serve` with the pass and its alerts. **Trade-off:** one damaged row
   costs the reports of every day whose window holds it.
+- **Decision:** a report that still cannot be made an hour after the first try is told by a short note
+  in its place (`ReportNotMade`), once per report day, by the same switch and the same exemption from
+  the hourly floor; it settles nothing. **Why:** the report comes even when all is well, so its absence
+  without a word looks like a dead watchdog, while a database locked for a moment is not worth a
+  message. **Trade-off:** that it was told is kept in memory only, so a restart can repeat it.
+- **Decision:** the report tells a speaker outside the Wi-Fi set (`SpeakerReport.left`) after all
+  others and leaves it out of the subject and the preview. **Why:** its missing samples are the
+  owner's doing, not trouble, while one that is only off is still in the set. **Trade-off:** one
+  that dropped out of the set by mistake shows in the page and the text only.
 - **Decision:** each notifier has an hourly floor for the start message and another for every other
   message but the daily Wi-Fi report, which the day kept in the state limits to one a day; a held
   message's parts stay owed in the state. **Why:** a fault that loops or a service

@@ -869,3 +869,105 @@ def test_without_an_hourly_interval_a_report_that_cannot_be_built_is_read_with_e
     rig.samples.refuses = WifiReportTooSlowError(25.0)
     rig.run(passes=12)
     assert rig.samples.opened == 6
+
+
+def _notes(rig: Rig) -> list[str]:
+    return [f"{sent:%d %H:%M}" for sent, body in rig.taken if "The Wi-Fi report for" in body]
+
+
+def _locked(rig: Rig) -> None:
+    rig.samples.refuses = WifiStoreError("database is locked", fault=StoreFault.BUSY)
+
+
+@pytest.mark.parametrize("breaks", [_locked, _cannot_be_worded], ids=["built", "worded"])
+def test_a_report_that_cannot_be_made_for_an_hour_is_told_once_a_day(
+    home_site: FakeSite, tmp_path: Path, breaks: Callable[[Rig], None]
+) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), min_interval_s=HOUR, pass_s=600)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    breaks(rig)
+    rig.run(passes=6 * 24 * 2)
+    assert _notes(rig) == ["28 08:00", "29 08:00"]
+    assert rig.reports == []
+    # Telling it settles nothing: the report itself stays owed.
+    assert rig.stored().wifi_reported_day == date(2026, 9, 26)
+
+
+def test_the_note_gives_the_reason_without_a_secret_and_the_switch_that_governs_it(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), min_interval_s=HOUR)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    _cannot_start_a_thread(rig)
+    notifier = rig.notifier()
+    rig.run(passes=3, notifier=notifier)
+    [told] = [m for m in notifier.sent if "The Wi-Fi report for" in m.body]
+    assert told.subject == "[home] soundtouch-watchdog: no Wi-Fi report for 2026-09-27"
+    assert "can't start new thread" in told.body
+    assert "secret" not in told.body
+    assert not told.urgent
+    assert told.document is not None
+    assert [part.value for part in told.document.parts] == ["wifi_report"]
+
+
+@pytest.mark.parametrize("min_interval_s", [0, HOUR])
+def test_a_database_that_is_readable_again_within_the_hour_is_not_told(
+    home_site: FakeSite, tmp_path: Path, min_interval_s: int
+) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), min_interval_s=min_interval_s, pass_s=600)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    _locked(rig)
+
+    def readable_after_fifty_minutes() -> None:
+        if rig.clock.now() > _utc(TODAY, 7) + 3000:
+            rig.samples.refuses = None
+
+    rig.samples.on_open = readable_after_fifty_minutes
+    rig.run(passes=12)
+    assert _notes(rig) == []
+    assert rig.hours == ["28 08"]
+
+
+def test_the_report_still_comes_after_the_note_once_it_can_be_made(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), min_interval_s=HOUR, pass_s=600)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    _locked(rig)
+
+    def readable_from_ten() -> None:
+        if rig.clock.now() >= _utc(TODAY, 10):
+            rig.samples.refuses = None
+
+    rig.samples.on_open = readable_from_ten
+    rig.run(passes=24)
+    assert _notes(rig) == ["28 08:00"]
+    assert rig.hours == ["28 10"]
+    assert rig.stored().wifi_reported_day == YESTERDAY
+
+
+def test_a_note_the_notifier_refused_is_tried_again_and_the_alert_beside_it_goes_out(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), min_interval_s=HOUR, pass_s=600)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    _locked(rig)
+    notifier = rig.notifier()
+    note = notifier.on_send
+
+    def away_at_eight(message: Message) -> None:
+        if note is not None:
+            note(message)
+        notifier.fails_with = "the mail host is away" if rig.clock.now() == _utc(TODAY, 8) else None
+
+    notifier.on_send = away_at_eight
+    rig.run(passes=18, notifier=notifier)
+    assert _notes(rig) == ["28 08:00", "28 09:00"]
+
+
+def test_a_notifier_whose_report_switch_is_off_gets_no_note(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), min_interval_s=HOUR, pass_s=600)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    _locked(rig)
+    other = SpyNotifier("ntfy")
+    rig.run(passes=12, others=(other,))
+    assert _notes(rig) == ["28 08:00"]
+    assert not any("The Wi-Fi report for" in message.body for message in other.sent)

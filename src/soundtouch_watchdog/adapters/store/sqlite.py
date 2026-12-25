@@ -209,6 +209,8 @@ _MARK_SEEN = "UPDATE wifi_speaker SET seen_at = ?, unseen_passes = 0 WHERE devic
 _RETIRE_AT_ADDRESS = "DELETE FROM wifi_speaker WHERE ip = ? AND read_at <> ?"
 _RETIRE_UNSEEN = "DELETE FROM wifi_speaker WHERE seen_at < ? AND unseen_passes >= ?"
 _SELECT_WIFI = "SELECT device_id, name, ip, interface FROM wifi_speaker WHERE wifi = 1 ORDER BY device_id"
+#: The ids alone: a speaker whose row does not parse has not left the set.
+_SELECT_WIFI_IDS = "SELECT device_id FROM wifi_speaker WHERE wifi = 1"
 
 
 #: SQLite's primary result codes the store names a fault for; every other code is ``OTHER``.
@@ -776,6 +778,15 @@ class WatchdogDb:
             parsed = [_parsed_speaker(tuple(row)) for row in self._connection.execute(_SELECT_WIFI)]
         speakers = tuple(speaker for speaker in parsed if speaker is not None)
         return StoredWifiSet(speakers=speakers, skipped=len(parsed) - len(speakers))
+
+    def wifi_set_ids(self) -> frozenset[str]:
+        """Read which speakers the set marks Wi-Fi, a row that does not parse included.
+
+        Raises:
+            WifiStoreError: The read was refused.
+        """
+        with _translated():
+            return frozenset(row[0] for row in self._connection.execute(_SELECT_WIFI_IDS))
 
     def record_wifi_set(self, entries: Sequence[WifiSetEntry], *, read_at: int) -> None:
         """Write a site pass's view of the set in one transaction.
