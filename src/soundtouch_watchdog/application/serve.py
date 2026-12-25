@@ -28,8 +28,8 @@ record could not be saved) sends its failing-pass report inside what that extens
 deadline have left, so no pass works longer than the figure below. What is left is at least the
 pass deadline less the longest its read can take under the timeouts' budgets, so that report can
 meet the deadline (exit 70) only when ``pass_deadline_s`` is set within the notifiers' budgets of
-that longest read (at the defaults 300 s against 195 s + 70 s, so it cannot); the restart's start
-message then reports the gap.
+that longest read (at the defaults 300 s against 195 s + 70 s, so it cannot); the start after it
+then tells the gap, in the start message or, where that is sent to nobody, in the log.
 
 One loop runs per state file: :meth:`ServeLoop.run` holds the instance lock
 (:attr:`ServePorts.instance`) from before the start message until it returns, and a second loop

@@ -15,8 +15,9 @@ site_pass_s = 600
 station_pass_s = 86400
 
 # Purpose: Longest one pass may take; a pass that outlives it ends the process (exit 70) so the
-#          service manager restarts it and the start message reports the gap. A pass with a
-#          message gets the notifiers' budgets on top (timeouts.email_budget_s + ntfy.timeout_s;
+#          service manager restarts it. The log then holds the traceback of every thread. The
+#          start message tells the gap only at start = "always", or once the gap counts as an
+#          outage (messages.start_outage_s). A pass with a message gets the notifiers' budgets on top (timeouts.email_budget_s + ntfy.timeout_s;
 #          with wifi.enabled 30 s more, to build the Wi-Fi report), and a pass that pings the
 #          heartbeat gets heartbeat.timeout_s on top. With repair enabled it must also cover
 #          repair.repair_budget_s: at least 346 at the defaults; a live account repair (its 245 s

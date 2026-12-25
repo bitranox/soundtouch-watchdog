@@ -11,19 +11,22 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   `"on_error"` (only when it tells of something wrong) and `"never"`. `true` and `false` still work and mean
   `"always"` and `"never"`, in every spelling a switch took before (`1`, `0`, `on`, `off`, `yes`, `no`).
 - `[watchdog.messages] start_outage_s` (3600): with `start` at `"on_error"`, how long no pass must have
-  completed before a start is reported.
+  completed before a start is reported. Where `stale_after_site_intervals` times `site_pass_s` is longer,
+  that time counts instead.
 - `[watchdog.messages] updates`: the level a script of your own that updates the watchdog can read with
   `config`, for its mail about the result.
 
 ### Changed
 - **Existing installs send fewer messages.** The default of every message is now `"on_error"`: no start message
-  after a stop of an hour or less, no summary of the first pass, no report of a repair that worked, and no
+  on the very first start or after a stop of an hour or less, no summary of the first pass, no report of a repair that worked, and no
   daily Wi-Fi report for a day with nothing wrong. When a repair worked, the fault's own alert is not sent
   either, so only the log tells of both. Alerts, recoveries, reports of failed repairs and of dry runs, and the
   watchdog's own trouble are sent as before. To get everything, set the keys to `"always"`. A key set to `true` or
   `false` in your configuration keeps its meaning.
 - With fewer messages, a mail account or ntfy topic that stopped working is by default noticed only when a
   message is due. `soundtouch-watchdog test-alert` checks it at any time.
+- A start message says that the time the watchdog was not running is not known when the host's clock is
+  behind the last completed pass. It named a time that ended before it began.
 - The mail's footer names the keys to set to `"never"`.
 
 ## [0.6.0] - 2026-12-25

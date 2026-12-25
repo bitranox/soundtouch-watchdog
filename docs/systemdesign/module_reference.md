@@ -131,7 +131,9 @@ graph LR
 - **Decision:** a pass that runs past its wall-clock deadline ends the process with exit 70, after
   dumping every thread's traceback; the deadline counts working time, never lock waits. **Why:** a
   name lookup is outside every HTTP timeout, and a service manager restarts a process that exited,
-  never one that hangs. **Trade-off:** a hang costs a restart, which the start message reports.
+  never one that hangs. **Trade-off:** a hang costs a restart. The log keeps
+  the tracebacks, and the start message tells the gap only at `start = "always"` or once the gap counts
+  as an outage.
 - **Decision:** delivered means at least one notifier took the message, and every notifier is tried
   every time with no retry inside a delivery (what rode with a refused Wi-Fi report is another
   message, see below). **Why:** a notifier's health is learnt only by
@@ -173,6 +175,11 @@ graph LR
   message's parts stay owed in the state. **Why:** a fault that loops or a service
   restarted every minute must not turn into a message every pass. **Trade-off:** a message can wait
   up to the floor's interval; what it carried goes out with the next one, if still true.
+- **Decision:** each notifier has a level for each message (`always`, `on_error`, `never`), and
+  `on_error` is the default. **Why:** a message that tells of nothing wrong asks nothing of
+  its reader, and many of them hide the one that does. **Trade-off:** a repair that worked is told by the log only, and
+  a notifier that stopped working is noticed only when a message is due; `test-alert` checks
+  it at any time.
 - **Decision:** a message is a markup-free document in the domain; plain text is the reference
   every notifier sends, and only the email notifier renders HTML (tables with inline styles, no
   image, font or script). **Why:** one source for both forms, and mail apps are not browsers.

@@ -560,7 +560,7 @@ The `defaultconfig.toml` and files in `defaultconfig.d/` (bundled with the packa
 | `61-watchdog-intervals.toml`       | `[watchdog.intervals]`                                                                                                             |
 | `62-watchdog-timeouts.toml`        | `[watchdog.timeouts]`                                                                                                              |
 | `63-watchdog-alerting.toml`        | `[watchdog.thresholds]`, `[watchdog.alerts]`                                                                                       |
-| `64-watchdog-messages.toml`        | `[watchdog.messages.email]`, `[watchdog.messages.ntfy]`                                                                            |
+| `64-watchdog-messages.toml`        | `[watchdog.messages]` (`start_outage_s`, `updates`), `[watchdog.messages.email]`, `[watchdog.messages.ntfy]`                       |
 | `65-watchdog-notifiers.toml`       | `[watchdog.ntfy]`, `[watchdog.heartbeat]`                                                                                          |
 | `66-watchdog-repair.toml`          | `[watchdog.repair]`, `[watchdog.repair.clock]`, `[watchdog.repair.account]`, `[watchdog.repair.short]`, `[watchdog.repair.wedged]` |
 | `67-watchdog-service-manager.toml` | `[watchdog.service_manager]`                                                                                                       |
@@ -775,7 +775,7 @@ example, and the very first start send nothing. A gap that `self-check` does not
 host's clock. A clock behind the last completed pass counts as an outage, since the gap is then not
 known. A clock that comes back after a power cut at about the time the power went (a host without a
 battery-backed clock, before its time is synchronised) makes the gap look short, and no start message
-is sent. `serve` logs the gap it saw for every start message left out because nothing was wrong.
+is sent. `serve` logs the gap it saw when no notifier is sent the start message because nothing was wrong.
 
 `[watchdog.messages] updates` (a level, `"on_error"` by default) is for a script of your own that updates
 the watchdog and mails the result; the watchdog sends no such message itself. The script reads the
