@@ -185,8 +185,9 @@ smtp_password = "replace-with-your-smtp-password"
   ntfy, which is `"never"`) or `"never"`. `true` and `false` mean `"always"` and `"never"`. So by
   default there is no start message on the very first start or after a stop of an hour or less
   (`[watchdog.messages] start_outage_s`), no first-pass summary, no report of a repair that
-  worked, and no Wi-Fi report for a day with nothing wrong. Alerts, recoveries, and the reports of
-  failed repairs and of dry runs are sent. A missing start or Wi-Fi mail alone is nothing to fix:
+  worked (the fault it repaired is not alerted either; only the log has both), and no Wi-Fi report
+  when nothing was wrong. Other alerts, recoveries, and the reports of failed repairs and of dry
+  runs are sent. A missing start or Wi-Fi mail alone is nothing to fix:
   `self-check` proves the watchdog (exit 78: `serve` refuses the configuration), `test-alert` the
   mail path, and `wifi report` prints the report. To get a message each time it is due, set its
   key to `"always"` (all keys: CONFIG.md, "Messages"):
@@ -202,9 +203,11 @@ smtp_password = "replace-with-your-smtp-password"
   restart does not delay an alert, and neither does the daily Wi-Fi report below. A start message
   held back is named in a later message.
 - With `[watchdog.wifi] enabled` on, a daily Wi-Fi report is made from `report_at` (07:00 local
-  time) on. By default it goes out by email only, and only when a speaker's badge for the day is
-  not `OK`; `wifi_report = "always"` sends it every day. It shows signal, dropouts, minutes on
-  Wi-Fi without an answer, channels and access points per speaker, the ones in most trouble first.
+  time) on. By default it goes out by email only, and only when a speaker's badge is not `OK` for
+  the day, or for an earlier day the report still covers and nobody was told of (that day's report
+  was refused or could not be made); `wifi_report = "always"` sends it every day. It shows
+  signal, dropouts, minutes on Wi-Fi without an answer, channels and access points per speaker,
+  the ones in most trouble first.
   The badges `NO LOGIN`, `CHECK FAILED` and `NO SAMPLES` mean that more than half of the day is
   unknown (for the first, look at the speaker's ssh login and host key; for the second, at the
   error under "What happened": `iw` on the speaker, or no ssh program on the host), `NOT ON WI-FI`

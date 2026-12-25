@@ -7,9 +7,9 @@ clock re-read) and names the budget, the pass deadline that budget needs and, wh
 pushes that deadline past the interval, the pass interval too. A dry-run account repair reserves
 what the live one would, so it is refused for want of time exactly where the live one would be;
 it is not refused at load, ``serve`` warns at start. An account repair needs one notifier that
-carries both its alert (no repair without an alert) and its repair reports (a repair that held
-replaces that alert by its report), so ``serve`` and ``self-check`` refuse it otherwise, a dry run
-included.
+carries both its alert (no repair without an alert) and its repair reports (whoever gets the
+alert must be told of a repair that failed), so ``serve`` and ``self-check`` refuse it otherwise,
+a dry run included.
 """
 
 from __future__ import annotations
