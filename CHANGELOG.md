@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
 ### Added
 - When the daily Wi-Fi report still cannot be made an hour after the first try (its samples are locked
   or damaged, or reading them takes too long), a short message says so, with the reason, once for that
