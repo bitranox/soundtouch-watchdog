@@ -47,8 +47,9 @@ service's copy or, when that lost it too, from the account's other speakers; see
 "Repair: a speaker short of a button (store)". With the clock repair switched on, a speaker whose
 clock a power cut reset is set right over ssh (by the speaker's own ntpd) and checked with a fresh
 read. Each speaker is tried at most once in six hours by default; one that ssh cannot reach at all
-is tried again on every pass, but reported to you at most once in six hours. Every attempt is logged
-and every result reported. It starts as a dry run that only says what it would do; see CONFIG.md,
+is tried again on every pass, but reported to you at most once in six hours. Every attempt is
+logged. By default you are told of a repair that failed and of what a dry run would do, and not of a
+repair that worked. It starts as a dry run that only says what it would do; see CONFIG.md,
 "Repair: the speaker clock".
 With the wedge repair switched on, a speaker that answers but is stuck in setup is pressed POWER
 once, only after two reads 5 s apart both find it stuck, at most one speaker per pass; a speaker

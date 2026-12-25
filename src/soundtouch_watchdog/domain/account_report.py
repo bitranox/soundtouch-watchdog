@@ -1,12 +1,13 @@
-"""The account repair report: every ended repair told to the owner, once a notifier that carries it took it.
+"""The account repair report: one for each ended repair, owed until a notifier it goes to took it.
 
 An account repair's record owes its report once the repair has ended
 (:attr:`~.account_repair.AccountRepairRecord.owes_report`): held, did not hold, spread, interrupted,
 a dry run, or not verified with every speaker given up. A record still in progress or with a
 speaker pending is not reported yet: under the next-pass verify the repair's own pass ends with
 every speaker pending, so one repair is told once, with its judgement. Each owed report rides in
-every pass's message until a notifier that carries ``repairs`` took it, so a report can be sent
-twice but is never lost; a delivery marks a record by compare and mark, keyed (account, start
+every pass's message until a notifier it goes to took it, so a report can be sent twice but is never
+lost. One that goes to no notifier (a repair that worked, with ``repairs`` at ``on_error``) is
+settled at once and logged. A delivery marks a record by compare and mark, keyed (account, start
 time), so a newer repair of the same account stays owed.
 
 A report names the account by its ending only, says what the repair reaches or is judged on (one

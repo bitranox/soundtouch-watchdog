@@ -528,7 +528,9 @@ speakers' clocks on its own): leave it running while the watchdog's clock repair
 (`enabled = true`, `dry_run = true`) in the live `serve` for a week, and read its reports. They
 show which clocks the watchdog would set, but a dry run never runs ssh, so that week says nothing
 about whether ssh works from the service (its run user, its `PATH`, its sandbox); `self-check`
-only looks ssh up. Then set `dry_run = false` and keep the keeper running until one live report
+only looks ssh up. Then set `dry_run = false`, and for this step also `repairs = "always"` in
+`[watchdog.messages.<notifier>]` for one notifier: by default a repair that held sends no report. The
+level can go back afterwards. Restart the service, and keep the keeper running until one live report
 from the service itself says `held`: power-cycle one speaker and read the report of the next site
 pass. If the keeper set that clock first, the watchdog finds it right and makes no attempt, so no
 report comes; power-cycle it again, or stop the keeper until that report comes (the next site pass

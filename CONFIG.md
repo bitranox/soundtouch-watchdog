@@ -763,7 +763,7 @@ file is `64-watchdog-messages.toml`.
 | `first_pass_summary` | level | What is held so far, until every speaker has a last-known-good | as `"never"`: it never tells of an error |
 | `failing_passes` | level | Several passes in a row failed (the watchdog itself is in trouble) | as `"always"` |
 | `passes_complete_again` | level | Passes complete again after that report | as `"always"` |
-| `repairs` | level | Every result of the clock, preset and POWER repairs, dry runs included (see "Repair: the speaker clock") | every result but a repair that worked; a dry run repaired nothing, so its report is sent |
+| `repairs` | level | Every result of the clock, preset and POWER repairs, dry runs included (see "Repair: the speaker clock") | every result but a repair that worked: the fault's own alert is not sent then either, only the log has it. A dry run repaired nothing, so its report is sent |
 | `wifi_report` | level | The daily Wi-Fi report, or why it could not be made, while `[watchdog.wifi] enabled` is on (see "Wi-Fi sampling") | only when a speaker's badge is not `OK` for the day it is about, or for an earlier day of the report no notifier was told of (it refused that report, or the report could not be made), or when the report could not be made |
 | `muted_kinds` | list | Alert kinds this notifier never sends, nor their recoveries (`"unreachable"`) |  |
 
@@ -965,13 +965,15 @@ account holds the button with the same station, the preset points at `speaker_se
 account has stood unchanged for `quiet_s`. Its record is saved before the first write, so a process
 stopped during the repair leaves it behind. A later regular pass at least the last `verify_after_s`
 old judges what it wrote from its own readings: `held` (the account's `account-short` alert is not
-sent; the repair's report replaces it), `did-not-hold`, `spread` (another speaker lost a button) or
+sent; at `repairs = "always"` the repair's report is sent instead, at `"on_error"` nothing is, and only
+the log has it), `did-not-hold`, `spread` (another speaker lost a button) or
 `not-verified`. A repair that did not hold, spread, or was interrupted latches automatic account
 repair off: every message and the start message say so, and `self-check` shows it, until
 `soundtouch-watchdog repair-reset` clears it. Each account is repaired at most once per
 `[watchdog.repair] window_s` (6 hours by default); a dry run's window keeps only another dry run
-from planning the same account again. Every outcome, a dry run's "would adopt" included, is sent
-as the account's preset repair report under the `repairs` message level.
+from planning the same account again. Every outcome, a dry run's "would adopt" included, makes a
+preset repair report for the account. The `repairs` message level says which are sent: at `"on_error"`,
+the default, all but `held`.
 
 A host clock that goes back does not stretch these waits by the length of the jump, and one that is
 behind for a while (a host that starts before its time is set) does not end them early. A repair
@@ -1002,9 +1004,9 @@ What it needs, each refused at load or at start (exit 78) otherwise:
   dry run included. `serve`, `self-check` and `repair` refuse otherwise with: "repair.enabled with
   account-short in repair.kinds needs one configured notifier that carries both the account-short
   alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, account-short not in
-  muted_kinds, and repairs on): no account is repaired without an alert, and a repair that held
-  replaces that alert by its report, so without both on one notifier a preset could change
-  unreported".
+  muted_kinds, and repairs on): no account is repaired without an alert, and whoever gets that alert
+  must also be told of a repair that failed, so without both on one notifier a failed preset repair
+  could go unreported".
 - A live account repair (`[watchdog.repair] dry_run = false` and `[watchdog.repair.account]
   dry_run = false`) needs `repair.repair_budget_s` to cover a repair of all 6 preset buttons (the
   re-read, 60 s; 6 adopt calls, 180 s; `settle_s`, 5 s): 245 s at the default timeouts, with
@@ -1142,7 +1144,8 @@ enabled, a pass may press POWER once on one such speaker:
   its power plug, then plug it back in), then run `soundtouch-watchdog release-speaker <device id>`.
   `self-check` lists every held speaker; `repair-reset` releases none;
 - a speaker is pressed at most once per `[watchdog.repair] window_s`; a press holds the speaker's
-  `wedged` alert until it is judged, and every ended press is reported once.
+  `wedged` alert until it is judged, and every ended press makes one report, sent as the `repairs`
+  message level says (at `"on_error"`, the default, not when the press held).
 
 `[watchdog.repair.wedged] dry_run` defaults to `true`, so the wedge repair stays a dry run (the
 two reads, no key) until it is set to `false` as well as `[watchdog.repair] dry_run`. With
@@ -1166,9 +1169,9 @@ six buttons by the short repair, live or dry, takes 252.5 s at the default timeo
 
 > repair.enabled with wedged in repair.kinds needs one configured notifier that carries both the
 > wedged alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, wedged not in
-> muted_kinds, and repairs on): no speaker is pressed without an alert, and a press that held
-> replaces that alert by its report, so without both on one notifier a POWER press could go
-> unreported
+> muted_kinds, and repairs on): no speaker is pressed without an alert, and whoever gets that alert
+> must also be told of a press that failed, so without both on one notifier a failed POWER press
+> could go unreported
 
 ## Repair: a speaker short of a button (store)
 
@@ -1205,7 +1208,8 @@ speaker itself (`POST /storePreset` on the speaker's port 8090):
   (decloud documents sharing to speakers that already hold the same presets, or none): one still
   lacking it is not counted against the store and stays `short`, stored on its own by a later
   pass. A store
-  holds its speaker's `short` alert until it is judged, and each ended store is reported once.
+  holds its speaker's `short` alert until it is judged, and each ended store makes one report, sent as
+  the `repairs` message level says (at `"on_error"`, the default, not when the store held).
 - a short refused for a reason no later pass lifts (`no-source`, `set-differed`,
   `peer-missed-pass`, `account-diverges`, `foreign-location`) is never stored: its `short` alert
   keeps going out with its fix line and a note saying why it was not stored, until a person puts
@@ -1245,9 +1249,9 @@ least 253 s (`intervals.pass_deadline_s` at least 449 s), and a dry run below it
 
 > repair.enabled with short in repair.kinds needs one configured notifier that carries both the
 > short alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, short not in
-> muted_kinds, and repairs on): no button is stored without an alert, and a store that held
-> replaces that alert by its report, so without both on one notifier a speaker's preset could
-> change unreported
+> muted_kinds, and repairs on): no button is stored without an alert, and whoever gets that alert
+> must also be told of a store that failed, so without both on one notifier a failed preset store
+> could go unreported
 
 ## Repair: the speaker clock
 
@@ -1346,12 +1350,13 @@ over ssh" below).
   a jump forward of a clock that starts to run ahead, was already behind when the attempt was made,
   or passed the attempt's own time while it was behind: the next attempt can then come too early, by
   at most the size of the jump.
-- Every attempt is logged, and every result reported under the `repairs` message level: the
+- Every attempt is logged. Every result makes a report, and the `repairs` message level says which
+  are sent: at `"on_error"`, the default, all but `held`; at `"always"` all. A report holds the
   clock before, each source tried with its exit status, the source used, the clock after, the
   result and when the speaker may be tried again. A speaker ssh never gets in to is tried on every
   pass, so a `not-connected` attempt that follows one already reported is only logged until
-  `window_s` has passed since the reported one started; then the next one is reported again. A
-  success or any other result is reported at once. A report on its own is not urgent; a repair
+  `window_s` has passed since the reported one started; then the next one is reported again. Any
+  other result makes its report at once. A report on its own is not urgent; a repair
   that did not hold leaves the speaker's `clock-reset` finding, which alerts as usual.
 
 Switching it on, step by step:
@@ -1379,8 +1384,10 @@ Switching it on, step by step:
    programs up; it does not log in to a speaker.
 5. Only a live report from `serve` itself shows that ssh works where `serve` runs (its user, its
    `PATH`, its service sandbox). Before relying on the repair, for example before retiring a
-   clock keeper (INSTALL.md), get one: power-cycle one speaker and read the report of the next
-   site pass, which must say `held`.
+   clock keeper (INSTALL.md), get one. By default a repair that held sends no report, so first set
+   `repairs = "always"` in `[watchdog.messages.<notifier>]` for one notifier and restart `serve`. Then
+   power-cycle one speaker and read the report of the next site pass, which must say `held`. After
+   that the level can go back.
 6. The first ssh to a speaker learns its host key into `known_hosts` in the state directory
    (beside the state file) and checks it from then on. ssh reads that path from its options, so
    while the repair is live a state directory holding `"`, `%`, `${`, or a backslash before a

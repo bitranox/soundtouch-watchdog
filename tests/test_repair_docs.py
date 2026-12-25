@@ -245,7 +245,8 @@ def test_the_intervals_file_states_the_deadline_per_live_kind() -> None:
 @pytest.mark.parametrize(
     "wording",
     # 0.2.0 lists account-short only: its refusal of a live repair names the account writer alone.
-    [ACCOUNT_SHORT_UNROUTED, REPAIR_OFF, repair_not_live((FindingKind.ACCOUNT_SHORT,))],
+    # The reason its unrouted refusal gave is that release's own; what it asks for is still the same.
+    [ACCOUNT_SHORT_UNROUTED.split(": no account")[0], REPAIR_OFF, repair_not_live((FindingKind.ACCOUNT_SHORT,))],
     ids=["unrouted", "off", "dry"],
 )
 def test_the_changelog_quotes_each_refusal_as_the_code_says_it(wording: str) -> None:

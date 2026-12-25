@@ -110,14 +110,15 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
   (a start that could not read the state, with nothing read since) the loop decides on this
   process's own count and mark: the report may come late by the stored streak, never early, and
   a streak reported before the restart may be reported again.
-* Every clock repair attempt is reported (:mod:`~..domain.clock_report`) but a ``not-connected``
+* Every clock repair attempt owes a report (:mod:`~..domain.clock_report`) but a ``not-connected``
   repeat inside the window of the last one reported, which is only logged
   (:func:`~..domain.clock_repair.quiet_repeat`): each record not yet reported rides every pass's
-  message where a notifier carries ``repairs``, until one that
+  message where a notifier is sent it, until one that
   carried it took it, and the record then marks it reported by compare and mark, so an attempt
   made since stays owed. A report is sent twice when its record could not be saved, never lost.
-  A report no notifier carries is settled at once and logged as a warning, the only place left
-  that says the attempt happened.
+  A report no notifier carries is settled at once and logged as a warning; one that goes to none
+  because the repair worked (every one of them at ``on_error``) is settled at once too and logged as
+  information. The log is then the only place that says the attempt happened.
 * A message that reached some of a notifier's recipients (:class:`~..domain.notify.Reached`) is
   taken by that notifier like one that reached all: everything in it is settled, and the log says
   how many have it.

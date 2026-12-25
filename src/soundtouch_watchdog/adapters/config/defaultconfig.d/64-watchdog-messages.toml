@@ -73,7 +73,8 @@ passes_complete_again = "on_error"
 
 # Purpose: Every clock repair result, dry runs included: the speaker, its clock before and
 #          after, each time source tried with its exit code, the result and when it may be tried
-#          again; the preset and POWER repairs' results too. on_error: not the ones that worked.
+#          again; the preset and POWER repairs' results too. on_error: not the ones that worked;
+#          the fault's own alert is not sent then either, and only the log has it.
 #          A dry run's report is sent, since it repaired nothing. A report stays owed until a
 #          notifier it goes to takes it; with repairs "never" everywhere it is settled at once and
 #          logged as a warning. While the clock repair is off,

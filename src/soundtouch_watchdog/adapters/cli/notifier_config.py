@@ -60,23 +60,25 @@ SENDS_NOTHING = (
 ACCOUNT_SHORT_UNROUTED = (
     "repair.enabled with account-short in repair.kinds needs one configured notifier that carries both the "
     "account-short alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, account-short "
-    "not in muted_kinds, and repairs on): no account is repaired without an alert, and a repair that held "
-    "replaces that alert by its report, so without both on one notifier a preset could change unreported"
+    "not in muted_kinds, and repairs on): no account is repaired without an alert, and whoever gets that alert "
+    "must also be told of a repair that failed, so without both on one notifier a failed preset repair could go "
+    "unreported"
 )
 
-#: Why ``serve`` and ``self-check`` refuse a wedge repair whose alert or report reaches nobody.
+#: Why ``serve`` and ``self-check`` refuse a short repair whose alert or report reaches nobody.
 SHORT_UNROUTED = (
     "repair.enabled with short in repair.kinds needs one configured notifier that carries both the short "
     "alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, short not in muted_kinds, and "
-    "repairs on): no button is stored without an alert, and a store that held replaces that alert by its "
-    "report, so without both on one notifier a speaker's preset could change unreported"
+    "repairs on): no button is stored without an alert, and whoever gets that alert must also be told of a "
+    "store that failed, so without both on one notifier a failed preset store could go unreported"
 )
 
+#: Why ``serve`` and ``self-check`` refuse a wedge repair whose alert or report reaches nobody.
 WEDGED_UNROUTED = (
     "repair.enabled with wedged in repair.kinds needs one configured notifier that carries both the wedged "
     "alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, wedged not in muted_kinds, and "
-    "repairs on): no speaker is pressed without an alert, and a press that held replaces that alert by its "
-    "report, so without both on one notifier a POWER press could go unreported"
+    "repairs on): no speaker is pressed without an alert, and whoever gets that alert must also be told of a "
+    "press that failed, so without both on one notifier a failed POWER press could go unreported"
 )
 
 
@@ -123,9 +125,9 @@ def unrouted_repair_problems(cli_ctx: CLIContext, settings: WatchdogSettings) ->
     """A settings check (:data:`~.watchdog_settings.RunCheck`): account repair on, no notifier with alert and report.
 
     The account repair acts only on a fault whose alert went out, so with ``account-short``
-    routed to no configured notifier it would never run. A repair that held withholds that
-    alert and its report says what was changed instead, so a notifier with the alert but its
-    ``repairs`` switch off would see a preset change and never hear of it. One notifier must
+    routed to no configured notifier it would never run. What a repair that failed did is told by
+    its report, so a notifier with the alert but its ``repairs`` switch off would never get that
+    report. A repair that held is no reason: at ``on_error`` nobody is told of it. One notifier must
     therefore carry both; the alert on one notifier and the reports on another leaves the first
     one uninformed. A dry run is held to the same rule. No notifier at all is refused too:
     elsewhere it is only reported, here it starves the repair. What keeps the notifiers from

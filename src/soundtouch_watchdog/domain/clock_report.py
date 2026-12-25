@@ -1,9 +1,10 @@
-"""The clock repair report: every result told to the owner, once a notifier that carries it took it.
+"""The clock repair report: one for each result, owed until a notifier it goes to took it.
 
 Every clock repair attempt leaves a record with ``reported`` false (:mod:`.clock_repair`), except
 a ``not-connected`` repeat inside the window of the last one reported, which is only logged
 (:func:`~.clock_repair.quiet_repeat`). Each record not yet reported rides in every pass's message
-until a notifier that carries ``repairs`` took it, so a report can be sent twice but is never lost.
+until a notifier it goes to took it, so a report can be sent twice but is never lost. One that goes
+to no notifier (a repair that worked, with ``repairs`` at ``on_error``) is settled at once and logged.
 A record still ``in-progress`` belongs to a step that is running; it is never reported (a killed
 step's record is ``interrupted`` by the next pass, and that is reported). A delivery marks a
 record by compare and mark: only the stored record with the key it carried, (device id, start

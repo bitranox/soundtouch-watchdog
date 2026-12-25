@@ -6,7 +6,8 @@ only an attempt where ssh got in and ntpd ran on some source starts one. A speak
 attempt is still owed its report is not tried again until a notifier took that report: the state
 keeps one record per speaker, and a new attempt would replace the report before it was sent. A
 speaker ssh keeps failing to reach is retried every pass but reported at most once per window
-(:func:`quiet_repeat`): every attempt is logged, every result reported.
+(:func:`quiet_repeat`): every attempt is logged, and the ``repairs`` message level says which results
+are sent.
 
 The host's clock can be wrong for a while, in either direction, so a record can be dated after the
 host's time. It keeps its own times and counts from the first pass that saw them ahead
