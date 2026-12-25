@@ -780,7 +780,8 @@ is sent. `serve` logs the gap it saw for every start message left out because no
 `[watchdog.messages] updates` (a level, `"on_error"` by default) is for a script of your own that updates
 the watchdog and mails the result; the watchdog sends no such message itself. The script reads the
 level with `soundtouch-watchdog config --format json --section watchdog.messages`: `"on_error"` stands
-for an update that failed or was rolled back.
+for an update that failed or was rolled back. `config` prints the value as you wrote it, so the script must
+also take `true` as `"always"` and `false` as `"never"`, and any other spelling of the two you use.
 
 How serve routes by these levels ("on" below means a level other than `"never"`):
 
