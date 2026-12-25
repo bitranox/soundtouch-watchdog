@@ -1,4 +1,4 @@
-"""The parts of a message an owner can switch off per notifier.
+"""The parts of a message an owner can switch off per notifier, and the levels each can have.
 
 It lives on its own so that both the composers (which say which parts a message holds) and the
 routing (which decides which notifier carries which part) can name a part: the routing imports the
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-__all__ = ["MessagePart"]
+__all__ = ["MessageLevel", "MessagePart"]
 
 
 class MessagePart(StrEnum):
@@ -24,3 +24,16 @@ class MessagePart(StrEnum):
     PASSES_COMPLETE_AGAIN = "passes_complete_again"
     REPAIRS = "repairs"
     WIFI_REPORT = "wifi_report"
+
+
+class MessageLevel(StrEnum):
+    """When a notifier is sent a part; the value is what the configuration says.
+
+    ``on_error`` holds back only what tells of nothing wrong: a start after a short stop, a repair
+    that worked, a Wi-Fi report whose every speaker reads OK, and the first-pass summary. An alert,
+    its recovery and the watchdog's own trouble are errors by themselves and go as under ``always``.
+    """
+
+    ALWAYS = "always"
+    ON_ERROR = "on_error"
+    NEVER = "never"

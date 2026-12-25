@@ -438,28 +438,30 @@ What clears earlier history on a **re-install**, verbatim from `install-service 
 its wrapped lines): "Before the start, what it reports about earlier passes (stale, failing passes,
 a failing notifier, an unreported corrupt state) is shown but does not stop the install, since serve
 clears it once it runs: its first completed pass ends staleness and a failing streak, its start
-reports a corrupt state where corrupt_state is on (with it off everywhere the corrupt notice is
-settled and logged as a warning), and a notifier's failing streak ends with the first message
+reports a corrupt state where corrupt_state is not never (with never everywhere the corrupt notice
+is settled and logged as a warning), and a notifier's failing streak ends with the first message
 delivered through it (a notifier carrying only rare parts ends it only when such a part is
-delivered, and one with every switch off has its streak dropped) - the start message (sent to each
-notifier whose [watchdog.messages.<notifier>] start switch is on, a corrupt state to each whose
-corrupt_state switch is on; serve exits 75 when none it was sent to took it) or any message a pass
-sends; with start off and nothing for a pass to send, a notifier fixed since still reports failing
-after the first pass." So with `start = false`, a pass with nothing to report sends nothing and the
-notifier's failing streak outlives the first pass.
+delivered, and one with every message at never has its streak dropped) - the start message (sent to
+each notifier whose [watchdog.messages.<notifier>] start is always, or on_error after an outage, a
+corrupt state to each whose corrupt_state is not never; serve exits 75 when none it was sent to took
+it) or any message a pass sends; with no start message due, as after a short stop by default, and
+nothing for a pass to send, a notifier fixed since still reports failing after the first pass." So
+with `start = "never"`, or at the default "on_error" after a stop shorter than `start_outage_s`, a
+pass with nothing to report sends nothing and the notifier's failing streak outlives the first pass.
 
-Two problems the check before the start reports, and the check after a pass since the start
-reports again, **stood before the install**: a notifier that keeps failing (the same notifier),
-and a corrupt state file no message has reported yet (the same file). The output lists them on a `stood before:` line (`data.verification.stood_before` under
-`--json`) and the install does not fail on them, so an updater that installs each release and
-rolls back a failing one does not roll back a sound release while such a condition lasts. The
-cost: a release that breaks a notifier already failing before the install is verified too, since
-both versions fail to deliver through it. Where a failing notifier carries the start message (its
-`start` switch, on by default) and no notifier delivers, `serve` cannot run at all (its start
-message reaches no notifier, so it exits 75 and systemd restarts it), so `install-service` still
-fails there, on every release. Where every notifier has `start = false`, `serve` sends no start
-message and runs, so a lone notifier, or every notifier, failing before the install and still
-failing stands before too: the install is verified (exit 0) though no notifier delivers.
+Two problems the check before the start reports, and the check after a pass since the start reports
+again, **stood before the install**: a notifier that keeps failing (the same notifier), and a
+corrupt state file no message has reported yet (the same file). The output lists them on a `stood
+before:` line (`data.verification.stood_before` under `--json`) and the install does not fail on
+them, so an updater that installs each release and rolls back a failing one does not roll back a
+sound release while such a condition lasts. The cost: a release that breaks a notifier already
+failing before the install is verified too, since both versions fail to deliver through it. Where a
+start message goes to a failing notifier and no notifier delivers, `serve` cannot run at all (its
+start message reaches no notifier, so it exits 75 and systemd restarts it), so `install-service`
+still fails there, on every release. Where no start message is due (`start` at "never", or at
+"on_error" after a short stop), `serve` runs, so a lone notifier, or every notifier, failing before
+the install and still failing stands before too: the install is verified (exit 0) though no notifier
+delivers.
 
 One problem never fails an install, before or after the start: a damaged Wi-Fi sample database
 that `serve`'s start moved aside and whose notice no message has delivered yet

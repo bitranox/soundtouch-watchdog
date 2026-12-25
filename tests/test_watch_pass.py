@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import httpx2
 import pytest
 from lxml import etree
+from message_levels import every_message
 
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
@@ -59,6 +60,7 @@ def _settings(tmp_path: Path, *, hold_s: int = 0) -> WatchdogSettings:
         # The fixtures' clocks are one captured instant, and these passes span hours.
         clock_tolerance_s=30 * 86_400,
         alerts=AlertSettings(site="home", confirm_hold_s=hold_s),
+        messages=every_message(),
         state=StateSettings(directory=str(tmp_path / "state")),
     )
 

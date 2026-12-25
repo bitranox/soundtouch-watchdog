@@ -440,7 +440,7 @@ def _footer(document: Document, footer: MailFooter) -> str:
     table = f"[watchdog.messages.{footer.notifier}]"
     if document.parts:
         keys = ", ".join(part.value for part in MessagePart if part in document.parts)
-        switches = f"To stop these parts reaching {footer.notifier}, switch them off in {table}: {keys}."
+        switches = f"To stop these parts reaching {footer.notifier}, set them to never in {table}: {keys}."
     elif any(isinstance(block, HeldNote) for block in document.blocks):
         # A held-back note alone: no switch governs it, the limit it reports does.
         switches = (

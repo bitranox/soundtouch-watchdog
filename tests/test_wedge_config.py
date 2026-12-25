@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 import pytest
 from lib_layered_config import Config
+from message_levels import every_message
 from pydantic import ValidationError
 
 from soundtouch_watchdog.adapters import cli as cli_mod
@@ -25,7 +26,6 @@ from soundtouch_watchdog.adapters.cli.notifier_config import ACCOUNT_SHORT_UNROU
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
     Intervals,
-    MessagesSettings,
     RepairSettings,
     StateSettings,
     WatchdogSettings,
@@ -230,7 +230,7 @@ def _serve_settings(tmp_path: Path, *, live: bool) -> WatchdogSettings:
         clock_tolerance_s=30 * 86_400,
         intervals=Intervals(site_pass_s=SITE_S, station_pass_s=86_400, pass_deadline_s=360),
         alerts=AlertSettings(site="home", confirm_hold_s=300, min_interval_s=0),
-        messages=MessagesSettings.model_validate({"ntfy": {"start": False}}),
+        messages=every_message({"ntfy": {"start": False}}),
         state=StateSettings(directory=str(tmp_path / "state")),
         repair=RepairSettings(
             enabled=True, dry_run=False, kinds=(FindingKind.WEDGED,), wedged=WedgedRepairSettings(dry_run=not live)

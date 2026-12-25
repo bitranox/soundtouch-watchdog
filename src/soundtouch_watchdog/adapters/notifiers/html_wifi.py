@@ -186,22 +186,11 @@ def _without_signal(day: DayRow) -> HourState:
     The badge's own trouble when that is being on no network; else what took most of the known time,
     ``OK`` standing for the answers that named no signal.
     """
-    if _trouble(day) is HourState.OFF_WIFI:
+    if day.trouble is HourState.OFF_WIFI:
         return HourState.OFF_WIFI
     spent = {HourState.LOST: day.time.lost, HourState.OFF_WIFI: day.time.off_wifi}
     spent[HourState.OK] = day.window.seconds - day.time.unknown - sum(spent.values())
     return max(spent, key=spent.__getitem__)
-
-
-def _trouble(day: DayRow) -> HourState | None:
-    """The state a day's badge is about, worst first; ``None`` when its signal decides."""
-    if day.lost:
-        return HourState.LOST
-    if day.silent_for_long:
-        return HourState.SILENT
-    if day.mostly_unknown:
-        return day.most_unknown_by
-    return HourState.OFF_WIFI if day.off_wifi_for_long else None
 
 
 def _summary_card(report: WifiReport) -> str:
@@ -292,7 +281,7 @@ def _title(speaker: SpeakerReport, report: WifiReport) -> str:
 
 
 def _badge(day: DayRow, report: WifiReport) -> tuple[str, str, Paint]:
-    state = _trouble(day)
+    state = day.trouble
     if state is None:
         return _signal_badge(day, report)
     if state is HourState.LOST:

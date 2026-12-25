@@ -17,6 +17,10 @@ delivery settles exactly the reports it carried.
 
 The daily Wi-Fi report (:mod:`.wifi_report_message`) comes last, where the ``wifi_report`` switch
 is on. It is one part, not one per speaker: a carrier that took the message settles its day.
+
+A part at the level ``on_error`` is sent only when it tells of something wrong: a start after an
+outage or with lost data, a repair that failed, a Wi-Fi report with a speaker that was not fine. What
+is held back for that is settled like a part no notifier carries.
 """
 
 from __future__ import annotations
@@ -29,10 +33,10 @@ from .account_report import with_account_reports
 from .clock_report import with_clock_reports
 from .digest import compose_digest
 from .findings import FindingKind
-from .message_part import MessagePart
+from .message_part import MessageLevel, MessagePart
 from .self_report import SelfNotes, Start, compose_start, with_self_notes
 from .wedge_report import with_wedge_reports
-from .wifi_report_message import with_wifi_report
+from .wifi_report_message import ReportNotMade, with_wifi_report
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping
@@ -45,7 +49,6 @@ if TYPE_CHECKING:
     from .watch import AlertKey, Baseline
     from .wedge_report import WedgeRepairKey, WedgeReport
     from .wifi_report import WifiReport
-    from .wifi_report_message import ReportNotMade
 
 __all__ = [
     "DueParts",
@@ -69,7 +72,9 @@ class NotifierSwitches:
     """What one notifier carries.
 
     Attributes:
-        parts: The parts switched on; every part by default.
+        parts: The parts it can be sent; every part by default.
+        on_error: Those of ``parts`` it is sent only when they tell of something wrong
+            (:class:`~.message_part.MessageLevel`).
         muted_kinds: Alert kinds this notifier never carries, nor their recoveries.
         repair_on: A repair is switched on for any repairable kind (a dry run too), so it makes
             repair reports; while none is, the ``repairs`` switch alone does not keep this notifier
@@ -80,12 +85,49 @@ class NotifierSwitches:
     """
 
     parts: frozenset[MessagePart] = frozenset(MessagePart)
+    on_error: frozenset[MessagePart] = frozenset()
     muted_kinds: frozenset[FindingKind] = frozenset()
     repair_on: bool = True
     wifi_on: bool = True
 
+    @classmethod
+    def at_levels(
+        cls,
+        levels: Mapping[MessagePart, MessageLevel],
+        *,
+        muted_kinds: frozenset[FindingKind],
+        repair_on: bool,
+        wifi_on: bool,
+    ) -> NotifierSwitches:
+        """The switches these levels stand for.
+
+        Args:
+            levels: Each part's level.
+            muted_kinds: As the attribute.
+            repair_on: As the attribute.
+            wifi_on: As the attribute.
+
+        Returns:
+            The switches. The first-pass summary never tells of an error, so ``on_error`` switches it off.
+        """
+        on_error = frozenset(p for p, level in levels.items() if level is MessageLevel.ON_ERROR)
+        always = frozenset(p for p, level in levels.items() if level is MessageLevel.ALWAYS)
+        on_error -= {MessagePart.BASELINE_SUMMARY}
+        return cls(
+            parts=always | on_error, on_error=on_error, muted_kinds=muted_kinds, repair_on=repair_on, wifi_on=wifi_on
+        )
+
+    def sends(self, part: MessagePart, *, trouble: bool) -> bool:
+        """Whether this notifier is sent ``part`` now.
+
+        Args:
+            part: The part.
+            trouble: Whether what is due of it tells of something wrong.
+        """
+        return self.carries(part) and (trouble or part not in self.on_error)
+
     def carries(self, part: MessagePart) -> bool:
-        """Whether this notifier's switch for ``part`` is on."""
+        """Whether this notifier is sent ``part`` at all, always or only on an error."""
         return part in self.parts
 
     def delivers(self, part: MessagePart) -> bool:
@@ -132,9 +174,11 @@ class MessageRouting:
     Attributes:
         by_notifier: Each configured notifier's switches; a notifier that is not configured has
             no entry.
+        start_outage_s: Seconds without a completed pass after which a start tells of an outage.
     """
 
     by_notifier: Mapping[str, NotifierSwitches]
+    start_outage_s: int = 3600
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "by_notifier", MappingProxyType(dict(self.by_notifier)))
@@ -142,6 +186,11 @@ class MessageRouting:
     def carriers(self, part: MessagePart) -> tuple[str, ...]:
         """The notifiers whose switch for ``part`` is on, in configuration order."""
         return tuple(name for name, switches in self.by_notifier.items() if switches.carries(part))
+
+    def wants_wifi_report(self, report: WifiReport) -> bool:
+        """Whether any notifier is to be sent this report."""
+        trouble = report.tells_of_trouble
+        return any(s.sends(MessagePart.WIFI_REPORT, trouble=trouble) for s in self.by_notifier.values())
 
     def heard_from(self) -> tuple[str, ...]:
         """The notifiers watched for health: those that carry anything, in configuration order.
@@ -320,12 +369,13 @@ def route_digest(
     return Routed(message=message, alerts=alerts, recoveries=recoveries, first_pass=summary is not None)
 
 
-def route_start(switches: NotifierSwitches, *, start: Start, site: str, tz: tzinfo | None) -> Routed:
-    """One notifier's start message: the gap where ``start`` is on, the corrupt notices where they are carried.
+def route_start(switches: NotifierSwitches, *, start: Start, outage_s: int, site: str, tz: tzinfo | None) -> Routed:
+    """One notifier's start message: the gap where ``start`` is sent, the corrupt notices where they are carried.
 
     Args:
         switches: The notifier's switches.
         start: What this start knows about the time before it.
+        outage_s: Seconds without a completed pass after which the start tells of an outage.
         site: The site's name.
         tz: The zone times are shown in; ``None`` for the host's own.
 
@@ -335,7 +385,7 @@ def route_start(switches: NotifierSwitches, *, start: Start, site: str, tz: tzin
     """
     owed = SelfNotes(corrupt=start.corrupt, db_corrupt=start.db_corrupt)
     corrupt = owed.troubled and switches.carries(MessagePart.CORRUPT_STATE)
-    if switches.carries(MessagePart.START):
+    if switches.sends(MessagePart.START, trouble=start.troubled(outage_s=outage_s)):
         return Routed(message=compose_start(start, site=site, tz=tz, report_corrupt=corrupt), corrupt=corrupt)
     if corrupt:
         return Routed(message=with_self_notes(None, notes=owed, site=site, tz=tz), corrupt=True)
@@ -386,10 +436,9 @@ def with_routed_repairs(
     Returns:
         The notifier's message with the reports it carries, and which repairs they are.
     """
-    carries = switches.carries(MessagePart.REPAIRS)
-    clock = reports.clock if carries else ()
-    account = reports.account if carries else ()
-    wedge = reports.wedge if carries else ()
+    clock = tuple(r for r in reports.clock if switches.sends(MessagePart.REPAIRS, trouble=not r.worked))
+    account = tuple(r for r in reports.account if switches.sends(MessagePart.REPAIRS, trouble=not r.worked))
+    wedge = tuple(r for r in reports.wedge if switches.sends(MessagePart.REPAIRS, trouble=not r.worked))
     message = with_clock_reports(routed.message, clock, site=site, tz=tz)
     # A digest says why account repair is latched off in its latch line; a report after it need not.
     message = with_account_reports(message, account, site=site, tz=tz, latch_said=routed.message is not None)
@@ -416,7 +465,10 @@ def with_routed_wifi_report(
     Returns:
         The notifier's message, and whether the report is in it.
     """
-    if report is None or not switches.carries(MessagePart.WIFI_REPORT):
+    if report is None:
+        return routed
+    trouble = isinstance(report, ReportNotMade) or report.tells_of_trouble
+    if not switches.sends(MessagePart.WIFI_REPORT, trouble=trouble):
         return routed
     return replace(
         routed,

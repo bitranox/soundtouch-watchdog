@@ -741,48 +741,67 @@ direct SMTP egress even while ntfy and the heartbeat go dark.
 
 ## Messages: which notifier is sent what
 
-Each configured notifier has its own table of switches, `[watchdog.messages.email]` and
-`[watchdog.messages.ntfy]`. Every switch defaults to `true` except `wifi_report` for ntfy, whose
-text is far longer than a push message. A switch turned off leaves that part out of that notifier's
-message only; the other notifier still gets it. A table for a notifier that is not configured has
-no effect. The shipped file is `64-watchdog-messages.toml`.
+Each configured notifier has its own table, `[watchdog.messages.email]` and
+`[watchdog.messages.ntfy]`, with one level for each message:
 
-| Key                     | Type    | What it switches                                                                                                                                                                                    |
-|-------------------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `start`                 | boolean | The start message: how long the watchdog was not running                                                                                                                                            |
-| `corrupt_state`         | boolean | The notice that a corrupt state file was moved aside (with `start` on, the start message's gap line still says so), and the notice that `serve`'s start moved a damaged Wi-Fi sample database aside |
-| `alerts`                | boolean | Faults that passed their threshold and confirm hold                                                                                                                                                 |
-| `recoveries`            | boolean | An alerted fault has cleared                                                                                                                                                                        |
-| `first_pass_summary`    | boolean | What is held so far, until every speaker has a last-known-good                                                                                                                                      |
-| `failing_passes`        | boolean | Several passes in a row failed (the watchdog itself is in trouble)                                                                                                                                  |
-| `passes_complete_again` | boolean | Passes complete again after that report                                                                                                                                                             |
-| `repairs`               | boolean | Every clock repair result, dry runs included (see "Repair: the speaker clock")                                                                                                                      |
-| `wifi_report`           | boolean | The daily Wi-Fi report, or why it could not be made, while `[watchdog.wifi] enabled` is on (see "Wi-Fi sampling"); `false` for ntfy                                                                 |
-| `muted_kinds`           | list    | Alert kinds this notifier never sends, nor their recoveries (`"unreachable"`)                                                                                                                       |
+- `"always"`: sent whenever it is due.
+- `"on_error"`: sent only when it tells of something wrong. This is the default for every message
+  except `wifi_report` for ntfy, which is `"never"`: its text is far longer than a push message.
+- `"never"`: not sent to this notifier.
 
-How serve routes by these switches:
+`true` and `false` still work and mean `"always"` and `"never"`. A message kept from one notifier
+still goes to the other. A table for a notifier that is not configured has no effect. The shipped
+file is `64-watchdog-messages.toml`.
+
+| Key | Type | The message | At `"on_error"` |
+|---|---|---|---|
+| `start` | level | The start message: how long the watchdog was not running | only after an outage, or when stored data was damaged or could not be read (below) |
+| `corrupt_state` | level | The notice that a corrupt state file was moved aside (where the start message is sent, its gap line says so too), and the notice that `serve`'s start moved a damaged Wi-Fi sample database aside | as `"always"` |
+| `alerts` | level | Faults that passed their threshold and confirm hold | as `"always"` |
+| `recoveries` | level | An alerted fault has cleared | as `"always"` |
+| `first_pass_summary` | level | What is held so far, until every speaker has a last-known-good | as `"never"`: it never tells of an error |
+| `failing_passes` | level | Several passes in a row failed (the watchdog itself is in trouble) | as `"always"` |
+| `passes_complete_again` | level | Passes complete again after that report | as `"always"` |
+| `repairs` | level | Every result of the clock, preset and POWER repairs, dry runs included (see "Repair: the speaker clock") | every result but a repair that worked; a dry run repaired nothing, so its report is sent |
+| `wifi_report` | level | The daily Wi-Fi report, or why it could not be made, while `[watchdog.wifi] enabled` is on (see "Wi-Fi sampling") | only when a speaker's badge for the day it is about is not `OK`, or the report could not be made |
+| `muted_kinds` | list | Alert kinds this notifier never sends, nor their recoveries (`"unreachable"`) |  |
+
+With `start` at `"on_error"`, the start message is sent when no pass completed for more than
+`[watchdog.messages] start_outage_s` seconds (`3600`, `60..604800`), when the state could not be read,
+or when the state file or the Wi-Fi sample database was damaged. A shorter stop, an update for
+example, and the very first start send nothing. A gap that `self-check` does not call stale yet
+(`stale_after_site_intervals` times `site_pass_s`) never counts as an outage.
+
+`[watchdog.messages] updates` (a level, `"on_error"` by default) is for a script of your own that updates
+the watchdog and mails the result; the watchdog sends no such message itself. The script reads the
+level with `soundtouch-watchdog config --format json --section watchdog.messages`: `"on_error"` stands
+for an update that failed or was rolled back.
+
+How serve routes by these levels ("on" below means a level other than `"never"`):
 
 - A recovery goes only where its alert goes: a notifier that does not carry a fault's alert is
-  not sent its recovery either. A switch changed between an alert and its recovery moves the
-  recovery with it (as the switches are now).
+  not sent its recovery either. A level changed between an alert and its recovery moves the
+  recovery with it (as the levels are now).
 - "Passes complete again" goes only where the failing-passes report goes.
-- A clock repair report stays owed until a notifier whose `repairs` is on took it, so it can be
+- A clock repair report stays owed until a notifier it goes to took it, so it can be
   sent twice but is never lost; while it is owed, that speaker's clock is not repaired again. With
-  `repairs` off everywhere, a report is settled at once and logged as a warning.
+  `repairs` off everywhere, a report is settled at once and logged as a warning. One that no
+  notifier gets because the repair worked is settled at once too, and logged as information.
 - A part no notifier carries is settled at once, so it is not held back or sent later. The pass's
   log line counts the recoveries settled that way; a corrupt notice no notifier carries (the state
   file's or the Wi-Fi sample database's) is logged as a warning naming where the corrupt file was moved. An alert kind that no notifier carries is still
   found and logged, but never held, alerted or recovered.
-- The daily Wi-Fi report stays owed until a notifier whose `wifi_report` is on took it. With
-  `wifi_report` off everywhere it is neither built nor owed. A notifier that refuses it is sent
+- The daily Wi-Fi report stays owed until a notifier it goes to took it. With
+  `wifi_report` off everywhere it is neither built nor owed. A day with nothing wrong that every
+  notifier leaves out is settled without a message, and logged. A notifier that refuses it is sent
   whatever else was due without it, in the same pass ("The daily Wi-Fi report").
-- The start message goes to each notifier whose `start` is on, and the corrupt-state notice to each
+- The start message goes to each notifier whose `start` has it sent, and the corrupt-state notice to each
   whose `corrupt_state` is on, alone when `start` is off. While Wi-Fi sampling is on, `serve`'s
   start checks the sample database (`watchdog.sqlite` in the state directory) first and moves a
   damaged one aside with its `-wal` and `-shm` (`watchdog.sqlite.corrupt-<epoch seconds>`); its
   notice goes where `corrupt_state` is on, beside the state file's, and every pass's message carries
   it until such a notifier took it. With `corrupt_state` off but `start` on,
-  the start message still says in its gap line that the state file was corrupt. serve exits 75 when
+  the start message is sent and says in its gap line that the state file was corrupt. serve exits 75 when
   no notifier it sent the start message to took it: nothing it sends gets through then, so it ends
   and the service manager starts it again.
 - A state file `serve` cannot read when it starts (its mode forbids it, for example) does not end
@@ -796,31 +815,32 @@ How serve routes by these switches:
   refuses a kind that never alerts: the configuration is refused (exit 78).
   `notifier-failing` is reported through the other notifiers, so muting it on the only working
   one silences it.
-- A notifier with every switch off is not watched for health: it is never sent anything, so its
-  failing streak could never end. Its `repairs` switch counts only while `[watchdog.repair]` is
+- A notifier with every message off is not watched for health: it is never sent anything, so its
+  failing streak could never end. Its `repairs` level counts only while `[watchdog.repair]` is
   enabled with `clock-reset` in its kinds (a dry run too): with the clock repair off, a notifier
-  with every other switch off counts as one with every switch off. Its `wifi_report` switch counts
+  with every other message off counts as one with every message off. Its `wifi_report` level counts
   only while `[watchdog.wifi] enabled` is on, in the same way. Its streak is dropped at the
   next start or pass, and no `notifier-failing` alert or `self-check` problem is raised for it.
-  Turn a switch back on and it starts fresh: if it still fails, it alerts again after 3 failed
+  Turn a message back on and it starts fresh: if it still fails, it alerts again after 3 failed
   deliveries in a row (`notifier_failing = 3`). An earlier `notifier-failing` alert for it is
   closed with a "fine again" recovery through the other notifier, as for a removed notifier. A
   notifier that carries some parts keeps its streak in a pass that sends it nothing: it learns
   nothing from that pass.
-- `test-alert` ignores these switches: it always sends its test message through each notifier.
+- `test-alert` ignores these levels: it always sends its test message through each notifier.
   So does `mail-preview --send`, which sends its worst case through the email notifier.
 
 The old `[watchdog.heartbeat] start_message` key is refused (exit 78) with a message naming
 `start` in the two tables above.
 
-When every message is switched off for every configured notifier, serve would send nothing:
+When every message is off for every configured notifier, serve would send nothing:
 `self-check` lists a `sends-nothing` problem (exit 1), and `serve` logs one warning at its start
 and keeps running.
 
 ```toml
-# email gets no recoveries and never hears about "unreachable"; ntfy keeps every message
+# email gets no recoveries, never hears about "unreachable", and gets the Wi-Fi report every day
 [watchdog.messages.email]
-recoveries = false
+recoveries = "never"
+wifi_report = "always"
 muted_kinds = ["unreachable"]
 ```
 
@@ -942,7 +962,7 @@ repair off: every message and the start message say so, and `self-check` shows i
 `soundtouch-watchdog repair-reset` clears it. Each account is repaired at most once per
 `[watchdog.repair] window_s` (6 hours by default); a dry run's window keeps only another dry run
 from planning the same account again. Every outcome, a dry run's "would adopt" included, is sent
-as the account's preset repair report under the `repairs` message switch.
+as the account's preset repair report under the `repairs` message level.
 
 A host clock that goes back does not stretch these waits by the length of the jump, and one that is
 behind for a while (a host that starts before its time is set) does not end them early. A repair
@@ -1317,7 +1337,7 @@ over ssh" below).
   a jump forward of a clock that starts to run ahead, was already behind when the attempt was made,
   or passed the attempt's own time while it was behind: the next attempt can then come too early, by
   at most the size of the jump.
-- Every attempt is logged, and every result reported under the `repairs` message switch: the
+- Every attempt is logged, and every result reported under the `repairs` message level: the
   clock before, each source tried with its exit status, the source used, the clock after, the
   result and when the speaker may be tried again. A speaker ssh never gets in to is tried on every
   pass, so a `not-connected` attempt that follows one already reported is only logged until
@@ -1337,7 +1357,8 @@ Switching it on, step by step:
    -n over ssh", but runs no ssh. On the systemd route, run `install-service` again after raising
    the deadline: the unit's `TimeoutStopSec` is sized from it, and a unit sized for the old one
    cuts short a stop that comes during a pass.
-3. Watch the dry-run reports for a week, then set `dry_run = false`. The dry-run week shows
+3. Watch the dry-run reports for a week (`repairs` in `[watchdog.messages.<notifier>]` must not be
+   `"never"`), then set `dry_run = false`. The dry-run week shows
    which clocks the watchdog would set, and nothing about ssh: a dry run never runs it. A dry run
    starts the speaker's `window_s` too, so a speaker a dry run reported is tried live only once
    `window_s` (6 hours by default) has passed since that dry run.
@@ -1616,7 +1637,7 @@ for a speaker with several channels, the reasons for the rest.
   long, is tried again just as rarely, and the alerts of the pass go without it. The log says why,
   once a day per reason.
 - When a day's report still cannot be made an hour or more after the first try, a short message says
-  so in its place, with the reason, to the notifiers whose `wifi_report` is on: once for each day's report, and the
+  so in its place, with the reason, to the notifiers whose `wifi_report` is not `"never"`: once for each day's report, and the
   report still comes if a later try works. While no report at all could be made since, the hour is
   counted from the first failed one, so on the next day the message comes with the first try. One damaged sample keeps every report away until it is
   older than the days covered, so the message then comes every day until that. After a restart of

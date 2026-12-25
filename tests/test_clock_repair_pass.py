@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import httpx2
 import pytest
+from message_levels import every_message
 from ssh_stand_in import KEY_CHANGED, write_program
 
 from soundtouch_watchdog.adapters.config.watchdog import (
@@ -75,7 +76,7 @@ ONE = "F0F000000003"
 TWO = "F0F00000000D"
 THREE = "F0F000000021"
 REPAIR_LOGGER = "soundtouch_watchdog.application.clock_repair"
-_NO_START = MessagesSettings.model_validate({"ntfy": {"start": False}})
+_NO_START = every_message({"ntfy": {"start": False}})
 
 
 def _clock_body(epoch: int) -> bytes:
@@ -674,7 +675,7 @@ def test_the_composition_root_wires_a_live_clock_repair_into_serve(home_site: Fa
 
 
 #: The seven message switches older than ``repairs``, all off, with ``start`` among them.
-_SEVEN_OFF = MessagesSettings.model_validate(
+_SEVEN_OFF = every_message(
     {
         "ntfy": dict.fromkeys(
             (
@@ -849,7 +850,7 @@ def test_an_undelivered_report_holds_the_speaker_until_a_pass_delivers_it(home_s
 
 
 def test_a_report_no_notifier_carries_never_holds_the_speaker(home_site: FakeSite, tmp_path: Path) -> None:
-    off = MessagesSettings.model_validate({"ntfy": {"start": False, "repairs": False}})
+    off = every_message({"ntfy": {"start": False, "repairs": False}})
     rig = _rig(home_site, _settings(tmp_path, messages=off))
     served = _serve(rig, _never_gets_in(rig), passes=3)
     # Settled at once in every pass, so every pass tried: three distinct attempt times.

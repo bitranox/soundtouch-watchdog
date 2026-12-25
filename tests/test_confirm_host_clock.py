@@ -13,11 +13,11 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 import pytest
+from message_levels import every_message
 
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
     Intervals,
-    MessagesSettings,
     RepairSettings,
     StateSettings,
     Thresholds,
@@ -53,7 +53,7 @@ HOLD_S = 1000
 HOURS_5 = 5 * 3600
 KEY = AlertKey(FindingKind.SERVICE_DOWN, "service")
 OTHER = AlertKey(FindingKind.SHORT, TARGET.device_id)
-_NO_START = MessagesSettings.model_validate({"email": {"start": False}, "ntfy": {"start": False}})
+_NO_START = every_message({"email": {"start": False}, "ntfy": {"start": False}})
 
 
 def _no_exit(_code: int) -> None:

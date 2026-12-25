@@ -34,6 +34,7 @@ from soundtouch_watchdog.adapters.config.watchdog import (
 )
 from soundtouch_watchdog.composition import AppServices, build_testing
 from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.message_part import MessageLevel
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -58,7 +59,7 @@ SHIPPED_GROUPS: dict[str, set[str]] = {
     "61-watchdog-intervals.toml": {"watchdog.intervals"},
     "62-watchdog-timeouts.toml": {"watchdog.timeouts"},
     "63-watchdog-alerting.toml": {"watchdog.thresholds", "watchdog.alerts"},
-    "64-watchdog-messages.toml": {"watchdog.messages.email", "watchdog.messages.ntfy"},
+    "64-watchdog-messages.toml": {"watchdog.messages", "watchdog.messages.email", "watchdog.messages.ntfy"},
     "65-watchdog-notifiers.toml": {"watchdog.ntfy", "watchdog.heartbeat"},
     "66-watchdog-repair.toml": {
         "watchdog.repair",
@@ -241,12 +242,12 @@ def test_the_shipped_messages_file_switches_clock_repair_reports_for_both_notifi
     # and that the owner's reference explains it as its neighbours are explained.
     text = MESSAGES_FILE.read_text(encoding="utf-8")
     tables = tomllib.loads(text)["watchdog"]["messages"]
-    assert (tables["email"]["repairs"], tables["ntfy"]["repairs"]) == (True, True)
-    assert WatchdogSettings().messages.email.repairs is True
+    assert (tables["email"]["repairs"], tables["ntfy"]["repairs"]) == ("on_error", "on_error")
+    assert WatchdogSettings().messages.email.repairs is MessageLevel.ON_ERROR
     email = text[text.index("[watchdog.messages.email]") : text.index("[watchdog.messages.ntfy]")]
-    explained = email[: email.index("\nrepairs = true")].rsplit("\n\n", 1)[-1]
+    explained = email[: email.index('\nrepairs = "on_error"')].rsplit("\n\n", 1)[-1]
     assert explained.startswith("# Purpose: ")
-    assert explained.splitlines()[-1] == "# Type: boolean"
+    assert explained.splitlines()[-1] == '# Type: "always", "on_error" or "never"'
 
 
 def test_the_default_policy_is_plan_decision_12() -> None:
@@ -502,10 +503,10 @@ def test_a_site_name_in_any_script_is_accepted(site: str) -> None:
 # --- heartbeat ---------------------------------------------------------------------------------
 
 
-def test_the_start_message_is_on_for_both_notifiers_by_default_and_there_is_no_dead_man_ping() -> None:
+def test_the_start_message_is_sent_on_an_error_only_by_default_and_there_is_no_dead_man_ping() -> None:
     settings = WatchdogSettings()
-    assert settings.messages.email.start is True
-    assert settings.messages.ntfy.start is True
+    assert settings.messages.email.start is MessageLevel.ON_ERROR
+    assert settings.messages.ntfy.start is MessageLevel.ON_ERROR
     heartbeat = settings.heartbeat
     assert heartbeat.secret_url.get_secret_value() == ""
 

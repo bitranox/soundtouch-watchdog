@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import httpx2
 import pytest
+from message_levels import every_message
 
 from soundtouch_watchdog.adapters.config.watchdog import (
     AccountRepairSettings,
@@ -76,6 +77,7 @@ def _settings(tmp_path: Path, *, live: bool = True, enabled: bool = True) -> Wat
         # A live account repair is sized for all six buttons: 245 s, and the 441 s deadline that needs.
         intervals=Intervals(site_pass_s=STEP_S, pass_deadline_s=441),
         alerts=AlertSettings(site="home", confirm_hold_s=HOLD_S),
+        messages=every_message(),
         state=StateSettings(directory=str(tmp_path / "state")),
         repair=RepairSettings(
             enabled=enabled,

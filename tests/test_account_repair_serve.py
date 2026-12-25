@@ -15,12 +15,12 @@ from typing import TYPE_CHECKING
 
 import httpx2
 import pytest
+from message_levels import every_message
 
 from soundtouch_watchdog.adapters.config.watchdog import (
     AccountRepairSettings,
     AlertSettings,
     Intervals,
-    MessagesSettings,
     RepairSettings,
     StateSettings,
     WatchdogSettings,
@@ -79,7 +79,7 @@ def _settings(tmp_path: Path, *, enabled: bool = True, live: bool = True, master
         # A live account repair is sized for all six buttons: 245 s, and the 441 s deadline that needs.
         intervals=Intervals(site_pass_s=SITE_S, station_pass_s=86_400, pass_deadline_s=441),
         alerts=AlertSettings(site="home", confirm_hold_s=HOLD_S, min_interval_s=0),
-        messages=MessagesSettings.model_validate({"ntfy": {"start": False}}),
+        messages=every_message({"ntfy": {"start": False}}),
         state=StateSettings(directory=str(tmp_path / "state")),
         repair=RepairSettings(
             enabled=enabled,
@@ -247,7 +247,7 @@ def test_a_preset_repair_report_no_notifier_carries_is_settled_and_logged(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig = _rig(tmp_path, live=False)
-    off = MessagesSettings.model_validate({"ntfy": {"start": False, "repairs": False}})
+    off = every_message({"ntfy": {"start": False, "repairs": False}})
     rig.settings = rig.settings.model_copy(update={"messages": off})
     notifier = rig.run(passes=4)
     assert not [body for body in _bodies(notifier) if "Preset repairs:" in body]

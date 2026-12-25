@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import pydantic_core
 import pytest
+from message_levels import every_message
 from pydantic import BaseModel, ValidationError
 
 from soundtouch_watchdog.adapters.config.watchdog import (
@@ -105,6 +106,7 @@ def _rig(tmp_path: Path, *, repair: RepairSettings | None = None, whole: bool = 
         service_url=SERVICE,
         intervals=Intervals(site_pass_s=STEP_S, pass_deadline_s=441),
         alerts=AlertSettings(site="home", confirm_hold_s=300),
+        messages=every_message(),
         state=StateSettings(directory=str(tmp_path / "state")),
         repair=RepairSettings() if repair is None else repair,
     )

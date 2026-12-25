@@ -18,7 +18,7 @@ from ipaddress import IPv4Address, IPv6Address, ip_address
 from itertools import pairwise
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -26,6 +26,7 @@ import platformdirs
 from pydantic import (
     AnyHttpUrl,
     BaseModel,
+    BeforeValidator,
     Field,
     SecretStr,
     TypeAdapter,
@@ -57,7 +58,7 @@ from soundtouch_watchdog.domain.baseline import ACCOUNT_ENDING_CHARS
 from soundtouch_watchdog.domain.clock_repair import ClockRepairPolicy
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.locations import is_cloud_host
-from soundtouch_watchdog.domain.message_part import MessagePart
+from soundtouch_watchdog.domain.message_part import MessageLevel, MessagePart
 from soundtouch_watchdog.domain.policy import AlertPolicy, UnreachableScope
 from soundtouch_watchdog.domain.repair_types import RepairMode, RepairPlanSettings, ServiceOrigin
 from soundtouch_watchdog.domain.routing import MessageRouting, NotifierSwitches
@@ -396,18 +397,32 @@ class HeartbeatSettings(BaseModel, frozen=True, extra="forbid", hide_input_in_er
         return bool(self.secret_url.get_secret_value())
 
 
-class MessageSwitchSettings(BaseModel, frozen=True, extra="forbid"):
-    """Which messages one notifier is sent; every switch on by default."""
+def _level(value: object) -> object:
+    # The switches were true and false before they had three levels, and a site's file may still say so.
+    said = value.strip().lower() if isinstance(value, str) else value
+    if said is True or said == "true":
+        return MessageLevel.ALWAYS
+    if said is False or said == "false":
+        return MessageLevel.NEVER
+    return said
 
-    start: bool = True
-    corrupt_state: bool = True
-    alerts: bool = True
-    recoveries: bool = True
-    first_pass_summary: bool = True
-    failing_passes: bool = True
-    passes_complete_again: bool = True
-    repairs: bool = True
-    wifi_report: bool = True
+
+#: ``always``, ``on_error`` or ``never``; ``true`` and ``false`` stand for the first and the last.
+_Level = Annotated[MessageLevel, BeforeValidator(_level)]
+
+
+class MessageSwitchSettings(BaseModel, frozen=True, extra="forbid"):
+    """When one notifier is sent each message; only on an error by default."""
+
+    start: _Level = MessageLevel.ON_ERROR
+    corrupt_state: _Level = MessageLevel.ON_ERROR
+    alerts: _Level = MessageLevel.ON_ERROR
+    recoveries: _Level = MessageLevel.ON_ERROR
+    first_pass_summary: _Level = MessageLevel.ON_ERROR
+    failing_passes: _Level = MessageLevel.ON_ERROR
+    passes_complete_again: _Level = MessageLevel.ON_ERROR
+    repairs: _Level = MessageLevel.ON_ERROR
+    wifi_report: _Level = MessageLevel.ON_ERROR
     muted_kinds: tuple[FindingKind, ...] = ()
 
     @field_validator("muted_kinds")
@@ -428,7 +443,7 @@ class MessageSwitchSettings(BaseModel, frozen=True, extra="forbid"):
                 whether this notifier is silent.
             wifi_on: The Wi-Fi speakers are sampled, so the ``wifi_report`` switch counts the same way.
         """
-        on = {
+        levels = {
             MessagePart.START: self.start,
             MessagePart.CORRUPT_STATE: self.corrupt_state,
             MessagePart.ALERTS: self.alerts,
@@ -439,8 +454,8 @@ class MessageSwitchSettings(BaseModel, frozen=True, extra="forbid"):
             MessagePart.REPAIRS: self.repairs,
             MessagePart.WIFI_REPORT: self.wifi_report,
         }
-        return NotifierSwitches(
-            parts=frozenset(part for part, is_on in on.items() if is_on),
+        return NotifierSwitches.at_levels(
+            levels,
             muted_kinds=frozenset(self.muted_kinds),
             repair_on=repair_on,
             wifi_on=wifi_on,
@@ -450,12 +465,18 @@ class MessageSwitchSettings(BaseModel, frozen=True, extra="forbid"):
 class NtfyMessageSwitchSettings(MessageSwitchSettings, frozen=True, extra="forbid"):
     """ntfy's switches: as email's, but without the daily Wi-Fi report, which is too long for a phone's push."""
 
-    wifi_report: bool = False
+    wifi_report: _Level = MessageLevel.NEVER
 
 
 class MessagesSettings(BaseModel, frozen=True, extra="forbid"):
-    """The message switches, one table per notifier."""
+    """The message levels, one table per notifier, and what counts as an outage for the start message.
 
+    ``updates`` is for the script that updates the watchdog at a site, if there is one: the watchdog
+    sends no such message itself, and ``config`` is how the script reads the level.
+    """
+
+    start_outage_s: int = Field(default=3600, ge=60, le=604_800)
+    updates: _Level = MessageLevel.ON_ERROR
     email: MessageSwitchSettings = Field(default_factory=MessageSwitchSettings)
     ntfy: NtfyMessageSwitchSettings = Field(default_factory=NtfyMessageSwitchSettings)
 
@@ -1948,8 +1969,11 @@ def message_routing(settings: WatchdogSettings, *, notifiers: Collection[str]) -
     # "Repairs on" means any repair kind is: either makes repair reports.
     on = settings.repair.reports_clocks or settings.repair.repairs_accounts or settings.repair.repairs_wedges
     wifi_on = settings.wifi.enabled
+    stale_s = settings.intervals.stale_after_site_intervals * settings.intervals.site_pass_s
     return MessageRouting(
-        by_notifier={name: tables[name].switches(repair_on=on, wifi_on=wifi_on) for name in notifiers}
+        by_notifier={name: tables[name].switches(repair_on=on, wifi_on=wifi_on) for name in notifiers},
+        # A gap self-check would not call stale is no outage, however far apart the passes are.
+        start_outage_s=max(settings.messages.start_outage_s, stale_s),
     )
 
 

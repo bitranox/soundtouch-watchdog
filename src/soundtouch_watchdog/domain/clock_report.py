@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 from .clock_repair import ClockRepairResult, report_owed, starts_window
 from .digest import FIELD_LIMIT, Message, clean_field, shown_not_before
@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 __all__ = ["ClockReport", "RepairKey", "mark_reported", "owed_reports", "with_clock_reports"]
 
 _NOT_READ = "not read"
+_WORKED: Final = frozenset({ClockRepairResult.HELD})
 _UNITS = ((86_400, "d"), (3600, "h"), (60, "min"), (1, "s"))
 #: The bound of the ``Fix:`` line in bytes of UTF-8, which is what ntfy counts: room for the two paths
 #: the fix names (the ``ssh-keygen`` beside the configured ssh, and ``known_hosts`` in the state
@@ -77,6 +78,11 @@ class ClockReport:
     speaker: str
     record: ClockRepairRecord
     window_ends_at: int | None
+
+    @property
+    def worked(self) -> bool:
+        """Whether the clock was set and held. A dry run left the fault, and its report is its whole point."""
+        return self.record.result in _WORKED
 
     @property
     def key(self) -> RepairKey:

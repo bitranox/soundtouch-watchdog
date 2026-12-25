@@ -23,6 +23,7 @@ import pytest
 from conftest import runs_as_root
 from filelock import FileLock
 from lib_layered_config import Config
+from message_levels import EVERY_MESSAGE_DATA
 
 from soundtouch_watchdog.adapters import cli as cli_mod
 from soundtouch_watchdog.adapters.config.watchdog import load_watchdog_settings, state_file
@@ -54,6 +55,7 @@ def _data(tmp_path: Path, **watchdog: Any) -> dict[str, Any]:
             # These runs stop on the second message (the start, then the first pass's), so the
             # hourly floor, which would hold the second one back, is off.
             "alerts": {"min_interval_s": 0},
+            "messages": EVERY_MESSAGE_DATA,
             **watchdog,
         }
     }

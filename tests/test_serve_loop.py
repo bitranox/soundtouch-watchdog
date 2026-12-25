@@ -23,6 +23,7 @@ import lib_log_rich.runtime
 import pytest
 from filelock import FileLock
 from lib_layered_config import Config
+from message_levels import every_message
 from pydantic import SecretStr
 
 from soundtouch_watchdog.adapters.config.watchdog import (
@@ -103,7 +104,7 @@ JOIN_S = 10.0
 
 
 #: The loop's own schedule is what most tests watch; the start message has tests of its own.
-_NO_START = MessagesSettings.model_validate({"email": {"start": False}, "ntfy": {"start": False}})
+_NO_START = every_message({"email": {"start": False}, "ntfy": {"start": False}})
 
 
 def _settings(
@@ -1060,7 +1061,7 @@ def _started_rig(site: FakeSite, tmp_path: Path, *, messages: MessagesSettings |
     rig = _rig(site, tmp_path)
     rig.settings = rig.settings.model_copy(
         update={
-            "messages": messages or MessagesSettings(),
+            "messages": messages or every_message(),
             "alerts": AlertSettings(site="home", timezone="Europe/Vienna", min_interval_s=0),
         }
     )
@@ -1339,9 +1340,7 @@ NO_SUMMARY: dict[str, object] = {"first_pass_summary": False}
 
 def _messages(email: dict[str, object] | None = None, ntfy: dict[str, object] | None = None) -> MessagesSettings:
     # start off unless asked for, as the base _settings has it: these tests count pass messages.
-    return MessagesSettings.model_validate(
-        {"email": {"start": False, **(email or {})}, "ntfy": {"start": False, **(ntfy or {})}}
-    )
+    return every_message({"email": {"start": False, **(email or {})}, "ntfy": {"start": False, **(ntfy or {})}})
 
 
 ALL_OFF: dict[str, object] = dict.fromkeys(
@@ -1644,6 +1643,42 @@ def test_the_repairs_switch_off_for_email_still_reaches_ntfy(
     assert not [r for r in caplog.records if "no notifier carries repairs" in r.getMessage()]
 
 
+def test_on_error_a_repair_that_worked_is_settled_unsent_and_noted_without_a_warning(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    quiet: dict[str, object] = {"repairs": "on_error", **NO_SUMMARY}
+    rig = _rig(home_site, tmp_path, messages=_messages(quiet, quiet))
+    _repaired(rig)
+    email, ntfy = SpyNotifier("email"), SpyNotifier("ntfy")
+    with caplog.at_level(logging.INFO):
+        rig.loop(email, ntfy).run(ClockedStop(rig.clock, waits=1))
+    assert email.sent == [] == ntfy.sent
+    assert rig.state().clock_repairs[ONE] == replace(REPAIRED, reported=True)
+    [note] = [r for r in caplog.records if "report(s) settled unsent" in r.getMessage()]
+    assert (note.levelno, note.__dict__["clock_reports_unsent"]) == (logging.INFO, [f"{ONE} at {NOW - 60}: held"])
+
+
+def test_on_error_a_repair_that_failed_is_sent(home_site: FakeSite, tmp_path: Path) -> None:
+    quiet: dict[str, object] = {"repairs": "on_error", **NO_SUMMARY}
+    rig = _rig(home_site, tmp_path, messages=_messages(quiet, quiet))
+    _repaired(rig, replace(REPAIRED, result=ClockRepairResult.DID_NOT_HOLD))
+    ntfy = SpyNotifier("ntfy")
+    rig.loop(ntfy).run(ClockedStop(rig.clock, waits=0))
+    assert len(_reports(ntfy)) == 1
+
+
+def test_on_error_a_restart_sends_nothing_and_a_start_after_an_outage_does(home_site: FakeSite, tmp_path: Path) -> None:
+    quiet: dict[str, object] = {"start": "on_error", **NO_SUMMARY}
+    rig = _started_rig(home_site, tmp_path, messages=_messages(quiet, quiet))
+    started: list[int] = []
+    for wait_s in (0, 600, 3601):
+        rig.clock.advance(wait_s)
+        ntfy = SpyNotifier("ntfy")
+        rig.loop(ntfy).run(ClockedStop(rig.clock, waits=0))
+        started.append(sum("started" in m.subject for m in ntfy.sent))
+    assert started == [0, 0, 1]
+
+
 def test_a_clock_repair_report_no_notifier_carries_is_settled_at_once_and_logged(
     home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1732,7 +1767,7 @@ def test_after_a_notifier_was_fixed_the_start_ends_its_streak_before_a_pass_with
     assert rig.state().notifier_health == NotifierHealth({"ntfy": NotifierStreak(1, FORBIDDEN)})
     # The token fixed, serve starts again two hours later with its start message on.
     rig.clock.advance(7200)
-    rig.settings = rig.settings.model_copy(update={"messages": MessagesSettings()})
+    rig.settings = rig.settings.model_copy(update={"messages": every_message()})
     caplog.clear()
     ntfy = SpyNotifier("ntfy")
     rig.loop(SpyNotifier("email"), ntfy).run(ClockedStop(rig.clock, waits=0))
@@ -1748,7 +1783,7 @@ def test_a_start_message_whose_record_missed_the_lock_is_logged_and_serve_runs_o
     home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig = _rig(home_site, tmp_path, max_parallel=16)
-    rig.settings = rig.settings.model_copy(update={"messages": MessagesSettings()})
+    rig.settings = rig.settings.model_copy(update={"messages": every_message()})
     _ntfy_failed(rig, 1)
     release, hold = _held_elsewhere(rig.store)
     stop = ClockedStop(rig.clock, waits=0)

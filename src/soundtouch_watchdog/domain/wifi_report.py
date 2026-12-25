@@ -553,6 +553,27 @@ class DayRow:
         counts = {HourState.OFF_WIFI: self.off_wifi, HourState.CHECK_FAILED: self.check_failed}
         return frozenset(state for state, samples in counts.items() if samples)
 
+    @property
+    def trouble(self) -> HourState | None:
+        """What went wrong that day, the worst of it; ``None`` when only its signal is left to judge."""
+        if self.lost:
+            return HourState.LOST
+        if self.silent_for_long:
+            return HourState.SILENT
+        if self.mostly_unknown:
+            return self.most_unknown_by
+        return HourState.OFF_WIFI if self.off_wifi_for_long else None
+
+    def fine(self, limits: SignalLimits) -> bool:
+        """Whether nothing went wrong and the signal was known and not weak: the badge ``OK``.
+
+        Args:
+            limits: The signal levels' limits.
+        """
+        if self.trouble is not None or self.median_dbm is None:
+            return False
+        return limits.level(self.median_dbm) not in (SignalLevel.WEAK, SignalLevel.VERY_WEAK)
+
     def remarks(self) -> tuple[str, ...]:
         """What "lost" and "slow" leave out, in words; nothing for a day that went well."""
         told = [("not on Wi-Fi", self.time.off_wifi)]
@@ -686,6 +707,14 @@ class WifiReport:
     def none_measured(self) -> bool:
         """Whether every speaker in the report has left the Wi-Fi set."""
         return bool(self.speakers) and not self.measured
+
+    @property
+    def tells_of_trouble(self) -> bool:
+        """Whether any speaker still measured was not fine on that day, or no speaker was sampled at all.
+
+        Speakers that left the Wi-Fi set are no trouble, not even when every one of them has.
+        """
+        return not self.speakers or any(not speaker.last_day.fine(self.limits) for speaker in self.measured)
 
     def has(self, state: HourState) -> bool:
         """Whether an hour of the days covered held a sample of this state.

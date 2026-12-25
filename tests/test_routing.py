@@ -304,7 +304,7 @@ CORRUPT = CorruptReport(moved_to="/s/state.json.corrupt", found_at=3600)
 def test_a_start_message_without_the_corrupt_line_still_says_why_the_gap_is_unknown() -> None:
     start = Start(started_at=7200, last_pass_at=None, state_read=True, corrupt=CORRUPT)
     off = NotifierSwitches(parts=frozenset(MessagePart) - {MessagePart.CORRUPT_STATE})
-    routed = route_start(off, start=start, site="home", tz=UTC)
+    routed = route_start(off, start=start, outage_s=3600, site="home", tz=UTC)
     assert routed.message is not None
     assert "its state file was corrupt" in routed.message.body  # the gap line
     assert "moved aside" not in routed.message.body  # the corrupt line
@@ -315,7 +315,7 @@ def test_a_start_message_without_the_corrupt_line_still_says_why_the_gap_is_unkn
 def test_the_corrupt_notice_alone_when_start_is_off() -> None:
     start = Start(started_at=7200, last_pass_at=None, state_read=True, corrupt=CORRUPT)
     off = NotifierSwitches(parts=frozenset(MessagePart) - {MessagePart.START})
-    routed = route_start(off, start=start, site="home", tz=UTC)
+    routed = route_start(off, start=start, outage_s=3600, site="home", tz=UTC)
     assert routed.message is not None
     assert "moved aside" in routed.message.body
     assert routed.corrupt is True
@@ -324,7 +324,7 @@ def test_the_corrupt_notice_alone_when_start_is_off() -> None:
 def test_no_start_message_when_neither_is_carried() -> None:
     start = Start(started_at=7200, last_pass_at=3600, state_read=True, corrupt=None)
     off = NotifierSwitches(parts=frozenset(MessagePart) - {MessagePart.START})
-    assert route_start(off, start=start, site="home", tz=UTC).message is None
+    assert route_start(off, start=start, outage_s=3600, site="home", tz=UTC).message is None
 
 
 def test_a_notifier_with_every_switch_off_is_never_sent_anything_on_any_path() -> None:
@@ -336,7 +336,7 @@ def test_a_notifier_with_every_switch_off_is_never_sent_anything_on_any_path() -
     notes = SelfNotes(corrupt=CORRUPT, recovered=True, failed_in_a_row=4)
     noted = with_routed_notes(digest, switches=silent, notes=notes, site="home", tz=UTC)
     start = Start(started_at=7200, last_pass_at=None, state_read=True, corrupt=CORRUPT)
-    started = route_start(silent, start=start, site="home", tz=UTC)
+    started = route_start(silent, start=start, outage_s=3600, site="home", tz=UTC)
     repaired = with_routed_repairs(digest, switches=silent, reports=_REPORTS, site="home", tz=UTC)
     assert (digest.message, noted.message, started.message, repaired.message) == (None, None, None, None)
     assert (noted.corrupt, noted.recovered, started.corrupt, repaired.clock_repairs) == (False, False, False, ())

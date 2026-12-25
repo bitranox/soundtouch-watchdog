@@ -18,6 +18,8 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from message_levels import every_message
+
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
     Intervals,
@@ -106,6 +108,7 @@ def _settings(tmp_path: Path, *, wifi: bool = False) -> WatchdogSettings:
         clock_tolerance_s=30 * 86_400,
         intervals=Intervals(site_pass_s=600, station_pass_s=86_400, pass_deadline_s=300),
         alerts=AlertSettings(site="home", timezone="UTC", min_interval_s=0),
+        messages=every_message(),
         state=StateSettings(directory=str(tmp_path / "state")),
         wifi=WifiSettings(enabled=wifi),
     )

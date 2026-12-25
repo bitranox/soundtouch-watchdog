@@ -485,14 +485,16 @@ def _due(outcome: PassOutcome, carried: Carried, *, wifi_report: bool) -> DuePar
     )
 
 
-def _warn_unsent(noun: str, extra_key: str, unsent: list[str]) -> None:
-    # One warning per report kind a pass settled without a message; nothing when it had none.
+def _log_unsent(noun: str, extra_key: str, unsent: list[str], *, carried: bool) -> None:
+    # One line per report kind a pass settled without a message; nothing when it had none.
     if not unsent:
         return
-    logger.warning(
-        "pass: %d %s report(s) settled unsent; no notifier carries repairs: %s",
+    logger.log(
+        logging.INFO if carried else logging.WARNING,
+        "pass: %d %s report(s) settled unsent; %s: %s",
         len(unsent),
         noun,
+        "it worked, and repairs is on_error" if carried else "no notifier carries repairs",
         "; ".join(unsent),
         extra={extra_key: unsent},
     )
@@ -954,7 +956,9 @@ class ServeLoop:
             repair_modes=self._config.repair_modes,
         )
         routed = {
-            name: route_start(switches, start=start, site=passes.site, tz=passes.tz)
+            name: route_start(
+                switches, start=start, outage_s=passes.routing.start_outage_s, site=passes.site, tz=passes.tz
+            )
             for name, switches in passes.routing.by_notifier.items()
         }
         gated = self._gate(routed, kind=FloorKind.START)
@@ -999,16 +1003,30 @@ class ServeLoop:
             )
 
     def _log_uncarried_repairs(self, outcome: PassOutcome) -> None:
-        # A report no notifier carries is settled without a message, so the log is the only place
-        # left that says the repair happened.
-        if self._config.passes.routing.carriers(MessagePart.REPAIRS):
-            return
-        clock = [f"{r.device_id} at {r.record.at}: {r.record.result.value}" for r in outcome.clock_reports]
-        _warn_unsent("clock repair", "clock_reports_unsent", clock)
-        account = [f"account {r.shown} at {r.record.at}: {r.record.result.value}" for r in outcome.account_reports]
-        _warn_unsent("preset repair", "account_reports_unsent", account)
-        wedge = [f"{r.device_id} at {r.record.at}: {r.record.result.value}" for r in outcome.wedge_reports]
-        _warn_unsent("wedge repair", "wedge_reports_unsent", wedge)
+        # A report no notifier is sent is settled without a message, so the log is the only place
+        # left that says the repair happened: a warning when none carries repairs, no more than a
+        # note when each is told of failed ones only.
+        sent = outcome.routed.values()
+        told = {key for r in sent for key in (*r.clock_repairs, *r.account_repairs, *r.wedge_repairs)}
+        carried = bool(self._config.passes.routing.carriers(MessagePart.REPAIRS))
+        clock = [
+            f"{r.device_id} at {r.record.at}: {r.record.result.value}"
+            for r in outcome.clock_reports
+            if r.key not in told
+        ]
+        _log_unsent("clock repair", "clock_reports_unsent", clock, carried=carried)
+        account = [
+            f"account {r.shown} at {r.record.at}: {r.record.result.value}"
+            for r in outcome.account_reports
+            if r.key not in told
+        ]
+        _log_unsent("preset repair", "account_reports_unsent", account, carried=carried)
+        wedge = [
+            f"{r.device_id} at {r.record.at}: {r.record.result.value}"
+            for r in outcome.wedge_reports
+            if r.key not in told
+        ]
+        _log_unsent("wedge repair", "wedge_reports_unsent", wedge, carried=carried)
 
     def _record_start(self, sent: SendRecord, guard: PassGuard) -> None:
         # The start message's outcomes teach the notifier health as a pass's do: the first start
@@ -1170,7 +1188,18 @@ class ServeLoop:
         if due.day is None or not offered_to:
             return WifiOwed(due=due, after=after)
         self._for_delivery(guard)
-        return WifiOwed(due=due, report=reporter.report(due.day), offered_to=offered_to, after=after)
+        report = reporter.report(due.day)
+        if report is not None and not self._config.passes.routing.wants_wifi_report(report):
+            # Every speaker was fine and nobody asked to hear that: the day is over like a sent one.
+            reporter.made()
+            reporter.delivered(due.day)
+            logger.info(
+                "pass: the Wi-Fi report for %s is not sent: nothing was wrong, and wifi_report is on_error",
+                due.day,
+                extra={"wifi_report_quiet_day": due.day.isoformat()},
+            )
+            return WifiOwed(due=ReportDue(settle=due.day), after=after)
+        return WifiOwed(due=due, report=report, offered_to=offered_to, after=after)
 
     def _with_wifi_report(self, routed: Mapping[str, Routed], wifi: WifiOwed) -> tuple[Mapping[str, Routed], WifiOwed]:
         # The messages with the report in them, or with why there is none once that is worth telling.

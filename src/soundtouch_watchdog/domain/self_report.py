@@ -89,6 +89,28 @@ class Start:
     repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
     db_corrupt: CorruptReport | None = None
 
+    def troubled(self, *, outage_s: int) -> bool:
+        """Whether the start tells of something wrong: lost data, an unreadable state or a long gap.
+
+        Args:
+            outage_s: Seconds without a completed pass after which the gap counts as an outage.
+
+        Returns:
+            ``False`` for a restart after a short gap, and for the first start of all, which has
+            no pass to look back on.
+
+        Examples:
+            >>> first = Start(started_at=9000, last_pass_at=None, state_read=True, corrupt=None)
+            >>> first.troubled(outage_s=3600)
+            False
+            >>> from dataclasses import replace
+            >>> [replace(first, last_pass_at=at).troubled(outage_s=3600) for at in (5400, 5399)]
+            [False, True]
+        """
+        if self.corrupt is not None or self.db_corrupt is not None or not self.state_read:
+            return True
+        return self.last_pass_at is not None and self.started_at - self.last_pass_at > outage_s
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class SelfNotes:

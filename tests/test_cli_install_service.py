@@ -17,13 +17,13 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import tomlkit
 from lib_layered_config import Config
+from message_levels import every_message
 
 from soundtouch_watchdog.adapters import cli as cli_mod
 from soundtouch_watchdog.adapters.cli.exit_codes import ExitCode
 from soundtouch_watchdog.adapters.cli.render_self_check import render_self_check_json
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
-    MessagesSettings,
     StateSettings,
     WatchdogSettings,
     serve_config,
@@ -1682,7 +1682,7 @@ def _serve_settings(directory: Path, *, start_message: bool) -> WatchdogSettings
         # The fixtures' clocks are one captured instant.
         clock_tolerance_s=30 * 86_400,
         alerts=AlertSettings(site="home"),
-        messages=MessagesSettings.model_validate({name: {"start": start_message} for name in ("email", "ntfy")}),
+        messages=every_message({name: {"start": start_message} for name in ("email", "ntfy")}),
         state=StateSettings(directory=str(directory)),
     )
 

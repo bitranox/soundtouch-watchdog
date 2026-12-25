@@ -69,10 +69,12 @@ CONFIG.md, "Repair: a wedged speaker (POWER)". Every repair starts as a dry run.
 - When an alert falls due, the watchdog waits five minutes and reads again; if the fault is gone,
   no alert goes out.
 - An open fault is repeated at most every six hours, and you get a recovery message when it clears.
+- Each message has three levels per notifier: always, only when something is wrong (the default), or
+  never. See CONFIG.md, "Messages".
 - With Wi-Fi sampling on (off by default), a daily report shows each speaker's signal, dropouts,
   channels and access points over the last week, as charts in the mail. See CONFIG.md, "Wi-Fi
   sampling".
-- It watches itself: a start message when the service starts (saying how long it was down), an
+- It watches itself: a start message when it was down for more than an hour (saying how long), an
   optional heartbeat ping to a dead-man service such as healthchecks.io, and the `notifier-failing`
   finding when its own alerts cannot be delivered.
 

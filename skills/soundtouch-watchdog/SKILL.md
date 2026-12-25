@@ -179,22 +179,51 @@ smtp_password = "replace-with-your-smtp-password"
   so a service such as healthchecks.io notices when the watchdog stops or cannot alert.
 - ntfy and the heartbeat ignore `HTTPS_PROXY`/`HTTP_PROXY`: a host that reaches the internet only
   through a proxy can alert by email only.
-- Which notifier gets which message: `[watchdog.messages.email]` and `[watchdog.messages.ntfy]`
-  (CONFIG.md, "Messages"). Each notifier gets at most one message an hour
-  (`[watchdog.alerts] min_interval_s`); what the floor holds back is sent later, not lost. The
-  start message has an hourly floor of its own, so a restart does not delay an alert, and
-  neither does the daily Wi-Fi report below.
-- With `[watchdog.wifi] enabled` on, a daily Wi-Fi report goes out by email from `report_at` (07:00
-  local time) on: signal, dropouts, minutes on Wi-Fi without an answer, channels and access points
-  per speaker, the ones in most trouble first. The badges `NO LOGIN`, `CHECK FAILED` and `NO SAMPLES`
-  mean that more than half of the day is unknown (for the first, look at the speaker's ssh login and
-  host key; for the second, at the error under "What happened": `iw` on the speaker, or no ssh program
-  on the host), `NOT ON WI-FI` that the speaker answered while its radio was on no network, `SIGNAL
-  UNKNOWN` that no check of the day named a signal. The report names the day it is about: after an
-  outage, a report sent before `report_at` is about the day before yesterday. A channel's share is one of all
-  the days, so with time off Wi-Fi the shares add up to less than 100%. `wifi report` prints the
-  report for any stored days, as the run user. An access point shown as `..1f` has no name the network
-  gives: add it to `[watchdog.wifi.access_points]` (CONFIG.md, "The daily Wi-Fi report").
+- **By default a message comes only when there is trouble to tell, or its end.** Each message has
+  a level per notifier, in `[watchdog.messages.email]` and `[watchdog.messages.ntfy]`: `"always"`,
+  `"on_error"` (only when it tells of something wrong; the default, but for the Wi-Fi report by
+  ntfy, which is `"never"`) or `"never"`. `true` and `false` mean `"always"` and `"never"`. So by
+  default there is no start message on the very first start or after a stop of an hour or less
+  (`[watchdog.messages] start_outage_s`), no first-pass summary, no report of a repair that
+  worked, and no Wi-Fi report for a day with nothing wrong. Alerts, recoveries, and the reports of
+  failed repairs and of dry runs are sent. A missing start or Wi-Fi mail alone is nothing to fix:
+  `self-check` proves the watchdog (exit 78: `serve` refuses the configuration), `test-alert` the
+  mail path, and `wifi report` prints the report. To get a message each time it is due, set its
+  key to `"always"` (all keys: CONFIG.md, "Messages"):
+
+  ```toml
+  [watchdog.messages.email]
+  start = "always"
+  wifi_report = "always"
+  ```
+
+- Each notifier gets at most one message an hour (`[watchdog.alerts] min_interval_s`); what the
+  floor holds back is sent later, not lost. The start message has an hourly floor of its own, so a
+  restart does not delay an alert, and neither does the daily Wi-Fi report below. A start message
+  held back is named in a later message.
+- With `[watchdog.wifi] enabled` on, a daily Wi-Fi report is made from `report_at` (07:00 local
+  time) on. By default it goes out by email only, and only when a speaker's badge for the day is
+  not `OK`; `wifi_report = "always"` sends it every day. It shows signal, dropouts, minutes on
+  Wi-Fi without an answer, channels and access points per speaker, the ones in most trouble first.
+  The badges `NO LOGIN`, `CHECK FAILED` and `NO SAMPLES` mean that more than half of the day is
+  unknown (for the first, look at the speaker's ssh login and host key; for the second, at the
+  error under "What happened": `iw` on the speaker, or no ssh program on the host), `NOT ON WI-FI`
+  that the speaker answered while its radio was on no network, `SIGNAL UNKNOWN` that no check of
+  the day named a signal. `NOT MEASURED` is a speaker that is on the network cable, excluded, or
+  gone from AfterTouch's device list. It stands last, with the day of its last sample, until that
+  sample is older than the report's days, and never causes the mail: nothing to do, unless the
+  speaker should be on Wi-Fi. The report names the day it is about: after an outage, a report sent
+  before `report_at` is about the day before yesterday. A channel's share is one of all the days,
+  so with time off Wi-Fi the shares add up to less than 100%. `wifi report` prints the report for
+  any stored days, as the run user. An access point shown as `..1f` has no name the network gives:
+  add it to `[watchdog.wifi.access_points]` (CONFIG.md, "The daily Wi-Fi report").
+- The short message "no Wi-Fi report for <day>" goes, with the reason, to the notifiers that get
+  the report, once for that day, when the report still cannot be made an hour after the first try:
+  its samples are locked or damaged, or reading them takes too long. The watchdog keeps trying and
+  sends the report if a later try works; alerts are not affected. Run `wifi report` as the run
+  user to see whether it works by now. One damaged sample keeps every report away until it is
+  older than the report's days (`report_days`, 7), so until then the message comes once a day, for
+  each day's report.
 
 ## Make the first run a good one
 
@@ -206,8 +235,9 @@ the service's copy was read, and nothing about it reached the owner.
 That has two consequences for the first run:
 
 - A speaker that is short against the service's copy alerts on the first pass and gets no
-  last-known-good until it is fixed. The first-pass summary lists what is held so far, until every
-  speaker has one.
+  last-known-good until it is fixed. With `first_pass_summary = "always"` in a notifier's
+  messages table the watchdog sends a summary of what is held so far, until every speaker has one;
+  by default it sends none.
 - **A button gone from BOTH the speaker and the service before the first pass is never seen:**
   the two sides agree, and there is no earlier last-known-good to remember it.
 
@@ -295,7 +325,12 @@ If neither preset repair was live, the watchdog did not put it back.
 All are off by default (`[watchdog.repair] enabled = false`, `dry_run = true`); `kinds` picks
 which (default `["account-short"]`). A dry run reports what it would do and writes nothing. It acts
 only on a fault, so on a healthy site it reports nothing, and that is the result to wait for before
-switching a kind live. `self-check` and the start message name each kind as live or dry run.
+switching a kind live. `self-check` names each kind as live or dry run from the files as they are;
+the running `serve` names what it loaded in the line it logs at its start, such as
+`serve started; repair: account-short dry run, wedged live`. A start message names them too, but a
+restart alone sends none by default. By default a dry run and a repair that failed send a report,
+and a repair that worked sends none (`repairs = "always"` in a notifier's messages table sends every
+one).
 
 One kind alone, here the wedge repair as a dry run:
 
@@ -347,8 +382,8 @@ repair_budget_s = 160
 - With `account-short` listed, repair also needs `[watchdog.repair] speaker_service_url` (the
   service as the SPEAKERS reach it, never loopback) and `alerts.confirm_hold_s` above 0. Each
   preset or POWER kind needs one notifier that carries both its alert and the repair reports: in
-  its `[watchdog.messages.<email or ntfy>]` table, `alerts` and `repairs` on and the kind not in
-  `muted_kinds`. The defaults do.
+  its `[watchdog.messages.<email or ntfy>]` table, neither `alerts` nor `repairs` is `"never"`, and
+  the kind is not in `muted_kinds`. The defaults do.
 - `repair --speaker <device id or address> --dry-run` judges one speaker's account now, as a pass
   would; without `--dry-run` it repairs. A fault no `serve` pass has confirmed yet is refused
   `not-confirmed`: run it after a pass.
@@ -368,7 +403,7 @@ repair_budget_s = 160
 | 1    | it ran and the answer is no: findings (`check`), problems listed (`self-check`, `install-service`), a delivery failed (`test-alert`), not repaired (`repair`), latched again (`repair-reset`), not held (`release-speaker`) |
 | 2    | could not tell: no speaker list, a corrupt or locked state file, or the command itself failed; also a mistyped option                                                                                                       |
 | 70   | a pass ran past its deadline; the service manager restarts `serve`                                                                                                                                                          |
-| 75   | try again later: the name in `repair.speaker_service_url` did not resolve now, or `serve`'s start message reached no notifier                                                                                               |
+| 75   | try again later: the name in `repair.speaker_service_url` did not resolve now, or `serve` sent a start message no notifier took                                                                                             |
 | 78   | configuration, or run as the wrong user: no notifier, an unknown key, a state or lock file another user owns (a `serve` once run as root). Read the line it prints                                                          |
 
 ## Common mistakes

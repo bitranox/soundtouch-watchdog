@@ -22,7 +22,7 @@ that instead.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 from .digest import clean_field, shown_at
 from .mail_document import Note
@@ -38,6 +38,8 @@ if TYPE_CHECKING:
     from .wedge_repair import WedgeRecord
 
 __all__ = ["WedgeRepairKey", "WedgeReport", "mark_wedge_reported", "owed_wedge_reports", "with_wedge_reports"]
+
+_WORKED: Final = frozenset({WedgeResult.HELD, WedgeResult.CLEARED})
 
 
 class WedgeRepairKey(NamedTuple):
@@ -70,6 +72,15 @@ class WedgeReport:
     record: WedgeRecord
     words: LatchWords
     zone: str = ""
+
+    @property
+    def worked(self) -> bool:
+        """Whether the speaker is free again and asleep.
+
+        One woken into playback is not: that latches repair off. A dry run left the fault, and its
+        report is its whole point.
+        """
+        return self.record.result in _WORKED
 
     @property
     def key(self) -> WedgeRepairKey:

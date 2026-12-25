@@ -290,7 +290,7 @@ class WifiReporter:
         return self._built
 
     def delivered(self, day: date) -> None:
-        """Remember that ``day``'s report reached a notifier, and drop it."""
+        """Remember that ``day``'s report reached a notifier or needs none, and drop it."""
         self._told = day
         self._built = None
 

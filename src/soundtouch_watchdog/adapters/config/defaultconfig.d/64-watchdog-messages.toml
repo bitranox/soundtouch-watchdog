@@ -1,63 +1,94 @@
 # ==============================================================================
-# Watchdog messages - which messages each notifier is sent
+# Watchdog messages - which messages each notifier is sent, and when
 # ==============================================================================
 #
-# One table per notifier. A switch turned off leaves that part out of that notifier's message
-# only; the other notifier still gets it. When no notifier carries a part, it is settled at once:
-# the pass's log line counts the recoveries settled that way, and a corrupt notice no notifier
+# One table per notifier, one level per message:
+#   "always"    sent whenever it is due
+#   "on_error"  sent only when it tells of something wrong (the default); each key below says what
+#               that means for it
+#   "never"     not sent to this notifier
+# true and false still work and mean "always" and "never".
+#
+# A message kept from one notifier still goes to the other. What no notifier is sent is settled at
+# once: the pass's log line counts the recoveries settled that way, and a corrupt notice no notifier
 # carries is logged as a warning. An alert kind no notifier carries is still found and logged
-# but never held, alerted or recovered. test-alert ignores these switches.
+# but never held, alerted or recovered. test-alert ignores these levels.
 #
-# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__MESSAGES__EMAIL__RECOVERIES=false
-# .env: WATCHDOG__MESSAGES__EMAIL__RECOVERIES=false
+# Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__MESSAGES__EMAIL__RECOVERIES=never
+# .env: WATCHDOG__MESSAGES__EMAIL__RECOVERIES=never
 #
+[watchdog.messages]
+# Purpose: With start at "on_error", the start message is sent when no pass completed for longer
+#          than this many seconds. A gap self-check would not call stale yet (intervals.
+#          stale_after_site_intervals times intervals.site_pass_s) never counts as an outage.
+# Type: integer, 60..604800
+start_outage_s = 3600
+
+# Purpose: For a script of your own that updates the watchdog and mails the result: the watchdog
+#          sends no such message itself. The script reads this level with
+#          `soundtouch-watchdog config --format json --section watchdog.messages`.
+#          on_error: only an update that failed or was rolled back.
+# Type: "always", "on_error" or "never"
+updates = "on_error"
+
 [watchdog.messages.email]
 # Purpose: On serve's start, say how long the watchdog was not running. serve exits 75 when no
-#          notifier it sent the start message to took it; with start off everywhere, no start
-#          message is sent; a corrupt state is still reported where corrupt_state is on, and
-#          serve exits 75 when no notifier it was sent to took it.
-# Type: boolean
-start = true
+#          notifier it sent the start message to took it. on_error: only after an outage
+#          (start_outage_s above), when the state could not be read, or when the state file or
+#          the Wi-Fi sample database was damaged. With start = "never" a damaged file is still
+#          reported where corrupt_state is on.
+# Type: "always", "on_error" or "never"
+start = "on_error"
 
-# Purpose: A corrupt state file was moved aside and every last-known-good is taken anew
-# Type: boolean
-corrupt_state = true
+# Purpose: A corrupt state file was moved aside and every last-known-good is taken anew.
+#          Always an error, so on_error is the same as always.
+# Type: "always", "on_error" or "never"
+corrupt_state = "on_error"
 
-# Purpose: Faults that passed their threshold and confirm hold
-# Type: boolean
-alerts = true
+# Purpose: Faults that passed their threshold and confirm hold. on_error is the same as always.
+# Type: "always", "on_error" or "never"
+alerts = "on_error"
 
-# Purpose: An alerted fault has cleared; sent only where its alert would be sent
-# Type: boolean
-recoveries = true
+# Purpose: An alerted fault has cleared; sent only where its alert would be sent.
+#          on_error is the same as always.
+# Type: "always", "on_error" or "never"
+recoveries = "on_error"
 
-# Purpose: Until every speaker has a last-known-good, what is held so far
-# Type: boolean
-first_pass_summary = true
+# Purpose: Until every speaker has a last-known-good, what is held so far. It never tells of
+#          an error, so on_error is the same as never.
+# Type: "always", "on_error" or "never"
+first_pass_summary = "on_error"
 
-# Purpose: Several passes in a row failed (the watchdog itself is in trouble)
-# Type: boolean
-failing_passes = true
+# Purpose: Several passes in a row failed (the watchdog itself is in trouble).
+#          on_error is the same as always.
+# Type: "always", "on_error" or "never"
+failing_passes = "on_error"
 
-# Purpose: Passes complete again after that report; sent only where the report would be sent
-# Type: boolean
-passes_complete_again = true
+# Purpose: Passes complete again after that report; sent only where the report would be sent.
+#          on_error is the same as always.
+# Type: "always", "on_error" or "never"
+passes_complete_again = "on_error"
 
 # Purpose: Every clock repair result, dry runs included: the speaker, its clock before and
 #          after, each time source tried with its exit code, the result and when it may be tried
-#          again. A report stays owed until a notifier that carries it takes it; with repairs off
-#          everywhere it is settled at once and logged as a warning. While the clock repair is off,
+#          again; the preset and POWER repairs' results too. on_error: not the ones that worked.
+#          A dry run's report is sent, since it repaired nothing. A report stays owed until a
+#          notifier it goes to takes it; with repairs "never" everywhere it is settled at once and
+#          logged as a warning. While the clock repair is off,
 #          this switch alone does not count: a notifier with every other switch off is silent.
-# Type: boolean
-repairs = true
+# Type: "always", "on_error" or "never"
+repairs = "on_error"
 
 # Purpose: The daily report on the Wi-Fi speakers' link (signal, dropouts, access points), owed
-#          from [watchdog.wifi] report_at, or why it could not be made. The report stays owed until
+#          from [watchdog.wifi] report_at, or why it could not be made. on_error: only
+#          when a speaker was not fine on that day (a dropout, a weak or unknown signal, long without
+#          an answer or off the Wi-Fi, or too little measured), or when it could not be made. The
+#          report stays owed until
 #          a notifier that carries it takes it.
 #          Nothing is owed while [watchdog.wifi] enabled is false, and then this switch alone does
 #          not count: a notifier with every other switch off is silent.
-# Type: boolean
-wifi_report = true
+# Type: "always", "on_error" or "never"
+wifi_report = "on_error"
 
 # Purpose: Alert kinds this notifier never sends, nor their recoveries. notifier-failing is
 #          reported through the OTHER notifiers; muting it on the only working one silences it.
@@ -66,15 +97,15 @@ wifi_report = true
 muted_kinds = []
 
 [watchdog.messages.ntfy]
-# The same switches for ntfy; see [watchdog.messages.email] above. The daily Wi-Fi report is off
+# The same levels for ntfy; see [watchdog.messages.email] above. The daily Wi-Fi report is off
 # here: its text is far longer than a push message.
-start = true
-corrupt_state = true
-alerts = true
-recoveries = true
-first_pass_summary = true
-failing_passes = true
-passes_complete_again = true
-repairs = true
-wifi_report = false
+start = "on_error"
+corrupt_state = "on_error"
+alerts = "on_error"
+recoveries = "on_error"
+first_pass_summary = "on_error"
+failing_passes = "on_error"
+passes_complete_again = "on_error"
+repairs = "on_error"
+wifi_report = "never"
 muted_kinds = []

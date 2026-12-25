@@ -18,13 +18,12 @@ from email.parser import BytesParser
 from typing import IO, TYPE_CHECKING, Any
 
 import pytest
-from wifi_samples import SPEAKER, StoredSamples, reading
+from message_levels import every_message
+from wifi_samples import SPEAKER, StoredSamples, filled, lost, reading
 
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
     Intervals,
-    MessagesSettings,
-    NtfyMessageSwitchSettings,
     StateSettings,
     Thresholds,
     WatchdogSettings,
@@ -66,6 +65,7 @@ if TYPE_CHECKING:
     from soundtouch_watchdog.application.ports import Notifier
     from soundtouch_watchdog.application.state import StoredState
     from soundtouch_watchdog.domain.digest import Message
+    from soundtouch_watchdog.domain.wifi_report import Reading
 
 pytestmark = pytest.mark.os_agnostic
 
@@ -164,6 +164,7 @@ def _no_exit(code: int) -> None:
 def _rig(
     site: FakeSite, tmp_path: Path, *, at: int, min_interval_s: int = 0, pass_s: int = HOUR, **changed: Any
 ) -> Rig:
+    changed.setdefault("messages", every_message())
     settings = WatchdogSettings(
         service_url="http://192.0.2.10:8000",
         clock_tolerance_s=30 * 86_400,
@@ -253,14 +254,14 @@ def test_a_site_that_ran_without_sampling_gets_its_first_report_the_morning_afte
     assert rig.hours == ["29 07", "30 07"]
 
 
-class _FullDiskAfterTheReport(FileStateStore):
-    """The real store on a disk that is full for the first ``fails`` saves after the report went out."""
+class _FullDiskOnceRead(FileStateStore):
+    """The real store on a disk that is full for the first ``fails`` saves after the report was read and dealt with."""
 
     rig: Rig
     fails: int = 2
 
     def save(self, state: StoredState) -> None:
-        if self.rig.reports and self.fails:
+        if self.rig.samples.opened and self.fails:
             self.fails -= 1
             raise OSError(errno.ENOSPC, "No space left on device")
         super().save(state)
@@ -269,7 +270,7 @@ class _FullDiskAfterTheReport(FileStateStore):
 def test_a_report_whose_day_could_not_be_saved_is_not_sent_again(home_site: FakeSite, tmp_path: Path) -> None:
     rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7))
     rig.keep(wifi_reported_day=date(2026, 9, 26))
-    disk = _FullDiskAfterTheReport(rig.store.path, clock=rig.clock, create=True)
+    disk = _FullDiskOnceRead(rig.store.path, clock=rig.clock, create=True)
     disk.rig = rig
     rig.store = disk
     rig.run(passes=5)
@@ -280,12 +281,96 @@ def test_a_report_whose_day_could_not_be_saved_is_not_sent_again(home_site: Fake
 
 
 def test_a_report_no_notifier_carries_is_not_built_and_no_day_is_kept(home_site: FakeSite, tmp_path: Path) -> None:
-    switched_off = MessagesSettings.model_validate({"email": {"wifi_report": False}})
+    switched_off = every_message({"email": {"wifi_report": False}})
     rig = _rig(home_site, tmp_path, at=_utc(TODAY, 6), messages=switched_off)
     rig.run(passes=30)
     assert rig.reports == []
     assert rig.samples.opened == 0
     assert rig.stored().wifi_reported_day is None
+
+
+def test_on_error_a_day_with_nothing_wrong_is_settled_unsent_after_one_read(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    quiet = every_message({"email": {"wifi_report": "on_error"}})
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 6), messages=quiet)
+    rig.samples.speakers = {SPEAKER: _all_day()}
+    with caplog.at_level(logging.INFO):
+        rig.run(passes=5)
+    assert rig.reports == []
+    assert rig.samples.opened == 1
+    assert rig.stored().wifi_reported_day == YESTERDAY
+    said = [r.getMessage() for r in caplog.records if "is not sent: nothing was wrong" in r.getMessage()]
+    assert said == ["pass: the Wi-Fi report for 2026-09-27 is not sent: nothing was wrong, and wifi_report is on_error"]
+
+
+def _quiet_rig(site: FakeSite, tmp_path: Path, *, at: int, pass_s: int = HOUR) -> Rig:
+    levels = every_message({"email": {"wifi_report": "on_error"}})
+    rig = _rig(site, tmp_path, at=at, pass_s=pass_s, messages=levels)
+    rig.samples.speakers = {SPEAKER: _all_day()}
+    return rig
+
+
+def test_a_quiet_day_is_recorded_by_the_pass_that_judged_it(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _quiet_rig(home_site, tmp_path, at=_utc(TODAY, 6))
+    rig.run(passes=2)
+    assert rig.stored().wifi_reported_day == YESTERDAY
+
+
+def test_a_quiet_day_that_could_not_be_recorded_is_judged_once(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = _quiet_rig(home_site, tmp_path, at=_utc(TODAY, 6))
+    disk = _FullDiskOnceRead(rig.store.path, clock=rig.clock, create=True)
+    disk.rig = rig
+    rig.store = disk
+    with caplog.at_level(logging.INFO):
+        rig.run(passes=6)
+    assert disk.fails == 0
+    assert sum("is not sent: nothing was wrong" in r.getMessage() for r in caplog.records) == 1
+    assert rig.stored().wifi_reported_day == YESTERDAY
+
+
+def test_a_quiet_day_ends_the_wait_the_failed_tries_before_it_began(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _quiet_rig(home_site, tmp_path, at=_utc(TODAY, 7), pass_s=600)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+
+    def readable_only_from_half_past_seven_on_the_first_day() -> None:
+        readable = _utc(TODAY, 7) + 1800 <= rig.clock.now() < _utc(TODAY, 23)
+        rig.samples.refuses = None if readable else WifiStoreError("database is locked", fault=StoreFault.BUSY)
+
+    rig.samples.on_open = readable_only_from_half_past_seven_on_the_first_day
+    # The waiting alert makes some passes shorter than ten minutes, so the clock says how far they got.
+    rig.run(passes=6 * 48)
+    assert _utc(TODAY, 9) + 24 * HOUR < rig.clock.now() < _utc(TODAY, 7) + 48 * HOUR
+    assert rig.stored().wifi_reported_day == YESTERDAY
+    # An hour of its own on the next day, instead of a note with the first failed try.
+    assert _notes(rig) == ["29 08:00"]
+
+
+def test_on_error_a_day_with_a_dropout_is_sent(home_site: FakeSite, tmp_path: Path) -> None:
+    quiet = every_message({"email": {"wifi_report": "on_error"}})
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 6), messages=quiet)
+    rig.samples.speakers = {SPEAKER: _all_day(lost(_utc(YESTERDAY, 9)))}
+    rig.run(passes=5)
+    assert rig.hours == ["28 07"]
+
+
+def test_a_quiet_day_one_notifier_wants_anyway_goes_to_that_one_only(home_site: FakeSite, tmp_path: Path) -> None:
+    levels = every_message({"email": {"wifi_report": "always"}, "ntfy": {"wifi_report": "on_error"}})
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 6), messages=levels)
+    rig.samples.speakers = {SPEAKER: _all_day()}
+    ntfy = SpyNotifier("ntfy")
+    rig.run(passes=5, others=(ntfy,))
+    assert rig.hours == ["28 07"]
+    assert not [m for m in ntfy.sent if "Wi-Fi 20" in m.subject]
+    assert rig.stored().wifi_reported_day == YESTERDAY
+
+
+def _all_day(*trouble: Reading) -> list[Reading]:
+    """A good sample every minute of yesterday, a day longer on both sides for the zone, with ``trouble`` in it."""
+    readings = [reading(_utc(YESTERDAY, 8)), *trouble]
+    return list(filled(readings, last=TODAY, days=3))
 
 
 def test_the_report_neither_waits_for_the_message_an_hour_before_it_nor_holds_the_next_one(
@@ -472,7 +557,7 @@ class _Relay:
 
 
 #: ntfy leaves the report out unless its switch is on.
-BOTH_CARRY = MessagesSettings(ntfy=NtfyMessageSwitchSettings(wifi_report=True))
+BOTH_CARRY = every_message({"ntfy": {"wifi_report": True}})
 
 
 def _alerting_at_once(rig: Rig) -> Rig:

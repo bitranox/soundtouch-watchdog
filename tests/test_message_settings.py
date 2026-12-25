@@ -17,12 +17,62 @@ def _refused(section: dict[str, object]) -> tuple[str, ...]:
     return rejection_problems(caught.value, section="watchdog")
 
 
-def test_every_switch_is_on_by_default_but_ntfys_wifi_report() -> None:
+def test_every_message_is_sent_on_an_error_only_by_default_and_ntfys_wifi_report_never() -> None:
     routing = message_routing(WatchdogSettings(), notifiers=("email", "ntfy"))
+    on_error = frozenset(MessagePart) - {MessagePart.BASELINE_SUMMARY}
     # The clock repair and the sampling are off by default, so their reports count for nothing yet.
-    email = NotifierSwitches(repair_on=False, wifi_on=False)
-    ntfy = NotifierSwitches(parts=frozenset(MessagePart) - {MessagePart.WIFI_REPORT}, repair_on=False, wifi_on=False)
+    email = NotifierSwitches(parts=on_error, on_error=on_error, repair_on=False, wifi_on=False)
+    without = on_error - {MessagePart.WIFI_REPORT}
+    ntfy = NotifierSwitches(parts=without, on_error=without, repair_on=False, wifi_on=False)
     assert routing.by_notifier == {"email": email, "ntfy": ntfy}
+
+
+@pytest.mark.parametrize(
+    ("said", "level"),
+    [
+        (True, "always"),
+        (False, "never"),
+        # What an environment variable or a .env line brings.
+        ("true", "always"),
+        ("False", "never"),
+        ("always", "always"),
+        ("on_error", "on_error"),
+        (" Never ", "never"),
+    ],
+)
+def test_a_level_is_one_of_three_words_and_true_and_false_still_work(said: object, level: str) -> None:
+    settings = WatchdogSettings.model_validate({"messages": {"ntfy": {"wifi_report": said, "start": said}}})
+    assert (settings.messages.ntfy.wifi_report.value, settings.messages.ntfy.start.value) == (level, level)
+
+
+@pytest.mark.parametrize("said", ["sometimes", "", 1, 0, None])
+def test_any_other_level_is_refused_by_its_key_naming_the_three(said: object) -> None:
+    [line] = _refused({"messages": {"email": {"start": said}}})
+    assert line.startswith("watchdog.messages.email.start:")
+    assert all(word in line for word in ("always", "on_error", "never"))
+
+
+@pytest.mark.parametrize(
+    ("start_outage_s", "site_pass_s", "outage_s"),
+    [(3600, 600, 3600), (7200, 600, 7200), (3600, 7200, 14_400)],
+    ids=["shipped", "longer", "passes-far-apart"],
+)
+def test_an_outage_is_never_shorter_than_what_self_check_calls_stale(
+    start_outage_s: int, site_pass_s: int, outage_s: int
+) -> None:
+    settings = WatchdogSettings.model_validate(
+        {"messages": {"start_outage_s": start_outage_s}, "intervals": {"site_pass_s": site_pass_s}}
+    )
+    assert message_routing(settings, notifiers=("email",)).start_outage_s == outage_s
+
+
+@pytest.mark.parametrize(
+    ("section", "level"), [({}, "on_error"), ({"updates": True}, "always"), ({"updates": "never"}, "never")]
+)
+def test_the_level_for_an_update_script_is_read_and_reaches_no_notifier(section: dict[str, object], level: str) -> None:
+    settings = WatchdogSettings.model_validate({"messages": section})
+    assert settings.messages.updates == level
+    assert message_routing(settings, notifiers=("email",)) == message_routing(WatchdogSettings(), notifiers=("email",))
 
 
 @pytest.mark.parametrize("section", [{}, {"alerts": True}], ids=["no-table", "a-table-without-the-key"])
@@ -48,7 +98,8 @@ def test_a_switch_turned_off_reaches_only_its_notifier() -> None:
 def test_each_key_switches_its_own_part(part: MessagePart) -> None:
     settings = WatchdogSettings.model_validate({"messages": {"email": {part.value: False}}})
     switches = message_routing(settings, notifiers=("email",)).by_notifier["email"]
-    assert switches.parts == frozenset(MessagePart) - {part}
+    shipped = message_routing(WatchdogSettings(), notifiers=("email",)).by_notifier["email"]
+    assert switches.parts == shipped.parts - {part}
 
 
 def test_muted_kinds_are_read_by_their_value() -> None:

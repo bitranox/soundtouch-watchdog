@@ -134,35 +134,35 @@ def cli_install_service(
     Before the start, what it reports about earlier passes (stale, failing passes, a failing
     notifier, an unreported corrupt state) is shown but does not stop the install, since serve
     clears it once it runs: its first completed pass ends staleness and a failing streak, its start
-    reports a corrupt state where corrupt_state is on (with it off everywhere the corrupt notice is
-    settled and logged as a warning), and a notifier's failing streak ends with the first message
-    delivered through it (a notifier carrying only rare parts ends it only when such a part is
-    delivered, and one with every switch off has its streak dropped) - the start message (sent to
-    each notifier whose [watchdog.messages.<notifier>] start switch is on, a corrupt state to each
-    whose corrupt_state switch is on; serve exits 75 when none it was sent to took it) or any
-    message a pass sends; with start off and nothing for a pass to send, a notifier fixed since
-    still reports failing after the first pass. After the start nothing counts before a pass has run
-    since the start: one that completed, or the first of a streak of failing passes that began after
-    the start (a streak that began before the start and still runs is judged as earlier passes'
-    until a pass completes); the command also asks systemd whether the unit runs (or restarted).
-    Until such a pass, the command ends with "installed, not yet run (first pass pending)", and a
-    serve that fails after it ended (a start message no notifier took, minutes later) is not seen.
-    After such a pass, two problems the check before the start already reported stood before the
-    install: a notifier that keeps failing (the same notifier), and a corrupt state file no
-    message has reported yet (the same file). They are shown as "stood before" and do not fail
-    the install. So a release that breaks a notifier already failing before it is verified too:
-    both versions fail to deliver through it. Where a failing notifier carries the start message
-    (its start switch, on by default) and no notifier delivers, serve cannot run at all (its start
-    message reaches no notifier), so the install still fails there; where every notifier has start
-    off, serve sends no start message and runs, so a lone notifier, or every notifier, failing
-    before and after stands before too, and the install is verified though no notifier delivers.
-    A Wi-Fi sample database serve's start moved aside, whose notice no message has delivered yet
-    (db-corrupt-not-reported), is shown and never fails the install, before or after the start:
-    a rollback cannot repair the database. Every other problem fails the install, also a notifier
-    failing since the start, another corrupt file, a self-check too old to name the notifier, and a
-    first install.
-    --wait SECONDS keeps checking, self-check and systemd, until self-check reports nothing after a
-    pass since the start but what stood before the install.
+    reports a corrupt state where corrupt_state is not never (with never everywhere the corrupt
+    notice is settled and logged as a warning), and a notifier's failing streak ends with the first
+    message delivered through it (a notifier carrying only rare parts ends it only when such a part
+    is delivered, and one with every message at never has its streak dropped) - the start message
+    (sent to each notifier whose [watchdog.messages.<notifier>] start is always, or on_error after
+    an outage, a corrupt state to each whose corrupt_state is not never; serve exits 75 when none it
+    was sent to took it) or any message a pass sends; with no start message due, as after a short
+    stop by default, and nothing for a pass to send, a notifier fixed since still reports failing
+    after the first pass. After the start nothing counts before a pass has run since the start: one
+    that completed, or the first of a streak of failing passes that began after the start (a streak
+    that began before the start and still runs is judged as earlier passes' until a pass completes);
+    the command also asks systemd whether the unit runs (or restarted). Until such a pass, the
+    command ends with "installed, not yet run (first pass pending)", and a serve that fails after it
+    ended (a start message no notifier took, minutes later) is not seen. After such a pass, two
+    problems the check before the start already reported stood before the install: a notifier that
+    keeps failing (the same notifier), and a corrupt state file no message has reported yet (the
+    same file). They are shown as "stood before" and do not fail the install. So a release that
+    breaks a notifier already failing before it is verified too: both versions fail to deliver
+    through it. Where a start message goes to a failing notifier and no notifier delivers, serve
+    cannot run at all (its start message reaches no notifier), so the install still fails there;
+    where none is due (start at never, or at on_error after a short stop), serve runs, so a lone
+    notifier, or every notifier, failing before and after stands before too, and the install is
+    verified though no notifier delivers. A Wi-Fi sample database serve's start moved aside, whose
+    notice no message has delivered yet (db-corrupt-not-reported), is shown and never fails the
+    install, before or after the start: a rollback cannot repair the database. Every other problem
+    fails the install, also a notifier failing since the start, another corrupt file, a self-check
+    too old to name the notifier, and a first install. --wait SECONDS keeps checking, self-check and
+    systemd, until self-check reports nothing after a pass since the start but what stood before the
+    install.
 
     The stop timeout is the longest stop of serve under the configuration serve sees (as
     self-check computes it as the run user) plus a margin, for the larger of the site

@@ -296,7 +296,7 @@ def test_a_held_back_note_heads_the_watchdog_card_of_the_message_it_rides_ahead_
     assert held < recovered
     assert [card.title for card in page.cards[1:]] == ["Site", "Kitchen", "Hall"]
     assert page.preview.endswith("passes complete again - 1 message held back - site home")
-    assert "switch them off in [watchdog.messages.email]: alerts, recoveries, passes_complete_again." in page.outside
+    assert "set them to never in [watchdog.messages.email]: alerts, recoveries, passes_complete_again." in page.outside
 
 
 def test_a_repair_goes_into_its_speaker_s_card_and_a_speaker_with_only_a_repair_gets_its_own() -> None:
@@ -582,7 +582,7 @@ def test_a_recovery_with_no_time_says_no_none_and_no_dangling_at() -> None:
 def test_the_footer_names_the_host_the_version_and_the_switches_of_the_parts_in_the_mail() -> None:
     page = _page(_digest())
     assert "soundtouch-watchdog 9.9.9 on pi." in page.outside
-    assert "switch them off in [watchdog.messages.email]: alerts, recoveries." in page.outside
+    assert "set them to never in [watchdog.messages.email]: alerts, recoveries." in page.outside
 
 
 def test_the_page_fetches_nothing_and_keeps_outlook_on_a_fixed_600_px_column() -> None:

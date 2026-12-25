@@ -13,11 +13,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from filelock import FileLock, Timeout
+from message_levels import every_message
 
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
     Intervals,
-    MessagesSettings,
     StateSettings,
     WatchdogSettings,
     serve_config,
@@ -114,7 +114,7 @@ def _rig(site: FakeSite, tmp_path: Path, messages: dict[str, dict[str, bool]]) -
         clock_tolerance_s=30 * 86_400,
         intervals=Intervals(site_pass_s=600, station_pass_s=86_400, pass_deadline_s=300),
         alerts=AlertSettings(site="home", timezone="UTC", min_interval_s=0),
-        messages=MessagesSettings.model_validate(messages),
+        messages=every_message(messages),
         state=StateSettings(directory=str(tmp_path / "state")),
     )
     clock = FakeClock(NOW)
