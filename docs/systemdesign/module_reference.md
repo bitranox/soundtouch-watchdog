@@ -162,7 +162,8 @@ graph LR
   in its place (`ReportNotMade`), once per report day, by the same switch and the same exemption from
   the hourly floor; it settles nothing. **Why:** the report comes even when all is well, so its absence
   without a word looks like a dead watchdog, while a database locked for a moment is not worth a
-  message. **Trade-off:** that it was told is kept in memory only, so a restart can repeat it.
+  message. **Trade-off:** that it was told is kept in memory only, so a restart can repeat it, and a `serve` that
+  restarts more often than hourly never tells it.
 - **Decision:** the report tells a speaker outside the Wi-Fi set (`SpeakerReport.left`) after all
   others and leaves it out of the subject and the preview. **Why:** its missing samples are the
   owner's doing, not trouble, while one that is only off is still in the set. **Trade-off:** one

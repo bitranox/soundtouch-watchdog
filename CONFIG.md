@@ -757,7 +757,7 @@ no effect. The shipped file is `64-watchdog-messages.toml`.
 | `failing_passes`        | boolean | Several passes in a row failed (the watchdog itself is in trouble)                                                                                                                                  |
 | `passes_complete_again` | boolean | Passes complete again after that report                                                                                                                                                             |
 | `repairs`               | boolean | Every clock repair result, dry runs included (see "Repair: the speaker clock")                                                                                                                      |
-| `wifi_report`           | boolean | The daily Wi-Fi report, while `[watchdog.wifi] enabled` is on (see "Wi-Fi sampling"); `false` for ntfy                                                                                              |
+| `wifi_report`           | boolean | The daily Wi-Fi report, or why it could not be made, while `[watchdog.wifi] enabled` is on (see "Wi-Fi sampling"); `false` for ntfy                                                                 |
 | `muted_kinds`           | list    | Alert kinds this notifier never sends, nor their recoveries (`"unreachable"`)                                                                                                                       |
 
 How serve routes by these switches:
@@ -832,7 +832,8 @@ muted_kinds = ["unreachable"]
 time between two messages of one kind to one notifier, whatever is due. Each notifier keeps two
 floors of that interval:
 
-- The message floor holds every message but the start message and the daily Wi-Fi report: pass messages (alerts,
+- The message floor holds every message but the start message and the daily Wi-Fi report (or the
+  message that it could not be made): pass messages (alerts,
   recoveries, the summary, notes, repair reports) and the failing-passes report. The cooldown
   bounds each fault on its own; this floor bounds their sum, so a speaker that drops off and comes
   back every pass, or passes that fail and complete in turn, reach each notifier at most once per
@@ -1539,9 +1540,12 @@ those that answered while on no Wi-Fi network, then those without a signal readi
 signal first.
 
 A speaker that is no longer measured, since it was put on the network cable, named in `exclude` or
-taken away, stays in the report until its last sample is older than the days covered: after all
-others, with the badge `NOT MEASURED` and the day of its last sample, and not in the subject. One that
-is only switched off or does not answer stays among the others: the watchdog still tries to measure it.
+taken off AfterTouch's device list, stays in the report until its last sample is older than the days
+covered: after all others, with the badge `NOT MEASURED` and the day of its last sample, and not in the
+subject. One that is only switched off or does not answer stays among the others: the watchdog still
+tries to measure it. So a speaker you sold or put away stays there too, as not answering, until you
+take it off that list or name it in `exclude`. When another speaker is found at the address of one that
+is off, the one that is off counts as no longer measured until it answers again.
 
 A speaker that did not answer for 15 minutes
 or more in the day has the badge `! NO ANSWER`, unless it also had minutes without Wi-Fi: then the
@@ -1613,7 +1617,8 @@ for a speaker with several channels, the reasons for the rest.
   once a day per reason.
 - When a day's report still cannot be made an hour or more after the first try, a short message says
   so in its place, with the reason, to the notifiers whose `wifi_report` is on: once for each day's report, and the
-  report still comes if a later try works. One damaged sample keeps every report away until it is
+  report still comes if a later try works. While no report at all could be made since, the hour is
+  counted from the first failed one, so on the next day the message comes with the first try. One damaged sample keeps every report away until it is
   older than the days covered, so the message then comes every day until that. After a restart of
   `serve` the hour begins anew, and the message can come a second time for the same day.
 - With `wifi_report` on for both email and ntfy, the report counts as delivered once one of the two

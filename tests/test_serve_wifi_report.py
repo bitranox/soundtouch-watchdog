@@ -90,6 +90,7 @@ class Rig:
     timers: RecordingTimers = field(default_factory=RecordingTimers)
     heartbeat: SpyHeartbeat = field(default_factory=SpyHeartbeat)
     limits: SignalLimits | None = None
+    site_name: str | None = None
     monotonic: ManualMonotonic = field(default_factory=ManualMonotonic)
     reports: list[tuple[datetime, str]] = field(default_factory=list[tuple[datetime, str]])
     taken: list[tuple[datetime, str]] = field(default_factory=list[tuple[datetime, str]])
@@ -114,6 +115,8 @@ class Rig:
         config = wifi_report_config(self.settings)
         if self.limits is not None:
             config = dataclasses.replace(config, limits=self.limits)
+        if self.site_name is not None:
+            config = dataclasses.replace(config, site=self.site_name)
         serve_ports = ServePorts(
             open_site=lambda: opener(self.settings),
             store=self.store,
@@ -793,10 +796,28 @@ def _cannot_be_worded(rig: Rig) -> None:
     rig.limits = _Unwordable()
 
 
+class _Unprintable(str):
+    """A site name that neither the report nor the note about it can be headed with."""
+
+    __slots__ = ()
+
+    def __format__(self, spec: str) -> str:
+        """Raise, as a defect in what both share would."""
+        raise LookupError("no words, see https://user:secret@example.com/path?token=1")
+
+
+def _nothing_can_be_worded(rig: Rig) -> None:
+    rig.site_name = _Unprintable("home")
+
+
 @pytest.mark.parametrize(
     ("breaks", "what"),
-    [(_cannot_start_a_thread, "built"), (_cannot_be_worded, "put into a message")],
-    ids=["built", "composed"],
+    [
+        (_cannot_start_a_thread, "built"),
+        (_cannot_be_worded, "put into a message"),
+        (_nothing_can_be_worded, "put into a message"),
+    ],
+    ids=["built", "composed", "note-too"],
 )
 def test_an_error_while_the_report_is_made_leaves_the_alert_alone_and_is_logged_once_a_day(
     home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture, breaks: Callable[[Rig], None], what: str
@@ -887,7 +908,8 @@ def test_a_report_that_cannot_be_made_for_an_hour_is_told_once_a_day(
     rig.keep(wifi_reported_day=date(2026, 9, 26))
     breaks(rig)
     rig.run(passes=6 * 24 * 2)
-    assert _notes(rig) == ["28 08:00", "29 08:00"]
+    # The second day's report fails as well: no new hour of silence.
+    assert _notes(rig) == ["28 08:00", "29 07:00"]
     assert rig.reports == []
     # Telling it settles nothing: the report itself stays owed.
     assert rig.stored().wifi_reported_day == date(2026, 9, 26)
@@ -944,8 +966,35 @@ def test_the_report_still_comes_after_the_note_once_it_can_be_made(home_site: Fa
     assert rig.stored().wifi_reported_day == YESTERDAY
 
 
+@pytest.mark.parametrize("min_interval_s", [43_200, 86_400])
+def test_tries_a_day_apart_are_told_as_well(home_site: FakeSite, tmp_path: Path, min_interval_s: int) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), min_interval_s=min_interval_s)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    _locked(rig)
+    # A wait is shorter than a pass, so the clock says how many days these were.
+    rig.run(passes=24 * 30)
+    assert rig.clock.now() > _utc(TODAY, 7) + 3 * 86_400
+    days = [note[:2] for note in _notes(rig)]
+    assert days[-3:] == ["29", "30", "01"]
+    assert len(days) == len(set(days))
+
+
+def test_after_a_report_was_made_a_new_fault_has_its_hour_again(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), min_interval_s=HOUR, pass_s=600)
+    rig.keep(wifi_reported_day=date(2026, 9, 26))
+    _locked(rig)
+
+    def readable_on_the_first_day_from_ten() -> None:
+        fine = _utc(TODAY, 10) <= rig.clock.now() < _utc(TODAY, 23)
+        rig.samples.refuses = None if fine else WifiStoreError("database is locked", fault=StoreFault.BUSY)
+
+    rig.samples.on_open = readable_on_the_first_day_from_ten
+    rig.run(passes=6 * 27)
+    assert _notes(rig) == ["28 08:00", "29 08:00"]
+
+
 def test_a_note_the_notifier_refused_is_tried_again_and_the_alert_beside_it_goes_out(
-    home_site: FakeSite, tmp_path: Path
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7), min_interval_s=HOUR, pass_s=600)
     rig.keep(wifi_reported_day=date(2026, 9, 26))
@@ -961,6 +1010,7 @@ def test_a_note_the_notifier_refused_is_tried_again_and_the_alert_beside_it_goes
     notifier.on_send = away_at_eight
     rig.run(passes=18, notifier=notifier)
     assert _notes(rig) == ["28 08:00", "28 09:00"]
+    assert "email did not take the note on the missing Wi-Fi report for 2026-09-27" in caplog.text
 
 
 def test_a_notifier_whose_report_switch_is_off_gets_no_note(home_site: FakeSite, tmp_path: Path) -> None:

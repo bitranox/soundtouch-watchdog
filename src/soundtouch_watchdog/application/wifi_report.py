@@ -7,8 +7,11 @@ would keep the sampler's log from being folded back into the file.
 ``serve`` builds the report between a pass and its delivery, outside the state lock. The read is
 given :data:`READ_BUDGET_S`. A report that is not read by then, cannot be read, or meets any other
 error on the way is not sent and costs the pass nothing: the log says why, the day stays owed, and
-:mod:`.wifi_report_retry` says when it is tried again. A database that is missing is no error here:
-the report then says that no sample was stored, which is what the owner has to hear.
+:mod:`.wifi_report_retry` says when it is tried again. When the tries have failed for
+:data:`TELL_AFTER_S`, a short note says so in the report's place, once for each day's report.
+
+A database that is missing is no error here: the report then says that no sample was stored, which
+is what the owner has to hear.
 """
 
 from __future__ import annotations
@@ -206,7 +209,7 @@ class WifiOwed:
     Attributes:
         due: The day to report, or the day to settle without a report.
         report: The report of that day; ``None`` when none is owed or tried, or it could not be built.
-        offered_to: The notifiers it may be sent to in this pass.
+        offered_to: The notifiers it, or the note in its place, may be sent to in this pass.
         after: The day the state held.
         not_made: What is sent in the report's place, when it could not be made for long enough.
     """
@@ -308,17 +311,23 @@ class WifiReporter:
             now: Epoch seconds.
 
         Returns:
-            Why there is no report, once the tries have failed for :data:`TELL_AFTER_S`; ``None``
-            before that and once the day's note was delivered.
+            Why there is no report, once every try since the last report that was made has failed
+            for :data:`TELL_AFTER_S`; ``None`` before that and once the day's note was delivered.
         """
         failing = self._failing
         if failing is None or failing.day != day:
-            failing = self._failing = _Failing(day=day, since=now)
+            # The next day's report failing as well is the same trouble: tries a day apart would
+            # otherwise each count as a first one, and nobody would ever be told.
+            failing = self._failing = _Failing(day=day, since=now if failing is None else failing.since)
         # A clock set back starts the wait anew instead of stretching it.
         failing.since = min(failing.since, now)
         if failing.told or now - failing.since < TELL_AFTER_S:
             return None
         return ReportNotMade(site=self._config.site, day=day, reason=self._why)
+
+    def made(self) -> None:
+        """Forget the failed tries: a report was built and put into a message."""
+        self._failing = None
 
     def not_made_told(self) -> None:
         """Remember that the note reached a notifier, so that day's is not sent again."""

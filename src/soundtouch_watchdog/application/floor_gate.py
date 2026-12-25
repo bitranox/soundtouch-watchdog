@@ -7,7 +7,8 @@ floor only, so a restart's start message never delays an alert, and a start loop
 one start message an hour.
 
 The daily Wi-Fi report passes a shut message floor: its own limit is the day the state keeps, one
-report each day. What else is due goes out with it, since a message goes out anyway, and that
+report each day. So does the note that it could not be made, one for
+each day's report. What else is due goes out with it, since a message goes out anyway, and that
 message then restarts the floor as any other; the report alone does not, so an alert that falls
 due in the hour after it is sent at once. What rode with a report that the notifier refused goes
 past the floor the same way when it is sent alone in that pass (:attr:`FloorPolicy.past_floor`):

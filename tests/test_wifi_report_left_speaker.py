@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import time, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -15,9 +16,9 @@ from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
 from soundtouch_watchdog.application.wifi_report import WifiReportConfig, WifiReportPorts, build_report
 from soundtouch_watchdog.domain.shell import SpeakerAddress
 from soundtouch_watchdog.domain.wifi import Interface, NetworkState, WifiSetEntry
-from soundtouch_watchdog.domain.wifi_report import SignalLimits, day_windows
+from soundtouch_watchdog.domain.wifi_report import LeftSet, SignalLimits, day_windows
 from soundtouch_watchdog.domain.wifi_report_due import ReportTime
-from soundtouch_watchdog.domain.wifi_report_message import with_wifi_report
+from soundtouch_watchdog.domain.wifi_report_message import ReportNotMade, with_wifi_report
 from soundtouch_watchdog.domain.wifi_report_text import wifi_report_lines
 
 if TYPE_CHECKING:
@@ -105,9 +106,29 @@ def test_a_speaker_that_left_after_the_report_s_day_is_told_as_on_any_day() -> N
 def test_with_no_speaker_left_to_measure_the_subject_says_so() -> None:
     report = _report(_left(), here=[], in_set=())
     message = _message(report)
-    assert message.subject.endswith("Wi-Fi 2026-12-04: no speaker is measured any more")
+    assert message.subject.endswith("Wi-Fi 2026-12-04: none of its speakers is measured any more")
     assert message.document is not None
-    assert message.document.summary.notes == ("Wi-Fi report: no speaker is measured any more on 2026-12-04",)
+    assert message.document.summary.notes == ("Wi-Fi report for 2026-12-04: none of its speakers is measured any more",)
+
+
+def test_the_count_of_those_not_named_leaves_out_who_left() -> None:
+    ids = [f"F0F0000001{index:02d}" for index in range(9)]
+    samples = {device_id: [reading(at("08:00"))] for device_id in ids}
+    report = report_of(samples)
+    assert "+1 more" in _message(report).subject
+    gone = replace(report.speakers[-1], left=LeftSet(at("08:00"), DAY))
+    assert "more" not in _message(replace(report, speakers=(*report.speakers[:-1], gone))).subject
+
+
+def test_a_day_with_samples_only_of_one_that_left_is_a_day_without_samples() -> None:
+    report = _report([reading(at("08:00"))], here=[reading(at("08:00", THE_DAY_BEFORE))])
+    assert not report.sampled
+
+
+def test_the_note_cuts_a_reason_and_strips_its_control_characters() -> None:
+    note = with_wifi_report(None, ReportNotMade(site="home", day=DAY, reason="bad\x1b[31m" + "x" * 5000))
+    assert "\x1b" not in note.body
+    assert len(note.body) < 1000
 
 
 def test_a_report_without_a_speaker_that_left_is_unchanged() -> None:

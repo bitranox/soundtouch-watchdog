@@ -52,7 +52,8 @@ passes_complete_again = true
 repairs = true
 
 # Purpose: The daily report on the Wi-Fi speakers' link (signal, dropouts, access points), owed
-#          from [watchdog.wifi] report_at. It stays owed until a notifier that carries it takes it.
+#          from [watchdog.wifi] report_at, or why it could not be made. The report stays owed until
+#          a notifier that carries it takes it.
 #          Nothing is owed while [watchdog.wifi] enabled is false, and then this switch alone does
 #          not count: a notifier with every other switch off is silent.
 # Type: boolean

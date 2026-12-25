@@ -120,7 +120,9 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
   taken by that notifier like one that reached all: everything in it is settled, and the log says
   how many have it.
 * The daily Wi-Fi report (:mod:`.wifi_report`) is settled by a notifier that took it. An error while the
-  report is built or composed leaves the pass's message as it was. A notifier that refuses the
+  report is built or composed leaves the pass's message as it was; when the tries have failed for an
+  hour, a note with the reason goes in the report's place, once for each day's report, and settles
+  nothing. A notifier that refuses the
   message with the report is sent the rest of it alone in the same pass, inside what is left of its
   budget, and what it then takes counts as delivered to it (:mod:`.wifi_report_retry`, also for the
   two failures after which there is no second send). The day stays owed either way; a report that
@@ -1177,15 +1179,24 @@ class ServeLoop:
             return routed, wifi
         if wifi.report is not None:
             try:
-                return self._with_part(routed, wifi, wifi.report), wifi
+                with_report = self._with_part(routed, wifi, wifi.report)
             except Exception as exc:
                 # The alerts are composed already and go as they are. The report stays built, so
                 # trying it again with the next pass costs no read.
                 reporter.not_composed(day, exc)
+            else:
+                reporter.made()
+                return with_report, wifi
         not_made = reporter.not_made(day, now=self._ports.clock.now())
         if not_made is None:
             return routed, wifi
-        return self._with_part(routed, wifi, not_made), replace(wifi, not_made=not_made)
+        try:
+            with_note = self._with_part(routed, wifi, not_made)
+        except Exception as exc:
+            # What broke the report can break the note as well, and the alerts must still go.
+            reporter.not_composed(day, exc)
+            return routed, wifi
+        return with_note, replace(wifi, not_made=not_made)
 
     def _with_part(
         self, routed: Mapping[str, Routed], wifi: WifiOwed, part: WifiReport | ReportNotMade

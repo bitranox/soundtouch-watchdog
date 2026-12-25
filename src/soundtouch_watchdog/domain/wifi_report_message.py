@@ -25,7 +25,7 @@ __all__ = ["ReportNotMade", "with_wifi_report"]
 #: Speakers named in a subject, and how much of each name.
 _NAMED = 8
 _NAME_CHARS = 24
-_NONE_MEASURED = "no speaker is measured any more"
+_NONE_MEASURED = "none of its speakers is measured any more"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -111,7 +111,7 @@ def _speaker_figures(speaker: SpeakerReport) -> str:
 
 def _note(report: WifiReport) -> str:
     if report.none_measured:
-        return f"Wi-Fi report: {_NONE_MEASURED} on {report.day}"
+        return f"Wi-Fi report for {report.day}: {_NONE_MEASURED}"
     if not report.sampled:
         return f"Wi-Fi report: no samples on {report.day}"
     days = [speaker.last_day for speaker in report.measured]

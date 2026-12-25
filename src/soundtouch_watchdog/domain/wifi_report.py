@@ -607,8 +607,8 @@ class SpeakerReport:
             days; ``None`` where none is known for most of the hour.
         radio_unknown: The states of the time that is on no radio, worst first; ``OK`` for answers
             that named none.
-        left: Since when it is no longer measured: put on the cable, excluded or gone from the
-            site. ``None`` for a speaker still in the Wi-Fi set, one that is only off included, and
+        left: Since when it is no longer measured: put on the cable, excluded or taken off
+            the service's device list. ``None`` for a speaker still in the Wi-Fi set, one that is only off included, and
             for one that left after the window.
     """
 

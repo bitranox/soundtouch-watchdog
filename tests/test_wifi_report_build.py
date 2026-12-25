@@ -17,6 +17,7 @@ from soundtouch_watchdog.adapters.memory.site import ManualMonotonic
 from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
 from soundtouch_watchdog.application.wifi_report import (
     READ_BUDGET_S,
+    TELL_AFTER_S,
     WifiReportConfig,
     WifiReporter,
     WifiReportPorts,
@@ -278,3 +279,15 @@ def _stepping(clock: ManualMonotonic, step: float) -> Any:
 def test_the_budget_holds_the_read_and_the_look_up() -> None:
     assert _reporter(StoredSamples()).budget_s == READ_BUDGET_S
     assert _reporter(StoredSamples(), names=NamedAccessPoints(budget_s=5)).budget_s == READ_BUDGET_S + 5
+
+
+def test_a_clock_set_back_starts_the_hour_before_the_note_anew() -> None:
+    reporter = _reporter(StoredSamples(refuses=BUSY))
+    ahead, right = 1_800_000_000, 1_700_000_000
+    assert reporter.report(DAY) is None
+    assert reporter.not_made(DAY, now=ahead) is None
+    assert reporter.not_made(DAY, now=right) is None
+    assert reporter.not_made(DAY, now=right + TELL_AFTER_S - 1) is None
+    told = reporter.not_made(DAY, now=right + TELL_AFTER_S)
+    assert told is not None
+    assert "database is locked" in told.reason

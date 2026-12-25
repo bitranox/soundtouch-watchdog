@@ -15,7 +15,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Changed
 - In the Wi-Fi report a speaker that is no longer measured (put on the network cable, excluded or taken
-  away) comes after all others, with the badge `NOT MEASURED` and since when, and is left out of the
+  off AfterTouch's device list) comes after all others, with the badge `NOT MEASURED` and since when, and is left out of the
   subject. It was shown as `NO SAMPLES`, first of all speakers, until its last sample left the report.
 
 ## [0.5.1] - 2026-12-25
