@@ -964,6 +964,21 @@ def _cannot_be_worded(rig: Rig) -> None:
     rig.limits = _Unwordable()
 
 
+class _Unjudgeable(SignalLimits):
+    """Limits that fold a report and cannot say how good a day's signal was."""
+
+    def level(self, dbm: int) -> SignalLevel:
+        """Raise, as a defect in the judgment would."""
+        raise LookupError("no level, see https://user:secret@example.com/path?token=1")
+
+
+def _cannot_be_judged(rig: Rig) -> None:
+    # Only a level of on_error rests on whether anything was wrong.
+    rig.settings = rig.settings.model_copy(update={"messages": every_message({"email": {"wifi_report": "on_error"}})})
+    rig.samples.speakers = {SPEAKER: _all_day()}
+    rig.limits = _Unjudgeable()
+
+
 class _Unprintable(str):
     """A site name that neither the report nor the note about it can be headed with."""
 
@@ -982,10 +997,11 @@ def _nothing_can_be_worded(rig: Rig) -> None:
     ("breaks", "what"),
     [
         (_cannot_start_a_thread, "built"),
+        (_cannot_be_judged, "put into a message"),
         (_cannot_be_worded, "put into a message"),
         (_nothing_can_be_worded, "put into a message"),
     ],
-    ids=["built", "composed", "note-too"],
+    ids=["built", "judged", "composed", "note-too"],
 )
 def test_an_error_while_the_report_is_made_leaves_the_alert_alone_and_is_logged_once_a_day(
     home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture, breaks: Callable[[Rig], None], what: str
@@ -1012,10 +1028,14 @@ def test_an_error_while_the_report_is_made_leaves_the_alert_alone_and_is_logged_
         assert "secret" not in traceback + record.getMessage()
 
 
-def test_a_report_that_could_not_be_worded_is_sent_once_it_can(home_site: FakeSite, tmp_path: Path) -> None:
+@pytest.mark.parametrize("limits", [_Unwordable(), _Unjudgeable()], ids=["worded", "judged"])
+def test_a_report_that_could_not_be_worded_or_judged_is_sent_once_it_can(
+    home_site: FakeSite, tmp_path: Path, limits: SignalLimits
+) -> None:
     rig = _rig(home_site, tmp_path, at=_utc(TODAY, 7))
     rig.keep(wifi_reported_day=date(2026, 9, 26))
-    rig.limits = _Unwordable()
+    rig.samples.speakers = {SPEAKER: _all_day()}
+    rig.limits = limits
     rig.run(passes=2)
     assert rig.reports == []
     rig.limits = None

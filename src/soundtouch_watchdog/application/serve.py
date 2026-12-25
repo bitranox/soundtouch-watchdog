@@ -1207,7 +1207,7 @@ class ServeLoop:
         self._for_delivery(guard)
         report = reporter.report(due.day)
         settled = reporter.settled_before(due.day, recorded=after)
-        if report is not None and not self._config.passes.routing.wants_wifi_report(report, settled=settled):
+        if report is not None and self._unwanted(report, reporter=reporter, settled=settled):
             # Nothing was wrong and nobody asked to hear that: the day is over like a sent one.
             reporter.made()
             reporter.delivered(due.day)
@@ -1218,6 +1218,15 @@ class ServeLoop:
             )
             return WifiOwed(due=ReportDue(settle=due.day), after=after)
         return WifiOwed(due=due, report=report, offered_to=offered_to, after=after, settled=settled)
+
+    def _unwanted(self, report: WifiReport, *, reporter: WifiReporter, settled: date | None) -> bool:
+        # Nothing was wrong and no notifier asked to hear that. The alerts of this pass wait behind
+        # the judgment, so an error in it leaves the report owed like one that cannot be composed.
+        try:
+            return not self._config.passes.routing.wants_wifi_report(report, settled=settled)
+        except Exception as exc:
+            reporter.not_composed(report.day, exc)
+            return False
 
     def _with_wifi_report(self, routed: Mapping[str, Routed], wifi: WifiOwed) -> tuple[Mapping[str, Routed], WifiOwed]:
         # The messages with the report in them, or with why there is none once that is worth telling.
