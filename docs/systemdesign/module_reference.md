@@ -137,15 +137,16 @@ graph LR
   message, see below). **Why:** a notifier's health is learnt only by
   sending through it; one that keeps failing becomes a `notifier-failing` finding sent through the
   others. **Trade-off:** the next pass, not a retry loop, sends what is still due.
-- **Decision:** the daily Wi-Fi report alone is settled when a send that failed reached at least one
-  recipient (`SendOutcome.reached`); alerts and notices in the same message stay owed. **Why:** a
-  whole report again every pass is worse for those who have it than none is for the refused one.
-  **Trade-off:** a recipient refused for a passing reason does not get that day's report.
+- **Decision:** a message that reached at least one of a notifier's recipients is delivered
+  (`SendOutcome.delivered`), and only a warning in the log says who is missing. **Why:** sent again
+  until everybody took it, it would reach the others with every pass, for ever where an address is
+  wrong. **Trade-off:** a recipient refused for a passing reason gets the alert only with its next
+  reminder, and that day's Wi-Fi report not at all.
 - **Decision:** a notifier that refuses a message with the Wi-Fi report is sent the rest of it without
   the report in the same pass, inside what the first send left of its budget. **Why:** an alert is
   settled for every notifier once one took it, so a refusal answered with the next pass would cost the
-  refusing one the alert. **Trade-off:** after a send that used its whole budget, that may have arrived
-  (`SendOutcome.may_have_arrived`) or that reached somebody there is no second one, so an alert
+  refusing one the alert. **Trade-off:** after a send that used its whole budget or that may have
+  arrived (`SendOutcome.may_have_arrived`) there is no second one, so an alert
   another notifier took then comes only with a reminder that goes out without the report.
 - **Decision:** the notifier's next message goes without the report as well, and the report is tried
   again at most once per `min_interval_s`, kept in memory only. **Why:** the report rides with the

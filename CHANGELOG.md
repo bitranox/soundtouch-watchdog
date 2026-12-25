@@ -6,6 +6,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+- With several mail recipients of which the mail server refused one, the others got the same alert
+  again with every pass, without end where an address was wrong. A message now counts as delivered
+  once at least one recipient has it, as the Wi-Fi report already did. The log warns and names the
+  missing recipient by its place in `[email] recipients`; it gets the alert with its next reminder at the
+  earliest, and no `notifier-failing` alert is raised for it. `test-alert` still reports such a send
+  as failed (exit 1), now with that place.
+
 ## [0.5.0] - 2026-12-24
 
 ### Added

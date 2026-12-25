@@ -700,6 +700,13 @@ defaults, the app, host and user files, `.env`, the environment, `--set`) into o
   value that is not a list, such as a comma-separated string, is refused, as is a blank entry;
 - a limit of 0 (`max_size_bytes`, `max_count`, `recipient_max_count`, `delivery_deadline`) means no limit.
 
+With several `recipients`, `serve` counts a message as delivered once the mail server took it for at
+least one of them, so the others' refusal does not send it again to those who have it. A recipient
+that was refused gets that alert with its next reminder (`cooldown_s`) at the earliest. The log then
+has a warning, `delivery: email reached 1 of 2 recipients and counts as delivered`, that names the
+missing one by its place in the list, never by its address. No `notifier-failing` alert is raised for
+it. `test-alert` reports such a send as failed and exits 1, so run it after changing the list.
+
 A refused section is reported as one `Error:` line naming every problem as
 `email.<file key>: <reason>`, joined by `; ` (`describe_rejection` in `adapters/cli/config_load.py`),
 never with the refused value.
@@ -1575,8 +1582,8 @@ for a speaker with several channels, the reasons for the rest.
   next one then comes at `report_at` as usual. Every report names its day.
 - Moving `report_at` or the time zone later on the same day does not send that day's report twice,
   and neither does a host clock that is some hours behind after a restart, still on the same day.
-- When a mail server takes the report for some recipients and refuses others, it is not sent again:
-  those who got it would get it twice. The log says how many of how many were reached.
+- When a mail server takes the report for some recipients and refuses others, it counts as
+  delivered, like every message, and is not sent again. The log says how many of how many were reached.
 - It has its own limit, one a day, apart from the hourly one: it neither waits for a message sent
   shortly before nor delays an alert that falls due after it.
 - Large mail services cut a long mail off, so the page stays below 80,000 bytes, and with many
@@ -1587,9 +1594,8 @@ for a speaker with several channels, the reasons for the rest.
   rest of the message without the report in the same pass, in what the first send left of its time
   (`email_budget_s`, or ntfy's `timeout_s`), so a pass and a stop take no longer. What it then takes
   counts as delivered to it.
-- There is no second send after a first one that used all of that time, that ended without an answer
-  (a timeout, a broken connection), or that reached some of its recipients: those who got the message
-  would get the alerts twice. The notifier's next message then goes without the report, with whatever
+- There is no second send after a first one that used all of that time, or that ended without an answer
+  (a timeout, a broken connection): the alerts could come twice. The notifier's next message then goes without the report, with whatever
   is still due. An alert another notifier took in the meantime is no longer due: the notifier that
   missed it is told only by a reminder (`cooldown_s`), and only by one that goes out without the report.
 - A refused report stays owed and is tried again, with what is due by then, at most once per

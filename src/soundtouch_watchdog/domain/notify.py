@@ -35,7 +35,7 @@ _NO_REASON = "failed"
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Reached:
-    """How far a failed send got: some of its recipients have the message.
+    """How far a send got that did not reach everybody: some of its recipients have the message.
 
     Attributes:
         count: The recipients the message reached; at least 1.
@@ -51,10 +51,10 @@ class SendOutcome:
     """What one notifier did with one message.
 
     Attributes:
-        reason: Why the send failed, in one bounded line with no secret; ``None`` when it went
-            through.
-        reached: The recipients a failed send is known to have reached all the same; ``None`` when
-            it is known of none, or went through.
+        reason: Why the send failed, for all or for some recipients, in one bounded line with no
+            secret; ``None`` when it went through.
+        reached: The recipients a failed send is known to have reached all the same, which makes it
+            a delivered one; ``None`` when it is known of none, or went through.
         may_have_arrived: A failed send that ended without an answer after the message may have
             been handed over (a timeout, a connection that broke), so the owner may have it. What
             is sent again to such a notifier may come twice.
@@ -66,8 +66,23 @@ class SendOutcome:
 
     @property
     def ok(self) -> bool:
-        """The notifier took the message."""
+        """The notifier took the message, for every recipient."""
         return self.reason is None
+
+    @property
+    def delivered(self) -> bool:
+        """At least one recipient has the message, so it is not owed any more.
+
+        Sent again until the last recipient took it, it would reach the others with every pass,
+        for ever where an address is wrong.
+
+        Examples:
+            >>> SendOutcome.failed("550", reached=Reached(count=1, of=2)).delivered
+            True
+            >>> SendOutcome.failed("550").delivered
+            False
+        """
+        return self.ok or self.reached is not None
 
     @classmethod
     def sent(cls) -> SendOutcome:
@@ -150,7 +165,8 @@ class NotifierHealth:
     def after(self, outcomes: Mapping[str, SendOutcome], *, configured: Collection[str]) -> NotifierHealth:
         """This health after one delivery through the notifiers ``outcomes`` names.
 
-        A notifier that took the message loses its streak; one that failed adds one to it. A
+        A notifier that took the message loses its streak, also when it reached only some of its
+        recipients; one that failed adds one to it. A
         configured notifier the delivery did not go through (a test alert through one notifier)
         keeps its streak, since the delivery learnt nothing about it. A notifier no longer
         configured is dropped: otherwise its ``notifier-failing`` key would fire for ever, with no
@@ -182,7 +198,7 @@ class NotifierHealth:
         streaks = {name: streak for name, streak in self.streaks.items() if name in configured}
         for name, outcome in outcomes.items():
             prior = streaks.pop(name, None)
-            if outcome.reason is not None:
+            if outcome.reason is not None and not outcome.delivered:
                 streaks[name] = NotifierStreak(
                     failures=1 if prior is None else prior.failures + 1, last_reason=outcome.reason
                 )

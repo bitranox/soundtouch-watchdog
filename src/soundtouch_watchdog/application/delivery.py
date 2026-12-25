@@ -1,6 +1,7 @@
 """Deliver one message through every configured notifier (plan decision 9).
 
-Delivered means at least one notifier took the message: an owner reached once is an owner told.
+Delivered means at least one notifier took the message: an owner reached once is an owner told. A
+notifier that reached some of its recipients took it too; the log names it, and nothing is sent again.
 Every notifier is tried every time, even after one took the message, because a notifier's health
 is learnt only by sending through it, and a notifier that keeps failing is itself a finding
 (:func:`~soundtouch_watchdog.domain.notify.notifier_findings`), sent through the ones that work.
@@ -45,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 _OK = "ok"
 _FAILED = "failed"
+_PARTLY = "partly"
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,11 +83,11 @@ class Delivery:
     @property
     def delivered(self) -> bool:
         """At least one notifier took the message (decision 9)."""
-        return any(outcome.ok for outcome in self.outcomes.values())
+        return any(outcome.delivered for outcome in self.outcomes.values())
 
     @property
     def all_delivered(self) -> bool:
-        """Every notifier took the message; ``False`` when there was none to take it."""
+        """Every notifier took the message for all its recipients; ``False`` when there was none to take it."""
         return bool(self.outcomes) and all(outcome.ok for outcome in self.outcomes.values())
 
 
@@ -173,16 +175,34 @@ def _log(delivery: Delivery) -> None:
     # One line per delivery: who took it and who did not, and why. The message itself (subject
     # and body) stays out: it is the owner's, not the log's.
     outcomes = delivery.outcomes
-    took = sum(outcome.ok for outcome in outcomes.values())
+    took = sum(outcome.delivered for outcome in outcomes.values())
     logger.log(
         logging.INFO if delivery.all_delivered else logging.WARNING,
         "delivery: %d of %d notifier(s) took the message",
         took,
         len(outcomes),
         extra={
-            "delivery_notifiers": {name: _OK if outcome.ok else _FAILED for name, outcome in outcomes.items()},
+            "delivery_notifiers": {name: _how(outcome) for name, outcome in outcomes.items()},
             "delivery_reasons": {name: o.reason for name, o in outcomes.items() if o.reason is not None},
             "delivery_delivered": delivery.delivered,
             "delivery_all": delivery.all_delivered,
         },
     )
+    for name, outcome in outcomes.items():
+        if outcome.reached is not None:
+            # Nothing is sent again to the missing recipients, so this line is what says so.
+            logger.warning(
+                "delivery: %s reached %d of %d recipients and counts as delivered; "
+                "the others are not sent it again: %s",
+                name,
+                outcome.reached.count,
+                outcome.reached.of,
+                outcome.reason,
+                extra={"delivery_notifier": name, "delivery_reached": outcome.reached.count},
+            )
+
+
+def _how(outcome: SendOutcome) -> str:
+    if outcome.ok:
+        return _OK
+    return _PARTLY if outcome.delivered else _FAILED

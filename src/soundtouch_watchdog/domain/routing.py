@@ -429,20 +429,15 @@ def settle(
     taken: Collection[str],
     due: DueParts,
     held: Collection[str] = (),
-    reached: Collection[str] = (),
 ) -> Settled:
     """What a delivery settled: a part one carrier took, or a due part no notifier carries.
 
     Args:
         routed: Each notifier's message and parts; a ``None`` message was not sent.
-        taken: The notifiers that took their message.
+        taken: The notifiers that took their message, for all or some of their recipients.
         due: What was due besides alerts.
         held: The notifiers whose message the hourly floor held back: what they carry stays owed,
             and it was not sent, so it does not make the delivery incomplete.
-        reached: The notifiers whose send failed after it had reached some of its recipients. That
-            settles the Wi-Fi report they carried and nothing else: sent again with every pass, it
-            would be a whole page each time for the recipients who have it, while an alert is worth
-            repeating until everybody was told.
 
     Returns:
         The settled parts, and whether every part that was sent reached a notifier.
@@ -465,7 +460,6 @@ def settle(
     wifi_report = sides.part(lambda r: r.wifi_report, was_due=due.wifi_report)
     keyed = (alerts, recoveries, clock_repairs, account_repairs, wedge_repairs)
     single = (first_pass, corrupt, recovered, wifi_report)
-    reached_some = any(r.wifi_report for name, r in carrying.items() if name in reached and name not in held)
     return Settled(
         alerts=alerts.settled,
         recoveries=recoveries.settled,
@@ -476,7 +470,7 @@ def settle(
         account_repairs=account_repairs.settled,
         complete=all(part.reached for part in (*keyed, *single)),
         wedge_repairs=wedge_repairs.settled,
-        wifi_report=wifi_report.settled or reached_some,
+        wifi_report=wifi_report.settled,
     )
 
 

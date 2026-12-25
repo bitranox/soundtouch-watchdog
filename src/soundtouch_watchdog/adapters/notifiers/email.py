@@ -5,8 +5,9 @@ behind its Transport seam), which already keeps the SMTP password a ``SecretStr`
 credential smtplib cannot send, and removes from a server's reply the forms the password was sent
 in and every address of the send (recipients, sender, login, in any letter case). What this adds
 is the notifier's contract: a refusal is a failed outcome, never an exception, and its reason
-names the hosts and what they said, but no recipient, since it becomes the detail of a
-``notifier-failing`` alert that may go to a public ntfy topic.
+names the hosts and what they said, but no recipient (one of several that got no mail is named by its
+place in the list), since it becomes the detail of a ``notifier-failing`` alert that may go to a
+public ntfy topic.
 
 One send is bounded as a whole by ``budget_s`` (``watchdog.timeouts.email_budget_s``).
 btx_lib_mail bounds each SMTP step by its socket timeout and nothing more: a relay that answers
@@ -21,8 +22,8 @@ ends at about the budget too. Name lookups are the exception, since nothing inte
 relay's address, and on a process's first send this host's own name for EHLO, which btx_lib_mail
 looks up before the session starts. Until the abandoned send has ended, every further send fails
 at once without starting another, so a slow relay holds at most one thread and one connection.
-An abandoned send may also deliver its mail late: the next pass then sends it again, a duplicate,
-never a loss.
+An abandoned send may also deliver its mail late: when nobody had it by then, the next pass sends
+it again, a duplicate, never a loss.
 
 A message that carries a document goes out as multipart/alternative: the plain text first, the
 HTML page second (:mod:`.html_mail`), so a mail app shows the page and falls back to the text. The
@@ -57,7 +58,7 @@ from ..http_body import Deadline
 from .html_mail import MailFooter, render_html
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection
+    from collections.abc import Callable
     from typing import IO
 
     from btx_lib_mail.lib_mail import DeliveryOptions, Transport
@@ -327,13 +328,24 @@ class EmailNotifier:
                 self._in_flight.release()
         if outcome is None:
             reason = f"no SMTP host took the mail within its budget of {budget_s:g} s"
-            return SendOutcome.failed(reason, reached=self._how_many(progress.reached), may_have_arrived=True)
+            return self._failed(reason, progress, may_have_arrived=True)
         return outcome
 
-    def _how_many(self, reached: Collection[str]) -> Reached | None:
+    def _failed(self, reason: str, progress: _Progress, *, may_have_arrived: bool) -> SendOutcome:
+        # Copied first: a send given up at its budget may still be adding to it.
+        reached = {recipient.strip().casefold() for recipient in progress.reached.copy()}
+        if not reached:
+            return SendOutcome.failed(reason, may_have_arrived=may_have_arrived)
         # Counted as btx_lib_mail sends: one mail per address, whatever its letter case.
-        everybody = {recipient.strip().casefold() for recipient in self._config.recipients}
-        return Reached(count=len(reached), of=len(everybody)) if reached else None
+        listed = [recipient.strip().casefold() for recipient in self._config.recipients]
+        missing = [str(place) for place, recipient in enumerate(listed, start=1) if recipient not in reached]
+        if not missing:
+            return SendOutcome.sent()
+        # By its place in the list: the reason may go to a public ntfy topic, so it names no address.
+        named = f"no mail for number {', '.join(missing)} in [email] recipients: {reason}"
+        return SendOutcome.failed(
+            named, reached=Reached(count=len(reached), of=len(set(listed))), may_have_arrived=may_have_arrived
+        )
 
     def _claimed(
         self, message: Message, claim: _Claim, progress: _Progress, *, budget_s: float
@@ -359,9 +371,7 @@ class EmailNotifier:
                 config=self._config, subject=message.subject, body=message.body, body_html=html, transport=transport
             )
         except DeliveryError as exc:
-            return SendOutcome.failed(
-                _refusal(exc), reached=self._how_many(progress.reached), may_have_arrived=progress.unanswered
-            )
+            return self._failed(_refusal(exc), progress, may_have_arrived=progress.unanswered)
         return SendOutcome.sent() if sent else SendOutcome.failed("the mail library reported the send as failed")
 
     def _html(self, message: Message) -> str:

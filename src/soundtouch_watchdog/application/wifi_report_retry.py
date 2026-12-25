@@ -4,7 +4,8 @@ The report rides in the message that carries a pass's alerts, so a notifier that
 refuses the alerts with it. It is therefore sent the rest of that message without the report in the
 same pass, in the time its first send left of its budget (:func:`rest_within`). Only two failed
 sends are not followed by that one: a send that used the whole budget up, and one that may have
-arrived, whole or at some of its recipients, since they would get the alerts twice. What was in
+arrived, since the alerts would come twice. A send that reached some of its recipients is a
+delivered one. What was in
 such a message is settled as after any failed send: it stays owed unless another notifier took it.
 
 Either way the notifier's next message goes without the report. The report is then tried again,
@@ -61,8 +62,7 @@ def rest_within(gated: Gated, delivery: Delivery, *, budgets: Mapping[str, float
     left = {
         name: budgets[name] - delivery.spent_s.get(name, 0.0)
         for name, outcome in delivery.outcomes.items()
-        if gated.routed[name].wifi_report
-        and not (outcome.ok or outcome.may_have_arrived or outcome.reached is not None)
+        if gated.routed[name].wifi_report and not (outcome.delivered or outcome.may_have_arrived)
     }
     return {name: seconds for name, seconds in left.items() if seconds > 0}
 

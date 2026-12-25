@@ -54,7 +54,7 @@ from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.errors import StoreFault, WifiReportTooSlowError, WifiStoreError
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.floor import MessageFloor
-from soundtouch_watchdog.domain.notify import NotifierStreak, Reached, SendOutcome
+from soundtouch_watchdog.domain.notify import Reached, SendOutcome
 from soundtouch_watchdog.domain.wifi_report import SignalLevel, SignalLimits
 
 if TYPE_CHECKING:
@@ -337,15 +337,12 @@ def test_a_recipient_that_got_the_report_is_not_sent_it_again_because_another_wa
     with caplog.at_level(logging.INFO):
         rig.run(passes=3, notifier=EmailNotifier(config, budget_s=30, transport=relay))
     subjects = [subject for recipient, subject in relay.mails if recipient == "owner@example.com"][1:]
-    # What rode with the report stays owed as without it, and is sent again alone.
-    assert ["Wi-Fi 2026-09-27" in subject for subject in subjects] == [True, False, False]
+    # What rode with the report is delivered with it: no second and third mail.
+    assert ["Wi-Fi 2026-09-27" in subject for subject in subjects] == [True]
     assert rig.stored().wifi_reported_day == YESTERDAY
-    assert rig.stored().notifier_health.streaks["email"].failures == 3
+    assert "email" not in rig.stored().notifier_health.streaks
     said = [r.getMessage() for r in caplog.records if "Wi-Fi report" in r.getMessage()]
-    assert said == [
-        "pass: the Wi-Fi report for 2026-09-27 reached 1 of 2 recipients (email) though the send failed; "
-        "it is not sent again"
-    ]
+    assert said == ["pass: the Wi-Fi report for 2026-09-27 reached 1 of 2 recipients (email); it is not sent again"]
 
 
 def _failing_from_the_report_on(notifier: SpyNotifier, rig: Rig) -> Any:
@@ -570,9 +567,8 @@ def test_the_rest_gets_what_the_first_send_left_of_the_notifier_s_budget(home_si
     [
         (REFUSED, 60),
         (SendOutcome.failed("timed out", may_have_arrived=True), 1),
-        (SendOutcome.failed("550 no such user", reached=Reached(count=1, of=2)), 1),
     ],
-    ids=["budget used up", "may have arrived", "reached some"],
+    ids=["budget used up", "may have arrived"],
 )
 def test_after_a_send_with_no_time_left_or_that_may_have_arrived_the_alert_waits_for_the_next_pass(
     home_site: FakeSite, tmp_path: Path, refusal: SendOutcome, takes_s: float
@@ -610,9 +606,26 @@ def test_a_rest_that_reached_some_is_not_told_as_the_report_having_reached_them(
     with caplog.at_level(logging.INFO):
         rig.run(passes=1, notifier=relay, others=(other,))
     assert "pass: the Wi-Fi report for 2026-09-27 was delivered" in [r.getMessage() for r in caplog.records]
-    assert dict(rig.stored().notifier_health.streaks) == {
-        "email": NotifierStreak(failures=1, last_reason="550 no such user")
-    }
+    assert dict(rig.stored().notifier_health.streaks) == {}
+
+
+def test_an_alert_that_reached_one_of_two_recipients_is_not_sent_again(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = _with_an_alert_due(home_site, tmp_path)
+    some = SendOutcome.failed("550 no such user", reached=Reached(count=1, of=2))
+    relay = _Relay(rig.clock, refusal=some)
+    with caplog.at_level(logging.WARNING):
+        rig.run(passes=4, notifier=relay)
+    # The start message and the alert with the report; nothing is left to send at 11:00, 12:00 and 13:00.
+    assert [at for at, _ in relay.tried] == ["28 10:00", "28 10:00"]
+    assert dict(rig.stored().notifier_health.streaks) == {}
+    assert rig.stored().message_floors["email"] == MessageFloor(last_sent_at=_utc(TODAY, 10))
+    said = [r.getMessage() for r in caplog.records if "counts as delivered" in r.getMessage()]
+    assert said == [
+        "delivery: email reached 1 of 2 recipients and counts as delivered; the others are not sent it again: "
+        "550 no such user"
+    ]
 
 
 def test_a_notifier_that_refuses_a_message_without_the_report_is_not_sent_it_twice(

@@ -233,10 +233,15 @@ class RefusingOneTransport(RecordingTransport):
         super().deliver(host=host, sender=sender, recipient=recipient, message=message, delivery=delivery)
 
 
-def test_a_send_one_recipient_of_two_refused_failed_and_says_how_many_it_reached() -> None:
+def test_a_send_one_recipient_of_two_refused_is_delivered_and_says_which_one_is_missing() -> None:
     outcome = EmailNotifier(CONFIG, budget_s=BUDGET_S, transport=RefusingOneTransport()).send(MESSAGE)
+    assert outcome.delivered
     assert not outcome.ok
     assert outcome.reached == Reached(count=1, of=2)
+    reason = outcome.reason or ""
+    # Its place in the list, never the address: the reason may go to a public ntfy topic.
+    assert reason.startswith("no mail for number 2 in [email] recipients: every SMTP host refused: ")
+    assert "second@example.com" not in reason
 
 
 def test_a_recipient_listed_twice_counts_once() -> None:
@@ -247,7 +252,10 @@ def test_a_recipient_listed_twice_counts_once() -> None:
 
 def test_a_send_every_host_refused_reached_nobody() -> None:
     refusing = RecordingTransport(failure=ConnectionRefusedError("refused"))
-    assert EmailNotifier(CONFIG, budget_s=BUDGET_S, transport=refusing).send(MESSAGE).reached is None
+    outcome = EmailNotifier(CONFIG, budget_s=BUDGET_S, transport=refusing).send(MESSAGE)
+    assert outcome.reached is None
+    assert not outcome.delivered
+    assert (outcome.reason or "").startswith("every SMTP host refused")
 
 
 def test_a_send_given_up_at_its_budget_says_how_many_it_had_reached() -> None:
@@ -261,7 +269,20 @@ def test_a_send_given_up_at_its_budget_says_how_many_it_had_reached() -> None:
     )
     outcome = notifier.send(MESSAGE)
     assert not outcome.ok
+    assert outcome.delivered
     assert outcome.reached == Reached(count=1, of=2)
+    assert (outcome.reason or "").startswith("no mail for number 2 in [email] recipients: ")
+
+
+def test_a_send_given_up_after_everybody_had_the_mail_went_through() -> None:
+    def given_up(send: Callable[[], SendOutcome], *, within_s: float) -> SendOutcome | None:
+        del within_s
+        send()
+        return None
+
+    timing = SendTiming(run_within=given_up)
+    notifier = EmailNotifier(CONFIG, budget_s=BUDGET_S, transport=RecordingTransport(), timing=timing)
+    assert notifier.send(MESSAGE) == SendOutcome.sent()
 
 
 def test_a_connection_that_fails_is_a_failed_outcome() -> None:

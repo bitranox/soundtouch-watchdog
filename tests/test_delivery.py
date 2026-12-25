@@ -19,7 +19,7 @@ from soundtouch_watchdog.adapters.notifiers import NtfyNotifier
 from soundtouch_watchdog.application.delivery import Delivery, deliver, deliver_each
 from soundtouch_watchdog.domain.digest import Message
 from soundtouch_watchdog.domain.findings import FindingKind
-from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak, SendOutcome, notifier_findings
+from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak, Reached, SendOutcome, notifier_findings
 from soundtouch_watchdog.domain.observe import Observed
 from soundtouch_watchdog.domain.policy import AlertPolicy, UnreachableScope, fold
 from soundtouch_watchdog.domain.watch import AlertKey
@@ -65,6 +65,13 @@ def test_one_notifier_failing_and_one_working_is_delivered_but_not_by_all() -> N
     assert email.sent == [MESSAGE]
     assert ntfy.sent == [MESSAGE]
     assert delivery.outcomes == {"email": SendOutcome.sent(), "ntfy": SendOutcome.failed("timed out")}
+
+
+def test_a_message_one_recipient_has_is_delivered_but_not_by_all() -> None:
+    some = SendOutcome.failed("550", reached=Reached(count=1, of=2))
+    delivery = Delivery(outcomes={"email": some})
+    assert delivery.delivered
+    assert not delivery.all_delivered
 
 
 def test_every_notifier_failing_is_not_delivered() -> None:

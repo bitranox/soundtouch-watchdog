@@ -116,9 +116,10 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
   made since stays owed. A report is sent twice when its record could not be saved, never lost.
   A report no notifier carries is settled at once and logged as a warning, the only place left
   that says the attempt happened.
-* The daily Wi-Fi report (:mod:`.wifi_report`) is settled by a notifier that took it, and by one
-  whose send failed after some of its recipients had it (:class:`~..domain.notify.Reached`): the
-  log then says how many. Every other part of that message stays owed. An error while the
+* A message that reached some of a notifier's recipients (:class:`~..domain.notify.Reached`) is
+  taken by that notifier like one that reached all: everything in it is settled, and the log says
+  how many have it.
+* The daily Wi-Fi report (:mod:`.wifi_report`) is settled by a notifier that took it. An error while the
   report is built or composed leaves the pass's message as it was. A notifier that refuses the
   message with the report is sent the rest of it alone in the same pass, inside what is left of its
   budget, and what it then takes counts as delivered to it (:mod:`.wifi_report_retry`, also for the
@@ -459,11 +460,11 @@ class _Sending:
 
 
 def _taken(delivery: Delivery | None) -> frozenset[str]:
-    return frozenset() if delivery is None else frozenset(n for n, o in delivery.outcomes.items() if o.ok)
+    return frozenset() if delivery is None else frozenset(n for n, o in delivery.outcomes.items() if o.delivered)
 
 
 def _reached(delivery: Delivery | None) -> dict[str, Reached]:
-    # The notifiers whose send failed after some of its recipients had the message.
+    # The notifiers that reached only some of their recipients.
     return {} if delivery is None else {n: o.reached for n, o in delivery.outcomes.items() if o.reached is not None}
 
 
@@ -1110,7 +1111,6 @@ class ServeLoop:
             taken=_taken(delivery),
             due=_due(outcome, carried, wifi_report=any(r.wifi_report for r in gated.routed.values())),
             held=gated.held,
-            reached=_reached(delivery),
         )
         self._sent(gated, delivery, where="pass", named=False)
         self._learn_who_refused(wifi, first, sending)
@@ -1187,7 +1187,7 @@ class ServeLoop:
 
     def _learn_who_refused(self, wifi: WifiOwed, first: _Sending, sending: _Sending) -> None:
         had_it = {name for name, r in first.gated.routed.items() if r.wifi_report}
-        refused_by = sorted(had_it - _taken(first.delivery) - _reached(first.delivery).keys())
+        refused_by = sorted(had_it - _taken(first.delivery))
         self._wifi_retry.after_pass(refused_by=refused_by, unbuilt=wifi.unbuilt, at=self._ports.clock.now())
         has_the_rest = _taken(sending.delivery)
         for name in refused_by:
@@ -1214,8 +1214,7 @@ class ServeLoop:
         partly = {name: some for name, some in _reached(delivery).items() if name in carriers}
         for name, some in partly.items():
             logger.warning(
-                "pass: the Wi-Fi report for %s reached %d of %d recipients (%s) though the send failed; "
-                "it is not sent again",
+                "pass: the Wi-Fi report for %s reached %d of %d recipients (%s); it is not sent again",
                 day,
                 some.count,
                 some.of,
