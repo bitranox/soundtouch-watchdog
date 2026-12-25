@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
 ### Added
 - Each message of `[watchdog.messages.email]` and `[watchdog.messages.ntfy]` has three levels: `"always"`,
   `"on_error"` (only when it tells of something wrong) and `"never"`. `true` and `false` still work and mean
@@ -18,8 +20,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Changed
 - **Existing installs send fewer messages.** The default of every message is now `"on_error"`: no start message
-  on the very first start or after a stop of an hour or less, no summary of the first pass, no report of a repair that worked, and no
-  daily Wi-Fi report for a day with nothing wrong. When a repair worked, the fault's own alert is not sent
+  on the very first start or after a stop of an hour or less, no summary of the first pass, no report of a
+  repair that worked, and no daily Wi-Fi report when nothing was wrong. When a repair worked, the fault's own alert is not sent
   either, so only the log tells of both. Alerts, recoveries, reports of failed repairs and of dry runs, and the
   watchdog's own trouble are sent as before. To get everything, set the keys to `"always"`. A key set to `true` or
   `false` in your configuration keeps its meaning.

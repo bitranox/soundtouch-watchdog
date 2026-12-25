@@ -1,6 +1,6 @@
 [project]
 name = "soundtouch-watchdog"
-version = "0.6.0"
+version = "0.7.0"
 description = "Watches Bose SoundTouch speakers on a self-hosted AfterTouch service and alerts when presets, stations, clocks or the migration break"
 readme = "README.md"
 requires-python = ">=3.15"
@@ -78,7 +78,7 @@ dev = [
   # Transitive CVE pins
   "click>=8.5.1",                # CVE-2026-7246
   "jaraco-context>=6.1.2",       # CVE-2025-23949
-  "python-multipart>=0.0.36",    # CVE-2025-24486
+  "python-multipart>=0.0.37",    # CVE-2025-24486
   "wheel>=0.48.0",               # CVE-2025-24049
   "pynacl>=1.6.2",               # CVE-2025-69277
   "urllib3>=2.8.1",              # CVE-2025-66471, CVE-2025-66418
