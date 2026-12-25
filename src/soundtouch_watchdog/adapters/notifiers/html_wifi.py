@@ -295,9 +295,10 @@ def _badge(day: DayRow, report: WifiReport) -> tuple[str, str, Paint]:
 def _signal_badge(day: DayRow, report: WifiReport) -> tuple[str, str, Paint]:
     if day.median_dbm is None:
         return "", "SIGNAL UNKNOWN", _UNKNOWN
-    if report.limits.level(day.median_dbm) in (SignalLevel.WEAK, SignalLevel.VERY_WEAK):
-        return "", "WEAK SIGNAL", _WEAK
-    return "&#10003; ", "OK", _FINE
+    # The rule that decides whether the report is sent decides the OK too: its reader compares the two.
+    if day.fine(report.limits):
+        return "&#10003; ", "OK", _FINE
+    return "", "WEAK SIGNAL", _WEAK
 
 
 def _figures(speaker: SpeakerReport, report: WifiReport) -> str:

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from types import MappingProxyType
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from .account_report import with_account_reports
 from .clock_report import with_clock_reports
@@ -66,6 +66,11 @@ __all__ = [
     "with_routed_repairs",
     "with_routed_wifi_report",
 ]
+
+
+class _RepairReport(Protocol):
+    @property
+    def worked(self) -> bool: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +131,20 @@ class NotifierSwitches:
             trouble: Whether what is due of it tells of something wrong.
         """
         return self.carries(part) and (trouble or part not in self.on_error)
+
+    def sends_wifi_report(self, report: WifiReport | ReportNotMade, *, settled: date | None) -> bool:
+        """Whether this notifier is sent this daily Wi-Fi report, or the note that it could not be made.
+
+        Args:
+            report: The report, or why there is none, which is always trouble.
+            settled: The last day settled before it; the days since then decide whether it tells of trouble.
+        """
+        trouble = isinstance(report, ReportNotMade) or report.tells_of_trouble(settled=settled)
+        return self.sends(MessagePart.WIFI_REPORT, trouble=trouble)
+
+    def sent_repairs[R: _RepairReport](self, reports: Iterable[R]) -> tuple[R, ...]:
+        """Those of ``reports`` this notifier is sent, in their order: a repair that did not work is trouble."""
+        return tuple(r for r in reports if self.sends(MessagePart.REPAIRS, trouble=not r.worked))
 
     def carries(self, part: MessagePart) -> bool:
         """Whether this notifier is sent ``part`` at all, always or only on an error."""
@@ -195,8 +214,7 @@ class MessageRouting:
             report: The report.
             settled: The last day settled before it.
         """
-        trouble = report.tells_of_trouble(settled=settled)
-        return any(s.sends(MessagePart.WIFI_REPORT, trouble=trouble) for s in self.by_notifier.values())
+        return any(s.sends_wifi_report(report, settled=settled) for s in self.by_notifier.values())
 
     def holds_back_start(self, start: Start) -> bool:
         """Whether nobody is sent this start message although some notifier carries it: nothing was wrong.
@@ -452,9 +470,9 @@ def with_routed_repairs(
     Returns:
         The notifier's message with the reports it carries, and which repairs they are.
     """
-    clock = tuple(r for r in reports.clock if switches.sends(MessagePart.REPAIRS, trouble=not r.worked))
-    account = tuple(r for r in reports.account if switches.sends(MessagePart.REPAIRS, trouble=not r.worked))
-    wedge = tuple(r for r in reports.wedge if switches.sends(MessagePart.REPAIRS, trouble=not r.worked))
+    clock = switches.sent_repairs(reports.clock)
+    account = switches.sent_repairs(reports.account)
+    wedge = switches.sent_repairs(reports.wedge)
     message = with_clock_reports(routed.message, clock, site=site, tz=tz)
     # A digest says why account repair is latched off in its latch line; a report after it need not.
     message = with_account_reports(message, account, site=site, tz=tz, latch_said=routed.message is not None)
@@ -482,10 +500,7 @@ def with_routed_wifi_report(
     Returns:
         The notifier's message, and whether the report is in it.
     """
-    if report is None:
-        return routed
-    trouble = isinstance(report, ReportNotMade) or report.tells_of_trouble(settled=settled)
-    if not switches.sends(MessagePart.WIFI_REPORT, trouble=trouble):
+    if report is None or not switches.sends_wifi_report(report, settled=settled):
         return routed
     return replace(
         routed,
