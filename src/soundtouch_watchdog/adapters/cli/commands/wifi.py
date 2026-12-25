@@ -64,7 +64,10 @@ def cli_wifi() -> None:
 @option("--json", "as_json", is_flag=True, default=False, help="Print one JSON envelope instead of the text.")
 @click.pass_context
 def cli_wifi_report(ctx: click.Context, since: str | None, days: int | None, as_json: bool) -> None:
-    """Print the Wi-Fi report serve mails every day, for the days you name.
+    """Print the daily Wi-Fi report, for the days you name.
+
+    It prints the report whether something was wrong or not. serve sends its daily one as each
+    notifier's wifi_report level says: by default by email, and only when something was wrong.
 
     It covers complete local days (alerts.timezone) and ends at today's midnight: the last
     report_days days, the last --days days, or everything from --since on. A time in --since cuts

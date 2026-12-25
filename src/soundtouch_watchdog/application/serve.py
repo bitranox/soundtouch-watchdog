@@ -130,8 +130,8 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
   two failures after which there is no second send). The day stays owed either way; a report that
   was refused or could not be built is tried again at most once per ``min_interval_s``. A report no
   notifier wants (:meth:`~..domain.wifi_report.WifiReport.tells_of_trouble`, every one of them at
-  ``on_error``) settles its day without a message; a day with trouble no notifier was told of still
-  has the next day's report sent.
+  ``on_error``) settles its day without a message; a day with trouble no notifier was told of has the
+  next report sent whose days still hold it.
 * After a completed pass whose message, if it had one, was delivered (by at least one notifier,
   decision 9) and recorded, the dead-man heartbeat is pinged. Never after a failing pass, an
   undelivered message or a delivery not recorded: a watchdog that cannot alert stops pinging.

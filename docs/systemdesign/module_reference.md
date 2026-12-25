@@ -160,9 +160,9 @@ graph LR
   costs the reports of every day whose window holds it.
 - **Decision:** a report that still cannot be made an hour after the first try is told by a short note
   in its place (`ReportNotMade`), once per report day, by the same switch and the same exemption from
-  the hourly floor; it settles nothing. **Why:** the report comes even when all is well, so its absence
-  without a word looks like a dead watchdog, while a database locked for a moment is not worth a
-  message. **Trade-off:** that it was told is kept in memory only, so a restart can repeat it, and a `serve` that
+  the hourly floor; it settles nothing. **Why:** without a word the missing report says something
+  untrue: at `on_error` that nothing was wrong, at `always` that the watchdog is dead. A database
+  locked for a moment is not worth a message. **Trade-off:** that it was told is kept in memory only, so a restart can repeat it, and a `serve` that
   restarts more often than hourly never tells it.
 - **Decision:** the report tells a speaker outside the Wi-Fi set (`SpeakerReport.left`) after all
   others and leaves it out of the subject and the preview. **Why:** its missing samples are the

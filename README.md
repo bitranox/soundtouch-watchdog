@@ -72,7 +72,8 @@ CONFIG.md, "Repair: a wedged speaker (POWER)". Every repair starts as a dry run.
 - Each message has three levels per notifier: always, only when something is wrong (the default), or
   never. See CONFIG.md, "Messages".
 - With Wi-Fi sampling on (off by default), a daily report shows each speaker's signal, dropouts,
-  channels and access points over the last week, as charts in the mail. See CONFIG.md, "Wi-Fi
+  channels and access points over the last week, as charts in the mail. By default the mail comes
+  only when something was wrong; `wifi_report = "always"` sends it every day. See CONFIG.md, "Wi-Fi
   sampling".
 - It watches itself: a start message when it was down for more than an hour (saying how long), an
   optional heartbeat ping to a dead-man service such as healthchecks.io, and the `notifier-failing`

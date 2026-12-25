@@ -30,8 +30,9 @@ class MessageLevel(StrEnum):
     """When a notifier is sent a part; the value is what the configuration says.
 
     ``on_error`` holds back only what tells of nothing wrong: a start after a short stop, a repair
-    that worked, a Wi-Fi report whose every speaker reads OK, and the first-pass summary. An alert,
-    its recovery and the watchdog's own trouble are errors by themselves and go as under ``always``.
+    that worked, a Wi-Fi report whose every speaker reads OK for its day and for each earlier day of
+    it nobody was told of, and the first-pass summary. An alert, its recovery and the watchdog's own
+    trouble are errors by themselves and go as under ``always``.
     """
 
     ALWAYS = "always"

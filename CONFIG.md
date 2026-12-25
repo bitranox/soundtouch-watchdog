@@ -764,7 +764,7 @@ file is `64-watchdog-messages.toml`.
 | `failing_passes` | level | Several passes in a row failed (the watchdog itself is in trouble) | as `"always"` |
 | `passes_complete_again` | level | Passes complete again after that report | as `"always"` |
 | `repairs` | level | Every result of the clock, preset and POWER repairs, dry runs included (see "Repair: the speaker clock") | every result but a repair that worked; a dry run repaired nothing, so its report is sent |
-| `wifi_report` | level | The daily Wi-Fi report, or why it could not be made, while `[watchdog.wifi] enabled` is on (see "Wi-Fi sampling") | only when a speaker's badge is not `OK` for the day it is about, or for an earlier day no notifier was told of (it refused that report, or the report could not be made), or when the report could not be made |
+| `wifi_report` | level | The daily Wi-Fi report, or why it could not be made, while `[watchdog.wifi] enabled` is on (see "Wi-Fi sampling") | only when a speaker's badge is not `OK` for the day it is about, or for an earlier day of the report no notifier was told of (it refused that report, or the report could not be made), or when the report could not be made |
 | `muted_kinds` | list | Alert kinds this notifier never sends, nor their recoveries (`"unreachable"`) |  |
 
 With `start` at `"on_error"`, the start message is sent when no pass completed for more than
@@ -800,7 +800,9 @@ How serve routes by these levels ("on" below means a level other than `"never"`)
 - The daily Wi-Fi report stays owed until a notifier it goes to took it. With
   `wifi_report` off everywhere it is neither built nor owed. A day with nothing wrong that every
   notifier leaves out is settled without a message, and logged. A day with something wrong is not
-  dropped because its report reached nobody: the next day's report is sent even if that day was fine. A notifier that refuses it is sent
+  dropped because its report reached nobody: the next report is sent even if its own day was fine, as
+  long as it still covers the day nobody was told of (`report_days`; with `report_days = 1` it never
+  does). A notifier that refuses it is sent
   whatever else was due without it, in the same pass ("The daily Wi-Fi report").
 - The start message goes to each notifier whose `start` has it sent, and the corrupt-state notice to each
   whose `corrupt_state` is on, alone when `start` is off. While Wi-Fi sampling is on, `serve`'s
@@ -1555,8 +1557,16 @@ exclude = ["Speaker 2"]
 
 ### The daily Wi-Fi report
 
-While `enabled` is true, a report of the last `report_days` complete days goes out once a day, with
-the first pass at or after `report_at`. `report_at` is read in
+While `enabled` is true, a report of the last `report_days` complete days is due once a day, with
+the first pass at or after `report_at`. Who is sent it depends on each notifier's `wifi_report` level:
+
+- `"always"`: it is sent every day, also when all is well.
+- `"on_error"`, the default for email: it is sent only when a speaker's badge is not `OK` for the day
+  it is about, or for an earlier day of the report nobody was told of. When no notifier is sent it, the
+  log says so.
+- `"never"`, the default for ntfy: it is not sent.
+
+`report_at` is read in
 `[watchdog.alerts] timezone`, else in the host's own zone; a container without `TZ` runs in UTC, so
 name the zone there. The HTML mail draws, for each speaker, the last day hour by hour, the whole window
 as a grid, the channels and access points it was on, and what happened; the plain text has the same
@@ -1612,13 +1622,14 @@ Wi-Fi counts for no channel, and neither does a gap of over 10 minutes (or over 
 login. So the shares can add up to less than 100%. The report says how much of the days they cover and,
 for a speaker with several channels, the reasons for the rest.
 
-- It comes even when all is well, and says in its subject when the day has no samples.
-- Switching sampling on sends no report about the past: the first one comes at the next `report_at`.
-  Switching it on again after a pause of a day or more sends one report at once, if `report_at` has
-  passed: when its day has no samples, it says so.
-- After days without `serve`, or without a mail server, one report comes: for yesterday when
+- A day without samples is something wrong: its report is sent at `"on_error"` too, and says so in its
+  subject.
+- Switching sampling on makes no report about the past due: the first one is due at the next
+  `report_at`. Switching it on again after a pause of a day or more makes one report due at once, if
+  `report_at` has passed.
+- After days without `serve`, or without a mail server, one report is due: for yesterday when
   `report_at` has passed, and before it for the day before, whose report is the one still owed. The
-  next one then comes at `report_at` as usual. Every report names its day.
+  next one is then due at `report_at` as usual. Every report names its day.
 - Moving `report_at` or the time zone later on the same day does not send that day's report twice,
   and neither does a host clock that is some hours behind after a restart, still on the same day.
 - When a mail server takes the report for some recipients and refuses others, it counts as
