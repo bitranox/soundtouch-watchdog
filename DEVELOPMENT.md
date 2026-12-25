@@ -131,8 +131,8 @@ The GitHub Actions workflows under `.github/workflows/` are distributed from the
   (`ubuntu-latest`) for every Python version listed in the `pyproject.toml` classifiers (3.15),
   verify the pipx and uv installs and run the notebooks.
 - `default_release_public.yml` -- on a `v*` tag, builds the artifacts and publishes them to
-  PyPI, with the `PYPI_API_TOKEN` secret when it is set and otherwise through a PyPI Trusted
-  Publisher (OIDC).
+  PyPI through a PyPI Trusted Publisher (OIDC). There is no other way: the workflow stops when a
+  `PYPI_API_TOKEN` secret exists.
 
 To publish a release:
 

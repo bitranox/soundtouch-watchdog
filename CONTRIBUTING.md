@@ -18,7 +18,7 @@ Thanks for helping improve **soundtouch_watchdog**. The sections below summarise
 
 ## 3. Coding Standards
 
-- Apply the repository's Clean Architecture / SOLID rules (see `CLAUDE.md` and the system prompts listed there).
+- Keep the layers of `src/soundtouch_watchdog/`: `composition` may import every other layer, `adapters` may import `application` and `domain`, `application` may import `domain`, and `domain` imports none of them. The `domain` writes no HTML. The import-linter contracts in `pyproject.toml` enforce both, and `make test` checks them. What each part does is in [docs/systemdesign/module_reference.md](docs/systemdesign/module_reference.md).
 - Prefer small, single-purpose modules and functions; avoid mixing orthogonal concerns.
 - Free functions and modules use `snake_case`; classes are `PascalCase`.
 - Keep runtime dependencies minimal. Use the standard library where practical.
@@ -42,7 +42,7 @@ Before opening a PR, confirm the following:
 
 ## 6. Security & Configuration
 
-- Never commit secrets. Tokens (Codecov, PyPI) belong in `.env` (ignored by git) or CI secrets.
+- Never commit secrets. Tokens (Codecov, for example) belong in `.env` (ignored by git) or CI secrets. A release needs no PyPI token.
 - Sanitise any payloads you emit via logging once richer logging features ship.
 
 Happy hacking!

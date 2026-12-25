@@ -134,7 +134,7 @@ soundtouch-watchdog config --profile staging --format json --section email
 Deploy bundled default configuration to platform-specific directories.
 
 Each target gets its `config.toml`, and beside it a `config.d` directory with the companion files
-(`40-layered-config.toml`, `50-mail.toml`, `60-watchdog-site.toml` through `67-watchdog-service-manager.toml`,
+(`40-layered-config.toml`, `50-mail.toml`, `60-watchdog-site.toml` through `68-watchdog-reachability.toml`,
 `90-logging.toml`), every value in them commented out as an example with its default. Set your
 values in `config.toml`: a layer's `config.d` files are merged after its `config.toml`, so a value
 uncommented there would win over the one in `config.toml`.
@@ -182,7 +182,7 @@ soundtouch-watchdog config-deploy --target user --profile production --force
 ```
 
 Every target receives `config.toml` plus `config.d/40-layered-config.toml`, `config.d/50-mail.toml`,
-`config.d/60-watchdog-site.toml` through `config.d/67-watchdog-service-manager.toml` (see "Where each setting
+`config.d/60-watchdog-site.toml` through `config.d/68-watchdog-reachability.toml` (see "Where each setting
 lives") and `config.d/90-logging.toml` (the host target writes `hosts/{hostname}.toml` and `hosts/{hostname}.d/`). With `--force`, a file whose content differs from the bundled one is
 replaced and the old file is kept as `<name>.bak` (numbered, `<name>.bak.1` and so on, when a
 backup already exists); a file whose content is already identical is left as it is, mode
@@ -825,8 +825,8 @@ How serve routes by these levels ("on" below means a level other than `"never"`)
   `notifier-failing` is reported through the other notifiers, so muting it on the only working
   one silences it.
 - A notifier with every message off is not watched for health: it is never sent anything, so its
-  failing streak could never end. Its `repairs` level counts only while `[watchdog.repair]` is
-  enabled with `clock-reset` in its kinds (a dry run too): with the clock repair off, a notifier
+  failing streak could never end. Its `repairs` level counts only while `[watchdog.repair] enabled`
+  is on, whichever kinds are listed (a dry run too): with every repair off, a notifier
   with every other message off counts as one with every message off. Its `wifi_report` level counts
   only while `[watchdog.wifi] enabled` is on, in the same way. Its streak is dropped at the
   next start or pass, and no `notifier-failing` alert or `self-check` problem is raised for it.

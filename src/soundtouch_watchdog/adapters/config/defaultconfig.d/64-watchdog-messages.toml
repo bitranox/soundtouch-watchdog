@@ -77,8 +77,8 @@ passes_complete_again = "on_error"
 #          the fault's own alert is not sent then either, and only the log has it.
 #          A dry run's report is sent, since it repaired nothing. A report stays owed until a
 #          notifier it goes to takes it; with repairs "never" everywhere it is settled at once and
-#          logged as a warning. While the clock repair is off,
-#          this switch alone does not count: a notifier with every other switch off is silent.
+#          logged as a warning. While [watchdog.repair] enabled is false, this switch alone does
+#          not count: a notifier with every other switch off is silent.
 # Type: "always", "on_error" or "never"
 repairs = "on_error"
 

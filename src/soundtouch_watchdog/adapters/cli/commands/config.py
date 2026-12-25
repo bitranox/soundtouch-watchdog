@@ -259,7 +259,7 @@ def cli_config_deploy(
 
     Every target gets config.toml plus config.d/40-layered-config.toml,
     config.d/50-mail.toml, config.d/60-watchdog-site.toml through
-    config.d/67-watchdog-service-manager.toml (one file per group of [watchdog] settings) and
+    config.d/68-watchdog-reachability.toml (one file per group of [watchdog] settings) and
     config.d/90-logging.toml (host: hosts/<hostname>.toml plus hosts/<hostname>.d/).
     An old config.d/60-watchdog.toml an earlier release wrote is removed while it is
     unchanged; one that was edited stays and is named in a warning.

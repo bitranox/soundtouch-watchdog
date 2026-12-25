@@ -18,8 +18,9 @@ call.
   Bose servers, a clock reset by a power cut), and an owner should be told without having to ask.
 - Every design decision was the human's: which faults to check, what to compare a speaker with
   (the service's own copy of its presets and a last-known-good state), email and ntfy push as
-  the alert channels, read-only by default, and the one repair it can make, the speaker clock,
-  off unless the owner switches it on. The design was settled with the human section by section,
+  the alert channels, read-only by default, and the four repairs it can make (an account's presets,
+  a speaker's own presets, the speaker clock, a POWER press for a stuck speaker), each off unless
+  the owner switches it on. The design was settled with the human section by section,
   and where a later choice came up, the options went to the human and the human picked.
 - The human reviewed and corrected the work at each step; what ships is what they signed off on.
 - Every commit went out under the human's name and authority, with no AI co-author line. The
@@ -38,7 +39,8 @@ approved every action and owns the result.
 
 The project's gate is `make test`: Ruff (lint and format), Pyright in strict mode, the
 import-linter layer contracts, Bandit, pip-audit, and Pytest with coverage, including the
-doctests in the source modules, on Linux with Python 3.15. The repository is not public yet, so nothing here has run on a CI service.
+doctests in the source modules, on Linux with Python 3.15. The repository also holds
+GitHub workflows for CI and for the release; [DEVELOPMENT.md](DEVELOPMENT.md) says what they do.
 Beyond the tests, the watchdog runs as a service against the author's own speakers.
 
 ## Checking it yourself
@@ -51,9 +53,9 @@ You do not have to take any of this on faith.
 
 ## What this isn't
 
-It isn't a Bose product, and it isn't part of the AfterTouch project. It has not been published
-yet: there is no public repository and no PyPI release, so it has run only where the author
-installed it.
+It isn't a Bose product, and it isn't part of the AfterTouch project. The source is public at
+[github.com/bitranox/soundtouch-watchdog](https://github.com/bitranox/soundtouch-watchdog), and
+releases are on [PyPI](https://pypi.org/project/soundtouch-watchdog/).
 
 ## License and attribution
 

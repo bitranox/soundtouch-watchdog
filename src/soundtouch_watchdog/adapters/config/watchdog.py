@@ -441,9 +441,9 @@ class MessageSwitchSettings(BaseModel, frozen=True, extra="forbid"):
         """These settings as the domain's switches.
 
         Args:
-            repair_on: A repair is switched on for any repairable kind (:attr:`RepairSettings.reports_clocks`
-                or :attr:`RepairSettings.repairs_accounts`), so the ``repairs`` switch counts toward
-                whether this notifier is silent.
+            repair_on: A repair is switched on for any repairable kind (:attr:`RepairSettings.reports_clocks`,
+                :attr:`RepairSettings.repairs_accounts` or :attr:`RepairSettings.repairs_wedges`), so
+                the ``repairs`` switch counts toward whether this notifier is silent.
             wifi_on: The Wi-Fi speakers are sampled, so the ``wifi_report`` switch counts the same way.
         """
         levels = {
