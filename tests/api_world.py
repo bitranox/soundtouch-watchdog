@@ -1,0 +1,140 @@
+"""A made-up site for the tests of the status socket: every field of every answer set."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from wifi_samples import ATTIC_5, HALL_5, SPEAKER, StoredSamples, lost, reading
+
+from soundtouch_watchdog.adapters.api import Answers
+from soundtouch_watchdog.application.live_status import (
+    LiveFinding,
+    LiveMessages,
+    LivePreset,
+    LiveRepair,
+    LiveService,
+    LiveSpeaker,
+    LiveStatus,
+    LiveView,
+    Standing,
+    WhoKnows,
+)
+from soundtouch_watchdog.application.watch_pass import PassKind
+from soundtouch_watchdog.application.wifi_view import WifiView, WifiViewConfig
+from soundtouch_watchdog.domain.account_repair import LatchReason
+from soundtouch_watchdog.domain.digest import VersionChange
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.readings import ServiceStatus
+from soundtouch_watchdog.domain.wifi_report import SignalLimits
+
+if TYPE_CHECKING:
+    from soundtouch_watchdog.application.ports import OpenSamples
+
+NOW = 1_796_400_000 + 17
+
+
+@dataclass
+class Clock:
+    """A clock that stands."""
+
+    at: int = NOW
+
+    def now(self) -> int:
+        """Its time."""
+        return self.at
+
+
+SPEAKER_A = LiveSpeaker(
+    device_id=SPEAKER,
+    name="Speaker A",
+    ip="192.0.2.21",
+    known_by=WhoKnows.WATCHDOG_ONLY,
+    reachable=True,
+    error="",
+    read_at=NOW - 95,
+    radio_ready=True,
+    wedged=False,
+    source="STANDBY",
+    presets=(LivePreset(1, "Example Radio", "TUNEIN"),),
+    presets_read=True,
+    clock_offset_s=-3,
+    last_good_at=NOW - 100,
+    repairs=(LiveRepair(FindingKind.CLOCK_RESET, NOW - 7000, "no-source-answered"),),
+)
+SPEAKER_B = LiveSpeaker(
+    device_id="F0F000000002",
+    name="Speaker B",
+    ip="192.0.2.22",
+    known_by=WhoKnows.BOTH,
+    reachable=False,
+    error="connect timed out",
+    read_at=NOW - 100,
+    radio_ready=False,
+    wedged=False,
+    source=None,
+    presets=(),
+    presets_read=False,
+    clock_offset_s=None,
+    last_good_at=None,
+    repairs=(),
+)
+STATUS = LiveStatus(
+    site="home",
+    pass_kind=PassKind.SITE,
+    pass_at=NOW - 100,
+    pass_duration_s=12.4,
+    site_pass_s=3600,
+    findings=(
+        LiveFinding(
+            kind=FindingKind.FELL_OFF,
+            subject="F0F000000002",
+            name="Speaker B",
+            detail="connect timed out",
+            since=NOW - 4000,
+            standing=Standing.NOT_SENT,
+            fix="Check its power and its network.",
+        ),
+    ),
+    speakers=(SPEAKER_A, SPEAKER_B),
+    service=LiveService(
+        status=ServiceStatus.UP,
+        version="v0.137.1",
+        error="",
+        changed=VersionChange(old="v0.136.0", new="v0.137.1", at=NOW - 90_000),
+        unreadable_entries=0,
+    ),
+    messages=LiveMessages(silent=False, not_sent=(FindingKind.FELL_OFF,), failing=(("ntfy", 2),)),
+    repairs_stopped=(LatchReason.DID_NOT_HOLD, NOW - 5000),
+    state_replaced_at=None,
+    samples_replaced_at=NOW - 6000,
+)
+
+
+@dataclass
+class Board:
+    """What the loop shows."""
+
+    view: LiveView = field(default_factory=lambda: LiveView(STATUS))
+
+
+def samples() -> StoredSamples:
+    """Two hours of one speaker: a dropout and a move to another access point."""
+    return StoredSamples(
+        {
+            SPEAKER: [
+                lost(ts) if NOW - 3900 <= ts < NOW - 3600 else reading(ts, link=HALL_5 if ts < NOW - 1800 else ATTIC_5)
+                for ts in range(NOW - 7200, NOW, 60)
+            ]
+        }
+    )
+
+
+def answers(
+    *, board: Board | None = None, stored: OpenSamples | None = None, sampling: bool = True, clock: Clock | None = None
+) -> Answers:
+    """The answers of that site."""
+    shown, time = board or Board(), clock or Clock()
+    config = WifiViewConfig(interval_s=60, limits=SignalLimits(), access_points={HALL_5.bssid: "hall"})
+    wifi = WifiView(config, open_samples=stored or samples(), names=None, clock=time) if sampling else None
+    return Answers(view=lambda: shown.view, wifi=wifi, clock=time, version="1.2.3")
