@@ -97,6 +97,7 @@ STATUS = LiveStatus(
             fix="Check its power and its network.",
         ),
     ),
+    finding_count=1,
     speakers=(SPEAKER_A, SPEAKER_B),
     service=LiveService(
         status=ServiceStatus.UP,

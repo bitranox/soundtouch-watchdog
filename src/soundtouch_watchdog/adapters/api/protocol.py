@@ -316,6 +316,7 @@ class StatusWire(_Wire, frozen=True):
     site_pass_s: int
     failing: FailingWire | None
     findings: tuple[FindingWire, ...]
+    finding_count: int
     speakers: tuple[SpeakerWire, ...]
     service: ServiceWire
     messages: MessagesWire

@@ -166,6 +166,7 @@ def _status(status: LiveStatus, *, failing: wire.FailingWire | None, version: st
         site_pass_s=status.site_pass_s,
         failing=failing,
         findings=tuple(_finding(each) for each in status.findings),
+        finding_count=status.finding_count,
         speakers=tuple(_speaker(each) for each in status.speakers),
         service=_service(status.service),
         messages=wire.MessagesWire(
@@ -236,7 +237,8 @@ def _limits(limits: SignalLimits) -> wire.LimitsWire:
 
 def _link(link: LinkNow, names: Mapping[str, str]) -> wire.LinkWire:
     return wire.LinkWire(
-        device_id=link.device_id,
+        # An id a history can be asked by is 12 hex digits, which this leaves as they are.
+        device_id=shown_name(link.device_id),
         name=shown_name(link.name) or None,
         sampled_at=link.sampled_at,
         state=word(link.state),

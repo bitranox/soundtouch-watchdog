@@ -88,8 +88,10 @@ request's field that is wrong or is `null`, `versions` lists the versions this w
   for a person and may change. A name or a text can hold any character: escape it.
 - What a speaker or the service sent is cut, with `...` at the end: a `detail` and an `error` to
   at most 300 characters, every other text of theirs to at most 100 characters. A speaker shows at
-  most 12 of its buttons. About a hundred speakers fit an answer; a site with more to show than the
-  answer holds is told `too_large`.
+  most 12 of its buttons, and at most 50 faults are told, so no speaker fills an answer alone. The
+  settings do not limit the number of speakers: 80 with six buttons each fit an answer beside 50
+  faults, every text that long in plain letters, and over 200 with ordinary names. A site with more
+  to show than an answer holds is told `too_large`.
 - **`null` means nobody knows.** It never stands as `0` or an empty text.
 - Times are whole epoch seconds (UTC) in fields that end in `_at`; lengths of time are seconds in
   fields that end in `_s`. Signals are dBm, so nearer to 0 is better.
@@ -106,13 +108,19 @@ The site as the last completed pass left it. The answer does not start a pass.
 | `last_pass`           | `kind` (see [Passes](#passes)), `started_at`, `completed_at`                                           |
 | `site_pass_s`         | seconds from the start of one regular pass to the next: a `completed_at` older than twice that is late |
 | `failing`             | `count` passes failed in a row since `since_at`; `null` while none has                                 |
-| `findings`            | the faults that stand                                                                                  |
+| `findings`            | the faults that stand, at most 50                                                                      |
+| `finding_count`       | all of them                                                                                            |
 | `speakers`            | every speaker once, by name; one listed at two addresses is told at the one it answers at              |
 | `service`             | the AfterTouch service                                                                                 |
 | `messages`            | whether the owner is told of anything                                                                  |
 | `repairs_stopped`     | why automatic repair is off (`reason`) and `since_at`; `null` while it is not                          |
 | `state_replaced_at`   | a damaged state file was found and replaced then, and no message told it yet                           |
 | `samples_replaced_at` | the same for the Wi-Fi samples                                                                         |
+
+When more than 50 faults stand, the site and each speaker take turns: the first fault of each kind
+that is the site's own, then the first of each speaker, then the second of each, and so on. In
+each of these a fault that alerts comes before one that never does. A dead station counts for the
+speaker that holds it.
 
 Each of `findings`:
 

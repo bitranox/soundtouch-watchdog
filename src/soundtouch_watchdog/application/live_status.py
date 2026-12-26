@@ -11,25 +11,27 @@ can carry a listener's key.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
-from ..domain.findings import FindingKind
+from ..domain.findings import FindingKind, station_subject
 from ..domain.readings import ServiceStatus
 from ..domain.text import clip, cut_at_url, without_url_secrets
 from .state import FailingPasses
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable
 
     from ..domain.account_repair import LatchReason
     from ..domain.readings import Preset, SiteReading, SpeakerReading
-    from ..domain.watch import KeyState
+    from ..domain.watch import AlertKey, KeyState
     from .state import CorruptNotice, StoredState, VersionChange
     from .watch_pass import PassConfig, PassKind, PassOutcome
 
 __all__ = [
+    "FINDINGS_SHOWN",
     "NAME_CHARS",
     "PRESETS_SHOWN",
     "TEXT_CHARS",
@@ -54,6 +56,8 @@ NAME_CHARS: Final = 100
 TEXT_CHARS: Final = 300
 #: The most buttons shown of one speaker. It has six.
 PRESETS_SHOWN: Final = 12
+#: The most faults shown. A speaker may hold any number of buttons, and each can be a dead station.
+FINDINGS_SHOWN: Final = 50
 
 
 class Standing(StrEnum):
@@ -218,7 +222,9 @@ class LiveStatus:
         pass_at: Epoch seconds it started.
         pass_duration_s: Seconds it took.
         site_pass_s: Seconds between two site passes.
-        findings: Every fault that stands, by kind and subject.
+        findings: The faults that stand, by kind and subject, at most :data:`FINDINGS_SHOWN`. When
+            there are more, those of the site and of each speaker take turns.
+        finding_count: How many stand in all.
         speakers: Every speaker, by name.
         service: The AfterTouch service.
         messages: Whether the owner is told.
@@ -233,6 +239,7 @@ class LiveStatus:
     pass_duration_s: float
     site_pass_s: int
     findings: tuple[LiveFinding, ...]
+    finding_count: int
     speakers: tuple[LiveSpeaker, ...]
     service: LiveService
     messages: LiveMessages
@@ -253,13 +260,19 @@ def live_status(outcome: PassOutcome, state: StoredState, *, passes: PassConfig,
     """
     latch = state.account_repairs.latch
     unrouted = passes.routing.unrouted_kinds()
+    # The keys, not the pass's findings: a site pass probes no station, and the fault the last
+    # station pass found stands on in them. A key without a streak is kept for its cooldown alone.
+    standing = [key for key, held in state.watch.keys.items() if held.streak]
     return LiveStatus(
         site=passes.site,
         pass_kind=outcome.kind,
         pass_at=outcome.now,
         pass_duration_s=outcome.duration_s,
         site_pass_s=site_pass_s,
-        findings=tuple(_findings(state, unrouted)),
+        findings=tuple(
+            _finding(key, state.watch.keys[key], unrouted) for key in _shared_out(standing, outcome.site, state)
+        ),
+        finding_count=len(standing),
         speakers=tuple(
             sorted(
                 (_speaker(each, outcome.site, state, now=outcome.now) for each in _once(outcome.site.speakers)),
@@ -300,23 +313,47 @@ def _found_at(notice: CorruptNotice | None) -> int | None:
     return None if notice is None else notice.found_at
 
 
-def _findings(state: StoredState, unrouted: frozenset[FindingKind]) -> Iterator[LiveFinding]:
-    # The keys, not the pass's findings: a site pass probes no station, and the fault the last
-    # station pass found stands on in them. A key without a streak is kept for its cooldown alone.
-    for key, held in sorted(state.watch.keys.items()):
-        if held.streak:
-            yield LiveFinding(
-                kind=key.kind,
-                subject=shown_name(key.subject),
-                # A station no button holds is named by its URL.
-                name=shown_name(held.subject_name),
-                # A mail server's or a push service's answer can quote an address or a topic. The rest
-                # may hold a name or an entry somebody gave, whose URL has no end to be found by.
-                detail="" if key.kind is FindingKind.NOTIFIER_FAILING else clip(cut_at_url(held.detail), TEXT_CHARS),
-                since=held.first_seen_at,
-                standing=_standing(key.kind, held, unrouted),
-                fix=key.kind.fix,
-            )
+def _shared_out(keys: Iterable[AlertKey], site: SiteReading, state: StoredState) -> list[AlertKey]:
+    """At most :data:`FINDINGS_SHOWN` of ``keys``, in order; the site's kinds and the speakers take turns."""
+    holders = _station_holders(site, state)
+    turns: Counter[str] = Counter()
+    ranked: list[tuple[int, bool, AlertKey]] = []
+    for key in sorted(keys, key=lambda each: (not each.kind.alerts, each)):
+        speaker = key.subject if key.names_a_speaker else holders.get(key.subject)
+        whose = f"kind:{key.kind}" if speaker is None else f"speaker:{speaker}"
+        ranked.append((turns[whose], speaker is not None, key))
+        turns[whose] += 1
+    return sorted(key for _, _, key in sorted(ranked)[:FINDINGS_SHOWN])
+
+
+def _station_holders(site: SiteReading, state: StoredState) -> dict[str, str]:
+    """Which speaker each station's fault counts for, by the fault's subject.
+
+    Of several that hold the station it is the one with the fewest buttons: a speaker that names its
+    neighbour's stations among hundreds of its own does not take the neighbour's turns with them.
+    """
+    held = {each.device.device_id: _buttons(each, state) for each in site.speakers}
+    return {
+        station_subject(preset.stream): device_id
+        for device_id, presets in sorted(held.items(), key=lambda item: -len(item[1]))
+        for preset in presets
+        if preset.stream
+    }
+
+
+def _finding(key: AlertKey, held: KeyState, unrouted: frozenset[FindingKind]) -> LiveFinding:
+    return LiveFinding(
+        kind=key.kind,
+        subject=shown_name(key.subject),
+        # A station no button holds is named by its URL.
+        name=shown_name(held.subject_name),
+        # A mail server's or a push service's answer can quote an address or a topic. The rest
+        # may hold a name or an entry somebody gave, whose URL has no end to be found by.
+        detail="" if key.kind is FindingKind.NOTIFIER_FAILING else clip(cut_at_url(held.detail), TEXT_CHARS),
+        since=held.first_seen_at,
+        standing=_standing(key.kind, held, unrouted),
+        fix=key.kind.fix,
+    )
 
 
 def _standing(kind: FindingKind, held: KeyState, unrouted: frozenset[FindingKind]) -> Standing:
@@ -352,10 +389,14 @@ def _once(readings: Iterable[SpeakerReading]) -> Iterable[SpeakerReading]:
     return chosen.values()
 
 
+def _buttons(reading: SpeakerReading, state: StoredState) -> tuple[Preset, ...]:
+    """The buttons of a speaker: while it does not answer, those it held when it last did."""
+    return reading.presets if reading.reachable else state.watch.last_seen.get(reading.device.device_id, ())
+
+
 def _speaker(reading: SpeakerReading, site: SiteReading, state: StoredState, *, now: int) -> LiveSpeaker:
     device = reading.device
     good = state.watch.baselines.get(device.device_id)
-    held = reading.presets if reading.reachable else state.watch.last_seen.get(device.device_id, ())
     offset = (
         None
         if reading.clock_epoch is None or reading.clock_read_at is None
@@ -372,7 +413,7 @@ def _speaker(reading: SpeakerReading, site: SiteReading, state: StoredState, *, 
         radio_ready=reading.radio_ready if reading.reachable else None,
         wedged=reading.wedged if reading.reachable else None,
         source=None if reading.playing is None else shown_name(reading.playing.source),
-        presets=tuple(_preset(each) for each in held[:PRESETS_SHOWN]),
+        presets=tuple(_preset(each) for each in _buttons(reading, state)[:PRESETS_SHOWN]),
         presets_read=reading.reachable,
         clock_offset_s=offset,
         last_good_at=None if good is None else good.taken_at,

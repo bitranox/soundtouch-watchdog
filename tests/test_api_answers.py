@@ -14,7 +14,7 @@ from api_world import NOW, SPEAKER_B, STATUS, Board, answers, samples
 from wifi_samples import SPEAKER, StoredSamples, reading
 
 from soundtouch_watchdog.adapters.api.protocol import ANSWER_LIMIT, REQUEST_LIMIT, word
-from soundtouch_watchdog.application.live_status import LivePreset, LiveView, Standing, WhoKnows
+from soundtouch_watchdog.application.live_status import NAME_CHARS, LivePreset, LiveView, Standing, WhoKnows
 from soundtouch_watchdog.application.state import FailingPasses
 from soundtouch_watchdog.application.watch_pass import PassKind
 from soundtouch_watchdog.domain.account_repair import LatchReason, RepairResult
@@ -182,6 +182,20 @@ def test_the_id_wifi_now_hands_out_works_as_it_stands(in_set: tuple[str, ...] | 
     for asked in (spelled, SPEAKER):
         data = _ask(world, {**HISTORY, "device_id": asked})["data"]
         assert (data["device_id"], data["oldest_kept_at"]) == (spelled, NOW - 60)
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("x" * 5000, "x" * (NAME_CHARS - 3) + "..."),
+        ("http://user:pw@radio.example/a?token=SECRET", "http://radio.example/..."),
+    ],
+)
+def test_an_id_no_history_can_be_asked_by_is_cut_like_any_text(stored: str, shown: str) -> None:
+    world = answers(stored=StoredSamples({stored: (reading(NOW - 60),)}))
+    (link,) = _ask(world, {"command": "wifi_now"})["data"]["speakers"]
+    assert link["device_id"] == shown
+    assert _code(world, {**HISTORY, "device_id": stored[:200]}) == ("bad_value", "device_id")
 
 
 @pytest.mark.parametrize(
