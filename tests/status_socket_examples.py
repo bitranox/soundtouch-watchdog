@@ -9,12 +9,11 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from api_world import NOW, Board, answers, samples
+from api_world import CHANGES, CONFIGURED, NOTIFIERS, NOW, Board, answers, samples
 from wifi_samples import SPEAKER, StoredSamples
 
 from soundtouch_watchdog.adapters.api import SettingsAnswers
 from soundtouch_watchdog.adapters.config.shown_settings import settings_desk
-from soundtouch_watchdog.adapters.config.watchdog import AlertSettings, WatchdogSettings
 from soundtouch_watchdog.adapters.memory.site import FixedClock
 from soundtouch_watchdog.adapters.state import FileStateStore, SettingsFile
 from soundtouch_watchdog.application.live_status import LiveView
@@ -46,12 +45,13 @@ def _setting(command: str, **asked: object) -> bytes:
 
 def _settings_examples(directory: Path) -> dict[str, bytes]:
     state, clock = directory / "state.json", FixedClock(NOW)
-    configured = WatchdogSettings(alerts=AlertSettings(timezone="Europe/Vienna"))
     kept = FileStateStore(state, clock=clock, create=True)
     with kept.lock():
         kept.save(kept.load())
-    desk = settings_desk(configured, store=SettingsFile(state, clock=clock))
-    site = answers(settings=SettingsAnswers(desk=desk, may_change=True, notifiers=("email",)))
+    desk = settings_desk(CONFIGURED, store=SettingsFile(state, clock=clock))
+    for setting_id, value in CHANGES.items():
+        desk.change(setting_id, value)
+    site = answers(settings=SettingsAnswers(desk=desk, may_change=True, notifiers=NOTIFIERS))
     level = "messages.email.wifi_report"
     change, reset = _setting("set_setting", id=level, value="never"), _setting("reset_setting", id=level)
     late = _setting("set_setting", id=level, value="always", expected="on_error")

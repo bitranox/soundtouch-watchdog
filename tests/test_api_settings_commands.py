@@ -148,12 +148,10 @@ def test_of_a_secret_only_its_presence_is_told_and_no_address_or_topic(site: Sit
     assert not [each for each in (SECRET_WORD, TOPIC, "192.0.2.10") if each in told]
 
 
-def test_an_empty_time_zone_is_null() -> None:
-    assert _told_by_default()["time_zone"] is None
-
-
-def _told_by_default() -> dict[str, Any]:
-    return json.loads(answers().answer(b'{"version": 1, "command": "settings"}\n'))["data"]
+def test_an_empty_time_zone_is_null(site: Site) -> None:
+    desk = settings_desk(WatchdogSettings(), store=site.file())
+    world = answers(settings=SettingsAnswers(desk=desk, may_change=True, notifiers=()))
+    assert site.ask("settings", world=world)["data"]["time_zone"] is None
 
 
 @pytest.mark.parametrize(

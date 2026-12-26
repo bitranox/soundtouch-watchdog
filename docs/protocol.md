@@ -471,7 +471,7 @@ the line it was answered with.
 
 | File                        | What it holds                                                     |
 |-----------------------------|-------------------------------------------------------------------|
-| `status.jsonl`              | a site with a fault, a failed notifier and stopped repairs        |
+| `status.jsonl`              | a fault, a failed notifier, and repairs stopped and paused        |
 | `status-newer.jsonl`        | the same from a later watchdog: fields and a word this page lacks |
 | `not-ready.jsonl`           | no pass completed yet, and two have failed                        |
 | `wifi-now.jsonl`            | one speaker's link                                                |
@@ -482,7 +482,7 @@ the line it was answered with.
 | `unknown-command.jsonl`     | a command that does not exist                                     |
 | `unsupported-version.jsonl` | a version this watchdog does not speak                            |
 | `busy.jsonl`                | a locked database                                                 |
-| `settings.jsonl`            | every setting, one of them changed                                |
+| `settings.jsonl`            | every setting of that site, two of them changed                   |
 | `set-setting.jsonl`         | a message switched off                                            |
 | `reset-setting.jsonl`       | the same back to what the configuration says                      |
 | `not-changeable.jsonl`      | a change of a setting only the configuration files set            |

@@ -10,7 +10,8 @@ from wifi_samples import ATTIC_5, HALL_5, SPEAKER, StoredSamples, lost, reading
 
 from soundtouch_watchdog.adapters.api import Answers, SettingsAnswers
 from soundtouch_watchdog.adapters.config.shown_settings import settings_desk
-from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+from soundtouch_watchdog.adapters.config.stored_settings import live_settings
+from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings, message_routing
 from soundtouch_watchdog.adapters.state import SettingsFile
 from soundtouch_watchdog.application.live_status import (
     LiveFinding,
@@ -29,6 +30,7 @@ from soundtouch_watchdog.application.wifi_view import WifiView, WifiViewConfig
 from soundtouch_watchdog.domain.account_repair import LatchReason
 from soundtouch_watchdog.domain.digest import VersionChange
 from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.readings import ServiceStatus
 from soundtouch_watchdog.domain.wifi import Interface, NetworkState, Sample, SpeakerAddress, SshOutcome, WifiSetEntry
 from soundtouch_watchdog.domain.wifi_report import SignalLimits
@@ -37,6 +39,33 @@ if TYPE_CHECKING:
     from soundtouch_watchdog.application.ports import OpenSamples
 
 NOW = 1_796_400_000 + 17
+NOTIFIERS = ("email", "ntfy")
+#: What the site's files say. ntfy alone is told of damaged data, and its deliveries fail, so that is still owed.
+CONFIGURED = WatchdogSettings.model_validate(
+    {
+        "service_url": "http://192.0.2.10:8000",
+        "alerts": {"site": "home", "timezone": "Europe/Vienna"},
+        "intervals": {"site_pass_s": 3600, "pass_deadline_s": 900},
+        "messages": {
+            "email": {"corrupt_state": "never", "muted_kinds": ["unreachable"]},
+            "ntfy": {"repairs": "never", "muted_kinds": ["unreachable"]},
+        },
+        "repair": {
+            "enabled": True,
+            "dry_run": False,
+            "repair_budget_s": 400,
+            "kinds": ["account-short", "clock-reset", "short"],
+            "speaker_service_url": "http://192.0.2.10:8000",
+            "account": {"dry_run": False},
+            "short": {"dry_run": False},
+        },
+        "wifi": {"enabled": True},
+    }
+)
+#: What was changed there at run time; nobody would hear of a preset repair any more.
+CHANGES = {"messages.email.repairs": "never"}
+_LIVE = live_settings(CONFIGURED, CHANGES, notifiers=NOTIFIERS)
+_ROUTING = message_routing(_LIVE.settings, notifiers=NOTIFIERS)
 
 
 @dataclass
@@ -88,11 +117,11 @@ SPEAKER_B = LiveSpeaker(
     repairs=(),
 )
 STATUS = LiveStatus(
-    site="home",
+    site=CONFIGURED.alerts.site_name(),
     pass_kind=PassKind.SITE,
     pass_at=NOW - 100,
     pass_duration_s=12.4,
-    site_pass_s=3600,
+    site_pass_s=CONFIGURED.intervals.site_pass_s,
     findings=(
         LiveFinding(
             kind=FindingKind.UNREACHABLE,
@@ -114,15 +143,15 @@ STATUS = LiveStatus(
         unreadable_entries=0,
     ),
     messages=LiveMessages(
-        silent=False,
-        not_sent=(FindingKind.UNREACHABLE,),
-        alerts_off=False,
-        failing_passes_off=False,
-        damaged_data_off=True,
+        silent=_ROUTING.sends_nothing,
+        not_sent=tuple(sorted(_ROUTING.unrouted_kinds())),
+        alerts_off=_ROUTING.reaches_nobody(MessagePart.ALERTS),
+        failing_passes_off=_ROUTING.reaches_nobody(MessagePart.FAILING_PASSES),
+        damaged_data_off=_ROUTING.reaches_nobody(MessagePart.CORRUPT_STATE),
         failing=(("ntfy", 2),),
     ),
     repairs_stopped=(LatchReason.DID_NOT_HOLD, NOW - 3700),
-    repairs_paused=(FindingKind.CLOCK_RESET,),
+    repairs_paused=_LIVE.paused_repairs,
     state_replaced_at=None,
     samples_replaced_at=NOW - 7250,
     settings_replaced_at=None,
@@ -156,14 +185,14 @@ def answers(
     settings: SettingsAnswers | None = None,
     clock: Clock | None = None,
 ) -> Answers:
-    """The answers of that site; nobody changed a setting there."""
+    """The answers of that site; without ``settings`` its changes are not stored, only the files' values told."""
     shown, time = board or Board(), clock or Clock()
     config = WifiViewConfig(interval_s=60, limits=SignalLimits(), access_points={HALL_5.bssid: "hall"})
     wifi = WifiView(config, open_samples=stored or samples(), names=None, clock=time) if sampling else None
     if settings is None:
         nothing_stored = SettingsFile(Path("no-such-directory") / "state.json", clock=time)
-        desk = settings_desk(WatchdogSettings(), store=nothing_stored)
-        settings = SettingsAnswers(desk=desk, may_change=True, notifiers=("email", "ntfy"))
+        desk = settings_desk(CONFIGURED, store=nothing_stored)
+        settings = SettingsAnswers(desk=desk, may_change=True, notifiers=NOTIFIERS)
     return Answers(view=lambda: shown.view, wifi=wifi, settings=settings, clock=time, version="1.2.3")
 
 

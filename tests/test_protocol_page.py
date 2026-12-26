@@ -6,9 +6,10 @@ import inspect
 import json
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from api_world import CONFIGURED
 from pydantic import BaseModel
 from status_socket_examples import FOLDER, examples
 from wifi_samples import HALL_2, check_failed, lost, off_wifi, reading, refused, silent
@@ -16,6 +17,8 @@ from wifi_samples import HALL_2, check_failed, lost, off_wifi, reading, refused,
 from soundtouch_watchdog.adapters.api import protocol
 from soundtouch_watchdog.adapters.api.protocol import ANSWER_LIMIT, REQUEST_LIMIT, Command, ErrorCode, word
 from soundtouch_watchdog.adapters.config.api_settings import SOCKET_NAME, ApiSettings
+from soundtouch_watchdog.adapters.config.stored_settings import live_settings
+from soundtouch_watchdog.adapters.config.watchdog import message_routing
 from soundtouch_watchdog.adapters.wifi_words import WIFI_STATE_WORDS
 from soundtouch_watchdog.application.change_settings import FixedType
 from soundtouch_watchdog.application.live_status import NAME_CHARS, PRESETS_SHOWN, TEXT_CHARS, Standing, WhoKnows
@@ -25,6 +28,7 @@ from soundtouch_watchdog.domain.account_repair import LatchReason, RepairResult
 from soundtouch_watchdog.domain.changeable import SettingType
 from soundtouch_watchdog.domain.clock_repair import ClockRepairResult
 from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.readings import ServiceStatus
 from soundtouch_watchdog.domain.wedge_repair import WedgeResult
 from soundtouch_watchdog.domain.wifi_history import (
@@ -115,6 +119,26 @@ def test_the_recorded_exchanges_are_what_the_socket_answers() -> None:
     # Written anew by: python tests/status_socket_examples.py
     recorded = {each.name: each.read_bytes() for each in FOLDER.iterdir()}
     assert recorded == examples()
+
+
+def _recorded(name: str) -> dict[str, Any]:
+    return json.loads((FOLDER / name).read_bytes().splitlines()[1])["data"]
+
+
+def test_the_recorded_status_is_one_the_recorded_settings_bring_about() -> None:
+    settings, status = _recorded("settings.jsonl"), _recorded("status.jsonl")
+    changes = {each["id"]: each["value"] for each in settings["settings"] if each["source"] == "changed"}
+    names = settings["notifiers"]
+    live = live_settings(CONFIGURED, changes, notifiers=names)
+    assert live.paused_repairs
+    assert status["repairs_paused"] == [word(kind) for kind in live.paused_repairs]
+    routing = message_routing(live.settings, notifiers=names)
+    told = status["messages"]
+    assert told["not_sent"] == sorted(word(kind) for kind in routing.unrouted_kinds())
+    assert told["damaged_data_off"] is routing.reaches_nobody(MessagePart.CORRUPT_STATE)
+    assert {each["name"] for each in told["failing"]} <= set(names)
+    values = {each["id"]: each["value"] for each in settings["settings"]}
+    assert (values["intervals.site_pass_s"], values["wifi.enabled"]) == (status["site_pass_s"], True)
 
 
 def test_the_page_names_each_recorded_exchange() -> None:

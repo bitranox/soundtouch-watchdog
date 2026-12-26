@@ -81,11 +81,11 @@ def test_the_status_carries_the_pass_the_speakers_and_what_stands() -> None:
         "not_sent": ["unreachable"],
         "alerts_off": False,
         "failing_passes_off": False,
-        "damaged_data_off": True,
+        "damaged_data_off": False,
         "failing": [{"name": "ntfy", "failures": 2}],
     }
     assert data["repairs_stopped"] == {"reason": "did_not_hold", "since_at": NOW - 3700}
-    assert data["repairs_paused"] == ["clock_reset"]
+    assert data["repairs_paused"] == ["account_short", "short"]
     assert (data["state_replaced_at"], data["samples_replaced_at"]) == (None, NOW - 7250)
     assert data["settings_replaced_at"] is None
 
@@ -97,7 +97,7 @@ def test_the_status_carries_the_other_value_of_each_field_too() -> None:
         speakers=(replace(SPEAKER_B, reachable=True, wedged=True, presets=()),),
         service=replace(STATUS.service, status=ServiceStatus.DOWN, error="connection refused", unreadable_entries=2),
         messages=LiveMessages(
-            silent=True, not_sent=(), alerts_off=True, failing_passes_off=True, damaged_data_off=False, failing=()
+            silent=True, not_sent=(), alerts_off=True, failing_passes_off=True, damaged_data_off=True, failing=()
         ),
         repairs_paused=(),
         settings_replaced_at=NOW - 40,
@@ -110,7 +110,7 @@ def test_the_status_carries_the_other_value_of_each_field_too() -> None:
     assert (service["status"], service["error"], service["unreadable_entries"]) == ("down", "connection refused", 2)
     messages = data["messages"]
     assert (messages["silent"], messages["alerts_off"]) == (True, True)
-    assert (messages["failing_passes_off"], messages["damaged_data_off"]) == (True, False)
+    assert (messages["failing_passes_off"], messages["damaged_data_off"]) == (True, True)
     assert (data["repairs_paused"], data["settings_replaced_at"]) == ([], NOW - 40)
     assert (data["state_replaced_at"], data["samples_replaced_at"]) == (NOW - 50, None)
 
