@@ -843,7 +843,7 @@ How serve routes by these levels ("on" below means a level other than `"never"`)
 The old `[watchdog.heartbeat] start_message` key is refused (exit 78) with a message naming
 `start` in the two tables above.
 
-When every message is off for every configured notifier, serve would send nothing:
+When every message is off for every configured notifier, serve would send nothing. When the files say so,
 `self-check` lists a `sends-nothing` problem (exit 1), and `serve` logs one warning at its start
 and keeps running.
 
@@ -1771,7 +1771,9 @@ sudo -u soundtouch-watchdog soundtouch-watchdog settings reset messages.email.st
 - A change wins over the configuration files and the environment until it is reset, even when it is the
   value they give. `serve` takes it up before its next pass, so without a restart and at most one pass late.
 - The changes are in `settings.json` beside the state file. `config` does not show them; `settings list`
-  does, and `self-check` has a line `changed settings:` while there are any.
+  does, and `self-check` has a line `changed settings:` while there are any. `self-check` judges what `serve`
+  runs on, the files with the changes; what only a change causes, a repair that pauses or every message at
+  `never`, it shows and does not count as a problem.
 - Recipients, the mail server, passwords and the repairs can only be changed in the files.
 - An entry this version does not know, or whose value the configuration refuses, is left out with a warning
   in the log and stays in the file. A damaged file is moved aside as `settings.json.corrupt-<epoch seconds>`,

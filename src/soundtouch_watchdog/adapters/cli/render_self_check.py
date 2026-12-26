@@ -70,7 +70,7 @@ def render_self_check_text(report: SelfCheckReport, *, tz: tzinfo | None) -> str
     # Only while there is something to say: every other host prints the lines it printed before.
     stored = config.stored_settings
     if stored is None or stored.values or stored.ignored or stored.problem is not None:
-        lines.append(_line("changed settings", _changed(stored)))
+        lines.append(_line("changed settings", _changed(stored, silent=config.changes_send_nothing)))
     if report.lock is not None:
         lines.append(_line("state lock", _LOCK[report.lock]))
     if report.access is not None:
@@ -104,7 +104,7 @@ def render_self_check_json(report: SelfCheckReport, *, stop: StopSizing | None =
             "enabled": config.status_socket,
             "path": None if config.status_socket_path is None else str(config.status_socket_path),
         },
-        "changed_settings": _changed_json(config.stored_settings),
+        "changed_settings": _changed_json(config),
         "site_pass_s": config.site_pass_s,
         "repair_modes": {kind.value: mode.value for kind, mode in config.repair_modes},
         "state_lock": None if report.lock is None else report.lock.value,
@@ -142,20 +142,27 @@ def _socket(config: SelfCheckConfig) -> str:
     return "in the service's runtime directory" if config.status_socket_path is None else str(config.status_socket_path)
 
 
-def _changed(stored: StoredSettings | None) -> str:
+def _changed(stored: StoredSettings | None, *, silent: bool) -> str:
     if stored is None:
         return "this user cannot read them"
     if stored.problem is not None:
         return _NOT_HOLDING[stored.problem]
     ignored = f"{len(stored.ignored)} ignored, which this version does not know or accept"
-    return "; ".join(part for part in (", ".join(stored.values), ignored if stored.ignored else "") if part)
+    nothing = "every message is switched off, so serve sends nothing"
+    parts = (", ".join(stored.values), ignored if stored.ignored else "", nothing if silent else "")
+    return "; ".join(part for part in parts if part)
 
 
-def _changed_json(stored: StoredSettings | None) -> dict[str, Any]:
-    if stored is None:
-        return {"ids": [], "ignored": 0, "problem": "unreadable"}
-    problem = None if stored.problem is None else stored.problem.value
-    return {"ids": list(stored.values), "ignored": len(stored.ignored), "problem": problem}
+def _changed_json(config: SelfCheckConfig) -> dict[str, Any]:
+    stored = config.stored_settings
+    problem = "unreadable" if stored is None else stored.problem and stored.problem.value
+    return {
+        "ids": [] if stored is None else list(stored.values),
+        "ignored": 0 if stored is None else len(stored.ignored),
+        "problem": problem,
+        "repairs_paused": [kind.value for kind in config.paused_repairs],
+        "sends_nothing": config.changes_send_nothing,
+    }
 
 
 def _access_lines(access: StateAccess) -> list[str]:
@@ -210,7 +217,9 @@ def _failing(failing: FailingPasses) -> str:
 
 
 def _modes(config: SelfCheckConfig) -> str:
-    return repair_modes_text(config.repair_modes) or "off"
+    paused = ", ".join(kind.value for kind in config.paused_repairs)
+    parts = (repair_modes_text(config.repair_modes), f"paused by a changed setting: {paused}" if paused else "")
+    return "; ".join(part for part in parts if part) or "off"
 
 
 def _repair_lines(state: StateSummary, *, tz: tzinfo | None, words: LatchWords) -> list[str]:

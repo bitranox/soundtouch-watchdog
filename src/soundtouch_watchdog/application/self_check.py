@@ -271,12 +271,16 @@ class SelfCheckConfig:
             the configuration's own keys, so the configuration's side supplies it, and ``serve``
             refuses to start in the same words.
         sends_nothing: Every message is switched off for every configured notifier
-            (:attr:`~.routing.MessageRouting.sends_nothing`).
+            (:attr:`~.routing.MessageRouting.sends_nothing`), in the configuration too.
         sends_nothing_message: What to say then; names the configuration's own keys, so the
             configuration's side supplies it.
+        changes_send_nothing: Only the changes of ``stored_settings`` switch every message off.
+            Shown, never a problem, as they are.
         ssh: The ssh program ``serve`` runs and what runs it, while the clock repair is live or
             Wi-Fi sampling is on; ``None`` while neither, when ``serve`` runs no ssh.
         repair_modes: Each kind repair acts on, with its effective mode; empty while repair is off.
+        paused_repairs: The kinds the configuration has repaired and a changed setting pauses. Shown,
+            never a problem.
         account_ending_chars: How many last characters of an account id the report shows.
         latch_words: What the site latch stops, as the configured kinds name it.
         short_listed: The short repair is listed, a dry run included
@@ -298,8 +302,10 @@ class SelfCheckConfig:
     no_notifier: str
     sends_nothing: bool
     sends_nothing_message: str
+    changes_send_nothing: bool = False
     ssh: SshUse | None = None
     repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
+    paused_repairs: tuple[FindingKind, ...] = ()
     account_ending_chars: int = ACCOUNT_ENDING_CHARS
     latch_words: LatchWords
     short_listed: bool = False

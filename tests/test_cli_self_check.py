@@ -16,6 +16,7 @@ import os
 import tempfile
 import threading
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -207,7 +208,13 @@ def test_all_good_as_json_is_one_ok_envelope(cli_runner: CliRunner, tmp_path: Pa
         "notifiers": ["ntfy"],
         "heartbeat": True,
         "status_socket": {"enabled": True, "path": None},
-        "changed_settings": {"ids": [], "ignored": 0, "problem": None},
+        "changed_settings": {
+            "ids": [],
+            "ignored": 0,
+            "problem": None,
+            "repairs_paused": [],
+            "sends_nothing": False,
+        },
         "site_pass_s": SITE_PASS_S,
         "repair_modes": {},
         "state_lock": "free",
@@ -1959,6 +1966,8 @@ def test_changed_settings_are_named_and_are_no_problem(cli_runner: CliRunner, tm
         "ids": ["messages.ntfy.start", "wifi.report_at"],
         "ignored": 0,
         "problem": None,
+        "repairs_paused": [],
+        "sends_nothing": False,
     }
 
 
@@ -1999,7 +2008,8 @@ def test_a_settings_file_that_does_not_hold_is_told_and_is_no_problem(
     assert _changed_line(result) == [f"changed settings: {shown}"]
     as_json = _run(cli_runner, data, as_json=True)
     assert as_json.exit_code == 0, as_json.output
-    assert _envelope(as_json)["data"]["changed_settings"] == record
+    nothing_else: dict[str, Any] = {"repairs_paused": [], "sends_nothing": False}
+    assert _envelope(as_json)["data"]["changed_settings"] == record | nothing_else
     assert _settings_path(data).read_text(encoding="utf-8") == text
 
 
@@ -2012,6 +2022,114 @@ def test_a_settings_file_this_user_cannot_read_is_told_and_is_no_problem(cli_run
     assert _changed_line(result) == ["changed settings: this user cannot read them"]
     as_json = _run(cli_runner, data, as_json=True)
     assert _envelope(as_json)["data"]["changed_settings"]["problem"] == "unreadable"
+
+
+def _changed(data: dict[str, Any], changes: Mapping[str, str | list[str]]) -> None:
+    store = SettingsFile(_path(data), clock=FixedClock(NOW))
+    for setting_id, value in changes.items():
+        store.change(setting_id, value)
+
+
+def _line_of(result: Result, label: str) -> str:
+    (line,) = [line for line in result.stdout.splitlines() if line.startswith(f"{label}:")]
+    return line.removeprefix(f"{label}:").strip()
+
+
+def _ntfy(state: StoredState, *, failures: int) -> StoredState:
+    streak = NotifierStreak(failures=failures, last_reason="HTTP 500")
+    return replace(_healthy(state), notifier_health=NotifierHealth(streaks={"ntfy": streak}))
+
+
+#: Every level of ntfy that a change may set, at ``never``.
+NTFY_NEVER = {f"messages.ntfy.{key}": "never" for key in ALL_OFF}
+
+
+def _repairing(tmp_path: Path, *kinds: str) -> dict[str, Any]:
+    repair = {
+        "enabled": True,
+        "dry_run": True,
+        "repair_budget_s": 400,
+        "kinds": list(kinds),
+        "speaker_service_url": "http://192.0.2.10:8000",
+    }
+    return _data(tmp_path, repair=repair, intervals={"site_pass_s": 3600, "pass_deadline_s": 900})
+
+
+def test_a_repair_a_change_pauses_is_shown_as_paused_and_is_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _repairing(tmp_path, "clock-reset", "account-short", "short", "wedged")
+    _saved(data)
+    before = _envelope(_run(cli_runner, data, as_json=True))["data"]
+    assert before["changed_settings"]["repairs_paused"] == []
+    assert before["state"]["short_presence"] is not None
+
+    _changed(data, {"messages.ntfy.muted_kinds": ["account-short"]})
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert _line_of(result, "repair") == (
+        "clock-reset dry run, wedged dry run; paused by a changed setting: account-short, short"
+    )
+    after = _run(cli_runner, data, as_json=True)
+    assert after.exit_code == 0, after.output
+    told = _envelope(after)["data"]
+    assert told["repair_modes"] == {"clock-reset": "dry-run", "wedged": "dry-run"}
+    assert told["changed_settings"]["repairs_paused"] == ["account-short", "short"]
+    # serve keeps no presence while short is paused, so there is nothing to say about it.
+    assert "short_presence" not in told["state"]
+
+
+def test_a_change_that_pauses_the_only_repair_does_not_read_as_off(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _repairing(tmp_path, "wedged")
+    _saved(data)
+    _changed(data, {"messages.ntfy.repairs": "never"})
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert _line_of(result, "repair") == "paused by a changed setting: wedged"
+
+
+def test_levels_a_change_set_to_never_are_told_and_are_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    _saved(data, partial(_ntfy, failures=9))
+    _changed(data, NTFY_NEVER)
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert _line_of(result, "changed settings").endswith("; every message is switched off, so serve sends nothing")
+    as_json = _run(cli_runner, data, as_json=True)
+    assert as_json.exit_code == 0, as_json.output
+    told = _envelope(as_json)["data"]
+    assert told["changed_settings"]["sends_nothing"] is True
+    assert told["state"]["notifier_streaks"] == {}
+
+
+def test_a_change_that_switches_a_message_on_is_judged_as_serve_runs(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path, messages={"ntfy": ALL_OFF})
+    _saved(data)
+    _changed(data, {"messages.updates": "never"})
+    assert _kinds(_run(cli_runner, data, as_json=True)) == ["sends-nothing"]
+    _changed(data, {"messages.ntfy.alerts": "always"})
+    result = _run(cli_runner, data, as_json=True)
+    assert result.exit_code == 0, result.output
+    assert _kinds(result) == []
+
+    # Switched on and failing: a real fault, whoever switched it on.
+    _saved(data, partial(_ntfy, failures=9))
+    failing = _run(cli_runner, data, as_json=True)
+    assert failing.exit_code == 1, failing.output
+    assert _kinds(failing) == ["notifier-failing"]
+
+
+@pytest.mark.parametrize("spoil", ["damaged", "newer", "unreadable"])
+def test_changes_that_cannot_be_read_leave_the_files_alone_to_be_judged(
+    cli_runner: CliRunner, tmp_path: Path, spoil: str
+) -> None:
+    data = _data(tmp_path, messages={"ntfy": ALL_OFF})
+    _saved(data)
+    path = _settings_path(data)
+    changes = '"settings": {"messages.ntfy.alerts": "always"}}'
+    if spoil == "unreadable":
+        path.mkdir()
+    else:
+        path.write_text(("{" if spoil == "damaged" else '{"format": 2, ') + changes, encoding="utf-8")
+    assert _kinds(_run(cli_runner, data, as_json=True)) == ["sends-nothing"]
 
 
 def test_an_undelivered_settings_notice_is_shown_and_is_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:

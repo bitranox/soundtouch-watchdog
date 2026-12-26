@@ -11,6 +11,7 @@ import rich_click as click
 from click.exceptions import Exit
 
 from soundtouch_watchdog.adapters.config.api_settings import api_socket_path
+from soundtouch_watchdog.adapters.config.stored_settings import live_settings
 from soundtouch_watchdog.adapters.config.watchdog import account_repair_policy, message_routing, serve_stop_sizing
 from soundtouch_watchdog.adapters.speaker.ssh import keygen_beside
 from soundtouch_watchdog.application.check import CheckVerdict
@@ -98,6 +99,8 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
     repair still waits to judge; none of these four is a problem. While short is listed: how many
     speakers the passes saw holding a button, for how many a button lost from the speaker and its
     copy could be restored from the other speakers now and why not for the rest; never a problem.
+    Settings changed while serve ran count as they do for serve, and what only such a change causes
+    (a repair that pauses, every message switched off) is shown and is no problem.
     Run it as the user serve runs as.
 
     Exit codes: 0 all good, 1 problems found (each listed), 2 the state file is corrupt or the
@@ -131,26 +134,7 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
     services = cli_ctx.services
     store = services.open_state_store(settings, create=False)
     names = tuple(notifier.name for notifier in notifiers)
-    routing = message_routing(settings, notifiers=names)
-    config = SelfCheckConfig(
-        notifiers=names,
-        health_notifiers=routing.heard_from(),
-        heartbeat=settings.heartbeat.enabled,
-        site_pass_s=settings.intervals.site_pass_s,
-        stale_after_site_intervals=settings.intervals.stale_after_site_intervals,
-        no_notifier=NO_NOTIFIER,
-        sends_nothing=routing.sends_nothing,
-        sends_nothing_message=SENDS_NOTHING,
-        ssh=_ssh_use(settings),
-        repair_modes=settings.repair.repair_modes,
-        account_ending_chars=settings.alerts.account_ending_chars,
-        latch_words=latch_words(settings.repair.kinds),
-        # The pass's own rule for keeping presence (watch_pass._with_presence), so the two cannot differ.
-        short_listed=account_repair_policy(settings).repairs_shorts,
-        status_socket=settings.api.enabled,
-        status_socket_path=api_socket_path(settings.api, runtime_directory=""),
-        stored_settings=_stored_settings(cli_ctx, settings),
-    )
+    config = _self_check_config(settings, names=names, stored=_stored_settings(cli_ctx, settings))
     try:
         with lib_log_rich.runtime.bind(job_id="cli-self-check", extra={"command": _COMMAND}):
             report = run_self_check(
@@ -172,6 +156,38 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
     else:
         safe_console.echo(render_self_check_text(report, tz=settings.alerts.zone()))
     ctx.exit(_EXIT[report.verdict])
+
+
+def _self_check_config(
+    settings: WatchdogSettings, *, names: tuple[str, ...], stored: StoredSettings | None
+) -> SelfCheckConfig:
+    """What to judge against: the files' settings with the stored changes over them, as ``serve`` runs."""
+    live = live_settings(settings, {} if stored is None else stored.values, notifiers=names)
+    routing = message_routing(live.settings, notifiers=names)
+    configured_silent = message_routing(settings, notifiers=names).sends_nothing
+    return SelfCheckConfig(
+        notifiers=names,
+        health_notifiers=routing.heard_from(),
+        heartbeat=settings.heartbeat.enabled,
+        site_pass_s=settings.intervals.site_pass_s,
+        stale_after_site_intervals=settings.intervals.stale_after_site_intervals,
+        no_notifier=NO_NOTIFIER,
+        # A problem only when the files say so too: a change alone must not make the exit code that undoes an update.
+        sends_nothing=routing.sends_nothing and configured_silent,
+        sends_nothing_message=SENDS_NOTHING,
+        changes_send_nothing=routing.sends_nothing and not configured_silent,
+        ssh=_ssh_use(settings),
+        repair_modes=live.settings.repair.repair_modes,
+        paused_repairs=live.paused_repairs,
+        account_ending_chars=settings.alerts.account_ending_chars,
+        # The configured kinds, paused ones too: a latch set before the pause still holds them.
+        latch_words=latch_words(settings.repair.kinds),
+        # The pass's own rule for keeping presence (watch_pass._with_presence), so the two cannot differ.
+        short_listed=account_repair_policy(live.settings).repairs_shorts,
+        status_socket=settings.api.enabled,
+        status_socket_path=api_socket_path(settings.api, runtime_directory=""),
+        stored_settings=stored,
+    )
 
 
 def _stored_settings(cli_ctx: CLIContext, settings: WatchdogSettings) -> StoredSettings | None:
