@@ -758,7 +758,7 @@ file is `64-watchdog-messages.toml`.
 | Key | Type | The message | At `"on_error"` |
 |---|---|---|---|
 | `start` | level | The start message: how long the watchdog was not running | only after an outage, or when stored data was damaged or could not be read (below) |
-| `corrupt_state` | level | The notice that a corrupt state file was moved aside (where the start message is sent, its gap line says so too), and the notice that `serve`'s start moved a damaged Wi-Fi sample database aside | as `"always"` |
+| `corrupt_state` | level | The notice that a corrupt state file was moved aside (where the start message is sent, its gap line says so too), the notice that `serve`'s start moved a damaged Wi-Fi sample database aside, and the notice that a damaged `settings.json`, the settings changed without a file, was moved aside | as `"always"` |
 | `alerts` | level | Faults that passed their threshold and confirm hold | as `"always"` |
 | `recoveries` | level | An alerted fault has cleared | as `"always"` |
 | `first_pass_summary` | level | What is held so far, until every speaker has a last-known-good | as `"never"`: it never tells of an error |
@@ -770,7 +770,8 @@ file is `64-watchdog-messages.toml`.
 
 With `start` at `"on_error"`, the start message is sent when no pass completed for more than
 `[watchdog.messages] start_outage_s` seconds (`3600`, `60..604800`), when the state could not be read,
-or when the state file or the Wi-Fi sample database was damaged. A shorter stop, an update for
+or when the state file, the Wi-Fi sample database or the file of the changed settings ("Changing
+settings without a file") was damaged. A shorter stop, an update for
 example, and the very first start send nothing. A gap that `self-check` does not call stale yet
 (`stale_after_site_intervals` times `site_pass_s`) never counts as an outage. The gap is read off the
 host's clock. A clock behind the last completed pass counts as an outage, since the gap is then not
@@ -797,8 +798,9 @@ How serve routes by these levels ("on" below means a level other than `"never"`)
   notifier gets because the repair worked is settled at once too, and logged as information.
 - A part no notifier carries is settled at once, so it is not held back or sent later. The pass's
   log line counts the recoveries settled that way; a corrupt notice no notifier carries (the state
-  file's or the Wi-Fi sample database's) is logged as a warning naming where the corrupt file was moved. An alert kind that no notifier carries is still
-  found and logged, but never held, alerted or recovered.
+  file's, the Wi-Fi sample database's or that of the changed settings) is logged as a
+  warning naming where the corrupt file was moved. An alert kind that no notifier carries is still found
+  and logged, but never held, alerted or recovered.
 - The daily Wi-Fi report stays owed until a notifier it goes to took it. With
   `wifi_report` off everywhere it is neither built nor owed. A day with nothing wrong that every
   notifier leaves out is settled without a message, and logged. A day with something wrong is not
@@ -811,10 +813,11 @@ How serve routes by these levels ("on" below means a level other than `"never"`)
   start checks the sample database (`watchdog.sqlite` in the state directory) first and moves a
   damaged one aside with its `-wal` and `-shm` (`watchdog.sqlite.corrupt-<epoch seconds>`); its
   notice goes where `corrupt_state` is on, beside the state file's, and every pass's message carries
-  it until such a notifier took it. With `corrupt_state` off but `start` on,
-  the start message is sent and says in its gap line that the state file was corrupt. serve exits 75 when
-  no notifier it sent the start message to took it: nothing it sends gets through then, so it ends
-  and the service manager starts it again.
+  it until such a notifier took it. The notice of a damaged `settings.json` goes the same way, found at the
+  start or before any pass. With `corrupt_state` off but `start` on, the start message is sent and says in
+  its gap line that the state file was corrupt; a damaged database or `settings.json` it does not name.
+  serve exits 75 when no notifier it sent the start message to took it: nothing it sends gets through
+  then, so it ends and the service manager starts it again.
 - A state file `serve` cannot read when it starts (its mode forbids it, for example) does not end
   it. `serve` logs a warning, says in the start message that its state could not be read, and keeps
   running, because a watchdog that stopped could not say why. Every pass tries the file again, so
@@ -843,9 +846,11 @@ How serve routes by these levels ("on" below means a level other than `"never"`)
 The old `[watchdog.heartbeat] start_message` key is refused (exit 78) with a message naming
 `start` in the two tables above.
 
-When every message is off for every configured notifier, serve would send nothing. When the files say so,
-`self-check` lists a `sends-nothing` problem (exit 1), and `serve` logs one warning at its start
-and keeps running.
+When every message is off for every configured notifier, serve sends nothing and keeps running. It logs one
+warning when that is so at its start, by the files or by settings changed without a file; when a change
+switches the last message off while it runs, its log names only the changed settings. `self-check` lists a
+`sends-nothing` problem (exit 1) when the files say so and no change switches a message on; what only a
+change causes it shows and does not count as a problem.
 
 ```toml
 # email gets no recoveries, never hears about "unreachable", and gets the Wi-Fi report every day
@@ -1787,10 +1792,12 @@ sudo -u soundtouch-watchdog soundtouch-watchdog settings reset messages.email.st
 - Recipients, the mail server, passwords and the repairs can only be changed in the files.
 - An entry this version does not know, or whose value the configuration refuses, is left out with a warning
   in the log and stays in the file. A damaged file is moved aside as `settings.json.corrupt-<epoch seconds>`,
-  the configuration holds, and the notice goes where `corrupt_state` is on. A file a newer version wrote is
-  neither read nor changed.
-- **A repair pauses** while a changed level leaves no notifier with both the alerts and the repair reports.
-  Levels in the files that do so are refused at the start instead.
+  the configuration holds for every setting not changed since, and the notice goes where `corrupt_state` is
+  on. A file a newer version wrote is neither read nor changed.
+- **A repair pauses** while a changed level or a changed `muted_kinds` leaves no one notifier with both its
+  alert and the repair reports; `short` pauses with `account-short`, and the `repair` command makes no paused
+  preset repair either. In the files the same is refused at the start instead. The clock repair needs no
+  alert: it never pauses and is never refused for this.
 - `change_settings = false` binds the socket alone: the commands work either way, and changes made before
   stay in force until they are reset.
 

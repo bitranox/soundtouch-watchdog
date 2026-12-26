@@ -36,13 +36,15 @@ updates = "on_error"
 [watchdog.messages.email]
 # Purpose: On serve's start, say how long the watchdog was not running. serve exits 75 when no
 #          notifier it sent the start message to took it. on_error: only after an outage
-#          (start_outage_s above), when the state could not be read, or when the state file or
-#          the Wi-Fi sample database was damaged. With start = "never" a damaged file is still
-#          reported where corrupt_state is on.
+#          (start_outage_s above), when the state could not be read, or when the state file,
+#          the Wi-Fi sample database or settings.json (what was changed without a file) was
+#          damaged. With start = "never" a damaged file is still reported where corrupt_state
+#          is on.
 # Type: "always", "on_error" or "never"
 start = "on_error"
 
-# Purpose: A corrupt state file was moved aside and every last-known-good is taken anew.
+# Purpose: A corrupt state file was moved aside and every last-known-good is taken anew; or a
+#          damaged Wi-Fi sample database or settings.json was moved aside.
 #          Always an error, so on_error is the same as always.
 # Type: "always", "on_error" or "never"
 corrupt_state = "on_error"

@@ -129,7 +129,7 @@ The site as the last completed pass left it. The answer does not start a pass.
 | `repairs_paused`       | the kinds of fault the watchdog is set to repair and does not, since a changed setting leaves no notifier that is sent both the alert and the reports of repairs; `short` pauses with `account_short` |
 | `state_replaced_at`    | a damaged state file was found and replaced then, and no message told it yet                                                                                                                          |
 | `samples_replaced_at`  | the same for the Wi-Fi samples                                                                                                                                                                        |
-| `settings_replaced_at` | the same for the settings changed at run time; the configuration holds since                                                                                                                          |
+| `settings_replaced_at` | the same for the settings changed at run time; the configuration holds for every setting not changed since                                                                                             |
 
 When more than 50 faults stand, the site and each speaker take turns: the first fault of each kind
 that is the site's own, then the first of each speaker, then the second of each, and so on. In
