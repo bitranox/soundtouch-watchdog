@@ -129,10 +129,13 @@ Each of `findings`:
 | `kind`     | what is wrong, see [Faults](#faults)                                                                                                            |
 | `subject`  | who it is wrong with: a speaker's `device_id`, or a text that names the site, the service, an entry of its device list, a station or a notifier |
 | `name`     | the same for a person                                                                                                                           |
-| `detail`   | what was measured; `null` for `notifier_failing`                                                                                                |
+| `detail`   | what was measured, up to its first URL; `null` for `notifier_failing`                                                                           |
 | `since_at` | when it was first seen                                                                                                                          |
 | `standing` | what became of its alert, see [Alerts](#alerts)                                                                                                 |
 | `fix`      | what the owner can do                                                                                                                           |
+
+A `detail` ends at its first URL. What follows a URL, often the reason, is in the `error` of the speaker
+or of the `service`.
 
 Each of `speakers`:
 
