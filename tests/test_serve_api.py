@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import socket
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
@@ -25,6 +25,7 @@ from soundtouch_watchdog.adapters.config.watchdog import (
 from soundtouch_watchdog.adapters.memory.serve import ClockedStop, ServeDoubles, SpyNotifier
 from soundtouch_watchdog.adapters.memory.site import FakeClock
 from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
+from soundtouch_watchdog.application.state import FailingPasses
 from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.errors import StartMessageUndeliveredError
 
@@ -103,6 +104,18 @@ def test_a_running_serve_says_what_its_last_pass_left(rig: _Rig) -> None:
     assert (last["ok"], last["data"]["site"]) == (True, "home")
     assert last["data"]["speakers"]
     assert not rig.path.exists()
+
+
+def test_the_failures_a_restart_loaded_are_told_before_the_first_pass(rig: _Rig) -> None:
+    loop = rig.loop()
+    store = loop.ports.store
+    with store.lock():
+        store.save(replace(store.load(), failing_passes=FailingPasses(consecutive=7, since=NOW - 4200)))
+    seen: list[dict[str, Any]] = []
+    loop.run(_LookedAt(rig.path, lambda: seen.append(_ask(rig.path))))
+    assert seen[0]["error"]["code"] == "not_ready"
+    assert seen[0]["error"]["failing"] == {"count": 7, "since_at": NOW - 4200}
+    assert seen[-1]["data"]["failing"] is None
 
 
 def test_nobody_can_ask_before_the_start_message_went_out(rig: _Rig) -> None:

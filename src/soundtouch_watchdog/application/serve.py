@@ -870,6 +870,9 @@ class ServeLoop:
             self._start()
             # After the start message: a sampler never runs for a serve that could not announce itself.
             self._start_sampler(stop)
+            if self._ports.board is not None:
+                # A caller asks before the first pass is done: the streak the start loaded stands.
+                self._ports.board.failed(self._failing)
             with self._listening():
                 self._run_passes(stop)
             self._join_sampler()
