@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-26
+
 ### Added
 - `[watchdog.wifi] report_unknown_minutes` (120, from 15 to 720): from how many unknown minutes on a day
   does not count as `OK` in the daily Wi-Fi report. Unknown are the minutes whose ssh login or check failed

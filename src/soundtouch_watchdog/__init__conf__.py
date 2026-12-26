@@ -43,7 +43,7 @@ title = (
     " and alerts when presets, stations, clocks or the migration break"
 )
 #: Current release version pulled from ``pyproject.toml`` by automation.
-version = "0.7.0"
+version = "0.8.0"
 #: Repository homepage presented to users.
 homepage = "https://github.com/bitranox/soundtouch-watchdog"
 #: Author attribution surfaced in CLI output.
