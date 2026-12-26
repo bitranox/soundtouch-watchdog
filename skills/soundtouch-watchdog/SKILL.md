@@ -16,8 +16,9 @@ migration break. Getting speakers onto AfterTouch in the first place is the job 
 
 When a detail is not here, ask the tool: `soundtouch-watchdog --help`,
 `soundtouch-watchdog <command> --help` (each lists its exit codes), and
-`soundtouch-watchdog config --section watchdog`, which shows every key, its value and where it
-came from. Never invent a configuration key: a `[watchdog]` key that does not exist is refused
+`soundtouch-watchdog config --section watchdog`, which shows every key, its value in the files or
+the environment and where it came from (`settings list` shows what was changed without a file).
+Never invent a configuration key: a `[watchdog]` key that does not exist is refused
 (exit 78), not ignored. The two manuals this skill names are
 [INSTALL.md](https://github.com/bitranox/soundtouch-watchdog/blob/main/INSTALL.md) and
 [CONFIG.md](https://github.com/bitranox/soundtouch-watchdog/blob/main/CONFIG.md); the
@@ -27,8 +28,8 @@ example files are in
 ## Three rules that decide the outcome
 
 **Run every command that touches the state as the user `serve` runs as, never as root.**
-That is `accept`, `self-check`, `repair`, `repair-reset`, `release-speaker` and `wifi report`. As root (a plain
-`sudo`) they exit 78 and change nothing, since the state file belongs to the service user. A
+That is `accept`, `self-check`, `repair`, `repair-reset`, `release-speaker`, `settings` and `wifi report`. As
+root (a plain `sudo`) they exit 78 and change nothing, since the state file belongs to the service user. A
 `serve` started by hand through `sudo` does the harm. Nothing refuses it, and it leaves root-owned
 files in the state directory, so the service then exits 78. On the systemd route
 `sudo -u soundtouch-watchdog` runs a command as that user, for example
@@ -236,9 +237,9 @@ smtp_password = "replace-with-your-smtp-password"
 - **A program that shows the speakers, such as a status page, asks the running `serve`** over a
   Unix socket, one JSON line per question: how the site stands, each speaker's Wi-Fi now, and its
   Wi-Fi over a day, week or month (Wi-Fi only with `[watchdog.wifi] enabled` on, which needs an ssh
-  login on the speakers: CONFIG.md, "Wi-Fi sampling"). It only answers: nothing asked there
-  reaches a speaker. Asking for the state and the Wi-Fi now every 10 seconds is fine, for a history
-  once a minute. The questions and the fields of the answers are in
+  login on the speakers: CONFIG.md, "Wi-Fi sampling"). Nothing asked there reaches a speaker; it can
+  change the mail settings of the next point. Asking for the state and the Wi-Fi now every 10
+  seconds is fine, for a history once a minute. The questions and the fields of the answers are in
   [docs/protocol.md](https://github.com/bitranox/soundtouch-watchdog/blob/main/docs/protocol.md),
   recorded answers to test a reader with in `docs/examples/status-socket`.
   - Route A: it is on by default, at `/run/soundtouch-watchdog/api.sock` (`/run/<unit name without
@@ -260,6 +261,26 @@ smtp_password = "replace-with-your-smtp-password"
     mounts the volume `soundtouch-watchdog-state` and asks as root or UID 10001; it can then also
     change the watchdog's state. A group does not help there. The stock image has no
     ssh, so there are no Wi-Fi values.
+- **Mail levels can be changed while `serve` runs, by that program or by hand, without a file and
+  without a restart:** the level of each message (`messages.email.alerts`,
+  `messages.ntfy.start`), `messages.email.muted_kinds` and `messages.ntfy.muted_kinds`,
+  `messages.updates` and `wifi.report_at`. A change wins over `config.toml` and the environment
+  until it is reset, over a restart too, and `serve` takes it up before its next pass. As the run
+  user:
+
+  ```bash
+  soundtouch-watchdog settings list                               # every one, and what was changed
+  soundtouch-watchdog settings set messages.email.start always
+  soundtouch-watchdog settings reset messages.email.start         # the files decide again
+  ```
+
+  - A message that stopped although the files say it is sent: run `settings list` first.
+    `config` shows only the files and the environment; `self-check` has a line
+    `changed settings:` while there are any.
+  - To let the program see these settings and change none, set `change_settings = false` in
+    `[watchdog.api]` and restart the service. It is `true` by default. Changes made before stay in
+    force until they are reset, and `settings` works either way.
+  - Recipients, the mail server, passwords and repairs can only be changed in the files.
 
 ## Make the first run a good one
 

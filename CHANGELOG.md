@@ -6,6 +6,18 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+- The level of each message, the muted alert kinds and the time of the Wi-Fi report can be changed while
+  `serve` runs, without editing a file: by a program on the status socket (`settings`, `set_setting`,
+  `reset_setting` in `docs/protocol.md`) or with `soundtouch-watchdog settings list`, `set` and `reset`. A change
+  is kept in `settings.json` beside the state file, holds from the next pass and wins over the configuration
+  until it is reset.
+- `[watchdog.api] change_settings` (on): with `false` a caller on the socket sees these settings and cannot
+  change them.
+- The status names what nobody is told (alerts, failing passes or damaged data set to `"never"` everywhere) and
+  the repairs that pause because no notifier has both the alerts and the repair reports.
+- `self-check` lists the changed settings; with `--json` as `changed_settings`.
+
 ## [0.9.0] - 2026-12-26
 
 ### Added

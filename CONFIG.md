@@ -780,9 +780,10 @@ is sent. `serve` logs the gap it saw when no notifier is sent the start message 
 
 `[watchdog.messages] updates` (a level, `"on_error"` by default) is for a script of your own that updates
 the watchdog and mails the result; the watchdog sends no such message itself. The script reads the
-level with `soundtouch-watchdog config --format json --section watchdog.messages`: `"on_error"` stands
-for an update that failed or was rolled back. `config` prints the value as you wrote it, so the script must
-also take `true` as `"always"` and `false` as `"never"`, and any other spelling of the two you use.
+level with `soundtouch-watchdog settings list --json`, run as the user `serve` runs as: the `value` of the
+entry `messages.updates`, always one of the three words, a level changed without a file included ("Changing
+settings without a file"). `"on_error"` stands for an update that failed or was rolled back. `config` shows
+only what the files and the environment say.
 
 How serve routes by these levels ("on" below means a level other than `"never"`):
 
@@ -1722,6 +1723,7 @@ or more of a URL than its host. What can be asked and what comes back is in
 | `group`             | string  | `""`    | The group that may ask, beside root and the service's own user  |
 | `max_connections`   | integer | `8`     | Callers answered at a time, 1..64; one more is told `busy`      |
 | `request_timeout_s` | integer | `5`     | Seconds to send a question, and again to take the answer: 1..60 |
+| `change_settings`   | boolean | `true`  | Let a caller change the settings of the next section            |
 
 With `socket_path` empty the socket is `api.sock` in the directory systemd makes for the service,
 `/run/soundtouch-watchdog/api.sock` for the default unit, so two units on one host have one each.
@@ -1741,6 +1743,44 @@ log says so.
   file at the path (left alone), an unknown group, or a group the service's user is not in.
 - `self-check` shows where the socket is configured to be, or that it is off. It does not look whether it
   is open, and never counts it as a problem.
+- **Who may ask may also change** the settings of the next section, `"never"` for the alerts included. With
+  `change_settings = false` a caller still sees them and changes nothing.
+
+---
+
+## Changing settings without a file
+
+Some settings can be changed while `serve` runs, by a program on the status socket or by hand:
+
+| Setting                                                   | What it takes                                              |
+|-----------------------------------------------------------|------------------------------------------------------------|
+| `messages.email.<message>`, `messages.ntfy.<message>`     | the level of that message: `always`, `on_error` or `never` |
+| `messages.email.muted_kinds`, `messages.ntfy.muted_kinds` | alert kinds, separated by commas; `""` for none            |
+| `messages.updates`                                        | the level for your own update script                       |
+| `wifi.report_at`                                          | the time of the daily Wi-Fi report, `HH:MM`, host time     |
+
+Run the commands as the user `serve` runs as, once `serve` has made its state file (before that they stop
+with exit code 78):
+
+```bash
+sudo -u soundtouch-watchdog soundtouch-watchdog settings list
+sudo -u soundtouch-watchdog soundtouch-watchdog settings set messages.email.start always
+sudo -u soundtouch-watchdog soundtouch-watchdog settings reset messages.email.start
+```
+
+- A change wins over the configuration files and the environment until it is reset, even when it is the
+  value they give. `serve` takes it up before its next pass, so without a restart and at most one pass late.
+- The changes are in `settings.json` beside the state file. `config` does not show them; `settings list`
+  does, and `self-check` has a line `changed settings:` while there are any.
+- Recipients, the mail server, passwords and the repairs can only be changed in the files.
+- An entry this version does not know, or whose value the configuration refuses, is left out with a warning
+  in the log and stays in the file. A damaged file is moved aside as `settings.json.corrupt-<epoch seconds>`,
+  the configuration holds, and the notice goes where `corrupt_state` is on. A file a newer version wrote is
+  neither read nor changed.
+- **A repair pauses** while a changed level leaves no notifier with both the alerts and the repair reports.
+  Levels in the files that do so are refused at the start instead.
+- `change_settings = false` binds the socket alone: the commands work either way, and changes made before
+  stay in force until they are reset.
 
 ---
 

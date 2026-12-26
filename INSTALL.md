@@ -571,6 +571,10 @@ service writes into a directory only it sees, so nobody finds the socket.
 `self-check` prints a `status socket` line; it tells what is configured, not whether the socket is
 open. To switch the socket off, set `enabled = false` in the same table.
 
+Whoever may ask may also change the level of each message, the muted alert kinds and the time of the
+Wi-Fi report. To let them only look, set `change_settings = false` there. `settings list` shows what
+was changed (CONFIG.md, "Changing settings without a file").
+
 ### Route B: Docker Compose
 
 Needs Docker Compose v2.23.1 or newer (check with `docker compose version`): before that
