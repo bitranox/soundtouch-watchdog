@@ -341,8 +341,8 @@ def _db_corrupt_line(corrupt: CorruptReport, tz: tzinfo | None) -> str:
 def _settings_corrupt_line(corrupt: CorruptReport, tz: tzinfo | None) -> str:
     return (
         f"The file with the settings changed at run time was corrupt and was moved aside to "
-        f"{clean_field(corrupt.moved_to)} at {shown_at(corrupt.found_at, tz)}; the settings in the "
-        "configuration hold again, so make your changes once more."
+        f"{clean_field(corrupt.moved_to)} at {shown_at(corrupt.found_at, tz)}; for every setting "
+        "not changed since then the configuration holds again, so make your changes once more."
     )
 
 

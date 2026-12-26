@@ -265,6 +265,7 @@ if TYPE_CHECKING:
     )
     from .sampler import Sampler
     from .settings_feed import SettingsFeed
+    from .settings_store import ReplacedFile
     from .site import SiteAccess
     from .state import StoredState
     from .watch_pass import PassConfig, PassOutcome
@@ -790,7 +791,7 @@ class ServeLoop:
             # Built once the pass is over, so it is paid for out of the same extension.
             self._delivery_s += ports.wifi_report.budget_s
         # A damaged settings file moved aside that the state does not hold yet.
-        self._settings_notice: CorruptNotice | None = None
+        self._settings_replaced: ReplacedFile | None = None
         self._paused_repairs: tuple[FindingKind, ...] = ()
         self._schedule = _Schedule(site_pass_s=config.site_pass_s, station_pass_s=config.station_pass_s)
         self._failing = FailingPasses()
@@ -962,8 +963,7 @@ class ServeLoop:
             refreshed = feed.refresh()
         finally:
             close()
-        if refreshed.moved_to is not None:
-            self._settings_notice = CorruptNotice(moved_to=refreshed.moved_to, found_at=self._ports.clock.now())
+        self._settings_replaced = refreshed.replaced
         changed = refreshed.settings
         if changed is None:
             return False
@@ -980,14 +980,23 @@ class ServeLoop:
         pruned = dataclasses.replace(
             state, notifier_health=state.notifier_health.after({}, configured=self._configured)
         )
-        if self._settings_notice is None:
+        replaced = self._settings_replaced
+        if replaced is None:
             return pruned
-        return dataclasses.replace(pruned, settings_corrupt_notice=self._settings_notice)
+        notice = CorruptNotice(moved_to=replaced.moved_to, found_at=replaced.found_at)
+        return dataclasses.replace(pruned, settings_corrupt_notice=notice)
+
+    def _settings_notice_recorded(self) -> None:
+        # Only now may the settings file forget it: until the state file held the notice, a stop
+        # would have lost it.
+        replaced, self._settings_replaced = self._settings_replaced, None
+        if replaced is not None and self._ports.settings is not None:
+            self._ports.settings.recorded(replaced)
 
     def _record_settings(self, guard: PassGuard) -> None:
         unrecorded = self._update(self._with_settings_taken_up, guard)
         if unrecorded is None:
-            self._settings_notice = None
+            self._settings_notice_recorded()
             return
         logger.warning("what the changed settings alter in the state was not recorded: %s", unrecorded)
 
@@ -1012,10 +1021,10 @@ class ServeLoop:
                 opened = self._with_settings_taken_up(opened)
                 if opened != loaded:
                     store.save(opened)
-                self._settings_notice = None
                 self._failing = loaded.failing_passes.live(last_pass_at=loaded.watch.last_pass_at)
                 self._floors = Floors(messages=loaded.message_floors, starts=loaded.start_floors)
                 self._site = self._known_site(loaded)
+            self._settings_notice_recorded()
         except StateLockWaitStoppedError:
             # Asked to stop: the loop ends before any pass, so there is nothing to warn about.
             self._streak_unknown = True
@@ -1201,7 +1210,7 @@ class ServeLoop:
         guard, close = self._guard(self._config.budget.base_s)
         self._recorded = None
         try:
-            if settings_changed or self._settings_notice is not None:
+            if settings_changed or self._settings_replaced is not None:
                 self._record_settings(guard)
             outcome = self._pass(kind, guard)
             self._deliver(outcome, guard)

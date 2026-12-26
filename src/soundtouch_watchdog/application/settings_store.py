@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
     from ..domain.changeable import SettingValue
 
-__all__ = ["SettingsProblem", "SettingsStore", "StoredSettings"]
+__all__ = ["ReplacedFile", "SettingsProblem", "SettingsStore", "StoredSettings"]
 
 
 class SettingsProblem(StrEnum):
@@ -30,6 +30,19 @@ def _nothing() -> Mapping[str, SettingValue]:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class ReplacedFile:
+    """A damaged settings file a new one took the place of.
+
+    Attributes:
+        moved_to: Where its bytes are kept.
+        found_at: When it was found, in epoch seconds.
+    """
+
+    moved_to: Path
+    found_at: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class StoredSettings:
     """What was changed and not reset.
 
@@ -38,11 +51,14 @@ class StoredSettings:
         ignored: The ids in the file this version does not know, or whose value it refuses, in
             order. They stay in the file: a version that knows them may run again.
         problem: Why nothing in the file holds; ``None`` for a sound file, and for none.
+        replaced: The damaged file this one took the place of, for as long as ``serve`` has not put
+            it on record for the owner; ``None`` when there is none.
     """
 
     values: Mapping[str, SettingValue] = field(default_factory=_nothing)
     ignored: tuple[str, ...] = ()
     problem: SettingsProblem | None = None
+    replaced: ReplacedFile | None = None
 
 
 class SettingsStore(Protocol):
@@ -80,6 +96,14 @@ class SettingsStore(Protocol):
         """
         ...
 
-    def set_aside_if_damaged(self) -> Path | None:
-        """Move a damaged file out of the way; where it lies now, ``None`` when it was sound."""
+    def set_aside_if_damaged(self) -> None:
+        """Put an empty file in place of a damaged one, whose bytes are kept; a sound file stays.
+
+        :attr:`StoredSettings.replaced` tells of it from then on, as it does after a change that
+        met the damage first.
+        """
+        ...
+
+    def forget_replaced(self, replaced: ReplacedFile) -> None:
+        """Take ``replaced`` off the file: the owner is told of it from elsewhere now."""
         ...

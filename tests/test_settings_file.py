@@ -14,7 +14,7 @@ from filelock import FileLock
 
 from soundtouch_watchdog.adapters.memory.site import FixedClock
 from soundtouch_watchdog.adapters.state import FileStateStore, SettingsFile, StoreSeams
-from soundtouch_watchdog.application.settings_store import StoredSettings
+from soundtouch_watchdog.application.settings_store import ReplacedFile, StoredSettings
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, UnknownSettingError, ValueRefusedError
 from soundtouch_watchdog.domain.errors import (
     SettingsNotStoredError,
@@ -56,6 +56,10 @@ def _raw(tmp_path: Path) -> object:
 
 def _full_disk(_handle: int) -> None:
     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+
+def _unsynced(_directory: Path) -> None:
+    raise OSError(errno.EIO, os.strerror(errno.EIO))
 
 
 @pytest.mark.os_agnostic
@@ -142,7 +146,7 @@ def test_a_newer_format_is_neither_read_nor_written_over(tmp_path: Path) -> None
     assert (dict(read.values), read.problem) == ({}, "newer")
     with pytest.raises(SettingsNotStoredError, match="newer"):
         file.change(START, "always")
-    assert file.set_aside_if_damaged() is None
+    file.set_aside_if_damaged()
     assert path.read_bytes() == before
 
 
@@ -171,13 +175,17 @@ def test_a_damaged_file_stores_nothing_and_is_set_aside_with_its_bytes(tmp_path:
     read = file.read()
     assert (dict(read.values), read.problem) == ({}, "damaged")
 
-    moved = file.set_aside_if_damaged()
+    file.set_aside_if_damaged()
 
     aside = tmp_path / f"settings.json.corrupt-{EPOCH}"
-    assert moved == aside
     assert aside.read_bytes() == content
+    assert stat.S_IMODE(aside.stat().st_mode) == 0o600 or os.name == "nt"
+    replaced = ReplacedFile(moved_to=aside, found_at=EPOCH)
+    assert file.read() == StoredSettings(replaced=replaced)
+    file.set_aside_if_damaged()
+    assert file.read() == StoredSettings(replaced=replaced)
+    file.forget_replaced(replaced)
     assert file.read() == StoredSettings()
-    assert file.set_aside_if_damaged() is None
 
 
 @pytest.mark.os_agnostic
@@ -185,17 +193,97 @@ def test_a_change_to_a_damaged_file_keeps_the_damaged_bytes_first(tmp_path: Path
     (tmp_path / "settings.json").write_bytes(b"{broken")
     file = _settings(tmp_path)
     file.change(START, "never")
-    assert dict(file.read().values) == {START: "never"}
-    assert (tmp_path / f"settings.json.corrupt-{EPOCH}").read_bytes() == b"{broken"
+    file.change(REPORT_AT, "06:30")
+    kept = tmp_path / f"settings.json.corrupt-{EPOCH}"
+    assert file.read() == StoredSettings(
+        values={START: "never", REPORT_AT: "06:30"}, replaced=ReplacedFile(moved_to=kept, found_at=EPOCH)
+    )
+    assert kept.read_bytes() == b"{broken"
+
+
+@pytest.mark.os_agnostic
+def test_a_reset_replaces_a_damaged_file_too(tmp_path: Path) -> None:
+    (tmp_path / "settings.json").write_bytes(b"{broken")
+    after = _settings(tmp_path).change(START, None)
+    assert after.problem is None
+    assert _settings(tmp_path).read() == after
+    assert after.replaced is not None
+
+
+@pytest.mark.os_agnostic
+def test_a_damaged_file_stays_where_it_is_when_the_change_is_refused_or_cannot_be_written(tmp_path: Path) -> None:
+    (tmp_path / "settings.json").write_bytes(b"{broken")
+    file = _settings(tmp_path)
+    before = {entry.name for entry in tmp_path.iterdir()} | {"settings.json.lock"}
+
+    def refuse(_stored: StoredSettings) -> None:
+        raise ValueRefusedError("changed meanwhile")
+
+    def no_rename(_temporary: str, _target: Path) -> None:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+
+    with pytest.raises(ValueRefusedError):
+        file.change(START, "never", check=refuse)
+    for seams in (StoreSeams(fsync=_full_disk), StoreSeams(replace=no_rename)):
+        with pytest.raises(SettingsNotStoredError):
+            _settings(tmp_path, seams=seams).change(START, "never")
+        with pytest.raises(SettingsNotStoredError):
+            _settings(tmp_path, seams=seams).set_aside_if_damaged()
+    assert (tmp_path / "settings.json").read_bytes() == b"{broken"
+    assert file.read().problem == "damaged"
+    assert {entry.name for entry in tmp_path.iterdir()} == before
+
+
+@pytest.mark.os_agnostic
+def test_a_damaged_file_is_told_even_when_the_folder_cannot_be_synced(tmp_path: Path) -> None:
+    (tmp_path / "settings.json").write_bytes(b"{broken")
+    _settings(tmp_path, seams=StoreSeams(fsync_directory=_unsynced)).set_aside_if_damaged()
+    assert _settings(tmp_path).read().replaced is not None
+
+
+@pytest.mark.os_agnostic
+def test_two_damaged_files_in_one_second_are_both_kept_and_only_the_told_one_is_forgotten(tmp_path: Path) -> None:
+    file = _settings(tmp_path)
+    told: list[ReplacedFile] = []
+    for content in (b"{one", b"{two"):
+        (tmp_path / "settings.json").write_bytes(content)
+        file.set_aside_if_damaged()
+        replaced = file.read().replaced
+        assert replaced is not None
+        assert replaced.moved_to.read_bytes() == content
+        told.append(replaced)
+    file.forget_replaced(told[0])
+    assert file.read().replaced == told[1]
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    "record",
+    [
+        7,
+        {},
+        {"moved_to": "settings.json.corrupt-1"},
+        {"moved_to": "/etc/passwd", "found_at": 1},
+        {"moved_to": "../settings.json.corrupt-1", "found_at": 1},
+        {"moved_to": "settings.json.corrupt-1\n", "found_at": 1},
+        {"moved_to": "settings.json.corrupt-1", "found_at": True},
+        {"moved_to": "settings.json.corrupt-1", "found_at": -1},
+        {"moved_to": "settings.json.corrupt-1", "found_at": 10**18},
+    ],
+)
+def test_a_record_of_a_replaced_file_nobody_wrote_so_is_passed_over(tmp_path: Path, record: object) -> None:
+    _write(tmp_path, {"format": 1, "settings": {START: "never"}, "replaced": record})
+    assert _settings(tmp_path).read() == StoredSettings(values={START: "never"})
 
 
 @pytest.mark.os_agnostic
 def test_a_sound_file_is_not_set_aside(tmp_path: Path) -> None:
     file = _settings(tmp_path)
-    assert file.set_aside_if_damaged() is None
+    file.set_aside_if_damaged()
+    assert not (tmp_path / "settings.json").exists()
     file.change(START, "never")
-    assert file.set_aside_if_damaged() is None
-    assert dict(file.read().values) == {START: "never"}
+    file.set_aside_if_damaged()
+    assert file.read() == StoredSettings(values={START: "never"})
 
 
 @pytest.mark.os_agnostic
@@ -208,6 +296,16 @@ def test_a_full_disk_leaves_the_old_value_and_no_leftover(tmp_path: Path) -> Non
 
     assert dict(_settings(tmp_path).read().values) == {START: "never"}
     assert sorted(entry.name for entry in tmp_path.iterdir()) == before
+
+
+@pytest.mark.os_agnostic
+def test_a_change_in_place_is_no_failure_when_only_the_folder_cannot_be_synced(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    file = _settings(tmp_path, seams=StoreSeams(fsync_directory=_unsynced))
+    assert dict(file.change(START, "never").values) == {START: "never"}
+    assert dict(file.read().values) == {START: "never"}
+    assert "a power cut now could undo it" in caplog.text
 
 
 @pytest.mark.os_agnostic

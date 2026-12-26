@@ -68,8 +68,9 @@ def render_self_check_text(report: SelfCheckReport, *, tz: tzinfo | None) -> str
         _line("repair", _modes(config)),
     ]
     # Only while there is something to say: every other host prints the lines it printed before.
-    if config.stored_settings != StoredSettings():
-        lines.append(_line("changed settings", _changed(config.stored_settings)))
+    stored = config.stored_settings
+    if stored is None or stored.values or stored.ignored or stored.problem is not None:
+        lines.append(_line("changed settings", _changed(stored)))
     if report.lock is not None:
         lines.append(_line("state lock", _LOCK[report.lock]))
     if report.access is not None:

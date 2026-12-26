@@ -16,13 +16,12 @@ from .settings_store import SettingsProblem, StoredSettings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from pathlib import Path
 
     from ..domain.changeable import SettingValue
     from ..domain.findings import FindingKind
     from ..domain.wifi_report_due import ReportTime
     from .serve import ServeConfig
-    from .settings_store import SettingsStore
+    from .settings_store import ReplacedFile, SettingsStore
 
 __all__ = ["Refreshed", "RunSettings", "SettingsFeed"]
 
@@ -50,11 +49,12 @@ class Refreshed:
 
     Attributes:
         settings: What to run on from now on; ``None`` when nothing changed.
-        moved_to: Where a damaged settings file was moved to just now; ``None`` when none was.
+        replaced: The damaged settings file the owner is still to be told of; given at each look
+            until :meth:`SettingsFeed.recorded` says it is on record.
     """
 
     settings: RunSettings | None = None
-    moved_to: Path | None = None
+    replaced: ReplacedFile | None = None
 
 
 class SettingsFeed:
@@ -73,62 +73,88 @@ class SettingsFeed:
         self._values: Mapping[str, SettingValue] = {}
         self._paused: tuple[FindingKind, ...] = ()
         self._warned: frozenset[str] = frozenset()
+        self._logged: ReplacedFile | None = None
+        self._recorded: ReplacedFile | None = None
 
     def refresh(self) -> Refreshed:
         """Look at the stored changes once; never raises.
 
         Returns:
             What changed since the last look. A file that cannot be read changes nothing. A damaged
-            one is moved aside, and the configuration holds again; so it does while a newer
-            version's file is there.
+            one is replaced by an empty one, and the configuration holds again; so it does while a
+            newer version's file is there.
         """
         warnings: list[str] = []
         settings: RunSettings | None = None
-        moved_to: Path | None = None
+        replaced: ReplacedFile | None = None
         try:
-            stored, moved_to = self._read(warnings)
-            settings = None if stored is None else self._built(stored)
+            stored = self._read(warnings)
+            if stored is not None:
+                replaced = self._still_to_tell(stored.replaced, warnings)
+                settings = self._built(stored)
         except Exception as exc:
             warnings.append(
                 f"the changed settings could not be taken up; the last ones hold: {describe_exception(exc)}"
             )
         self._warn(warnings)
-        return Refreshed(settings=settings, moved_to=moved_to)
+        return Refreshed(settings=settings, replaced=replaced)
 
-    def _read(self, warnings: list[str]) -> tuple[StoredSettings | None, Path | None]:
-        moved_to: Path | None = None
+    def recorded(self, replaced: ReplacedFile) -> None:
+        """The owner's notice of ``replaced`` is on record, so it need not be told again; never raises."""
+        self._recorded = replaced
+        # What fails here is tried again, and warned about, at the next look.
+        self._forget(replaced, [])
+
+    def _read(self, warnings: list[str]) -> StoredSettings | None:
         try:
             stored = self._store.read()
             if stored.problem is SettingsProblem.DAMAGED:
-                moved_to = self._set_aside(warnings)
+                self._set_aside(warnings)
                 # A change made in between is a sound file again, and holds.
                 stored = self._store.read()
         except OSError as exc:
             warnings.append(f"the changed settings could not be read; the last ones hold: {describe_exception(exc)}")
-            return None, moved_to
+            return None
         if stored.problem is SettingsProblem.NEWER:
             warnings.append("a newer version wrote the changed settings; the configuration holds instead of them")
         if stored.ignored:
             warnings.append(f"changed settings this version does not take are ignored: {', '.join(stored.ignored)}")
-        return stored, moved_to
+        return stored
 
-    def _set_aside(self, warnings: list[str]) -> Path | None:
+    def _set_aside(self, warnings: list[str]) -> None:
         try:
-            moved_to = self._store.set_aside_if_damaged()
+            self._store.set_aside_if_damaged()
         except Exception as exc:
             warnings.append(
                 "the file with the changed settings is damaged and could not be moved aside; "
                 f"the configuration holds: {describe_exception(exc)}"
             )
+
+    def _still_to_tell(self, replaced: ReplacedFile | None, warnings: list[str]) -> ReplacedFile | None:
+        if replaced is None:
             return None
-        if moved_to is not None:
+        if replaced == self._recorded:
+            self._forget(replaced, warnings)
+            return None
+        if replaced != self._logged:
             # On record at once, should the notice for the owner not be saved.
             logger.warning(
-                "the file with the changed settings was damaged and was moved aside to %s; the configuration holds",
-                moved_to,
-                extra={"settings_corrupt_moved_to": str(moved_to)},
+                "the file with the changed settings was damaged and was moved aside to %s; "
+                "for every setting not changed since then the configuration holds",
+                replaced.moved_to,
+                extra={"settings_corrupt_moved_to": str(replaced.moved_to)},
             )
-        return moved_to
+            self._logged = replaced
+        return replaced
+
+    def _forget(self, replaced: ReplacedFile, warnings: list[str]) -> None:
+        try:
+            self._store.forget_replaced(replaced)
+        except Exception as exc:
+            warnings.append(
+                "the settings file still names the damaged one it replaced, which is on record already: "
+                f"{describe_exception(exc)}"
+            )
 
     def _built(self, stored: StoredSettings) -> RunSettings | None:
         if stored.values == self._values:

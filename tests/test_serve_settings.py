@@ -6,7 +6,9 @@ notifiers are the serve doubles.
 
 from __future__ import annotations
 
+import errno
 import logging
+import os
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -26,12 +28,12 @@ from soundtouch_watchdog.adapters.config.watchdog import (
 from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTimers, ServeDoubles, SpyNotifier
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, ManualMonotonic
 from soundtouch_watchdog.adapters.site_access import site_opener
-from soundtouch_watchdog.adapters.state import FileStateStore, SettingsFile
+from soundtouch_watchdog.adapters.state import FileStateStore, SettingsFile, StoreSeams
 from soundtouch_watchdog.application.live_status import StatusBoard
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
 from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
 from soundtouch_watchdog.application.settings_feed import Refreshed, RunSettings, SettingsFeed
-from soundtouch_watchdog.application.settings_store import SettingsProblem, StoredSettings
+from soundtouch_watchdog.application.settings_store import ReplacedFile, SettingsProblem, StoredSettings
 from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, checked_value
 from soundtouch_watchdog.domain.errors import SettingsNotStoredError
@@ -50,6 +52,10 @@ NOW = 1_790_519_120
 NAMES = ("email", "ntfy")
 SETTINGS_LINE = "The file with the settings changed at run time was corrupt and was moved aside to"
 FEED_LOGGER = "soundtouch_watchdog.application.settings_feed"
+
+
+def _full_disk(_handle: int) -> None:
+    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
 
 def _no_exit(code: int) -> None:
@@ -246,8 +252,8 @@ def test_a_file_damaged_before_the_start_is_moved_aside_and_told_with_the_start_
     assert start.urgent
     line = next(line for line in start.body.splitlines() if line.startswith(SETTINGS_LINE))
     assert line == (
-        f"{SETTINGS_LINE} {moved} at 2026-09-27 14:25 UTC; the settings in the configuration hold again, "
-        "so make your changes once more."
+        f"{SETTINGS_LINE} {moved} at 2026-09-27 14:25 UTC; for every setting not changed since "
+        "then the configuration holds again, so make your changes once more."
     )
     assert rig.state().settings_corrupt_notice is None
     assert sum(SETTINGS_LINE in message.body for message in rig.email.sent) == 1
@@ -267,6 +273,52 @@ def test_a_file_damaged_while_serve_runs_is_told_with_the_next_pass_and_the_conf
     assert SETTINGS_LINE in rig.email.sent[1].body
     assert sum(SETTINGS_LINE in message.body for message in rig.email.sent) == 1
     assert rig.state().settings_corrupt_notice is None
+
+
+@pytest.mark.os_agnostic
+def test_damage_a_change_met_while_serve_was_stopped_is_told_once_at_the_next_start(rig: Rig) -> None:
+    rig.damage()
+    rig.file.change("messages.ntfy.recoveries", "never")
+    rig.file.change("messages.ntfy.repairs", "never")
+    rig.run()
+    rig.run()
+    kept = rig.store.path.with_name(f"settings.json.corrupt-{NOW}")
+    assert kept.read_text(encoding="utf-8") == "{"
+    assert [f"{SETTINGS_LINE} {kept} at " in message.body for message in _started(rig.email.sent)] == [True, False]
+    assert set(rig.file.read().values) == {"messages.ntfy.recoveries", "messages.ntfy.repairs"}
+
+
+@pytest.mark.os_agnostic
+def test_damage_a_change_met_while_serve_runs_is_told_with_the_next_pass_and_shown_in_the_status(rig: Rig) -> None:
+    quiet = every_message({"ntfy": {"corrupt_state": "never"}})
+    rig.settings = rig.settings.model_copy(update={"messages": quiet})
+
+    def damage(_message: Message) -> None:
+        rig.damage()
+        rig.file.change("messages.ntfy.recoveries", "never")
+        rig.email.on_send = None
+        # Nobody takes the notice, so what the status shows can still be read afterwards.
+        rig.email.fails_with = "refused"
+
+    rig.email.on_send = damage
+    rig.run(waits=1)
+    notice = rig.state().settings_corrupt_notice
+    assert notice is not None
+    assert notice.moved_to.read_text(encoding="utf-8") == "{"
+    assert rig.file.read().replaced is None
+
+
+@pytest.mark.os_agnostic
+def test_a_damage_notice_the_state_file_did_not_take_is_owed_at_the_next_start(rig: Rig) -> None:
+    rig.damage()
+    rig.store = FileStateStore(rig.store.path, clock=rig.clock, create=False, seams=StoreSeams(fsync=_full_disk))
+    rig.run()
+    assert rig.file.read().replaced is not None
+    rig.store = FileStateStore(rig.store.path, clock=rig.clock, create=False)
+    rig.email.sent.clear()
+    rig.run()
+    assert SETTINGS_LINE in _started(rig.email.sent)[0].body
+    assert rig.file.read().replaced is None
 
 
 @pytest.mark.os_agnostic
@@ -296,7 +348,9 @@ class ScriptedStore:
     """A settings store that answers as scripted, one entry a read."""
 
     reads: list[StoredSettings | OSError]
-    aside: Path | Exception | None = None
+    aside: Exception | None = None
+    forget: Exception | None = None
+    forgotten: list[ReplacedFile] = field(default_factory=list[ReplacedFile])
 
     def read(self) -> StoredSettings:
         answer = self.reads.pop(0)
@@ -307,10 +361,14 @@ class ScriptedStore:
     def change(self, setting_id: str, value: object, *, check: object = None) -> StoredSettings:
         raise NotImplementedError
 
-    def set_aside_if_damaged(self) -> Path | None:
-        if isinstance(self.aside, Exception):
+    def set_aside_if_damaged(self) -> None:
+        if self.aside is not None:
             raise self.aside
-        return self.aside
+
+    def forget_replaced(self, replaced: ReplacedFile) -> None:
+        self.forgotten.append(replaced)
+        if self.forget is not None:
+            raise self.forget
 
 
 def _built(changes: Mapping[str, SettingValue]) -> RunSettings:
@@ -400,8 +458,28 @@ def test_a_file_moved_aside_is_told_even_when_the_loop_cannot_be_built_then(tmp_
 
     damaged = StoredSettings(problem=SettingsProblem.DAMAGED)
     # The change stored right behind the move is what the loop cannot be built with.
-    feed = SettingsFeed(ScriptedStore([damaged, CHANGED], aside=tmp_path / "settings.json.corrupt"), build)
-    assert feed.refresh() == Refreshed(moved_to=tmp_path / "settings.json.corrupt")
+    replaced = ReplacedFile(moved_to=tmp_path / "settings.json.corrupt-1", found_at=1)
+    feed = SettingsFeed(ScriptedStore([damaged, replace(CHANGED, replaced=replaced)]), build)
+    assert feed.refresh() == Refreshed(replaced=replaced)
+
+
+@pytest.mark.os_agnostic
+def test_a_replaced_file_is_logged_once_given_until_it_is_recorded_and_then_no_more(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    replaced = ReplacedFile(moved_to=tmp_path / "settings.json.corrupt-1", found_at=1)
+    stored = StoredSettings(replaced=replaced)
+    store = ScriptedStore([stored] * 5, forget=SettingsNotStoredError("read-only file system"))
+    feed = SettingsFeed(store, _built)
+    with caplog.at_level(logging.INFO, logger=FEED_LOGGER):
+        assert [feed.refresh().replaced for _ in range(2)] == [replaced, replaced]
+        feed.recorded(replaced)
+        # Not forgotten in the file, so it is asked for again, but the owner is not told twice.
+        assert [feed.refresh().replaced for _ in range(2)] == [None, None]
+    assert store.forgotten == [replaced] * 3
+    named = [line for line in _warnings(caplog) if str(replaced.moved_to) in line]
+    assert len(named) == 1
+    assert len(_warnings(caplog)) == 2
 
 
 @pytest.mark.os_agnostic

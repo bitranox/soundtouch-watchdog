@@ -112,12 +112,15 @@ class StoreSeams:
             fabricate a link whose target lies behind a directory this user cannot enter.
         fsync: Makes a written file durable; ``os.fsync``. A test injects a full disk, which a
             write meets here at the latest.
+        fsync_directory: Makes a rename in a directory durable. A test injects a disk that fails
+            after the new file is in place.
     """
 
     replace: Callable[[str, Path], None] = os.replace
     stat: Callable[[Path], os.stat_result] = os.stat
     lstat: Callable[[Path], os.stat_result] = os.lstat
     fsync: Callable[[int], None] = os.fsync
+    fsync_directory: Callable[[Path], None] = fsync_directory
 
 
 class FileStateStore:
@@ -462,7 +465,7 @@ class FileStateStore:
             with contextlib.suppress(OSError):
                 kept.unlink(missing_ok=True)
             raise
-        fsync_directory(self._path.parent)
+        self._seams.fsync_directory(self._path.parent)
         return fresh
 
     def _replacement(self, notice: CorruptNotice) -> StoredState:
@@ -486,7 +489,7 @@ class FileStateStore:
 
     def _write(self, state: StoredState) -> None:
         self._swap_in(state)
-        fsync_directory(self._path.parent)
+        self._seams.fsync_directory(self._path.parent)
 
     def _swap_in(self, state: StoredState) -> None:
         # The state file is replaced in one step; the directory entry is made durable by the caller.

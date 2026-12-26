@@ -9,14 +9,18 @@ Only the user ``serve`` runs as may write it. The same command run by root would
 
 from __future__ import annotations
 
+import logging
+import os
+import re
+import shutil
 from contextlib import contextmanager
 from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 import pydantic_core
 from filelock import FileLock, Timeout
 
-from soundtouch_watchdog.application.settings_store import SettingsProblem, StoredSettings
+from soundtouch_watchdog.application.settings_store import ReplacedFile, SettingsProblem, StoredSettings
 from soundtouch_watchdog.domain.changeable import (
     CHANGEABLE,
     SettingValue,
@@ -25,8 +29,9 @@ from soundtouch_watchdog.domain.changeable import (
     checked_value,
 )
 from soundtouch_watchdog.domain.errors import SettingsNotStoredError
+from soundtouch_watchdog.domain.text import describe_exception
 
-from .safe_file import AtomicFile, fsync_directory
+from .safe_file import AtomicFile
 from .store import FileStateStore, StoreSeams
 
 if TYPE_CHECKING:
@@ -42,6 +47,11 @@ _FORMAT = 1
 #: Far more than every setting with its longest value needs.
 _MAX_BYTES = 64 * 1024
 _LOCK_WAIT_S = 5.0
+_KEPT = re.compile(re.escape(_NAME) + r"\.corrupt-[0-9]{1,20}(-[0-9]{1,6})?")
+#: The last second a date can show.
+_LAST_SECOND = 253_402_300_799
+
+logger = logging.getLogger(__name__)
 
 
 class _DamagedError(ValueError):
@@ -50,6 +60,18 @@ class _DamagedError(ValueError):
 
 class _NewerError(ValueError):
     """A newer version wrote the file."""
+
+
+class _Content(NamedTuple):
+    """What the file holds.
+
+    Attributes:
+        entries: Every entry as the file holds it, known or not.
+        replaced: The damaged file it took the place of.
+    """
+
+    entries: Mapping[str, object]
+    replaced: ReplacedFile | None = None
 
 
 class SettingsFile:
@@ -77,13 +99,15 @@ class SettingsFile:
         self._clock = clock
         self._lock_wait_s = lock_wait_s
         seams = seams if seams is not None else StoreSeams()
+        self._fsync = seams.fsync
+        self._fsync_directory = seams.fsync_directory
         self._file = AtomicFile(self._path, replace=seams.replace, fsync=seams.fsync)
         self._state = FileStateStore(state, clock=clock, create=False, user=user)
 
     def read(self) -> StoredSettings:
         """What is stored now; see the port."""
         try:
-            return _judged(self._entries())
+            return _judged(self._content())
         except _DamagedError:
             return StoredSettings(problem=SettingsProblem.DAMAGED)
         except _NewerError:
@@ -98,24 +122,38 @@ class SettingsFile:
         checked = None if value is None else checked_value(setting_id, value)
         self._state.check_path()
         with _not_stored(), self._locked():
-            entries = self._entries_to_change()
+            content = self._content_to_change()
+            before = _Content({}) if content is None else content
             if check is not None:
-                check(_judged(entries))
-            changed = {key: entry for key, entry in entries.items() if key != setting_id}
+                check(_judged(before))
+            changed = {key: entry for key, entry in before.entries.items() if key != setting_id}
             if checked is not None:
                 changed[setting_id] = checked
-            if changed != entries:
-                self._write(changed)
-            return _judged(changed)
+            if content is None:
+                return _judged(self._replace_damaged(changed))
+            after = before._replace(entries=changed)
+            if after != before:
+                self._write(after)
+            return _judged(after)
 
-    def set_aside_if_damaged(self) -> Path | None:
-        """Move a damaged file out of the way; see the port."""
+    def set_aside_if_damaged(self) -> None:
+        """Put an empty file in place of a damaged one; see the port."""
         if self.read().problem is not SettingsProblem.DAMAGED:
-            return None
+            return
         self._state.check_path()
         with _not_stored(), self._locked():
             # Read again: a change may have replaced it since.
-            return self._set_aside() if self.read().problem is SettingsProblem.DAMAGED else None
+            if self.read().problem is SettingsProblem.DAMAGED:
+                self._replace_damaged({})
+
+    def forget_replaced(self, replaced: ReplacedFile) -> None:
+        """Take the record of a damaged file off; see the port."""
+        self._state.check_path()
+        with _not_stored(), self._locked():
+            content = self._content_to_change()
+            # Another one may have been found since: that one is still to be told.
+            if content is not None and content.replaced == replaced:
+                self._write(content._replace(replaced=None))
 
     @contextmanager
     def _locked(self) -> Generator[None]:
@@ -131,40 +169,72 @@ class SettingsFile:
         finally:
             lock.release()
 
-    def _entries(self) -> Mapping[str, object]:
-        """Every entry as the file holds it, known or not; empty when there is no file."""
+    def _content(self) -> _Content:
+        """What the file holds; nothing when there is no file."""
         try:
             with self._path.open("rb") as file:
                 raw = file.read(_MAX_BYTES + 1)
         except FileNotFoundError:
-            return {}
-        return _parsed(raw)
+            return _Content({})
+        return _parsed(raw, self._path.parent)
 
-    def _entries_to_change(self) -> Mapping[str, object]:
+    def _content_to_change(self) -> _Content | None:
+        """What the file holds; ``None`` when it is damaged."""
         try:
-            return self._entries()
+            return self._content()
         except _DamagedError:
-            self._set_aside()
-            return {}
+            return None
         except _NewerError:
             raise SettingsNotStoredError("a newer version of the watchdog wrote the settings file") from None
 
-    def _set_aside(self) -> Path:
-        stamp = f"{_NAME}.corrupt-{self._clock.now()}"
+    def _replace_damaged(self, entries: Mapping[str, object]) -> _Content:
+        # Copied, not moved: until the new file, which tells of the damage, is in place, the damaged
+        # one stays where the next look finds it. So no failure in between can hide it.
+        found_at = self._clock.now()
+        kept = self._free_name(found_at)
+        content = _Content(entries, ReplacedFile(moved_to=kept, found_at=found_at))
+        try:
+            self._copy_to(kept)
+            self._write(content)
+        except BaseException:
+            kept.unlink(missing_ok=True)
+            raise
+        return content
+
+    def _free_name(self, found_at: int) -> Path:
+        stamp = f"{_NAME}.corrupt-{found_at}"
         target = self._path.with_name(stamp)
         attempt = 0
         # Two damaged files in one second must not replace each other. The lock keeps the name free.
         while target.exists():
             attempt += 1
             target = self._path.with_name(f"{stamp}-{attempt}")
-        self._path.rename(target)
-        fsync_directory(self._path.parent)
         return target
 
-    def _write(self, entries: Mapping[str, object]) -> None:
+    def _copy_to(self, target: Path) -> None:
+        handle = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        with os.fdopen(handle, "wb") as copy, self._path.open("rb") as damaged:
+            shutil.copyfileobj(damaged, copy)
+            copy.flush()
+            self._fsync(copy.fileno())
+
+    def _write(self, content: _Content) -> None:
+        document: dict[str, object] = {"format": _FORMAT, "settings": dict(content.entries)}
+        if content.replaced is not None:
+            document["replaced"] = {"moved_to": content.replaced.moved_to.name, "found_at": content.replaced.found_at}
         self._file.sweep()
-        self._file.swap_in(pydantic_core.to_json({"format": _FORMAT, "settings": dict(entries)}, indent=2) + b"\n")
-        fsync_directory(self._path.parent)
+        self._file.swap_in(pydantic_core.to_json(document, indent=2) + b"\n")
+        self._sync_folder()
+
+    def _sync_folder(self) -> None:
+        # The new file is in place and is what every reader sees, so a failure here is no failed
+        # change; only a power cut right now could still bring the old file back.
+        try:
+            self._fsync_directory(self._path.parent)
+        except OSError as exc:
+            logger.warning(
+                "the changed settings are stored, but a power cut now could undo it: %s", describe_exception(exc)
+            )
 
 
 @contextmanager
@@ -175,7 +245,7 @@ def _not_stored() -> Generator[None]:
         raise SettingsNotStoredError(exc.strerror or type(exc).__name__) from exc
 
 
-def _parsed(raw: bytes) -> Mapping[str, object]:
+def _parsed(raw: bytes, directory: Path) -> _Content:
     if len(raw) > _MAX_BYTES:
         raise _DamagedError
     try:
@@ -193,17 +263,30 @@ def _parsed(raw: bytes) -> Mapping[str, object]:
     entries = fields.get("settings")
     if not isinstance(entries, dict):
         raise _DamagedError
-    return cast("dict[str, object]", entries)
+    return _Content(cast("dict[str, object]", entries), _replaced(fields.get("replaced"), directory))
 
 
-def _judged(entries: Mapping[str, object]) -> StoredSettings:
+def _replaced(record: object, directory: Path) -> ReplacedFile | None:
+    # A record nobody wrote so is passed over: it must not cost the settings beside it.
+    if not isinstance(record, dict):
+        return None
+    fields = cast("dict[str, object]", record)
+    name, found_at = fields.get("moved_to"), fields.get("found_at")
+    if not isinstance(name, str) or _KEPT.fullmatch(name) is None:
+        return None
+    if type(found_at) is not int or not 0 <= found_at <= _LAST_SECOND:
+        return None
+    return ReplacedFile(moved_to=directory / name, found_at=found_at)
+
+
+def _judged(content: _Content) -> StoredSettings:
     values: dict[str, SettingValue] = {}
     ignored: list[str] = []
-    for setting_id, stored in entries.items():
+    for setting_id, stored in content.entries.items():
         # A tuple is a value checked a moment ago; the file itself only gives lists.
         value = list(cast("tuple[object, ...]", stored)) if isinstance(stored, tuple) else stored
         try:
             values[setting_id] = checked_value(setting_id, value)
         except UnknownSettingError, ValueRefusedError:
             ignored.append(setting_id)
-    return StoredSettings(values=MappingProxyType(values), ignored=tuple(sorted(ignored)))
+    return StoredSettings(values=MappingProxyType(values), ignored=tuple(sorted(ignored)), replaced=content.replaced)
