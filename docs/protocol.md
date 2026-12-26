@@ -124,15 +124,15 @@ speaker that holds it.
 
 Each of `findings`:
 
-| Field      | Value                                                                                                    |
-|------------|----------------------------------------------------------------------------------------------------------|
-| `kind`     | what is wrong, see [Faults](#faults)                                                                     |
-| `subject`  | who it is wrong with: a speaker's `device_id`, or a text that names the service, a station or a notifier |
-| `name`     | the same for a person                                                                                    |
-| `detail`   | what was measured; `null` for `notifier_failing`                                                         |
-| `since_at` | when it was first seen                                                                                   |
-| `standing` | what became of its alert, see [Alerts](#alerts)                                                          |
-| `fix`      | what the owner can do                                                                                    |
+| Field      | Value                                                                                                                                           |
+|------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| `kind`     | what is wrong, see [Faults](#faults)                                                                                                            |
+| `subject`  | who it is wrong with: a speaker's `device_id`, or a text that names the site, the service, an entry of its device list, a station or a notifier |
+| `name`     | the same for a person                                                                                                                           |
+| `detail`   | what was measured; `null` for `notifier_failing`                                                                                                |
+| `since_at` | when it was first seen                                                                                                                          |
+| `standing` | what became of its alert, see [Alerts](#alerts)                                                                                                 |
+| `fix`      | what the owner can do                                                                                                                           |
 
 Each of `speakers`:
 
@@ -232,25 +232,29 @@ Each of `buckets`:
 
 ### Faults
 
-| Word                      | Meaning                                                               |
-|---------------------------|-----------------------------------------------------------------------|
-| `short`                   | the speaker lost a button                                             |
-| `account_short`           | the service's copy of the buttons is thin or empty                    |
-| `disagrees`               | the service's copy and the speaker hold different stations            |
-| `unregistered`            | the speaker reports no account; expected on some models               |
-| `wedged`                  | the speaker answers and will not play                                 |
-| `unreachable`             | the speaker does not answer; `subject` `site` when none does          |
-| `fell_off`                | the speaker points at Bose again, or lost its account or radio source |
-| `clock_reset`             | the speaker's clock is far off                                        |
-| `station_dead`            | a station's stream is gone or is not audio                            |
-| `service_down`            | the AfterTouch service does not answer                                |
-| `device_entry_unreadable` | an entry of the service's device list is no address                   |
-| `notifier_failing`        | the watchdog cannot deliver its messages                              |
-| `registry_foreign`        | the service's radio registry names a host no speaker uses             |
-| `registry_entry_missing`  | the registry lacks an entry the speakers need                         |
-| `registry_unreadable`     | the registry cannot be read                                           |
-| `absolute_location`       | a button is stored in an older form; it still plays                   |
-| `no_speakers`             | there is nothing to watch                                             |
+| Word                      | Meaning                                                                                                 |
+|---------------------------|---------------------------------------------------------------------------------------------------------|
+| `short`                   | the speaker lost a button                                                                               |
+| `account_short`           | the service's copy of the buttons is thin or empty                                                      |
+| `disagrees`               | the service's copy and the speaker hold different stations                                              |
+| `unregistered`            | the speaker reports no account; expected on some models                                                 |
+| `wedged`                  | the speaker answers and will not play                                                                   |
+| `unreachable`             | the speaker does not answer, or its radio source is not ready                                           |
+| `fell_off`                | the speaker points at Bose again, its account is lost or another one, or the service no longer lists it |
+| `clock_reset`             | the speaker's clock is far off                                                                          |
+| `station_dead`            | a station's stream is gone or is not audio                                                              |
+| `service_down`            | the AfterTouch service does not answer                                                                  |
+| `device_entry_unreadable` | an entry of the service's device list is no address                                                     |
+| `notifier_failing`        | the watchdog cannot deliver its messages                                                                |
+| `registry_foreign`        | the service's radio registry names a host no speaker uses                                               |
+| `registry_entry_missing`  | the registry lacks an entry the speakers need                                                           |
+| `registry_unreadable`     | the registry cannot be read                                                                             |
+| `absolute_location`       | a button is stored in an older form; it still plays                                                     |
+| `no_speakers`             | there is nothing to watch                                                                               |
+
+`unreachable` is one fault for each speaker. With `[watchdog.alerts] unreachable_scope = "site"` it is
+one fault for all of them, as soon as one speaker is affected: its `subject` is `site`, and its
+`detail` begins with the names of those speakers.
 
 ### Alerts
 
