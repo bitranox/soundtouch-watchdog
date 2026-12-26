@@ -46,10 +46,13 @@ class SettingsAnswers:
     Attributes:
         desk: Holds the settings.
         may_change: ``[watchdog.api] change_settings``.
+        notifiers: The names of the notifiers that are set up. Told and nothing more: a setting of
+            another one is changed like any, and holds once that one is set up.
     """
 
     desk: SettingsDesk
     may_change: bool
+    notifiers: tuple[str, ...]
 
     def all(self) -> wire.SettingsWire:
         """Every setting, the changeable ones first.
@@ -65,6 +68,7 @@ class SettingsAnswers:
             problem=None if stored.problem is None else _PROBLEMS[stored.problem],
             holds_from="next_pass",
             time_zone=self.desk.time_zone or None,
+            notifiers=self.notifiers,
             settings=(
                 *(_changeable(each, why) for each in self.desk.states(stored)),
                 *(_fixed(each) for each in self.desk.fixed),

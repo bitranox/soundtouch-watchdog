@@ -21,7 +21,7 @@ from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings, WifiS
 from soundtouch_watchdog.adapters.memory.access_points import NamedAccessPoints
 from soundtouch_watchdog.adapters.memory.site import FakeClock
 from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
-from soundtouch_watchdog.application.live_status import StatusBoard
+from soundtouch_watchdog.application.live_status import ServedSite, StatusBoard
 from soundtouch_watchdog.composition import StatusHost, status_listener_for
 
 if TYPE_CHECKING:
@@ -67,8 +67,7 @@ def _wifi_now(run: Path, *, names: NamedAccessPoints, **wifi: Any) -> dict[str, 
         db.record_wifi_set([SET_ENTRY], read_at=NOW)
     listener = status_listener_for(
         WatchdogSettings(service_url="http://192.0.2.10:8000", wifi=WifiSettings(enabled=True, **wifi)),
-        board=StatusBoard(),
-        state_path=database.parent / "state.json",
+        served=ServedSite(board=StatusBoard(), state_path=database.parent / "state.json", notifiers=()),
         clock=FakeClock(NOW),
         host=StatusHost(names=names, runtime_directory=str(run)),
     )
@@ -98,8 +97,7 @@ def test_the_group_the_time_and_the_version_reach_the_socket(run: Path, board: S
     api = ApiSettings(socket_path=str(path), group=grp.getgrgid(os.getgid()).gr_name, request_timeout_s=1)
     listener = status_listener_for(
         WatchdogSettings(service_url="http://192.0.2.10:8000", api=api),
-        board=board,
-        state_path=run / "state.json",
+        served=ServedSite(board=board, state_path=run / "state.json", notifiers=()),
         clock=FakeClock(NOW),
         host=StatusHost(names=NamedAccessPoints(), runtime_directory=""),
     )

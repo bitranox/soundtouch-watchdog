@@ -70,7 +70,7 @@ class Site:
 
     def answers(self, *, may_change: bool = True, seams: StoreSeams | None = None) -> Answers:
         desk = settings_desk(CONFIGURED, store=self.file(seams=seams))
-        return answers(settings=SettingsAnswers(desk=desk, may_change=may_change))
+        return answers(settings=SettingsAnswers(desk=desk, may_change=may_change, notifiers=("ntfy",)))
 
     def ask(self, command: str, *, world: Answers | None = None, **asked: object) -> dict[str, Any]:
         line = json.dumps({"version": 1, "command": command, **asked}).encode() + b"\n"
@@ -101,6 +101,7 @@ def test_every_setting_that_can_be_changed_is_told_with_what_it_accepts(site: Si
         "problem": None,
         "holds_from": "next_pass",
         "time_zone": "Europe/Vienna",
+        "notifiers": ["ntfy"],
     }
     changeable = [each["id"] for each in told["settings"] if each["changeable"]]
     assert changeable == list(CHANGEABLE)
@@ -184,7 +185,7 @@ def test_the_kinds_an_answer_gives_can_be_sent_back_as_they_are(site: Site) -> N
 def test_the_kinds_the_files_mute_are_told_in_the_spelling_of_the_protocol(site: Site) -> None:
     muted = every_message({"ntfy": {"muted_kinds": ["notifier-failing"]}})
     desk = settings_desk(CONFIGURED.model_copy(update={"messages": muted}), store=site.file())
-    told = site.listed(world=answers(settings=SettingsAnswers(desk=desk, may_change=True)))[MUTED]
+    told = site.listed(world=answers(settings=SettingsAnswers(desk=desk, may_change=True, notifiers=("ntfy",))))[MUTED]
     assert (told["value"], told["configured"]) == (["notifier_failing"], ["notifier_failing"])
 
 
@@ -424,3 +425,15 @@ def test_a_change_asked_of_a_running_serve_holds_from_its_next_pass(
     assert asking.answer["ok"] is may_change
     # The start message went out before the socket was asked; the summary is the next one.
     assert len(ntfy.sent) == (1 if may_change else 2)
+
+
+def test_the_notifiers_serve_sends_through_are_told(home_site: FakeSite, tmp_path: Path, run: Path) -> None:
+    settings = WatchdogSettings(service_url="http://192.0.2.10:8000", state=StateSettings(directory=str(tmp_path)))
+    services = build_testing(site=home_site, now=NOW, doubles=ServeDoubles(runtime_directory=str(run)))
+    asking = _Asking(run / "api.sock", b'{"version":1,"command":"settings"}\n')
+    services.serve_loop(settings, notifiers=(SpyNotifier("ntfy"),)).run(asking)
+    assert asking.answer is not None
+    told = asking.answer["data"]
+    assert told["notifiers"] == ["ntfy"]
+    # A setting of the other one is told all the same: what is changed for it holds once it is set up.
+    assert START in [each["id"] for each in told["settings"]]

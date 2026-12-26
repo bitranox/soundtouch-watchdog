@@ -24,6 +24,7 @@ from .state import FailingPasses
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from pathlib import Path
 
     from ..domain.account_repair import LatchReason
     from ..domain.readings import Preset, SiteReading, SpeakerReading
@@ -44,6 +45,7 @@ __all__ = [
     "LiveSpeaker",
     "LiveStatus",
     "LiveView",
+    "ServedSite",
     "Standing",
     "StatusBoard",
     "WhoKnows",
@@ -510,3 +512,18 @@ class StatusBoard:
     def failed(self, failing: FailingPasses) -> None:
         """Show that passes fail, beside the last one that completed."""
         self._view = replace(self._view, failing=failing)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ServedSite:
+    """What the loop gives whoever answers for it.
+
+    Attributes:
+        board: Where the loop puts what each pass left.
+        state_path: The state file. Beside it lie the changed settings and the Wi-Fi samples.
+        notifiers: The names of the notifiers the loop sends through.
+    """
+
+    board: StatusBoard
+    state_path: Path
+    notifiers: tuple[str, ...]

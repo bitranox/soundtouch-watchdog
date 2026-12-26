@@ -259,7 +259,12 @@ The settings of this watchdog, those a caller may change and those it can only s
 | `problem`    | why no stored change holds, see [Trouble with stored changes](#trouble-with-stored-changes); or `null`  |
 | `holds_from` | when a change holds: always `next_pass`, the start of the next pass of any kind                         |
 | `time_zone`  | the zone a time of day is meant in, such as `Europe/Vienna`; `null` for that of the watchdog's own host |
+| `notifiers`  | the notifiers that are set up, `email` and `ntfy` or fewer; see below                                   |
 | `settings`   | one entry for each setting                                                                              |
+
+`settings` holds the `messages.email` and `messages.ntfy` settings also of a notifier that is not in
+`notifiers`. Leave those out if you like: a change of one is taken and stored, and has an effect once the
+notifier is set up in the files.
 
 Each of `settings`:
 

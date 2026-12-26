@@ -528,6 +528,7 @@ class SettingsWire(_Wire, frozen=True):
     problem: str | None
     holds_from: Literal["next_pass"]
     time_zone: str | None
+    notifiers: tuple[str, ...]
     settings: tuple[SettingWire, ...]
 
 

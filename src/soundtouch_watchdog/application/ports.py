@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from .accept import AcceptOutcome, AcceptRequest
     from .change_settings import SettingsDesk
     from .install_ports import InstallPorts
-    from .live_status import StatusBoard
+    from .live_status import ServedSite
     from .release_speaker import ReleaseOutcome, ReleaseRequest
     from .repair_command import RepairCommandOutcome, RepairCommandRequest
     from .repair_reset import ResetOutcome, ResetRequest
@@ -665,13 +665,11 @@ class StatusListener(Protocol):
 class MakeStatusListener(Protocol):
     """Build what answers other programs, or ``None`` where the settings leave none.
 
-    It shows what ``serve`` puts on ``board``, reads the Wi-Fi samples beside the state file, which it
+    It shows what ``serve`` puts on the board of ``served``, reads the Wi-Fi samples beside the state file, which it
     opens only while sampling is on, and keeps changed settings there.
     """
 
-    def __call__(
-        self, settings: WatchdogSettings, /, *, board: StatusBoard, state_path: Path, clock: Clock
-    ) -> StatusListener | None: ...
+    def __call__(self, settings: WatchdogSettings, /, *, served: ServedSite, clock: Clock) -> StatusListener | None: ...
 
 
 class MakeRepairWriter(Protocol):

@@ -51,7 +51,7 @@ def _settings_examples(directory: Path) -> dict[str, bytes]:
     with kept.lock():
         kept.save(kept.load())
     desk = settings_desk(configured, store=SettingsFile(state, clock=clock))
-    site = answers(settings=SettingsAnswers(desk=desk, may_change=True))
+    site = answers(settings=SettingsAnswers(desk=desk, may_change=True, notifiers=("email",)))
     level = "messages.email.wifi_report"
     change, reset = _setting("set_setting", id=level, value="never"), _setting("reset_setting", id=level)
     late = _setting("set_setting", id=level, value="always", expected="on_error")

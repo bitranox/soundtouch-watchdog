@@ -162,7 +162,8 @@ def answers(
     wifi = WifiView(config, open_samples=stored or samples(), names=None, clock=time) if sampling else None
     if settings is None:
         nothing_stored = SettingsFile(Path("no-such-directory") / "state.json", clock=time)
-        settings = SettingsAnswers(desk=settings_desk(WatchdogSettings(), store=nothing_stored), may_change=True)
+        desk = settings_desk(WatchdogSettings(), store=nothing_stored)
+        settings = SettingsAnswers(desk=desk, may_change=True, notifiers=("email", "ntfy"))
     return Answers(view=lambda: shown.view, wifi=wifi, settings=settings, clock=time, version="1.2.3")
 
 
