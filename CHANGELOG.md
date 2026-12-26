@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-26
+
 ### Added
 - The level of each message, the muted alert kinds and the time of the Wi-Fi report can be changed while
   `serve` runs, without editing a file: by a program on the status socket (`settings`, `set_setting`,
