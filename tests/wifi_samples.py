@@ -167,7 +167,7 @@ class StoredSamples:
     def readings(self, device_id: str, *, since: int, until: int) -> Iterator[Reading]:
         """One speaker's readings in the bounds."""
         self.read.append((since, until))
-        return (seen for seen in self.speakers[device_id] if since <= seen.ts < until)
+        return (seen for seen in self.speakers.get(device_id, ()) if since <= seen.ts < until)
 
 
 def _die(sides: int, *throw: int) -> int:
