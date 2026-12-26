@@ -180,8 +180,7 @@ def _self_check_config(
         repair_modes=live.settings.repair.repair_modes,
         paused_repairs=live.paused_repairs,
         account_ending_chars=settings.alerts.account_ending_chars,
-        # The configured kinds, paused ones too: a latch set before the pause still holds them.
-        latch_words=latch_words(settings.repair.kinds),
+        latch_words=latch_words(live.configured_repairs),
         # The pass's own rule for keeping presence (watch_pass._with_presence), so the two cannot differ.
         short_listed=account_repair_policy(live.settings).repairs_shorts,
         status_socket=settings.api.enabled,

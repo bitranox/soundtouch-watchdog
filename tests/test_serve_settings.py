@@ -35,6 +35,7 @@ from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSe
 from soundtouch_watchdog.application.settings_feed import Refreshed, RunSettings, SettingsFeed
 from soundtouch_watchdog.application.settings_store import ReplacedFile, SettingsProblem, StoredSettings
 from soundtouch_watchdog.composition import build_testing
+from soundtouch_watchdog.domain.account_repair import LatchReason, RepairLatch
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, checked_value
 from soundtouch_watchdog.domain.errors import SettingsNotStoredError
 from soundtouch_watchdog.domain.findings import FindingKind
@@ -643,17 +644,37 @@ def test_a_repair_nobody_would_hear_of_is_logged_as_paused_and_as_going_on(caplo
 
 
 @pytest.mark.os_agnostic
-def test_the_status_tells_which_repairs_a_change_pauses(rig: Rig) -> None:
+@pytest.mark.parametrize("quiet", ["repairs", "muted_kinds"])
+def test_the_latch_names_every_repair_it_holds_while_a_change_pauses_some(rig: Rig, quiet: str) -> None:
+    # The latch holds a paused repair too: with the change reset it is still latched off.
+    _repairing(rig, "account-short", "wedged", "clock-reset")
+    latch = RepairLatch(since=NOW - 60, reason=LatchReason.SPREAD, detail="account ...0001: spread")
+    rig.save(lambda state: replace(state, account_repairs=replace(state.account_repairs, latch=latch)))
+    for name in NAMES:
+        rig.file.change(f"messages.{name}.start", "always")
+        rig.file.change(f"messages.{name}.{quiet}", "never" if quiet == "repairs" else ["account-short"])
+    rig.run()
+    (start,) = _started(rig.email.sent)
+    assert "Automatic preset and POWER-press repair is latched off since " in start.body
+    assert "The clock repair is not latched and keeps running." in start.body
+
+
+def _repairing(rig: Rig, *kinds: str) -> None:
     repair = {
         "enabled": True,
         "dry_run": True,
         "repair_budget_s": 400,
-        "kinds": ["wedged"],
+        "kinds": list(kinds),
         "speaker_service_url": "http://192.0.2.10:8000",
     }
     told = rig.settings.model_dump()
     told["intervals"] |= {"site_pass_s": 3600, "pass_deadline_s": 900}
     rig.settings = load_watchdog_settings({"watchdog": {**told, "repair": repair}}, resolve=lambda _host: ())
+
+
+@pytest.mark.os_agnostic
+def test_the_status_tells_which_repairs_a_change_pauses(rig: Rig) -> None:
+    _repairing(rig, "wedged")
 
     def paused() -> tuple[FindingKind, ...]:
         rig.run()

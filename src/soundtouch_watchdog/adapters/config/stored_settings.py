@@ -7,11 +7,12 @@ refused for.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 from soundtouch_watchdog.application.settings_feed import RunSettings
+from soundtouch_watchdog.domain.account_repair import latch_words
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, SettingValue, checked_value
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.message_part import MessageLevel, MessagePart
@@ -49,6 +50,11 @@ class LiveSettings:
 
     settings: WatchdogSettings
     paused_repairs: tuple[FindingKind, ...] = ()
+
+    @property
+    def configured_repairs(self) -> frozenset[FindingKind]:
+        """The kinds the configuration lists, the paused ones too: a site latch holds those as well."""
+        return frozenset({*self.settings.repair.kinds, *self.paused_repairs})
 
 
 def configured_values(settings: WatchdogSettings) -> Mapping[str, SettingValue]:
@@ -117,8 +123,11 @@ def run_settings(live: LiveSettings, *, notifiers: Collection[str]) -> RunSettin
         live: The configuration with the stored changes.
         notifiers: The names of the configured notifiers.
     """
+    config = serve_config(live.settings, notifiers=notifiers)
+    # From live.settings alone the latch would not name a repair it holds while that repair is paused.
+    passes = replace(config.passes, latch_words=latch_words(live.configured_repairs))
     return RunSettings(
-        config=serve_config(live.settings, notifiers=notifiers),
+        config=replace(config, passes=passes),
         report_time=wifi_report_config(live.settings).due,
         paused_repairs=live.paused_repairs,
     )
