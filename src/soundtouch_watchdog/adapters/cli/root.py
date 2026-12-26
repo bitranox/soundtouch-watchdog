@@ -230,6 +230,7 @@ def _register_commands() -> None:
         cli_send_email,
         cli_send_notification,
         cli_serve,
+        cli_settings,
         cli_test_alert,
         cli_wifi,
     )
@@ -250,6 +251,7 @@ def _register_commands() -> None:
         cli_repair_reset,
         cli_release_speaker,
         cli_wifi,
+        cli_settings,
         cli_install_service,
         cli_send_email,
         cli_send_notification,

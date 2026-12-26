@@ -72,6 +72,7 @@ from ..domain.errors import (
 )
 from ..domain.presence import PeerRestore, restore_by_speaker
 from ..domain.text import exception_text
+from .settings_store import StoredSettings
 from .watch_pass import fallback_devices, pass_ending_width
 
 if TYPE_CHECKING:
@@ -284,6 +285,9 @@ class SelfCheckConfig:
         status_socket: ``serve`` answers other programs on this host.
         status_socket_path: Where, as the settings name it; ``None`` when they leave it to the
             directory systemd makes for the service, which only the service itself is told.
+        stored_settings: What was changed at run time, which ``serve`` puts over the configuration;
+            ``None`` when this user cannot read it. Shown, never a problem: a problem would let a
+            changed setting undo an update (``install-service`` runs this check).
     """
 
     notifiers: tuple[str, ...]
@@ -301,6 +305,7 @@ class SelfCheckConfig:
     short_listed: bool = False
     status_socket: bool = False
     status_socket_path: Path | None = None
+    stored_settings: StoredSettings | None = field(default_factory=StoredSettings)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -383,6 +388,7 @@ class StateSummary:
         short_presence: The short repair's presence history; ``None`` while ``short`` is not listed.
         db_corrupt_notice: A damaged Wi-Fi sample database moved aside that no delivered message
             has reported yet.
+        settings_corrupt_notice: The same for the file with the settings changed at run time.
     """
 
     last_pass_at: int | None
@@ -396,6 +402,7 @@ class StateSummary:
     account_repair: AccountRepairState = field(default_factory=AccountRepairState)
     short_presence: ShortPresence | None = None
     db_corrupt_notice: CorruptNotice | None = None
+    settings_corrupt_notice: CorruptNotice | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -613,6 +620,7 @@ def _summary(stored: StoredState, *, config: SelfCheckConfig, now: int) -> State
         ),
         short_presence=_short_presence(stored) if config.short_listed else None,
         db_corrupt_notice=stored.db_corrupt_notice,
+        settings_corrupt_notice=stored.settings_corrupt_notice,
     )
 
 

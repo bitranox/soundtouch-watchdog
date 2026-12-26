@@ -43,6 +43,7 @@ from soundtouch_watchdog.adapters.memory.site import FixedClock
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state import FileStateStore, StoreSeams, probe_state_access
 from soundtouch_watchdog.adapters.state.access import LEFTOVER_PROBE_AGE_S, ProbeSeams
+from soundtouch_watchdog.adapters.state.settings_file import SettingsFile
 from soundtouch_watchdog.application.self_check import AccountRepairState, SelfCheckConfig
 from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses, StoredState
 from soundtouch_watchdog.application.watch_pass import PassKind, run_pass
@@ -206,6 +207,7 @@ def test_all_good_as_json_is_one_ok_envelope(cli_runner: CliRunner, tmp_path: Pa
         "notifiers": ["ntfy"],
         "heartbeat": True,
         "status_socket": {"enabled": True, "path": None},
+        "changed_settings": {"ids": [], "ignored": 0, "problem": None},
         "site_pass_s": SITE_PASS_S,
         "repair_modes": {},
         "state_lock": "free",
@@ -1929,3 +1931,97 @@ def test_no_database_notice_prints_no_database_key_or_line(cli_runner: CliRunner
     _saved(data)
     assert "Wi-Fi database" not in _run(cli_runner, data).stdout
     assert "db_corrupt_notice" not in _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]
+
+
+# --- the settings changed at run time ---------------------------------------------------------
+
+
+def _settings_path(data: dict[str, Any]) -> Path:
+    return _path(data).with_name("settings.json")
+
+
+def _changed_line(result: Result) -> list[str]:
+    return [line for line in result.stdout.splitlines() if line.startswith("changed settings:")]
+
+
+def test_changed_settings_are_named_and_are_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    path = _saved(data)
+    store = SettingsFile(path, clock=FixedClock(NOW))
+    store.change("messages.ntfy.start", "always")
+    store.change("wifi.report_at", "08:15")
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert _changed_line(result) == ["changed settings: messages.ntfy.start, wifi.report_at"]
+    as_json = _run(cli_runner, data, as_json=True)
+    assert _kinds(as_json) == []
+    assert _envelope(as_json)["data"]["changed_settings"] == {
+        "ids": ["messages.ntfy.start", "wifi.report_at"],
+        "ignored": 0,
+        "problem": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "shown", "record"),
+    [
+        (
+            "{",
+            "the settings file is damaged: the configuration holds",
+            {"ids": [], "ignored": 0, "problem": "damaged"},
+        ),
+        (
+            '{"format": 2, "settings": {}}',
+            "a newer version wrote the settings file: the configuration holds",
+            {"ids": [], "ignored": 0, "problem": "newer"},
+        ),
+        (
+            '{"format": 1, "settings": {"later.setting": 1}}',
+            "1 ignored, which this version does not know or accept",
+            {"ids": [], "ignored": 1, "problem": None},
+        ),
+        (
+            '{"format": 1, "settings": {"later.setting": 1, "messages.updates": "always"}}',
+            "messages.updates; 1 ignored, which this version does not know or accept",
+            {"ids": ["messages.updates"], "ignored": 1, "problem": None},
+        ),
+    ],
+)
+def test_a_settings_file_that_does_not_hold_is_told_and_is_no_problem(
+    cli_runner: CliRunner, tmp_path: Path, text: str, shown: str, record: dict[str, Any]
+) -> None:
+    """A problem would exit 1, and the updater would roll a sound release back over it."""
+    data = _data(tmp_path)
+    _saved(data)
+    _settings_path(data).write_text(text, encoding="utf-8")
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert _changed_line(result) == [f"changed settings: {shown}"]
+    as_json = _run(cli_runner, data, as_json=True)
+    assert as_json.exit_code == 0, as_json.output
+    assert _envelope(as_json)["data"]["changed_settings"] == record
+    assert _settings_path(data).read_text(encoding="utf-8") == text
+
+
+def test_a_settings_file_this_user_cannot_read_is_told_and_is_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    _saved(data)
+    _settings_path(data).mkdir()
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert _changed_line(result) == ["changed settings: this user cannot read them"]
+    as_json = _run(cli_runner, data, as_json=True)
+    assert _envelope(as_json)["data"]["changed_settings"]["problem"] == "unreadable"
+
+
+def test_an_undelivered_settings_notice_is_shown_and_is_no_problem(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    moved = _settings_path(data).with_name("settings.json.corrupt-1")
+    _saved(
+        data, lambda state: replace(_healthy(state), settings_corrupt_notice=CorruptNotice(moved, found_at=NOW - 60))
+    )
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert f"settings file:    moved aside to {moved}, not yet reported" in result.stdout.splitlines()
+    state = _envelope(_run(cli_runner, data, as_json=True))["data"]["state"]
+    assert state["settings_corrupt_notice"] == {"moved_to": str(moved), "found_at": NOW - 60}

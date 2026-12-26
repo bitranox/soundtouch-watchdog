@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from ..domain.wifi import RoundWritten, Sample, StoredWifiSet, WifiSetEntry, WifiSpeaker
     from ..domain.wifi_report import DayWindow, Reading, WifiReport
     from .accept import AcceptOutcome, AcceptRequest
+    from .change_settings import SettingsDesk
     from .install_ports import InstallPorts
     from .live_status import StatusBoard
     from .release_speaker import ReleaseOutcome, ReleaseRequest
@@ -498,6 +499,12 @@ class MakeWifiReporter(Protocol):
     def __call__(self, settings: WatchdogSettings, /, *, db_path: Path) -> WifiReporter: ...
 
 
+class OpenSettings(Protocol):
+    """What tells and changes the settings of this configuration, stored beside its state file."""
+
+    def __call__(self, settings: WatchdogSettings, /) -> SettingsDesk: ...
+
+
 class BuildWifiReport(Protocol):
     """The Wi-Fi report over ``windows``, from the samples ``serve`` stored beside the state file."""
 
@@ -769,6 +776,7 @@ __all__ = [
     "MakeSampler",
     "Notifier",
     "Now",
+    "OpenSettings",
     "OpenSite",
     "OpenStateStore",
     "PresetStorer",

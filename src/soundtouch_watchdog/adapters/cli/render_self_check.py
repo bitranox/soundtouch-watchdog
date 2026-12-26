@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from soundtouch_watchdog.application.self_check import LockProbe, SelfCheckVerdict
+from soundtouch_watchdog.application.settings_store import SettingsProblem, StoredSettings
 from soundtouch_watchdog.domain.account_report import latch_line, spread_hint
 from soundtouch_watchdog.domain.baseline import shortened_account
 from soundtouch_watchdog.domain.digest import shown_at
@@ -50,6 +51,11 @@ _LOCK = {
     LockProbe.NOT_PROBED: "not probed: the state file changed during the check; run self-check again",
 }
 
+_NOT_HOLDING = {
+    SettingsProblem.DAMAGED: "the settings file is damaged: the configuration holds",
+    SettingsProblem.NEWER: "a newer version wrote the settings file: the configuration holds",
+}
+
 
 def render_self_check_text(report: SelfCheckReport, *, tz: tzinfo | None) -> str:
     """One line per fact checked, one per problem, then the verdict."""
@@ -61,6 +67,9 @@ def render_self_check_text(report: SelfCheckReport, *, tz: tzinfo | None) -> str
         _line("status socket", _socket(config)),
         _line("repair", _modes(config)),
     ]
+    # Only while there is something to say: every other host prints the lines it printed before.
+    if config.stored_settings != StoredSettings():
+        lines.append(_line("changed settings", _changed(config.stored_settings)))
     if report.lock is not None:
         lines.append(_line("state lock", _LOCK[report.lock]))
     if report.access is not None:
@@ -94,6 +103,7 @@ def render_self_check_json(report: SelfCheckReport, *, stop: StopSizing | None =
             "enabled": config.status_socket,
             "path": None if config.status_socket_path is None else str(config.status_socket_path),
         },
+        "changed_settings": _changed_json(config.stored_settings),
         "site_pass_s": config.site_pass_s,
         "repair_modes": {kind.value: mode.value for kind, mode in config.repair_modes},
         "state_lock": None if report.lock is None else report.lock.value,
@@ -131,6 +141,22 @@ def _socket(config: SelfCheckConfig) -> str:
     return "in the service's runtime directory" if config.status_socket_path is None else str(config.status_socket_path)
 
 
+def _changed(stored: StoredSettings | None) -> str:
+    if stored is None:
+        return "this user cannot read them"
+    if stored.problem is not None:
+        return _NOT_HOLDING[stored.problem]
+    ignored = f"{len(stored.ignored)} ignored, which this version does not know or accept"
+    return "; ".join(part for part in (", ".join(stored.values), ignored if stored.ignored else "") if part)
+
+
+def _changed_json(stored: StoredSettings | None) -> dict[str, Any]:
+    if stored is None:
+        return {"ids": [], "ignored": 0, "problem": "unreadable"}
+    problem = None if stored.problem is None else stored.problem.value
+    return {"ids": list(stored.values), "ignored": len(stored.ignored), "problem": problem}
+
+
 def _access_lines(access: StateAccess) -> list[str]:
     return [
         _line("state directory", "this user may create files" if access.directory_writable else "NOT writable"),
@@ -151,11 +177,14 @@ def _state_lines(state: StateSummary, *, site_pass_s: int, tz: tzinfo | None) ->
     db_notice = state.db_corrupt_notice
     # The database line only while its notice waits: every other state prints the lines it printed before.
     db_line = [] if db_notice is None else [_line("Wi-Fi database", _not_yet_reported(db_notice.moved_to))]
+    set_notice = state.settings_corrupt_notice
+    set_line = [] if set_notice is None else [_line("settings file", _not_yet_reported(set_notice.moved_to))]
     return [
         _line("last pass", _last_pass(state, site_pass_s=site_pass_s, tz=tz)),
         _line("failing passes", _failing(state.failing_passes)),
         _line("corrupt notice", "none" if notice is None else _not_yet_reported(notice.moved_to)),
         *db_line,
+        *set_line,
         _line("alerting keys", str(state.alerting)),
         _line("notifier health", health or "no notifier failing"),
     ]
@@ -332,6 +361,9 @@ def _state_json(state: StateSummary) -> dict[str, Any]:
     db_notice = state.db_corrupt_notice
     if db_notice is not None:
         document["db_corrupt_notice"] = {"moved_to": str(db_notice.moved_to), "found_at": db_notice.found_at}
+    set_notice = state.settings_corrupt_notice
+    if set_notice is not None:
+        document["settings_corrupt_notice"] = {"moved_to": str(set_notice.moved_to), "found_at": set_notice.found_at}
     return document
 
 

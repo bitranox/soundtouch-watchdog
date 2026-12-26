@@ -54,7 +54,7 @@ UNREADABLE = PermissionError(13, "Permission denied", "/etc/xdg/app/config.toml"
 #: added without an entry fails ``test_every_command_is_classified``, so nobody can add one
 #: that silently reads an empty configuration after a load failure. The watchdog's own commands
 #: (accept, check, install-service, mail-preview, release-speaker, repair, repair-reset, self-check, serve,
-#: test-alert)
+#: settings, test-alert)
 #: all read it: each gets its settings through ``settings_or_exit``, which refuses the root's ``config_error``.
 NEEDS_CONFIG: dict[str, list[str]] = {
     "accept": ["accept"],
@@ -70,6 +70,7 @@ NEEDS_CONFIG: dict[str, list[str]] = {
     "send-notification": ["send-notification", "--to", "a@example.com", "--subject", "s", "--message", "m"],
     "self-check": ["self-check"],
     "serve": ["serve"],
+    "settings": ["settings", "list"],
     "test-alert": ["test-alert"],
     "wifi": ["wifi", "report"],
 }
@@ -550,6 +551,9 @@ JSON_COMMANDS: dict[str, list[str]] = {
     "repair": ["repair", "--speaker", "F0F000000001", "--json"],
     "repair-reset": ["repair-reset", "--json"],
     "self-check": ["self-check", "--json"],
+    "settings list": ["settings", "list", "--json"],
+    "settings reset": ["settings", "reset", "messages.email.start", "--json"],
+    "settings set": ["settings", "set", "messages.email.start", "never", "--json"],
     "test-alert": ["test-alert", "--json"],
     "wifi report": ["wifi", "report", "--json"],
 }

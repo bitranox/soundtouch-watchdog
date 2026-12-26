@@ -44,6 +44,7 @@ from ..watchdog_settings import SettingsChecks, service_url_problems, settings_o
 if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
     from soundtouch_watchdog.application.self_check import SelfCheckReport
+    from soundtouch_watchdog.application.settings_store import StoredSettings
 
     from ..context import CLIContext
 
@@ -148,6 +149,7 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
         short_listed=account_repair_policy(settings).repairs_shorts,
         status_socket=settings.api.enabled,
         status_socket_path=api_socket_path(settings.api, runtime_directory=""),
+        stored_settings=_stored_settings(cli_ctx, settings),
     )
     try:
         with lib_log_rich.runtime.bind(job_id="cli-self-check", extra={"command": _COMMAND}):
@@ -170,6 +172,14 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
     else:
         safe_console.echo(render_self_check_text(report, tz=settings.alerts.zone()))
     ctx.exit(_EXIT[report.verdict])
+
+
+def _stored_settings(cli_ctx: CLIContext, settings: WatchdogSettings) -> StoredSettings | None:
+    """What was changed at run time; ``None`` when this user cannot read it."""
+    try:
+        return cli_ctx.services.open_settings(settings).store.read()
+    except OSError:
+        return None
 
 
 def _ssh_use(settings: WatchdogSettings) -> SshUse | None:

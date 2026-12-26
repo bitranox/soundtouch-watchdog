@@ -94,6 +94,7 @@ if TYPE_CHECKING:
     from ..adapters.memory.serve import ServeDoubles, SpyHeartbeat
     from ..adapters.memory.site import FakeSite
     from ..application.accept import AcceptOutcome, AcceptRequest
+    from ..application.change_settings import SettingsDesk
     from ..application.ports import (
         AccessPointNames,
         BuildServeLoop,
@@ -121,6 +122,7 @@ if TYPE_CHECKING:
         MakeWifiReporter,
         Notifier,
         Now,
+        OpenSettings,
         OpenSite,
         OpenStateStore,
         PresetStorer,
@@ -172,7 +174,8 @@ class AppServices:
     ``probe_state_access`` proves whether this user may write the state; ``install_ports`` is
     every side effect of ``install-service`` (systemctl, systemd-run, the user database, the unit's
     files) and the host facts it decides on; ``build_wifi_report`` builds the Wi-Fi report of any
-    stored days (``wifi report``); ``which`` finds a program as this user's ``PATH``
+    stored days (``wifi report``); ``open_settings`` tells and changes what the status socket can
+    change too (``settings``); ``which`` finds a program as this user's ``PATH``
     does (``self-check`` asks it for the clock repair's ssh); ``who_runs`` names who runs a command
     (``repair-reset`` logs and prints it).
     """
@@ -189,6 +192,7 @@ class AppServices:
     load_watchdog_settings: LoadWatchdogSettings
     open_site: OpenSite
     open_state_store: OpenStateStore
+    open_settings: OpenSettings
     configured_notifiers: ConfiguredNotifiers
     serve_loop: BuildServeLoop
     run_accept: RunAccept
@@ -202,6 +206,15 @@ class AppServices:
     build_wifi_report: BuildWifiReport
     which: Which
     who_runs: WhoRuns
+
+
+def settings_opener(*, clock: Clock) -> OpenSettings:
+    """Build the ``open_settings`` port: the settings file beside the state file, stamped by ``clock``."""
+
+    def open_settings(settings: WatchdogSettings, /) -> SettingsDesk:
+        return settings_desk(settings, store=SettingsFile(state_file(settings.state), clock=clock))
+
+    return open_settings
 
 
 def accept_runner(*, open_site: OpenSite, deadline: ProcessDeadline) -> RunAccept:
@@ -722,6 +735,7 @@ def build_production() -> AppServices:
         load_watchdog_settings=load_watchdog_settings,
         open_site=open_site,
         open_state_store=open_state_store,
+        open_settings=settings_opener(clock=clock),
         configured_notifiers=configured_notifiers,
         serve_loop=serve_loop,
         run_accept=accept_runner(open_site=open_site, deadline=deadline),
@@ -893,6 +907,7 @@ def build_testing(
         load_watchdog_settings=_settings_loader(host_addresses or {}),
         open_site=open_site,
         open_state_store=open_state_store,
+        open_settings=settings_opener(clock=FixedClock(now)),
         configured_notifiers=configured_notifiers_in_memory,
         serve_loop=serve_loop,
         run_accept=accept_runner(open_site=open_site, deadline=deadline),
@@ -945,6 +960,7 @@ __all__ = [
     "send_email",
     "send_notification",
     "serve_loop_builder",
+    "settings_opener",
     "site_opener",
     "state_store_opener",
     "wifi_report_builder",
