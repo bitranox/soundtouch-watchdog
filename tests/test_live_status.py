@@ -274,7 +274,18 @@ def test_a_name_that_is_a_url_shows_no_more_than_its_host(home_site: FakeSite, t
     assert {each.name for each in shown.presets} == {"http://radio.example/..."}
     dead = [each for each in status.findings if each.kind is FindingKind.STATION_DEAD]
     assert "http://radio.example/..." in {each.name for each in dead}
-    assert "SECRET" not in repr((status.speakers, [(each.subject, each.name) for each in status.findings]))
+    # The fault's own text names the speakers that hold the station.
+    assert any(each.detail.endswith("held by http://radio.example/...") for each in dead)
+    assert "SECRET" not in repr(status)
+
+
+def test_a_device_entry_that_is_a_url_shows_no_more_than_its_host(home_site: FakeSite, tmp_path: Path) -> None:
+    entry = "http://radio.example/a b?token=SECRET"
+    home_site.list_devices({entry: {"info": {"device_id": ONE, "name": "Speaker 1"}}})
+    status = _rig(home_site, tmp_path).run(SpyNotifier("ntfy"))
+    (unreadable,) = [each for each in status.findings if each.kind is FindingKind.DEVICE_ENTRY_UNREADABLE]
+    assert unreadable.detail == "device list entry 'http://radio.example/..."
+    assert "SECRET" not in repr(status)
 
 
 def test_a_stations_subject_is_cut_though_its_stream_holds_a_blank_and_a_quote() -> None:

@@ -81,7 +81,8 @@ class LiveFinding:
         kind: What is wrong.
         subject: Who it is wrong with, as ``Finding.subject`` names it, a station's URL cut to its host.
         name: What a person calls the subject.
-        detail: What was measured; empty where it may quote what a notifier's server answered.
+        detail: What was measured, up to the host of the first URL in it; empty where it may quote
+            what a notifier's server answered.
         since: Epoch seconds of the first pass that found it.
         standing: What became of its alert.
         fix: What the owner can do about it.
@@ -277,8 +278,9 @@ def _findings(state: StoredState, unrouted: frozenset[FindingKind]) -> Iterator[
                 subject=cut_at_url(key.subject),
                 # A station no button holds is named by its URL.
                 name=cut_at_url(held.subject_name),
-                # A mail server's or a push service's answer can quote an address or a topic.
-                detail="" if key.kind is FindingKind.NOTIFIER_FAILING else without_url_secrets(held.detail),
+                # A mail server's or a push service's answer can quote an address or a topic. The rest
+                # may hold a name or an entry somebody gave, whose URL has no end to be found by.
+                detail="" if key.kind is FindingKind.NOTIFIER_FAILING else cut_at_url(held.detail),
                 since=held.first_seen_at,
                 standing=_standing(key.kind, held, unrouted),
                 fix=key.kind.fix,

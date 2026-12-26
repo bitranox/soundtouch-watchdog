@@ -116,6 +116,17 @@ def test_a_speaker_without_a_sample_has_no_reading_rather_than_a_zero() -> None:
     }
 
 
+def test_a_speaker_named_by_a_url_shows_no_more_than_its_host() -> None:
+    stored = samples()
+    named = {
+        speaker: [replace(each, name='http://user:pw@radio.example/a "b?token=SECRET') for each in taken]
+        for speaker, taken in stored.speakers.items()
+    }
+    links = _ask(answers(stored=StoredSamples(named)), {"command": "wifi_now"})["data"]["speakers"]
+    assert "http://radio.example/..." in {each["name"] for each in links}
+    assert "SECRET" not in repr(links)
+
+
 def test_while_sampling_is_off_nothing_is_opened() -> None:
     world = answers(sampling=False)
     data = _ask(world, {"command": "wifi_now"})["data"]
