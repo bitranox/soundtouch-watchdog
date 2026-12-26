@@ -20,6 +20,7 @@ from ..context import get_cli_context
 from ..exit_codes import ExitCode
 from ..json_output import terminal_json
 from ..refusal import refuse, refuse_crash
+from ..served_repair import shown_value
 from ..state_file import CONFIG_REFUSALS, StateFileCheck
 from ..typed_click import argument, option
 from ..watchdog_settings import ERROR_KIND_CONFIG, SettingsChecks, settings_or_exit
@@ -29,7 +30,6 @@ if TYPE_CHECKING:
 
     from soundtouch_watchdog.application.change_settings import SettingsDesk, SettingState
     from soundtouch_watchdog.application.settings_store import StoredSettings
-    from soundtouch_watchdog.domain.changeable import SettingValue
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +129,7 @@ def _change(ctx: click.Context, setting_id: str, value: object, *, command: str,
         return desk.change(setting_id, value), desk.time_zone
 
     state, zone = _with_desk(ctx, changed, command=command, as_json=as_json)
-    logger.info("%s: %s is %s now", command, setting_id, _shown(state.value))
+    logger.info("%s: %s is %s now", command, setting_id, shown_value(state.value))
     if as_json:
         data = {"holds_from": "next_pass", "time_zone": zone or None, "setting": _json(state)}
         safe_console.echo(terminal_json({"ok": True, "command": command, "data": data, "skipped": []}))
@@ -175,11 +175,7 @@ def _json(state: SettingState) -> dict[str, Any]:
 
 
 def _line(state: SettingState, zone: str) -> str:
-    line = f"{state.setting_id} = {_shown(state.value)}"
+    line = f"{state.setting_id} = {shown_value(state.value)}"
     if state.setting.type is SettingType.TIME_OF_DAY:
         line += f" ({zone or _OWN_ZONE})"
-    return f"{line} (changed; the configuration says {_shown(state.configured)})" if state.changed else line
-
-
-def _shown(value: SettingValue) -> str:
-    return value if isinstance(value, str) else ",".join(value) or '""'
+    return f"{line} (changed; the configuration says {shown_value(state.configured)})" if state.changed else line

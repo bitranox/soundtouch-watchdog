@@ -1051,15 +1051,25 @@ is live (the account repair's, and with `short` listed the short repair's; the m
 switch of each listed one). Each writer goes live on its own switch, so without `--dry-run` a
 repair it plans of a kind whose writer runs dry is refused too (exit 78, `result: refused: the
 account-short repair it planned runs dry: ...` naming that writer's switch, `not-live` in
-`--json`), and nothing is written or saved. Exit 0 a repair made (not verified yet) or, with `--dry-run`, planned, or nothing to
+`--json`), and nothing is written or saved.
+
+Settings changed without a file count as they do for `serve` ("Changing settings without a file"). While a
+change pauses the `account-short` or the `short` repair, the command makes neither, `--dry-run` included, and
+refuses with exit 78, as it does for the same levels in the files; the message names the changed setting and the
+`settings reset` that undoes it. A change made while the command waits ends the wait with the same refusal. If
+`settings.json` cannot be read, the command repairs nothing and exits 2: `serve` goes on with the changes it last
+read, and only `serve` knows them. A damaged file or one of a newer version holds no change, so the files count.
+
+Exit 0 a repair made (not verified yet) or, with `--dry-run`, planned, or nothing to
 repair (the read under the state lock saw the account whole and found no account-short fault on
 it, nor a `short` one while `short` is listed: `result: nothing to repair`, `nothing-to-repair` in
 `--json`); 1 not repaired (refused, or the
 speaker not found, not told apart, naming no account or moved to another account during the wait);
 2 could not tell, among it a read under the state lock that found no fault but did not see the
 account whole (`result: could not tell: the read under the lock did not see the account whole`,
-naming the speakers it could not judge; `could-not-tell` in `--json`, with them in `unseen`); 70
-past the deadline; 78 configuration.
+naming the speakers it could not judge; `could-not-tell` in `--json`, with them in `unseen`), and a
+`settings.json` that cannot be read; 70 past the deadline; 78 configuration, a repair a changed setting
+pauses included.
 
 `soundtouch-watchdog repair-reset [--json]` clears only the latch that stood when it started and
 removes no repair record, so an account a repair touched keeps its window and a speaker still

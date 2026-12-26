@@ -16,7 +16,7 @@ import dataclasses
 import json
 import threading
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -57,6 +57,7 @@ from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, FixedC
 from soundtouch_watchdog.adapters.memory.state import HeldElsewhere
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state import FileStateStore
+from soundtouch_watchdog.adapters.state.settings_file import SettingsFile
 from soundtouch_watchdog.application.account_repair import AccountRepairPorts
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
 from soundtouch_watchdog.application.repair_command import (
@@ -1548,3 +1549,185 @@ def test_nothing_to_repair_names_short_too_while_it_is_listed(cli_runner: CliRun
     assert result.stdout.splitlines()[-1] == (
         "result: nothing to repair: this read saw the account whole and found no account-short or short fault on it"
     )
+
+
+# --- a repair serve has paused because a setting was changed at run time --------------------------
+
+_REPAIR = ("repair", "--speaker", TARGET.device_id)
+_REPAIRS = "messages.ntfy.repairs"
+
+
+def _changes(rig: Rig) -> SettingsFile:
+    return SettingsFile(state_file(rig.settings.state), clock=FixedClock(NOW))
+
+
+def _paused_line(result: Result) -> str:
+    (line,) = [line for line in result.stderr.splitlines() if line.startswith("Error: ")]
+    return line
+
+
+@pytest.mark.parametrize("dry", [(), ("--dry-run",)], ids=["live", "dry-run"])
+def test_a_repair_a_changed_setting_pauses_is_refused_as_the_same_level_in_the_files_is(
+    cli_runner: CliRunner, tmp_path: Path, dry: tuple[str, ...]
+) -> None:
+    # Without a notifier for its report, a repair that failed would never be told of.
+    data = _data(tmp_path)
+    rig = _armed(tmp_path, data)
+    in_files = _data(tmp_path)
+    in_files["watchdog"]["messages"] = {"ntfy": {"repairs": "never"}}
+    before = rig.bytes()
+    by_files = _cli(cli_runner, rig, in_files, *_REPAIR, *dry)
+    _changes(rig).change(_REPAIRS, "never")
+    result = _cli(cli_runner, rig, data, *_REPAIR, *dry)
+    assert (result.exit_code, by_files.exit_code) == (78, 78), result.output
+    line = _paused_line(result)
+    assert "a changed setting" in line
+    assert f"{_REPAIRS} is never (the configuration says on_error)" in line
+    assert "`soundtouch-watchdog settings list`" in line
+    assert f"`soundtouch-watchdog settings reset {_REPAIRS}`" in line
+    # The files alone refuse in their own words, which name the files.
+    assert "chang" not in _paused_line(by_files)
+    assert (rig.site.adopted, rig.bytes()) == ([], before)
+
+
+def test_a_refusal_the_files_give_reads_the_same_whatever_was_changed(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path, live=False)
+    rig = _armed(tmp_path, data)
+    _changes(rig).change(_REPAIRS, "never")
+    result = _cli(cli_runner, rig, data, *_REPAIR)
+    assert result.exit_code == 78, result.output
+    assert _paused_line(result) == f"Error: {repair_not_live((FindingKind.ACCOUNT_SHORT,))}"
+
+
+def test_after_a_reset_the_repair_is_made_again(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    rig = _armed(tmp_path, data)
+    changes = _changes(rig)
+    changes.change(_REPAIRS, "never")
+    changes.change(_REPAIRS, None)
+    result = _cli(cli_runner, rig, data, *_REPAIR)
+    assert result.exit_code == 0, result.output
+    assert len(rig.site.adopted) == 1
+
+
+def test_a_change_that_pauses_no_preset_repair_refuses_none(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    rig = _armed(tmp_path, data)
+    changes = _changes(rig)
+    changes.change("messages.ntfy.muted_kinds", ["wedged", "short"])
+    changes.change("messages.ntfy.recoveries", "never")
+    assert _cli(cli_runner, rig, data, *_REPAIR).exit_code == 0
+    assert len(rig.site.adopted) == 1
+
+
+def test_a_paused_short_repair_names_the_kind_and_every_change_behind_it(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _both_listed(tmp_path, account_live=True, short_live=True)
+    rig = _short_seen(tmp_path, data)
+    changes = _changes(rig)
+    changes.change("messages.ntfy.muted_kinds", ["short"])
+    # Changed as well, and no reason: the account-short repair and its report go on.
+    changes.change("messages.ntfy.start", "never")
+    result = _cli(cli_runner, rig, data, *_REPAIR)
+    assert result.exit_code == 78, result.output
+    line = _paused_line(result)
+    assert "short is paused" in line
+    assert "account-short" not in line
+    assert 'messages.ntfy.muted_kinds is short (the configuration says "")' in line
+    assert "messages.ntfy.start" not in line
+    assert (rig.site.stored_presets, rig.site.adopted) == ([], [])
+
+
+def test_a_repair_paused_by_two_changes_names_both(cli_runner: CliRunner, tmp_path: Path) -> None:
+    # Undoing one of them would leave it paused.
+    data = _data(tmp_path)
+    rig = _armed(tmp_path, data)
+    changes = _changes(rig)
+    changes.change(_REPAIRS, "never")
+    changes.change("messages.ntfy.alerts", "never")
+    line = _paused_line(_cli(cli_runner, rig, data, *_REPAIR))
+    assert "settings reset messages.ntfy.alerts`" in line
+    assert f"settings reset {_REPAIRS}`" in line
+
+
+@pytest.mark.parametrize("text", ["{", '{"format": 2, "settings": {"messages.ntfy.repairs": "never"}}'])
+def test_a_damaged_or_newer_settings_file_leaves_the_files_to_judge(
+    cli_runner: CliRunner, tmp_path: Path, text: str
+) -> None:
+    # As serve does: neither holds any change.
+    data = _data(tmp_path)
+    rig = _armed(tmp_path, data)
+    path = state_file(rig.settings.state).with_name("settings.json")
+    path.write_text(text, encoding="utf-8")
+    assert _cli(cli_runner, rig, data, *_REPAIR).exit_code == 0
+    assert len(rig.site.adopted) == 1
+    assert path.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize("dry", [(), ("--dry-run",)], ids=["live", "dry-run"])
+def test_changes_that_cannot_be_read_could_not_tell_and_nothing_is_repaired(
+    cli_runner: CliRunner, tmp_path: Path, dry: tuple[str, ...]
+) -> None:
+    # serve goes on with the changes it last read, which only serve knows.
+    data = _data(tmp_path)
+    rig = _armed(tmp_path, data)
+    state_file(rig.settings.state).with_name("settings.json").mkdir()
+    before = rig.bytes()
+    result = _cli(cli_runner, rig, data, *_REPAIR, "--json", *dry)
+    assert result.exit_code == 2, result.output
+    error = _envelope(result)["error"]
+    assert error["kind"] == "store"
+    assert "settings changed at run time could not be read" in error["message"]
+    assert (rig.site.adopted, rig.bytes()) == ([], before)
+
+
+class _ChangedAtSnapshot:
+    """A state store during whose lock-free read, before the quiet wait, a setting is changed."""
+
+    def __init__(self, inner: StateStore, change: Callable[[], object]) -> None:
+        self._inner = inner
+        self._change = change
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    def snapshot(self) -> StoredState:
+        self._change()
+        return self._inner.snapshot()
+
+
+def test_a_change_made_during_the_quiet_wait_stops_the_repair(cli_runner: CliRunner, tmp_path: Path) -> None:
+    # The wait lasts minutes, in which serve takes the change up and pauses this repair.
+    data = _data(tmp_path)
+    rig = _armed(tmp_path, data)
+    before = rig.bytes()
+
+    def changed(store: StateStore) -> StateStore:
+        return cast("StateStore", _ChangedAtSnapshot(store, lambda: _changes(rig).change(_REPAIRS, "never")))
+
+    result = _cli(cli_runner, rig, data, *_REPAIR, store=changed)
+    assert result.exit_code == 78, result.output
+    assert f"settings reset {_REPAIRS}`" in _paused_line(result)
+    assert (rig.site.adopted, rig.bytes()) == ([], before)
+
+
+def test_a_change_made_during_the_lock_wait_stops_the_repair(cli_runner: CliRunner, tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    rig = _armed(tmp_path, data)
+    before = rig.bytes()
+    held: list[HeldElsewhere] = []
+
+    def changed(_attempt: int) -> None:
+        _changes(rig).change(_REPAIRS, "never")
+
+    def held_elsewhere(store: StateStore) -> StateStore:
+        held.append(HeldElsewhere(store, on_attempt=changed))
+        return held[-1]
+
+    try:
+        result = _cli(cli_runner, rig, data, *_REPAIR, store=held_elsewhere)
+    finally:
+        for store in held:
+            store.__exit__(None, None, None)
+    assert result.exit_code == 78, result.output
+    assert f"settings reset {_REPAIRS}`" in _paused_line(result)
+    assert (rig.site.adopted, rig.bytes()) == ([], before)

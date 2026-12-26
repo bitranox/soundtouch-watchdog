@@ -25,7 +25,15 @@ if TYPE_CHECKING:
 
     from .watchdog import WatchdogSettings
 
-__all__ = ["LiveSettings", "configured_values", "live_settings", "run_settings", "unheard_repairs", "with_changes"]
+__all__ = [
+    "LiveSettings",
+    "configured_values",
+    "live_settings",
+    "pausing_changes",
+    "run_settings",
+    "unheard_repairs",
+    "with_changes",
+]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -138,6 +146,37 @@ def unheard_repairs(settings: WatchdogSettings, *, notifiers: Collection[str]) -
         for kind, on in switched_on.items()
         if on and not any(each.carries_alert(kind) and each.carries(MessagePart.REPAIRS) for each in switches)
     )
+
+
+def pausing_changes(
+    settings: WatchdogSettings,
+    changes: Mapping[str, SettingValue],
+    *,
+    notifiers: Collection[str],
+    kinds: Collection[FindingKind],
+) -> tuple[str, ...]:
+    """The ids of the changes that pause a repair of ``kinds``; with all of them reset, it goes on.
+
+    Each notifier that hears of the repair by the files alone is judged by itself, one change at a
+    time: its alerts, its repair reports and its muted kinds each silence it alone.
+
+    Args:
+        settings: The settings the files give, which pause nothing.
+        changes: The stored values by id.
+        notifiers: The names of the configured notifiers.
+        kinds: The paused kinds asked about.
+    """
+
+    def unheard(judged: WatchdogSettings, name: str) -> set[FindingKind]:
+        return set(kinds) & set(unheard_repairs(judged, notifiers=(name,)))
+
+    behind = {
+        setting_id
+        for name in notifiers
+        for setting_id, value in changes.items()
+        if unheard(with_changes(settings, {setting_id: value}), name) - unheard(settings, name)
+    }
+    return tuple(sorted(behind))
 
 
 def _value(settings: WatchdogSettings, setting_id: str) -> SettingValue:
