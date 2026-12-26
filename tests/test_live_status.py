@@ -31,8 +31,9 @@ from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses, 
 from soundtouch_watchdog.application.watch_pass import PassKind
 from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, LatchReason, RepairLatch, RepairResult
 from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
-from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.findings import FindingKind, station_subject
 from soundtouch_watchdog.domain.readings import ServiceStatus
+from soundtouch_watchdog.domain.text import cut_at_url
 from soundtouch_watchdog.domain.wedge_repair import WedgeRecord, WedgeResult
 
 if TYPE_CHECKING:
@@ -249,6 +250,36 @@ def test_a_dead_station_stands_on_through_a_pass_that_probes_none_and_its_url_is
     assert dead
     assert all(each.subject.startswith("station:http") and each.subject.endswith("/...") for each in dead)
     assert not [stream for stream in home_site.streams if stream in repr(status)]
+
+
+def test_a_name_that_is_a_url_shows_no_more_than_its_host(home_site: FakeSite, tmp_path: Path) -> None:
+    # A station no button holds any more is named by its stream, and a button or a speaker can be
+    # given a URL as its name. The blank and the quote end no URL here.
+    secret = 'http://radio.example/a "b c?token=SECRET'
+    named = b"http://radio.example/a &quot;b c?token=SECRET"
+    speaker = home_site.speakers["192.0.2.11"]
+    speaker.presets = re.sub(rb"<itemName>[^<]*</itemName>", b"<itemName>" + named + b"</itemName>", speaker.presets)
+    home_site.list_devices(
+        {
+            "192.0.2.11": {"info": {"device_id": ONE, "name": secret}},
+            "192.0.2.12": {"info": {"device_id": TWO, "name": "Speaker 2"}},
+        }
+    )
+    rig = _rig(home_site, tmp_path)
+    for stream in home_site.streams:
+        home_site.streams[stream] = FakeStream(404, "text/html", b"gone")
+    status = rig.run(SpyNotifier("ntfy"), passes=2)
+    shown = next(each for each in status.speakers if each.device_id == ONE)
+    assert shown.name == "http://radio.example/..."
+    assert {each.name for each in shown.presets} == {"http://radio.example/..."}
+    dead = [each for each in status.findings if each.kind is FindingKind.STATION_DEAD]
+    assert "http://radio.example/..." in {each.name for each in dead}
+    assert "SECRET" not in repr((status.speakers, [(each.subject, each.name) for each in status.findings]))
+
+
+def test_a_stations_subject_is_cut_though_its_stream_holds_a_blank_and_a_quote() -> None:
+    subject = station_subject('http://user:pw@radio.example:8000/a "b c?token=SECRET')
+    assert cut_at_url(subject) == "station:http://radio.example:8000/..."
 
 
 def test_a_speaker_that_went_quiet_keeps_the_buttons_it_was_last_seen_with(home_site: FakeSite, tmp_path: Path) -> None:

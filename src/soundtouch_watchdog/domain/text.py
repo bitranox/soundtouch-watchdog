@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 __all__ = [
     "clip",
     "clip_bytes",
+    "cut_at_url",
     "describe_exception",
     "exception_text",
     "is_control_character",
@@ -45,6 +46,9 @@ _STRIPPED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 #: A URL inside free text: a scheme, ``://``, then everything up to a blank or a quote.
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
 _REDACTED_REST = "/..."
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+#: What names a host at the start of a URL's address part: a name or an address, and a port.
+_HOST = re.compile(r"(?:[\w.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?")
 
 
 def is_control_character(character: str) -> bool:
@@ -167,6 +171,36 @@ def without_url_secrets(text: str) -> str:
         'see https://ntfy.sh'
     """
     return _URL.sub(_shortened, text)
+
+
+def cut_at_url(text: str) -> str:
+    """``text`` up to its first URL, and that URL's scheme, host and port; nothing after it.
+
+    For a value that is a URL or a name somebody gave: unlike :func:`without_url_secrets` it does
+    not guess where the URL ends, so a blank or a quote in one lets nothing behind it through.
+
+    Args:
+        text: The value.
+
+    Returns:
+        The value without what follows its URL's host; one without a URL as it is.
+
+    Examples:
+        >>> cut_at_url('station:http://user:pw@radio.example:8000/a "b?key=1')
+        'station:http://radio.example:8000/...'
+        >>> cut_at_url("Radio One"), cut_at_url("http://radio.example")
+        ('Radio One', 'http://radio.example')
+    """
+    scheme = _SCHEME.search(text)
+    if scheme is None:
+        return text
+    address = re.split(r"[/?#\\]", text[scheme.end() :], maxsplit=1)[0]
+    credentials, _, rest = address.rpartition("@")
+    host = _HOST.match(rest)
+    if host is None:
+        return f"{text[: scheme.start()]}<url>"
+    whole = scheme.end() + len(credentials) + bool(credentials) + host.end() == len(text)
+    return f"{text[: scheme.end()]}{host.group(0)}{'' if whole else _REDACTED_REST}"
 
 
 def exception_text(exc: BaseException) -> str:

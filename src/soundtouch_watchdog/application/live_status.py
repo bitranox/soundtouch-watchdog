@@ -16,7 +16,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from ..domain.findings import FindingKind
-from ..domain.text import without_url_secrets
+from ..domain.text import cut_at_url, without_url_secrets
 from .state import FailingPasses
 
 if TYPE_CHECKING:
@@ -274,8 +274,9 @@ def _findings(state: StoredState, unrouted: frozenset[FindingKind]) -> Iterator[
         if held.streak:
             yield LiveFinding(
                 kind=key.kind,
-                subject=without_url_secrets(key.subject),
-                name=held.subject_name,
+                subject=cut_at_url(key.subject),
+                # A station no button holds is named by its URL.
+                name=cut_at_url(held.subject_name),
                 # A mail server's or a push service's answer can quote an address or a topic.
                 detail="" if key.kind is FindingKind.NOTIFIER_FAILING else without_url_secrets(held.detail),
                 since=held.first_seen_at,
@@ -317,7 +318,7 @@ def _speaker(reading: SpeakerReading, site: SiteReading, state: StoredState, *, 
     )
     return LiveSpeaker(
         device_id=device.device_id,
-        name=device.name,
+        name=cut_at_url(device.name),
         ip=device.ip,
         known_by=_known_by(reading, site, seen_healthy=good is not None),
         reachable=reading.reachable,
@@ -335,7 +336,7 @@ def _speaker(reading: SpeakerReading, site: SiteReading, state: StoredState, *, 
 
 
 def _preset(preset: Preset) -> LivePreset:
-    return LivePreset(preset.slot, preset.name, preset.source)
+    return LivePreset(preset.slot, cut_at_url(preset.name), preset.source)
 
 
 def _known_by(reading: SpeakerReading, site: SiteReading, *, seen_healthy: bool) -> WhoKnows:
