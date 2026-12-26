@@ -136,6 +136,9 @@ Each of `findings`:
 | `standing` | what became of its alert, see [Alerts](#alerts)                                                                                                 |
 | `fix`      | what the owner can do                                                                                                                           |
 
+No field of a fault is a key, nor are several together: two dead stations of one host have the same
+`kind` and `subject`, and can have the same `name`.
+
 A `detail` ends at its first URL. What follows a URL, often the reason, is in the `error` of the speaker
 or of the `service`.
 
