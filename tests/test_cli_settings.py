@@ -198,7 +198,8 @@ def test_a_file_of_a_newer_version_is_told_and_not_changed(host: Host) -> None:
     assert "a newer version wrote the settings file" in host.run("list").stderr
     result = host.run("set", START, "never")
     assert result.exit_code == 2
-    assert "the setting was not stored: a newer version of the watchdog wrote the settings file" in result.stderr
+    assert "nothing can be changed: a newer version of the watchdog wrote the settings file" in result.stderr
+    assert "not stored" not in result.stderr
     assert path.read_bytes() == before
 
 

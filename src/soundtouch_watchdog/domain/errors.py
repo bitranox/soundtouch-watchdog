@@ -363,6 +363,19 @@ class StateFileCorruptError(Exception):
         self.path = path
 
 
+class SettingsFromNewerVersionError(Exception):
+    """A newer version wrote the changed settings, so this one takes no change; the configuration holds.
+
+    Example:
+        >>> str(SettingsFromNewerVersionError())
+        'nothing can be changed: a newer version of the watchdog wrote the settings file'
+    """
+
+    def __init__(self) -> None:
+        """Say who can change them."""
+        super().__init__("nothing can be changed: a newer version of the watchdog wrote the settings file")
+
+
 class SettingsNotStoredError(Exception):
     """A changed setting could not be stored; what was stored before still holds.
 
@@ -671,6 +684,7 @@ __all__ = [
     "ServeAlreadyRunsError",
     "ServiceAuthRequiredError",
     "ServiceUnavailableError",
+    "SettingsFromNewerVersionError",
     "SettingsNotStoredError",
     "SqliteTooOldError",
     "StartMessageUndeliveredError",

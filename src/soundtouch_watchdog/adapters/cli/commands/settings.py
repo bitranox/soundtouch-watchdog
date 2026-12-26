@@ -11,7 +11,7 @@ import rich_click as click
 from soundtouch_watchdog.application.check import CheckVerdict
 from soundtouch_watchdog.application.settings_store import SettingsProblem
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, ValueRefusedError
-from soundtouch_watchdog.domain.errors import SettingsNotStoredError
+from soundtouch_watchdog.domain.errors import SettingsFromNewerVersionError, SettingsNotStoredError
 from soundtouch_watchdog.domain.text import exception_text
 
 from .. import safe_console
@@ -144,7 +144,7 @@ def _with_desk[T](ctx: click.Context, run: Callable[[SettingsDesk], T], *, comma
             return run(cli_ctx.services.open_settings(settings))
     except ValueRefusedError as exc:
         kind, code, problem = "usage", CheckVerdict.UNKNOWN, f"VALUE {exception_text(exc)}"
-    except SettingsNotStoredError as exc:
+    except (SettingsFromNewerVersionError, SettingsNotStoredError) as exc:
         kind, code, problem = "store", CheckVerdict.UNKNOWN, exception_text(exc)
     except CONFIG_REFUSALS as exc:
         kind, code, problem = ERROR_KIND_CONFIG, ExitCode.CONFIG_ERROR, exception_text(exc)

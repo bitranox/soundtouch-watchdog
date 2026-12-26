@@ -100,7 +100,8 @@ class ErrorCode(StrEnum):
     SAMPLING_OFF = "sampling_off"
     #: ``versions`` names those spoken.
     UNSUPPORTED_VERSION = "unsupported_version"
-    #: Only the configuration sets this one (``field`` is ``id``), or it lets nobody change any here (``null``).
+    #: Only the configuration sets this one (``field`` is ``id``), or nothing can be changed here at
+    #: all (``null``), for the reason ``why_fixed`` of ``settings`` gives.
     NOT_CHANGEABLE = "not_changeable"
     #: The setting has another value than ``expected``; nothing was changed.
     CHANGED = "changed"

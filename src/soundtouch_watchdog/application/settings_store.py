@@ -89,6 +89,7 @@ class SettingsStore(Protocol):
         Raises:
             UnknownSettingError: No setting that can be changed has this id.
             ValueRefusedError: The setting does not accept the value.
+            SettingsFromNewerVersionError: A newer version wrote the file, which stays as it is.
             SettingsNotStoredError: It could not be stored; the old value still holds.
             StateFileMissingError: ``serve`` never ran here.
             StateFileForeignOwnerError: This is not the user ``serve`` runs as.

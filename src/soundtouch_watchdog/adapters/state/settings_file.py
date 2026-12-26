@@ -28,7 +28,7 @@ from soundtouch_watchdog.domain.changeable import (
     ValueRefusedError,
     checked_value,
 )
-from soundtouch_watchdog.domain.errors import SettingsNotStoredError
+from soundtouch_watchdog.domain.errors import SettingsFromNewerVersionError, SettingsNotStoredError
 from soundtouch_watchdog.domain.text import describe_exception
 
 from .safe_file import AtomicFile
@@ -189,7 +189,7 @@ class SettingsFile:
         except _DamagedError:
             return None
         except _NewerError:
-            raise SettingsNotStoredError("a newer version of the watchdog wrote the settings file") from None
+            raise SettingsFromNewerVersionError from None
 
     def _replace_damaged(self, entries: Mapping[str, object]) -> _Content:
         # Copied, not moved: until the new file, which tells of the damage, is in place, the damaged

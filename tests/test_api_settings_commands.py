@@ -306,7 +306,9 @@ def test_a_file_of_a_newer_version_is_told_and_left_alone(site: Site) -> None:
     site.path.write_text('{"format": 99}', encoding="utf-8")
     told = site.ask("settings")["data"]
     assert (told["problem"], told["changeable"], told["why_fixed"]) == ("newer", False, "newer_version")
-    assert site.refused("set_setting", id=START, value="never") == ("not_stored", None)
+    assert site.refused("set_setting", id=START, value="never") == ("not_changeable", None)
+    assert site.refused("reset_setting", id=START) == ("not_changeable", None)
+    assert site.path.read_text(encoding="utf-8") == '{"format": 99}'
 
 
 def test_a_damaged_file_is_told_and_the_next_change_replaces_it(site: Site) -> None:

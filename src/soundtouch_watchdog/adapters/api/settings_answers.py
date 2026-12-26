@@ -13,6 +13,7 @@ from ...application.change_settings import FixedType, SettingChangedError
 from ...application.settings_store import SettingsProblem
 from ...domain.changeable import CHANGEABLE, SettingType, ValueRefusedError, checked_value
 from ...domain.errors import (
+    SettingsFromNewerVersionError,
     SettingsNotStoredError,
     StateFileForeignOwnerError,
     StateFileMissingError,
@@ -86,6 +87,8 @@ class SettingsAnswers:
             state = self.desk.change(request.id, value, expected=expected)
         except SettingChangedError:
             refused = RefusedError(ErrorCode.CHANGED, "the setting has another value by now", field="expected")
+        except SettingsFromNewerVersionError:
+            refused = RefusedError(ErrorCode.NOT_CHANGEABLE, "a newer version of the watchdog stored the changes")
         except _NOT_STORED as error:
             # The caller learns that it failed; paths and users of this host are for its owner.
             _log.warning("Status socket: %s was not changed: %s", request.id, error)

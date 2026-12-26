@@ -76,19 +76,19 @@ request's field that is wrong or is `null`, `versions` lists the versions this w
 
 #### Error codes
 
-| Word                  | Meaning                                                                                                                                              |
-|-----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `unknown_command`     | `command` is missing or not one of those above                                                                                                       |
-| `bad_value`           | `field` is missing or not allowed, or the `device_id` is of no speaker that is measured or has samples; without a `field` the line is no JSON object |
-| `too_large`           | the request, or the answer it asks for, is over its limit                                                                                            |
-| `busy`                | too many callers, another history being read, or a locked database: ask again later                                                                  |
-| `not_ready`           | no pass has completed since the watchdog started                                                                                                     |
-| `sampling_off`        | `wifi_history` while Wi-Fi sampling is switched off in the settings, for any speaker                                                                 |
-| `unsupported_version` | the request's `version` is not one of `versions`                                                                                                     |
-| `not_changeable`      | with the `field` `id`: only the configuration files set this one; without a `field`: nobody may change settings over this socket                     |
-| `changed`             | the setting's value is no longer the one `expected` names: read `settings` again                                                                     |
-| `not_stored`          | the change could not be stored, for example on a full disk; the old value holds, and the watchdog's log says why                                     |
-| `internal_error`      | the watchdog could not read its own data; its log says why                                                                                           |
+| Word                  | Meaning                                                                                                                                                  |
+|-----------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `unknown_command`     | `command` is missing or not one of those above                                                                                                           |
+| `bad_value`           | `field` is missing or not allowed, or the `device_id` is of no speaker that is measured or has samples; without a `field` the line is no JSON object     |
+| `too_large`           | the request, or the answer it asks for, is over its limit                                                                                                |
+| `busy`                | too many callers, another history being read, or a locked database: ask again later                                                                      |
+| `not_ready`           | no pass has completed since the watchdog started                                                                                                         |
+| `sampling_off`        | `wifi_history` while Wi-Fi sampling is switched off in the settings, for any speaker                                                                     |
+| `unsupported_version` | the request's `version` is not one of `versions`                                                                                                         |
+| `not_changeable`      | with the `field` `id`: only the configuration files set this one; without a `field`: nothing can be changed, and `why_fixed` of `settings` says why  |
+| `changed`             | the setting's value is no longer the one `expected` names: read `settings` again                                                                         |
+| `not_stored`          | the change could not be stored, for example on a full disk; the old value holds, and the watchdog's log says why                                         |
+| `internal_error`      | the watchdog could not read its own data; its log says why                                                                                               |
 
 ## Reading an answer
 

@@ -17,6 +17,7 @@ from soundtouch_watchdog.adapters.state import FileStateStore, SettingsFile, Sto
 from soundtouch_watchdog.application.settings_store import ReplacedFile, StoredSettings
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, UnknownSettingError, ValueRefusedError
 from soundtouch_watchdog.domain.errors import (
+    SettingsFromNewerVersionError,
     SettingsNotStoredError,
     StateFileForeignOwnerError,
     StateFileMissingError,
@@ -144,7 +145,7 @@ def test_a_newer_format_is_neither_read_nor_written_over(tmp_path: Path) -> None
 
     read = file.read()
     assert (dict(read.values), read.problem) == ({}, "newer")
-    with pytest.raises(SettingsNotStoredError, match="newer"):
+    with pytest.raises(SettingsFromNewerVersionError):
         file.change(START, "always")
     file.set_aside_if_damaged()
     assert path.read_bytes() == before
