@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape
 
+import httpx2
 from api_world import Board, answers
 from message_levels import every_message
 
@@ -100,6 +101,17 @@ class Rig:
         status = self.board.view.status
         assert status is not None
         return status
+
+    def heard_through(self, act: Callable[[], None]) -> Callable[[], AbstractContextManager[SiteAccess]]:
+        """The same site, with ``act`` before the answer to every request."""
+        inner = self.site.transport()
+
+        def handle(request: httpx2.Request) -> httpx2.Response:
+            act()
+            return inner.handle_request(request)
+
+        opener = site_opener(transport=httpx2.MockTransport(handle), clock=self.clock)
+        return lambda: opener(self.settings)
 
     def save(self, change: Callable[[StoredState], StoredState]) -> None:
         with self.store.lock():
@@ -294,11 +306,48 @@ def test_a_name_that_is_a_url_shows_no_more_than_its_host(home_site: FakeSite, t
     assert "SECRET" not in repr(status)
 
 
+def test_a_url_in_an_error_is_cut_to_its_host(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path)
+    rig.run(SpyNotifier("ntfy"))
+
+    def refuse() -> None:
+        raise httpx2.ConnectError("refused by http://user:SECRET@proxy.example/x?token=SECRET today")
+
+    rig.loop(SpyNotifier("ntfy"), open_site=rig.heard_through(refuse)).run(ClockedStop(rig.clock, waits=0))
+    status = rig.shown()
+    assert status.service.status is ServiceStatus.DOWN
+    told = [status.service.error, *(each.error for each in status.speakers)]
+    assert len(told) == 3
+    assert all(each.endswith("refused by http://proxy.example/... today") for each in told)
+    assert "SECRET" not in repr(status)
+
+
+def test_a_wedged_speaker_reads_wedged_and_names_no_source(home_site: FakeSite, tmp_path: Path) -> None:
+    home_site.speakers["192.0.2.11"].now_playing_status = 500
+    home_site.speakers["192.0.2.11"].now_playing = b"<errors><error>EVENT_IN_WRONG_STATE</error></errors>"
+    speakers = _rig(home_site, tmp_path).run(SpyNotifier("ntfy")).speakers
+    assert {each.device_id: (each.wedged, each.source) for each in speakers} == {
+        ONE: (True, None),
+        TWO: (False, "STANDBY"),
+    }
+
+
+def test_a_speaker_is_read_later_than_the_pass_began(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path)
+    slow = rig.heard_through(lambda: rig.clock.step(1))
+    rig.loop(SpyNotifier("ntfy"), open_site=slow).run(ClockedStop(rig.clock, waits=0))
+    status = rig.shown()
+    assert status.pass_at == NOW
+    assert status.pass_duration_s > 0
+    assert all(NOW < each.read_at <= rig.clock.now() for each in status.speakers)
+
+
 def test_a_device_entry_that_is_a_url_shows_no_more_than_its_host(home_site: FakeSite, tmp_path: Path) -> None:
     entry = "http://radio.example/a b?token=SECRET"
     home_site.list_devices({entry: {"info": {"device_id": ONE, "name": "Speaker 1"}}})
     status = _rig(home_site, tmp_path).run(SpyNotifier("ntfy"))
     (unreadable,) = [each for each in status.findings if each.kind is FindingKind.DEVICE_ENTRY_UNREADABLE]
+    assert status.service.unreadable_entries == 1
     assert unreadable.detail == "device list entry 'http://radio.example/..."
     assert "SECRET" not in repr(status)
 

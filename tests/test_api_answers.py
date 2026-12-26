@@ -14,7 +14,14 @@ from api_world import NOW, SPEAKER_B, STATUS, Board, answers, samples
 from wifi_samples import SPEAKER, StoredSamples, reading
 
 from soundtouch_watchdog.adapters.api.protocol import ANSWER_LIMIT, REQUEST_LIMIT, word
-from soundtouch_watchdog.application.live_status import NAME_CHARS, LivePreset, LiveView, Standing, WhoKnows
+from soundtouch_watchdog.application.live_status import (
+    NAME_CHARS,
+    LiveMessages,
+    LivePreset,
+    LiveView,
+    Standing,
+    WhoKnows,
+)
 from soundtouch_watchdog.application.state import FailingPasses
 from soundtouch_watchdog.application.watch_pass import PassKind
 from soundtouch_watchdog.domain.account_repair import LatchReason, RepairResult
@@ -72,6 +79,24 @@ def test_the_status_carries_the_pass_the_speakers_and_what_stands() -> None:
     }
     assert data["repairs_stopped"] == {"reason": "did_not_hold", "since_at": NOW - 5000}
     assert (data["state_replaced_at"], data["samples_replaced_at"]) == (None, NOW - 6000)
+
+
+def test_the_status_carries_the_other_value_of_each_field_too() -> None:
+    """A field that holds one value in the example site could stand still and nobody would see it."""
+    troubled = replace(
+        STATUS,
+        speakers=(replace(SPEAKER_B, reachable=True, wedged=True),),
+        service=replace(STATUS.service, status=ServiceStatus.DOWN, error="connection refused", unreadable_entries=2),
+        messages=LiveMessages(silent=True, not_sent=(), failing=()),
+        state_replaced_at=NOW - 50,
+        samples_replaced_at=None,
+    )
+    data = _ask(answers(board=Board(LiveView(troubled))), {"command": "status"})["data"]
+    assert [each["wedged"] for each in data["speakers"]] == [True]
+    service = data["service"]
+    assert (service["status"], service["error"], service["unreadable_entries"]) == ("down", "connection refused", 2)
+    assert data["messages"]["silent"] is True
+    assert (data["state_replaced_at"], data["samples_replaced_at"]) == (NOW - 50, None)
 
 
 def test_before_the_first_pass_the_answer_is_not_ready_and_says_what_failed() -> None:
@@ -263,6 +288,13 @@ def test_a_locked_database_is_busy_and_a_damaged_one_an_internal_error(caplog: p
         damaged.refuses = WifiStoreError("malformed disk image", fault=StoreFault.DAMAGED)
         assert _code(world, {"command": "wifi_now"}) == ("internal_error", None)
         assert len(caplog.messages) == 2  # it was over in between
+
+
+def test_a_url_in_the_logged_reason_is_cut_to_its_host(caplog: pytest.LogCaptureFixture) -> None:
+    broken = StoredSamples(refuses=OSError("no answer from http://user:SECRET@host.example/x?token=SECRET today"))
+    assert _code(answers(stored=broken), {"command": "wifi_now"}) == ("internal_error", None)
+    assert "http://host.example/... today" in caplog.text
+    assert "SECRET" not in caplog.text
 
 
 def test_a_missing_database_shows_nobody() -> None:
