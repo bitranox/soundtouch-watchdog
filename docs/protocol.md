@@ -144,22 +144,22 @@ or of the `service`.
 
 Each of `speakers`:
 
-| Field            | Value                                                                                                           |
-|------------------|-----------------------------------------------------------------------------------------------------------------|
-| `device_id`      | its id; its address while nobody knows the id                                                                   |
-| `name`, `ip`     | its name and its address                                                                                        |
-| `known_by`       | who names it, see [Speakers](#speakers)                                                                         |
-| `reachable`      | it answered                                                                                                     |
-| `error`          | why it did not; `null` when it did                                                                              |
-| `read_at`        | when it was read                                                                                                |
-| `radio_ready`    | it can play internet radio; `null` when it did not answer                                                       |
-| `wedged`         | it answers and cannot play; `null` when it did not answer                                                       |
-| `source`         | the speaker's own word for what it plays from, such as `STANDBY`; `null` for none                               |
-| `presets`        | its buttons: `slot` 1 to 6, `name`, and the speaker's own word for the `source`; `null` for one it did not give |
-| `presets_read`   | `false`: the buttons are those it held when it last answered                                                    |
-| `clock_offset_s` | its clock less the watchdog's                                                                                   |
-| `last_good_at`   | when it was last seen healthy                                                                                   |
-| `repairs`        | the repairs still on record, newest first: `kind` of fault, `started_at` and `result`, see [Repairs](#repairs)  |
+| Field            | Value                                                                                                                                     |
+|------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
+| `device_id`      | its id; its address while nobody knows the id                                                                                             |
+| `name`, `ip`     | its name and its address                                                                                                                  |
+| `known_by`       | who names it, see [Speakers](#speakers)                                                                                                   |
+| `reachable`      | it answered                                                                                                                               |
+| `error`          | why it did not; `null` when it did                                                                                                        |
+| `read_at`        | when it was read                                                                                                                          |
+| `radio_ready`    | it can play internet radio; `null` when it did not answer                                                                                 |
+| `wedged`         | it answers and cannot play; `null` when it did not answer                                                                                 |
+| `source`         | the speaker's own word for what it plays from, such as `STANDBY`; `null` for none                                                         |
+| `presets`        | its buttons: `slot` 1 to 6, `name`, and the speaker's own word for the `source`; empty when it holds none, `null` while nobody knows them |
+| `presets_read`   | `false`: the buttons are those of its last reading that found it ready to play                                                            |
+| `clock_offset_s` | its clock less the watchdog's                                                                                                             |
+| `last_good_at`   | when it was last seen healthy                                                                                                             |
+| `repairs`        | the repairs still on record, newest first: `kind` of fault, `started_at` and `result`, see [Repairs](#repairs)                            |
 
 A speaker the service lists at two addresses is told at the one it answers at. It is `reachable` then,
 while the fault `unreachable` for the other address stands. A silent speaker the service lists by its

@@ -171,6 +171,7 @@ def test_a_completed_pass_shows_the_site_and_every_speaker(home_site: FakeSite, 
     first = status.speakers[0]
     assert first.known_by is WhoKnows.BOTH
     assert first.presets_read
+    assert first.presets is not None
     assert [preset.slot for preset in first.presets] == [1, 2, 3, 4, 5, 6]
     assert all(preset.name for preset in first.presets)
     assert first.read_at == NOW
@@ -298,6 +299,7 @@ def test_a_name_that_is_a_url_shows_no_more_than_its_host(home_site: FakeSite, t
     status = rig.run(SpyNotifier("ntfy"), passes=2)
     shown = next(each for each in status.speakers if each.device_id == ONE)
     assert shown.name == "http://radio.example/..."
+    assert shown.presets is not None
     assert {each.name for each in shown.presets} == {"http://radio.example/..."}
     dead = [each for each in status.findings if each.kind is FindingKind.STATION_DEAD]
     assert "http://radio.example/..." in {each.name for each in dead}
@@ -372,6 +374,7 @@ def test_no_text_of_a_peer_is_shown_past_its_bound(home_site: FakeSite, tmp_path
     status = rig.run(SpyNotifier("ntfy"))
     shown = next(each for each in status.speakers if each.device_id == ONE)
     assert len(shown.name) == NAME_CHARS
+    assert shown.presets is not None
     assert len(shown.presets) == PRESETS_SHOWN
     assert {(len(each.name), len(each.source)) for each in shown.presets} == {(NAME_CHARS, NAME_CHARS)}
     changed = status.service.changed
@@ -424,6 +427,7 @@ def test_a_speaker_that_went_quiet_keeps_the_buttons_it_was_last_seen_with(home_
     assert (quiet.reachable, quiet.presets_read, quiet.clock_offset_s) == (False, False, None)
     assert (quiet.radio_ready, quiet.wedged) == (None, None)
     assert quiet.error
+    assert seen
     assert quiet.presets == seen
     assert quiet.last_good_at == NOW
     assert quiet.known_by is WhoKnows.BOTH
@@ -437,6 +441,22 @@ def test_a_speaker_the_service_dropped_is_known_to_the_watchdog_only(home_site: 
     assert known == {ONE: WhoKnows.BOTH, TWO: WhoKnows.WATCHDOG_ONLY}
 
 
+def test_the_buttons_of_a_silent_speaker_are_unknown_until_it_was_read_ready_to_play(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    speaker, rig = home_site.speakers["192.0.2.11"], _rig(home_site, tmp_path)
+    ready, speaker.sources = speaker.sources, (FIXTURES / "speaker" / "sources_radio_unavailable.xml").read_bytes()
+    rig.run(SpyNotifier("ntfy"))
+    speaker.reachable = False
+    unknown = rig.run(SpyNotifier("ntfy")).speakers[0]
+    assert (unknown.device_id, unknown.presets_read, unknown.presets) == (ONE, False, None)
+    speaker.reachable, speaker.sources, speaker.presets = True, ready, b"<presets/>"
+    rig.run(SpyNotifier("ntfy"))
+    speaker.reachable = False
+    none_held = rig.run(SpyNotifier("ntfy")).speakers[0]
+    assert (none_held.presets_read, none_held.presets) == (False, ())
+
+
 def test_a_listed_speaker_that_never_answered_is_known_to_the_service_only(home_site: FakeSite, tmp_path: Path) -> None:
     home_site.speakers["192.0.2.12"].reachable = False
     known = {each.device_id: each.known_by for each in _rig(home_site, tmp_path).run(SpyNotifier("ntfy")).speakers}
@@ -448,6 +468,7 @@ def test_the_example_site_shows_what_the_loop_shows_of_such_a_site(home_site: Fa
     muted = every_message({"email": {"start": False}, "ntfy": {"start": False, "muted_kinds": ["unreachable"]}})
     status = _rig(home_site, tmp_path, messages=muted).run(SpyNotifier("ntfy"))
     for shown, example in zip(status.speakers, (SPEAKER_A, SPEAKER_B), strict=True):
+        assert (shown.presets is None) is (example.presets is None)
         assert (shown.known_by, shown.reachable, shown.presets_read) == (
             example.known_by,
             example.reachable,

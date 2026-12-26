@@ -72,6 +72,7 @@ def test_the_status_carries_the_pass_the_speakers_and_what_stands() -> None:
         {"kind": "account_short", "started_at": NOW - 7290, "result": "did_not_hold"},
         {"kind": "clock_reset", "started_at": NOW - 10_890, "result": "no_source_answered"},
     ]
+    assert (second["presets"], second["presets_read"]) == (None, False)
     assert (second["error"], second["source"], second["last_good_at"]) == ("ConnectTimeout: timed out", None, None)
     assert data["service"]["changed"] == {"old": "v0.136.0", "new": "v0.137.1", "changed_at": NOW - 90_000}
     assert data["service"]["error"] is None
@@ -88,14 +89,14 @@ def test_the_status_carries_the_other_value_of_each_field_too() -> None:
     """A field that holds one value in the example site could stand still and nobody would see it."""
     troubled = replace(
         STATUS,
-        speakers=(replace(SPEAKER_B, reachable=True, wedged=True),),
+        speakers=(replace(SPEAKER_B, reachable=True, wedged=True, presets=()),),
         service=replace(STATUS.service, status=ServiceStatus.DOWN, error="connection refused", unreadable_entries=2),
         messages=LiveMessages(silent=True, not_sent=(), failing=()),
         state_replaced_at=NOW - 50,
         samples_replaced_at=None,
     )
     data = _ask(answers(board=Board(LiveView(troubled))), {"command": "status"})["data"]
-    assert [each["wedged"] for each in data["speakers"]] == [True]
+    assert [(each["wedged"], each["presets"]) for each in data["speakers"]] == [(True, [])]
     service = data["service"]
     assert (service["status"], service["error"], service["unreadable_entries"]) == ("down", "connection refused", 2)
     assert data["messages"]["silent"] is True

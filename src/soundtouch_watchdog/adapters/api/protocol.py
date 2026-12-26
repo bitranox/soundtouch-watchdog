@@ -260,7 +260,7 @@ class SpeakerWire(_Wire, frozen=True):
     radio_ready: bool | None
     wedged: bool | None
     source: str | None
-    presets: tuple[PresetWire, ...]
+    presets: tuple[PresetWire, ...] | None
     presets_read: bool
     clock_offset_s: int | None
     last_good_at: int | None

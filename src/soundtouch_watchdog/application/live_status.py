@@ -152,7 +152,8 @@ class LiveSpeaker:
         radio_ready: It can play internet radio; ``None`` when it did not answer.
         wedged: It answers and cannot play; ``None`` when it did not answer.
         source: What it plays from; ``None`` when it named nothing.
-        presets: Its buttons; while it does not answer, those it held when it last did.
+        presets: Its buttons; while it does not answer, those of its last reading that found it ready to
+            play, and ``None`` when there was none.
         presets_read: The buttons are from this reading.
         clock_offset_s: Its clock less the watchdog's, in seconds; ``None`` when it was not read.
         last_good_at: Epoch seconds it was last seen healthy; ``None`` for never.
@@ -171,7 +172,7 @@ class LiveSpeaker:
     radio_ready: bool | None
     wedged: bool | None
     source: str | None
-    presets: tuple[LivePreset, ...]
+    presets: tuple[LivePreset, ...] | None
     presets_read: bool
     clock_offset_s: int | None
     last_good_at: int | None
@@ -333,7 +334,7 @@ def _station_holders(site: SiteReading, state: StoredState) -> dict[str, str]:
     Of several that hold the station it is the one with the fewest buttons: a speaker that names its
     neighbour's stations among hundreds of its own does not take the neighbour's turns with them.
     """
-    held = {each.device.device_id: _buttons(each, state) for each in site.speakers}
+    held = {each.device.device_id: _buttons(each, state) or () for each in site.speakers}
     return {
         station_subject(preset.stream): device_id
         for device_id, presets in sorted(held.items(), key=lambda item: -len(item[1]))
@@ -390,13 +391,13 @@ def _once(readings: Iterable[SpeakerReading]) -> Iterable[SpeakerReading]:
     return chosen.values()
 
 
-def _buttons(reading: SpeakerReading, state: StoredState) -> tuple[Preset, ...]:
-    """The buttons of a speaker: while it does not answer, those it held when it last did."""
-    return reading.presets if reading.reachable else state.watch.last_seen.get(reading.device.device_id, ())
+def _buttons(reading: SpeakerReading, state: StoredState) -> tuple[Preset, ...] | None:
+    """The buttons of a speaker; while it does not answer, those last seen, ``None`` when none ever were."""
+    return reading.presets if reading.reachable else state.watch.last_seen.get(reading.device.device_id)
 
 
 def _speaker(reading: SpeakerReading, site: SiteReading, state: StoredState, *, now: int) -> LiveSpeaker:
-    device = reading.device
+    device, buttons = reading.device, _buttons(reading, state)
     good = state.watch.baselines.get(device.device_id)
     offset = (
         None
@@ -414,7 +415,7 @@ def _speaker(reading: SpeakerReading, site: SiteReading, state: StoredState, *, 
         radio_ready=reading.radio_ready if reading.reachable else None,
         wedged=reading.wedged if reading.reachable else None,
         source=None if reading.playing is None else shown_name(reading.playing.source),
-        presets=tuple(_preset(each) for each in _buttons(reading, state)[:PRESETS_SHOWN]),
+        presets=None if buttons is None else tuple(_preset(each) for each in buttons[:PRESETS_SHOWN]),
         presets_read=reading.reachable,
         clock_offset_s=offset,
         last_good_at=None if good is None else good.taken_at,

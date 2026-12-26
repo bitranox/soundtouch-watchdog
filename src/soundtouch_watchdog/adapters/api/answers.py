@@ -205,7 +205,9 @@ def _speaker(speaker: LiveSpeaker) -> wire.SpeakerWire:
         radio_ready=speaker.radio_ready,
         wedged=speaker.wedged,
         source=speaker.source or None,
-        presets=tuple(
+        presets=None
+        if speaker.presets is None
+        else tuple(
             wire.PresetWire(slot=each.slot, name=each.name or None, source=each.source or None)
             for each in speaker.presets
         ),
