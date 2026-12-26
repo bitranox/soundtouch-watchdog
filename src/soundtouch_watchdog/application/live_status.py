@@ -120,7 +120,7 @@ class LivePreset:
 
 @dataclass(frozen=True, slots=True)
 class LiveRepair:
-    """The last repair of one kind on a speaker.
+    """A repair on a speaker.
 
     Attributes:
         kind: The fault it was for.
@@ -152,7 +152,9 @@ class LiveSpeaker:
         presets_read: The buttons are from this reading.
         clock_offset_s: Its clock less the watchdog's, in seconds; ``None`` when it was not read.
         last_good_at: Epoch seconds it was last seen healthy; ``None`` for never.
-        repairs: The last repair of each kind, newest first.
+        repairs: Its last clock repair, its last power press, and the last preset repair of its
+            account where that was on this speaker; newest first. The state keeps one preset
+            repair for each account, so a later one, on any of its speakers, takes its place.
     """
 
     device_id: str

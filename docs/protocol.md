@@ -143,7 +143,11 @@ Each of `speakers`:
 | `presets_read`   | `false`: the buttons are those it held when it last answered                                                    |
 | `clock_offset_s` | its clock less the watchdog's                                                                                   |
 | `last_good_at`   | when it was last seen healthy                                                                                   |
-| `repairs`        | the last repair of each `kind` of fault: `started_at` and `result`, see [Repairs](#repairs)                     |
+| `repairs`        | the repairs still on record, newest first: `kind` of fault, `started_at` and `result`, see [Repairs](#repairs)  |
+
+On record are the speaker's last clock repair, its last press of the power key, and the last repair
+of buttons in its account when that was on this speaker. A later repair of buttons on another
+speaker of the account takes its place, so a missing entry does not say that nothing was repaired.
 
 `service`: `status` is `up` or `down`, `version` the one it last named, `error` why it did not
 answer, `changed` its latest version change (`old`, `new`, `changed_at`), and `unreadable_entries`

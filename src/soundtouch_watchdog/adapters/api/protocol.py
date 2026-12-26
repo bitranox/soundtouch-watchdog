@@ -240,7 +240,7 @@ class PresetWire(_Wire, frozen=True):
 
 
 class RepairWire(_Wire, frozen=True):
-    """The last repair of one kind on a speaker."""
+    """A repair on a speaker."""
 
     kind: str
     started_at: int
