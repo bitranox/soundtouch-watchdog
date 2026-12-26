@@ -14,7 +14,7 @@ from api_world import NOW, SPEAKER_B, STATUS, Board, answers, samples
 from wifi_samples import SPEAKER, StoredSamples, reading
 
 from soundtouch_watchdog.adapters.api.protocol import ANSWER_LIMIT, REQUEST_LIMIT, word
-from soundtouch_watchdog.application.live_status import LiveView, Standing, WhoKnows
+from soundtouch_watchdog.application.live_status import LivePreset, LiveView, Standing, WhoKnows
 from soundtouch_watchdog.application.state import FailingPasses
 from soundtouch_watchdog.application.watch_pass import PassKind
 from soundtouch_watchdog.domain.account_repair import LatchReason, RepairResult
@@ -114,6 +114,19 @@ def test_a_speaker_without_a_sample_has_no_reading_rather_than_a_zero() -> None:
         "level": None,
         "access_point": None,
     }
+
+
+def test_a_text_nobody_gave_is_null_and_never_empty() -> None:
+    speaker = replace(SPEAKER_B, name="", source="", presets=(LivePreset(1, "", ""),))
+    finding = replace(STATUS.findings[0], name="", detail="")
+    data = _ask(
+        answers(board=Board(LiveView(replace(STATUS, speakers=(speaker,), findings=(finding,))))),
+        {"command": "status"},
+    )["data"]
+    told = data["speakers"][0]
+    assert (told["name"], told["source"], told["presets"]) == (None, None, [{"slot": 1, "name": None, "source": None}])
+    assert (data["findings"][0]["name"], data["findings"][0]["detail"]) == (None, None)
+    assert '""' not in json.dumps(data)
 
 
 def test_a_speaker_named_by_a_url_shows_no_more_than_its_host() -> None:
@@ -256,7 +269,7 @@ def test_an_answer_past_the_limit_is_refused_whole() -> None:
         long = replace(SPEAKER_B, name="x" * length)
         return answers(board=Board(LiveView(replace(STATUS, speakers=(long,)))))
 
-    room = ANSWER_LIMIT - len(named(0).answer(asked))
+    room = ANSWER_LIMIT - len(named(1).answer(asked)) + 1
     assert len(named(room).answer(asked)) == ANSWER_LIMIT
     assert _code(named(room + 1), asked) == ("too_large", None)
 

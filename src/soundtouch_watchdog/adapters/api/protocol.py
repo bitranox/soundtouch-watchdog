@@ -224,8 +224,8 @@ class FindingWire(_Wire, frozen=True):
 
     kind: str
     subject: str
-    name: str
-    detail: str
+    name: str | None
+    detail: str | None
     since_at: int
     standing: str
     fix: str
@@ -235,8 +235,8 @@ class PresetWire(_Wire, frozen=True):
     """One button."""
 
     slot: int
-    name: str
-    source: str
+    name: str | None
+    source: str | None
 
 
 class RepairWire(_Wire, frozen=True):
@@ -251,7 +251,7 @@ class SpeakerWire(_Wire, frozen=True):
     """One speaker; ``device_id`` is its address while nobody knows the id."""
 
     device_id: str
-    name: str
+    name: str | None
     ip: str
     known_by: str
     reachable: bool

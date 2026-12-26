@@ -183,8 +183,8 @@ def _finding(finding: LiveFinding) -> wire.FindingWire:
     return wire.FindingWire(
         kind=word(finding.kind),
         subject=finding.subject,
-        name=finding.name,
-        detail=finding.detail,
+        name=finding.name or None,
+        detail=finding.detail or None,
         since_at=finding.since,
         standing=word(finding.standing),
         fix=finding.fix,
@@ -194,7 +194,7 @@ def _finding(finding: LiveFinding) -> wire.FindingWire:
 def _speaker(speaker: LiveSpeaker) -> wire.SpeakerWire:
     return wire.SpeakerWire(
         device_id=speaker.device_id,
-        name=speaker.name,
+        name=speaker.name or None,
         ip=speaker.ip,
         known_by=word(speaker.known_by),
         reachable=speaker.reachable,
@@ -202,8 +202,11 @@ def _speaker(speaker: LiveSpeaker) -> wire.SpeakerWire:
         read_at=speaker.read_at,
         radio_ready=speaker.radio_ready,
         wedged=speaker.wedged,
-        source=speaker.source,
-        presets=tuple(wire.PresetWire(slot=each.slot, name=each.name, source=each.source) for each in speaker.presets),
+        source=speaker.source or None,
+        presets=tuple(
+            wire.PresetWire(slot=each.slot, name=each.name or None, source=each.source or None)
+            for each in speaker.presets
+        ),
         presets_read=speaker.presets_read,
         clock_offset_s=speaker.clock_offset_s,
         last_good_at=speaker.last_good_at,

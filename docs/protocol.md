@@ -118,29 +118,29 @@ Each of `findings`:
 | `kind`     | what is wrong, see [Faults](#faults)                                                                     |
 | `subject`  | who it is wrong with: a speaker's `device_id`, or a text that names the service, a station or a notifier |
 | `name`     | the same for a person                                                                                    |
-| `detail`   | what was measured; empty for `notifier_failing`                                                          |
+| `detail`   | what was measured; `null` for `notifier_failing`                                                         |
 | `since_at` | when it was first seen                                                                                   |
 | `standing` | what became of its alert, see [Alerts](#alerts)                                                          |
 | `fix`      | what the owner can do                                                                                    |
 
 Each of `speakers`:
 
-| Field            | Value                                                                                       |
-|------------------|---------------------------------------------------------------------------------------------|
-| `device_id`      | its id; its address while nobody knows the id                                               |
-| `name`, `ip`     | its name and its address                                                                    |
-| `known_by`       | who names it, see [Speakers](#speakers)                                                     |
-| `reachable`      | it answered                                                                                 |
-| `error`          | why it did not; `null` when it did                                                          |
-| `read_at`        | when it was read                                                                            |
-| `radio_ready`    | it can play internet radio; `null` when it did not answer                                   |
-| `wedged`         | it answers and cannot play; `null` when it did not answer                                   |
-| `source`         | the speaker's own word for what it plays from, such as `STANDBY`; `null` for none           |
-| `presets`        | its buttons: `slot` 1 to 6, `name`, and the speaker's own word for the `source`             |
-| `presets_read`   | `false`: the buttons are those it held when it last answered                                |
-| `clock_offset_s` | its clock less the watchdog's                                                               |
-| `last_good_at`   | when it was last seen healthy                                                               |
-| `repairs`        | the last repair of each `kind` of fault: `started_at` and `result`, see [Repairs](#repairs) |
+| Field            | Value                                                                                                           |
+|------------------|-----------------------------------------------------------------------------------------------------------------|
+| `device_id`      | its id; its address while nobody knows the id                                                                   |
+| `name`, `ip`     | its name and its address                                                                                        |
+| `known_by`       | who names it, see [Speakers](#speakers)                                                                         |
+| `reachable`      | it answered                                                                                                     |
+| `error`          | why it did not; `null` when it did                                                                              |
+| `read_at`        | when it was read                                                                                                |
+| `radio_ready`    | it can play internet radio; `null` when it did not answer                                                       |
+| `wedged`         | it answers and cannot play; `null` when it did not answer                                                       |
+| `source`         | the speaker's own word for what it plays from, such as `STANDBY`; `null` for none                               |
+| `presets`        | its buttons: `slot` 1 to 6, `name`, and the speaker's own word for the `source`; `null` for one it did not give |
+| `presets_read`   | `false`: the buttons are those it held when it last answered                                                    |
+| `clock_offset_s` | its clock less the watchdog's                                                                                   |
+| `last_good_at`   | when it was last seen healthy                                                                                   |
+| `repairs`        | the last repair of each `kind` of fault: `started_at` and `result`, see [Repairs](#repairs)                     |
 
 `service`: `status` is `up` or `down`, `version` the one it last named, `error` why it did not
 answer, `changed` its latest version change (`old`, `new`, `changed_at`), and `unreadable_entries`
