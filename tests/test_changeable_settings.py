@@ -65,6 +65,7 @@ def test_only_kinds_that_alert_can_be_muted() -> None:
 def test_muted_kinds_read_the_same_in_any_order_and_when_named_twice() -> None:
     first, second = [kind.value for kind in FindingKind if kind.alerts][:2]
     assert checked_value("messages.email.muted_kinds", [second, first, second]) == (first, second)
+    assert checked_value("messages.email.muted_kinds", (first, second)) == (first, second)
 
 
 @pytest.mark.parametrize("value", ["unreachable", None, 1, [1], [None], [["unreachable"]], {"unreachable": 1}])

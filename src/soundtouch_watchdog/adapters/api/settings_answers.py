@@ -83,7 +83,7 @@ class SettingsAnswers:
         value = None if isinstance(request, wire.ResetSettingRequest) else _checked(request.id, "value", request.value)
         expected = None if request.expected is None else _checked(request.id, "expected", request.expected)
         try:
-            state = self.desk.change(request.id, _plain(value), expected=_plain(expected))
+            state = self.desk.change(request.id, value, expected=expected)
         except SettingChangedError:
             refused = RefusedError(ErrorCode.CHANGED, "the setting has another value by now", field="expected")
         except _NOT_STORED as error:
@@ -122,11 +122,7 @@ def _from_words(setting_id: str, sent: str | tuple[str, ...]) -> object:
     if isinstance(sent, str):
         return sent
     spelled = {word(each): each for each in CHANGEABLE[setting_id].allowed}
-    return [spelled.get(each) for each in sent]
-
-
-def _plain(value: SettingValue | None) -> object:
-    return list(value) if isinstance(value, tuple) else value
+    return tuple(spelled.get(each) for each in sent)
 
 
 def _told(value: SettingValue) -> str:

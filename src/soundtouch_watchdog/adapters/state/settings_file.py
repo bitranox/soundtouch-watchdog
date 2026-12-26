@@ -124,16 +124,20 @@ class SettingsFile:
         with _not_stored(), self._locked():
             content = self._content_to_change()
             before = _Content({}) if content is None else content
+            stored = _judged(before)
             if check is not None:
-                check(_judged(before))
+                check(stored)
             changed = {key: entry for key, entry in before.entries.items() if key != setting_id}
             if checked is not None:
                 changed[setting_id] = checked
             if content is None:
                 return _judged(self._replace_damaged(changed))
+            # Asked for again after a lost answer: nothing to write, so nothing that can fail.
+            in_place = len(changed) == len(before.entries) and stored.values.get(setting_id) == checked
+            if in_place:
+                return stored
             after = before._replace(entries=changed)
-            if after != before:
-                self._write(after)
+            self._write(after)
             return _judged(after)
 
     def set_aside_if_damaged(self) -> None:
@@ -297,9 +301,7 @@ def _replaced(record: object, directory: Path) -> ReplacedFile | None:
 def _judged(content: _Content) -> StoredSettings:
     values: dict[str, SettingValue] = {}
     ignored: list[str] = []
-    for setting_id, stored in content.entries.items():
-        # A tuple is a value checked a moment ago; the file itself only gives lists.
-        value = list(cast("tuple[object, ...]", stored)) if isinstance(stored, tuple) else stored
+    for setting_id, value in content.entries.items():
         try:
             values[setting_id] = checked_value(setting_id, value)
         except UnknownSettingError, ValueRefusedError:

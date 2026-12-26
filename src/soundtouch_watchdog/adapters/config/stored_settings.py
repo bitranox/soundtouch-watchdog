@@ -135,10 +135,9 @@ def _value(settings: WatchdogSettings, setting_id: str) -> SettingValue:
     found: object = settings
     for key in setting_id.split("."):
         found = getattr(found, key)
-    listed = list(cast("tuple[object, ...]", found)) if isinstance(found, tuple) else found
-    checked = checked_value(setting_id, listed)
+    checked = checked_value(setting_id, found)
     # An enum member equals its word but prints and serialises by its own rules.
-    return tuple(str(each) for each in checked) if isinstance(checked, tuple) else str(checked)
+    return checked if isinstance(checked, tuple) else str(checked)
 
 
 def _as_configured(setting_id: str, value: SettingValue) -> object:

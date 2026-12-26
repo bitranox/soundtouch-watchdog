@@ -16,7 +16,7 @@ from .findings import FindingKind
 from .message_part import MessageLevel, MessagePart
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
 __all__ = [
     "CHANGEABLE",
@@ -119,7 +119,8 @@ def checked_value(setting_id: str, value: object) -> SettingValue:
                 return value
             raise ValueRefusedError(f"must be one of {', '.join(setting.allowed)}")
         case SettingType.FINDING_KINDS:
-            named = cast("list[object]", value) if isinstance(value, list) else None
+            # A tuple is what this gives back, so a checked value can be checked again.
+            named = cast("Sequence[object]", value) if isinstance(value, (list, tuple)) else None
             if named is not None and all(isinstance(each, str) and each in setting.allowed for each in named):
                 return tuple(kind for kind in setting.allowed if kind in named)
             raise ValueRefusedError(f"must be a list of kinds that alert: {', '.join(setting.allowed)}")

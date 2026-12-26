@@ -332,6 +332,22 @@ def test_a_change_never_writes_a_file_its_own_reader_refuses(tmp_path: Path, unk
 
 
 @pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    ("setting_id", "value"), [(MUTED, ["wedged", "station-dead"]), (MUTED, []), (START, "never"), (REPORT_AT, None)]
+)
+def test_a_change_already_in_place_writes_nothing_and_succeeds_on_a_full_disk(
+    tmp_path: Path, setting_id: str, value: object
+) -> None:
+    first = _settings(tmp_path).change(setting_id, value)
+    path = tmp_path / "settings.json"
+    before = (path.read_bytes(), path.stat().st_ino) if path.exists() else None
+
+    assert _settings(tmp_path, seams=StoreSeams(fsync=_full_disk)).change(setting_id, value) == first
+
+    assert ((path.read_bytes(), path.stat().st_ino) if path.exists() else None) == before
+
+
+@pytest.mark.os_agnostic
 def test_a_file_that_cannot_be_opened_is_an_error_not_an_empty_answer(tmp_path: Path) -> None:
     file = _settings(tmp_path)
     (tmp_path / "settings.json").mkdir()
