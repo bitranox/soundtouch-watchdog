@@ -1,6 +1,6 @@
 ---
 name: soundtouch-watchdog
-description: Use when Bose SoundTouch speakers already run on a self-hosted AfterTouch service and need watching - installing or configuring soundtouch-watchdog (systemd install-service or Docker Compose), email or ntfy alerts and a dead-man heartbeat, reading an alert such as short, account-short, disagrees, wedged, unreachable, fell-off, clock-reset or station-dead, accepting a deliberate preset change, switching on the preset, wedge or clock repair, a speaker listed under "repair held", repair latched off, or a watchdog command that exits 75 or 78.
+description: Use when Bose SoundTouch speakers already run on a self-hosted AfterTouch service and need watching - installing or configuring soundtouch-watchdog (systemd install-service or Docker Compose), email or ntfy alerts and a dead-man heartbeat, reading an alert such as short, account-short, disagrees, wedged, unreachable, fell-off, clock-reset or station-dead, accepting a deliberate preset change, switching on the preset, wedge or clock repair, a speaker listed under "repair held", repair latched off, a status page or other program that needs the speakers' state, or a watchdog command that exits 75 or 78.
 ---
 
 # Watching de-clouded SoundTouch speakers with soundtouch-watchdog
@@ -233,6 +233,33 @@ smtp_password = "replace-with-your-smtp-password"
   user to see whether it works by now. One damaged sample keeps every report away until it is
   older than the report's days (`report_days`, 7), so until then the message comes once a day, for
   each day's report.
+- **A program that shows the speakers, such as a status page, asks the running `serve`** over a
+  Unix socket, one JSON line per question: how the site stands, each speaker's Wi-Fi now, and its
+  Wi-Fi over a day, week or month (Wi-Fi only with `[watchdog.wifi] enabled` on, which needs an ssh
+  login on the speakers: CONFIG.md, "Wi-Fi sampling"). It only answers: nothing asked there
+  reaches a speaker. Asking for the state and the Wi-Fi now every 10 seconds is fine, for a history
+  once a minute. The questions and the fields of the answers are in
+  [docs/protocol.md](https://github.com/bitranox/soundtouch-watchdog/blob/main/docs/protocol.md),
+  recorded answers to test a reader with in `docs/examples/status-socket`.
+  - Route A: it is on by default, at `/run/soundtouch-watchdog/api.sock` (`/run/<unit name without
+    .service>/api.sock`). Root and the run user may ask. For another user, make a group, put that
+    user and `soundtouch-watchdog` into it, name it in `config.toml`, and restart both programs (the
+    commands: INSTALL.md, "Optional: let another program ask for the status"):
+
+    ```toml
+    [watchdog.api]
+    group = "watchdog-readers"
+    ```
+
+  - No socket there while `serve` runs: `self-check` shows on its `status socket` line where it is
+    configured to be, and the log says why there is none. "systemd made no runtime directory" means
+    that the unit file has no `RuntimeDirectory=` line, as one written before an upgrade can: run
+    `install-service` again.
+  - Route B: there is none until `[watchdog.api] socket_path` in `config/config.toml` names a place
+    UID 10001 can write to, such as `/var/lib/soundtouch-watchdog/api.sock`. The asking container
+    mounts the volume `soundtouch-watchdog-state` and asks as root or UID 10001; it can then also
+    change the watchdog's state. A group does not help there. The stock image has no
+    ssh, so there are no Wi-Fi values.
 
 ## Make the first run a good one
 
