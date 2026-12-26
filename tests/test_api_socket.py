@@ -5,22 +5,26 @@ from __future__ import annotations
 import grp
 import json
 import os
+import resource
 import socket
 import stat
 import threading
 import time
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from api_world import NOW, SET_ENTRY, answers, stored_sample
+from api_world import NOW, SET_ENTRY, SPEAKER_B, Board, answers, stored_sample
+from api_world import STATUS as API_STATUS
 from wifi_samples import SPEAKER
 
 from soundtouch_watchdog.adapters.api import SocketConfig, SocketRefusedError, StatusSocket
 from soundtouch_watchdog.adapters.api.protocol import REQUEST_LIMIT
 from soundtouch_watchdog.adapters.store.sqlite import WatchdogDb
+from soundtouch_watchdog.application.live_status import LiveView
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -52,9 +56,14 @@ def _open(path: Path, world: Answers | None = None, **changed: Any) -> Generator
         served.close()
 
 
-def _connect(path: Path) -> socket.socket:
+def _unconnected() -> socket.socket:
     caller = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     caller.settimeout(10)
+    return caller
+
+
+def _connect(path: Path) -> socket.socket:
+    caller = _unconnected()
     caller.connect(str(path))
     return caller
 
@@ -264,6 +273,81 @@ def test_a_caller_that_goes_away_or_reads_nothing_harms_nobody(path: Path) -> No
             with _connect(path) as caller, suppress(BrokenPipeError):
                 caller.sendall(STATUS)
         assert _until_answered(path)["ok"] is True
+
+
+def test_a_long_answer_arrives_whole_and_a_caller_that_does_not_read_it_is_let_go(path: Path) -> None:
+    speakers = tuple(replace(SPEAKER_B, name=f"{at:03}" + "x" * 1100) for at in range(180))
+    world = answers(board=Board(LiveView(replace(API_STATUS, speakers=speakers))))
+    assert len(world.answer(STATUS)) > 240_000  # more than the system holds for a caller that does not read
+    with _open(path, world, max_connections=1, timeout_s=1.0), _connect(path) as deaf:
+        deaf.sendall(STATUS)
+        told = _until_answered(path)["data"]["speakers"]  # the only place came back
+        assert [each["name"] for each in told] == [each.name for each in speakers]
+
+
+def test_a_host_without_a_free_descriptor_is_waited_for_and_said_once(
+    path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    def warned() -> list[str]:
+        return [r.getMessage() for r in caplog.records if "cannot take a caller" in r.getMessage()]
+
+    with _open(path), _unconnected() as first, _unconnected() as second:
+        with _no_free_descriptor():
+            first.connect(str(path))  # the wait for a caller had its descriptor already
+            second.connect(str(path))
+            _until(warned)
+            time.sleep(1.2)  # it has tried again by now
+        second.sendall(STATUS)
+        assert json.loads(_rest(second))["ok"] is True
+        assert len(warned()) == 1
+
+
+@contextmanager
+def _no_free_descriptor() -> Generator[None]:
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    taken = [os.dup(0)]
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(taken[0] + 1, 256), hard))
+    try:
+        with suppress(OSError):
+            while True:
+                taken.append(os.dup(0))
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+        for each in taken:
+            os.close(each)
+
+
+def test_a_caller_no_thread_can_be_had_for_is_told_busy_and_its_place_comes_back(path: Path) -> None:
+    with _open(path, max_connections=1):
+        # More than an address space holds: the system gives no thread, as at its limit.
+        before = threading.stack_size(1 << 47)
+        try:
+            with _connect(path) as caller:
+                assert json.loads(_rest(caller))["error"]["code"] == "busy"
+        finally:
+            threading.stack_size(before)
+        assert _until_answered(path)["ok"] is True
+
+
+@pytest.mark.os_linux
+def test_a_socket_whose_owner_has_a_full_queue_is_left_to_it(path: Path) -> None:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as theirs:
+        theirs.bind(str(path))
+        theirs.listen(0)
+        waiting: list[socket.socket] = []
+        try:
+            with pytest.raises(BlockingIOError):
+                while len(waiting) < 10:
+                    waiting.append(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+                    waiting[-1].setblocking(False)
+                    waiting[-1].connect(str(path))
+            with pytest.raises(SocketRefusedError, match="another process answers there"):
+                _socket(path).open()
+        finally:
+            for each in waiting:
+                each.close()
+        assert path.exists()
 
 
 def test_the_stored_samples_are_read_from_the_real_database(path: Path) -> None:
