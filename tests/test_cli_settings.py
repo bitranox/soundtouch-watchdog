@@ -113,7 +113,18 @@ def test_the_list_for_a_person_names_what_was_changed(host: Host) -> None:
     assert len(lines) == len(CHANGEABLE)
     assert f"{START} = never (changed; the configuration says always)" in lines
     assert f'{MUTED} = ""' in lines
-    assert f"{REPORT_AT} = 07:00" in lines
+    assert f"{REPORT_AT} = 07:00 (this host's own time zone)" in lines
+
+
+def test_the_time_of_day_is_told_with_the_zone_it_is_meant_in(host: Host) -> None:
+    assert host.told("list")["time_zone"] is None
+    host.data["watchdog"]["alerts"] = {"timezone": "Europe/Vienna"}
+    assert host.told("list")["time_zone"] == "Europe/Vienna"
+    assert f"{REPORT_AT} = 07:00 (Europe/Vienna)" in host.run("list").stdout.splitlines()
+
+    changed = host.run("set", REPORT_AT, "06:30").stdout.splitlines()[0]
+    assert changed == f"{REPORT_AT} = 06:30 (Europe/Vienna) (changed; the configuration says 07:00)"
+    assert host.told("reset", REPORT_AT)["time_zone"] == "Europe/Vienna"
 
 
 def test_a_change_is_stored_and_told_and_a_reset_gives_the_configured_value_back(host: Host) -> None:

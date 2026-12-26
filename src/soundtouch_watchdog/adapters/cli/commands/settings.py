@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 __all__ = ["cli_settings"]
 
 _HOLDS = "holds from the next pass of serve"
+_OWN_ZONE = "this host's own time zone"
 #: Why nothing in the settings file holds, as the text and the envelope say it.
 _PROBLEMS: Final = {
     SettingsProblem.DAMAGED: ("damaged", "the settings file is damaged: the configuration holds; a change replaces it"),
@@ -69,19 +70,19 @@ def cli_settings_list(ctx: click.Context, as_json: bool) -> None:
     """
     command = "settings list"
 
-    def told(desk: SettingsDesk) -> tuple[StoredSettings, tuple[SettingState, ...]]:
+    def told(desk: SettingsDesk) -> tuple[StoredSettings, tuple[SettingState, ...], str]:
         stored = desk.store.read()
-        return stored, desk.states(stored)
+        return stored, desk.states(stored), desk.time_zone
 
-    stored, states = _with_desk(ctx, told, command=command, as_json=as_json)
+    stored, states, zone = _with_desk(ctx, told, command=command, as_json=as_json)
     if as_json:
         problem = None if stored.problem is None else _PROBLEMS[stored.problem][0]
-        data = {"problem": problem, "settings": [_json(state) for state in states]}
+        data = {"problem": problem, "time_zone": zone or None, "settings": [_json(state) for state in states]}
         safe_console.echo(terminal_json({"ok": True, "command": command, "data": data, "skipped": []}))
     else:
         if stored.problem is not None:
             safe_console.echo(_PROBLEMS[stored.problem][1], err=True)
-        safe_console.echo("\n".join(_line(state) for state in states))
+        safe_console.echo("\n".join(_line(state, zone) for state in states))
     ctx.exit(ExitCode.SUCCESS)
 
 
@@ -124,13 +125,16 @@ def cli_settings_reset(ctx: click.Context, setting_id: str, as_json: bool) -> No
 
 
 def _change(ctx: click.Context, setting_id: str, value: object, *, command: str, as_json: bool) -> None:
-    state = _with_desk(ctx, lambda desk: desk.change(setting_id, value), command=command, as_json=as_json)
+    def changed(desk: SettingsDesk) -> tuple[SettingState, str]:
+        return desk.change(setting_id, value), desk.time_zone
+
+    state, zone = _with_desk(ctx, changed, command=command, as_json=as_json)
     logger.info("%s: %s is %s now", command, setting_id, _shown(state.value))
     if as_json:
-        data = {"holds_from": "next_pass", "setting": _json(state)}
+        data = {"holds_from": "next_pass", "time_zone": zone or None, "setting": _json(state)}
         safe_console.echo(terminal_json({"ok": True, "command": command, "data": data, "skipped": []}))
     else:
-        safe_console.echo(f"{_line(state)}\n{_HOLDS}")
+        safe_console.echo(f"{_line(state, zone)}\n{_HOLDS}")
     ctx.exit(ExitCode.SUCCESS)
 
 
@@ -170,8 +174,10 @@ def _json(state: SettingState) -> dict[str, Any]:
     }
 
 
-def _line(state: SettingState) -> str:
+def _line(state: SettingState, zone: str) -> str:
     line = f"{state.setting_id} = {_shown(state.value)}"
+    if state.setting.type is SettingType.TIME_OF_DAY:
+        line += f" ({zone or _OWN_ZONE})"
     return f"{line} (changed; the configuration says {_shown(state.configured)})" if state.changed else line
 
 

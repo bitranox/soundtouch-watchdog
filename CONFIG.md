@@ -1752,12 +1752,12 @@ log says so.
 
 Some settings can be changed while `serve` runs, by a program on the status socket or by hand:
 
-| Setting                                                   | What it takes                                              |
-|-----------------------------------------------------------|------------------------------------------------------------|
-| `messages.email.<message>`, `messages.ntfy.<message>`     | the level of that message: `always`, `on_error` or `never` |
-| `messages.email.muted_kinds`, `messages.ntfy.muted_kinds` | alert kinds, separated by commas; `""` for none            |
-| `messages.updates`                                        | the level for your own update script                       |
-| `wifi.report_at`                                          | the time of the daily Wi-Fi report, `HH:MM`, host time     |
+| Setting                                                   | What it takes                                                                                             |
+|-----------------------------------------------------------|-----------------------------------------------------------------------------------------------------------|
+| `messages.email.<message>`, `messages.ntfy.<message>`     | the level of that message: `always`, `on_error` or `never`                                                |
+| `messages.email.muted_kinds`, `messages.ntfy.muted_kinds` | alert kinds, separated by commas; `""` for none                                                           |
+| `messages.updates`                                        | the level for your own update script                                                                      |
+| `wifi.report_at`                                          | the time of the daily Wi-Fi report, `HH:MM`, in `[watchdog.alerts] timezone`, else in the host's own zone |
 
 Run the commands as the user `serve` runs as, once `serve` has made its state file (before that they stop
 with exit code 78):
