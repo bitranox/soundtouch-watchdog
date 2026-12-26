@@ -1601,8 +1601,8 @@ The report says what it does not know. When for `report_unknown_minutes` (120) o
 ssh login failed, the check failed or no sample was taken, the badge is `NO LOGIN`, `CHECK FAILED` or
 `NO SAMPLES`, whichever took most of that time, never `OK`, and a report at `"on_error"` is sent; more
 than half of the day does this whatever the setting is. So it is on the day sampling began, when it
-began two hours or more after midnight, and after an outage of the watchdog's host of two hours or
-more. Minutes without Wi-Fi and 15 minutes without an answer win over it, and up to half of the day so
+began two hours or more after midnight, and after an outage of the watchdog's host that took two hours
+or more of that day. Minutes without Wi-Fi and 15 minutes without an answer win over it, and up to half of the day so
 do 15 minutes on no Wi-Fi network. From 15 unknown minutes in the day on, the subject names them, as
 in `Speaker A lost 0 slow 0 (no login 1435 min)`. `CHECK FAILED` is a check that brought no usable
 answer for another reason than a refused login, such as a failing `iw` on the speaker or no ssh program

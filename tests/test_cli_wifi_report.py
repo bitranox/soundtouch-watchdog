@@ -156,18 +156,18 @@ def test_the_envelope_tells_how_a_day_was_spent_in_minutes(cli_runner: CliRunner
     with WatchdogDb.open(path) as database:
         for index in range(288):
             changed = offline if index < 4 else refused if index < 10 else failed if index < 13 else {}
-            if index < 280:
+            if index < 256:
                 database.write_round([dataclasses.replace(_sample(start + 300 * index), **changed)])
     [day] = pydantic_core.from_json(_run(cli_runner, tmp_path, "--days", "1", "--json").stdout)["data"]["speakers"][0][
         "days"
     ]
-    trouble = {"not_on_wifi": 20, "no_login": 30, "check_failed": 15, "no_samples": 40}
+    trouble = {"not_on_wifi": 20, "no_login": 30, "check_failed": 15, "no_samples": 160}
     assert day["minutes"] == {"lost": 0, "not_reachable": 0, **trouble}
     assert (day["no_login_samples"], day["check_failed_samples"]) == (6, 3)
     assert (day["login_error"], day["check_error"]) == ("login refused", "sh: iw: not found")
     assert day["hours"][1]["state"] == "check_failed"
-    assert (day["samples"], day["expected"], day["sample_intervals_s"]) == (280, 288, [300])
-    assert (day["not_on_wifi_samples"], day["mostly_unknown"]) == (4, False)
+    assert (day["samples"], day["expected"], day["sample_intervals_s"]) == (256, 288, [300])
+    assert (day["not_on_wifi_samples"], day["mostly_unknown"], day["too_unknown"]) == (4, False, True)
     assert day["hours"][0]["state"] == "not_on_wifi"
 
 

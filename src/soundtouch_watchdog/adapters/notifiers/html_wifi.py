@@ -59,6 +59,8 @@ __all__ = ["wifi_sections"]
 _DETAIL: Final = ((8, 48), (4, 32), (2, 21), (1, 14), (0, 14))
 _LANES = 6
 _MANY_CHANGES = 3
+# Earlier days named with their unknown time; the plain text has the rest.
+_BLIND_TOLD = 3
 _RADIOS_NAMED = 3
 _WHOLE = 100
 _MONTHS: Final = (
@@ -213,7 +215,7 @@ def _summary_row(speaker: SpeakerReport, report: WifiReport) -> str:
         )
     told = [("", day.time.lost, "lost"), (_mark(HourState.SILENT) + " ", day.time.silent, "no answer")]
     told.append((_mark(HourState.OFF_WIFI) + " ", day.time.off_wifi, "not on Wi-Fi"))
-    if day.samples and day.too_unknown:
+    if day.samples and day.unknown_for_long:
         told += [("", day.time.no_login, "no login"), ("", day.time.check_failed, "check failed")]
         told.append(("", day.time.missing, "no samples"))
     figures = "".join(
@@ -320,13 +322,13 @@ def _day_figures(speaker: SpeakerReport, report: WifiReport) -> str:
     spent = speaker.time
     told = [("No Wi-Fi", day.time.lost, spent.lost, True), ("No answer", day.time.silent, spent.silent, False)]
     told.append(("Not on Wi-Fi", day.time.off_wifi, spent.off_wifi, False))
-    if day.too_unknown:
+    if day.unknown_for_long:
         unknown = [
             ("No login", day.time.no_login, spent.no_login),
             ("Check failed", day.time.check_failed, spent.check_failed),
         ]
         unknown.append(("No samples", day.time.missing, spent.missing))
-        # Only what the day had: they explain its badge.
+        # Only what the day had: they are about its badge, not about another day's.
         told += [(what, on_day, whole, False) for what, on_day, whole in unknown if on_day]
     figures = " ".join(
         f"{what}: {_day_and_window(on_day, whole, report)}" for what, on_day, whole, always in told if whole or always
@@ -459,18 +461,31 @@ def _events(speaker: SpeakerReport, report: WifiReport, *, told: int) -> str:
         above |= {failed.state: failed.error for failed in shown}
         if lines:
             days.append(_day_events(day, lines, told=told))
+    blind = _blind_before(speaker)
     if not days:
-        return _muted(_nothing_happened(speaker))
-    return "".join(days)
+        return _muted(f"{_nothing_happened(speaker)}{blind}")
+    return f"{''.join(days)}{_muted(blind)}" if blind else "".join(days)
 
 
 def _nothing_happened(speaker: SpeakerReport) -> str:
-    unknown = sum(day.too_unknown for day in speaker.days)
+    unknown = sum(day.mostly_unknown for day in speaker.days)
     known = len(speaker.days) - unknown
     if not known:
         return f"Too little is known of {plural(unknown, 'day')} to say whether anything happened."
     rest = f"; too little is known of the other {plural(unknown, 'day')} to say" if unknown else ""
-    return f"No errors and no change of access point in {plural(known, 'day')}{rest}."
+    partly = any(day.too_unknown and not day.mostly_unknown for day in speaker.days)
+    limit = ", as far as known" if partly else ""
+    return f"No errors and no change of access point in {plural(known, 'day')}{limit}{rest}."
+
+
+def _blind_before(speaker: SpeakerReport) -> str:
+    """The earlier days known only in part, which can be why the report is sent; the last day's figures tell its own."""
+    days = [day for day in speaker.days[-2::-1] if day.too_unknown and not day.mostly_unknown]
+    if not days:
+        return ""
+    told = [f"{whole_minutes(day.time.unknown)} min on {_short_day(day.window.day)}" for day in days[:_BLIND_TOLD]]
+    more = f" and on {plural(len(days) - _BLIND_TOLD, 'more day')}" if len(days) > _BLIND_TOLD else ""
+    return f" Unknown: {', '.join(told)}{more}."
 
 
 def _day_events(day: DayRow, lines: Sequence[str], *, told: int) -> str:

@@ -12,9 +12,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   and those without a sample.
 
 ### Changed
-- A day with two unknown hours or more has the badge `NO LOGIN`, `CHECK FAILED` or `NO SAMPLES`, and with
-  `wifi_report` at `"on_error"` the report is sent. Until now that took more than half of the day, so a day
-  with eleven blind hours passed as `OK` and nobody was told. The signal of the known hours stays in the report.
+- A day with two unknown hours or more is not `OK`: its badge is `NO LOGIN`, `CHECK FAILED` or `NO SAMPLES`,
+  unless a dropout, no answer or no network wins over it, and with `wifi_report` at `"on_error"` the report is
+  sent. Until now that took more than half of the day, so a day with eleven blind hours passed as `OK` and
+  nobody was told. The signal of the known hours stays in the report.
+- The mail names a day's unknown minutes from 15 on, as its subject does, and only the kinds that day had; an
+  earlier day known only in part is named with its unknown time. `wifi report --json` has `too_unknown` per day.
 
 ## [0.7.0] - 2026-12-25
 

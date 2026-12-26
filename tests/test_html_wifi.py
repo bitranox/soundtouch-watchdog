@@ -608,14 +608,34 @@ def test_an_error_is_pointed_at_only_above_a_line_of_its_own_kind() -> None:
 
 def test_a_day_with_two_unknown_hours_is_not_ok_and_keeps_its_signal() -> None:
     all_but = _all_day(reading)[119:]
-    assert _badge(_card(all_but)) == "\u2713 OK"
+    told, _, quiet = _cards(_page(report_of({A: all_but})))
+    assert "119 min no samples" in told.text
+    assert _badge(quiet) == "\u2713 OK"
+    assert "No samples: 119 min on 4 December, 119 min in 1 day." in quiet.text
+    assert "No errors and no change of access point in 1 day." in quiet.text
     summary, _, card = _cards(_page(report_of({A: all_but[1:]})))
     [row] = list(summary.all("tr"))[1:]
     assert _badge(card) == "NO SAMPLES"
     assert " ".join(row.text.split()).endswith("-60 dBm, good, 120 min no samples")
     assert "No samples: 120 min on 4 December, 120 min in 1 day." in card.text
     assert "Where it is known" not in card.text
-    assert "Too little is known of 1 day to say whether anything happened." in card.text
+    assert "No errors and no change of access point in 1 day, as far as known." in card.text
+    assert "Unknown:" not in card.text
+
+
+def test_an_earlier_day_known_in_part_is_named_with_its_unknown_time() -> None:
+    today = _all_day(reading)
+    before = [_all_day(reading, day=DAY - timedelta(days=back))[180:] for back in (5, 4, 3, 2, 1)]
+    clean = _card([*before[-1], *today], days=2)
+    assert _badge(clean) == "\u2713 OK"
+    assert (
+        "No errors and no change of access point in 2 days, as far as known. Unknown: 180 min on 3 December."
+        in clean.text
+    )
+    moved = [replace(before[-1][0], link=HALL_2), *before[-1][1:]]
+    assert "Unknown: 180 min on 3 December." in _card([*moved, *today], days=2).text
+    many = _card([*(each for day in before for each in day), *today], days=6)
+    assert "180 min on 3 December, 180 min on 2 December, 180 min on 1 December and on 2 more days." in many.text
 
 
 def test_the_figures_name_only_the_unknown_time_the_day_itself_had() -> None:

@@ -89,6 +89,7 @@ def _day(day: DayRow) -> dict[str, Any]:
             "no_samples": whole_minutes(day.time.missing),
         },
         "mostly_unknown": day.mostly_unknown,
+        "too_unknown": day.too_unknown,
         "lost_samples": day.lost,
         "not_reachable_samples": day.silent,
         "not_on_wifi_samples": day.off_wifi,

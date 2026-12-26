@@ -418,6 +418,13 @@ def test_the_limit_of_unknown_minutes_decides_and_most_of_a_day_is_always_too_mu
     assert folded(seen, unknown_minutes=limit).last_day.trouble is (HourState.NO_LOGIN if trouble else None)
 
 
+@pytest.mark.parametrize(("refusals", "too_much"), [(159, True), (158, False)])
+def test_the_limit_judges_the_whole_minutes_the_report_shows(refusals: int, *, too_much: bool) -> None:
+    # 45 s apart: 159 of them are 119.25 minutes, shown as 120.
+    seen = [refused(at("00:00") + 45 * i) if i < refusals else reading(at("00:00") + 45 * i) for i in range(1920)]
+    assert folded(seen, interval_s=45).last_day.too_unknown is too_much
+
+
 def test_most_of_a_short_day_is_too_much_below_the_longest_limit() -> None:
     # 23 hours: more than half of it is less than the longest limit the settings allow.
     spring = date(2026, 3, 29)
