@@ -103,7 +103,7 @@ The site as the last completed pass left it. The answer does not start a pass.
 | `site_pass_s`         | seconds from the start of one regular pass to the next: a `completed_at` older than twice that is late |
 | `failing`             | `count` passes failed in a row since `since_at`; `null` while none has                                 |
 | `findings`            | the faults that stand                                                                                  |
-| `speakers`            | every speaker, by name                                                                                 |
+| `speakers`            | every speaker once, by name; one listed at two addresses is told at the one it answers at              |
 | `service`             | the AfterTouch service                                                                                 |
 | `messages`            | whether the owner is told of anything                                                                  |
 | `repairs_stopped`     | why automatic repair is off (`reason`) and `since_at`; `null` while it is not                          |

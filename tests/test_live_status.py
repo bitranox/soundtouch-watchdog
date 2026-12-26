@@ -378,6 +378,14 @@ def test_who_knows_a_speaker_is_unknown_while_the_service_lists_none(home_site: 
     assert [each.known_by for each in status.speakers] == [WhoKnows.UNKNOWN, WhoKnows.UNKNOWN]
 
 
+def test_a_speaker_listed_at_two_addresses_is_shown_once_where_it_answers(home_site: FakeSite, tmp_path: Path) -> None:
+    named: dict[str, object] = {"info": {"device_id": ONE, "name": "Speaker 1"}}
+    for listed in (("192.0.2.11", "192.0.2.99"), ("192.0.2.99", "192.0.2.11")):
+        home_site.list_devices(dict.fromkeys(listed, named))
+        speakers = _rig(home_site, tmp_path / listed[0]).run(SpyNotifier("ntfy")).speakers
+        assert [(each.device_id, each.ip, each.reachable) for each in speakers] == [(ONE, "192.0.2.11", True)]
+
+
 def test_the_repairs_of_a_speaker_come_newest_first(home_site: FakeSite, tmp_path: Path) -> None:
     rig = _rig(home_site, tmp_path)
     clock = ClockRepairRecord(

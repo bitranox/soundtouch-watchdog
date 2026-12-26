@@ -20,7 +20,7 @@ from ..domain.text import clip, cut_at_url, without_url_secrets
 from .state import FailingPasses
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
     from ..domain.account_repair import LatchReason
     from ..domain.readings import Preset, ServiceStatus, SiteReading, SpeakerReading
@@ -259,7 +259,7 @@ def live_status(outcome: PassOutcome, state: StoredState, *, passes: PassConfig,
         findings=tuple(_findings(state, unrouted)),
         speakers=tuple(
             sorted(
-                (_speaker(each, outcome.site, state, now=outcome.now) for each in outcome.site.speakers),
+                (_speaker(each, outcome.site, state, now=outcome.now) for each in _once(outcome.site.speakers)),
                 key=lambda speaker: (speaker.name, speaker.device_id),
             )
         ),
@@ -337,6 +337,16 @@ def _service(site: SiteReading, state: StoredState) -> LiveService:
         changed=None if changed is None else replace(changed, old=shown_name(changed.old), new=shown_name(changed.new)),
         unreadable_entries=len(site.unreadable_device_entries),
     )
+
+
+def _once(readings: Iterable[SpeakerReading]) -> Iterable[SpeakerReading]:
+    """One reading of each speaker: where the service lists it at two addresses, the one it answers at."""
+    chosen: dict[str, SpeakerReading] = {}
+    for reading in readings:
+        held = chosen.setdefault(reading.device.device_id, reading)
+        if reading.reachable and not held.reachable:
+            chosen[reading.device.device_id] = reading
+    return chosen.values()
 
 
 def _speaker(reading: SpeakerReading, site: SiteReading, state: StoredState, *, now: int) -> LiveSpeaker:
