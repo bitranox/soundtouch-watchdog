@@ -1,0 +1,85 @@
+"""The settings changed at run time, as the application reads and changes them."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+    from pathlib import Path
+
+    from ..domain.changeable import SettingValue
+
+__all__ = ["SettingsProblem", "SettingsStore", "StoredSettings"]
+
+
+class SettingsProblem(StrEnum):
+    """Why nothing in the settings file holds."""
+
+    #: It is not a settings file any version wrote.
+    DAMAGED = "damaged"
+    #: A newer version wrote it in a form this one does not know.
+    NEWER = "newer"
+
+
+def _nothing() -> Mapping[str, SettingValue]:
+    return MappingProxyType({})
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StoredSettings:
+    """What was changed and not reset.
+
+    Attributes:
+        values: Each changed setting and its value.
+        ignored: The ids in the file this version does not know, or whose value it refuses, in
+            order. They stay in the file: a version that knows them may run again.
+        problem: Why nothing in the file holds; ``None`` for a sound file, and for none.
+    """
+
+    values: Mapping[str, SettingValue] = field(default_factory=_nothing)
+    ignored: tuple[str, ...] = ()
+    problem: SettingsProblem | None = None
+
+
+class SettingsStore(Protocol):
+    """Keeps the changed settings; ``serve`` and the command line may use it at the same time."""
+
+    def read(self) -> StoredSettings:
+        """What is stored now, without waiting for a writer.
+
+        Raises:
+            OSError: The file is there and cannot be read, so what is stored is not known.
+        """
+        ...
+
+    def change(
+        self, setting_id: str, value: object, *, check: Callable[[StoredSettings], None] | None = None
+    ) -> StoredSettings:
+        """Store ``value`` for a setting, or forget its change when ``value`` is ``None``.
+
+        Args:
+            setting_id: The setting.
+            value: What was asked for, of any type.
+            check: Called with what is stored, while no other writer can change it; whatever it
+                raises stops the change.
+
+        Returns:
+            What is stored after it.
+
+        Raises:
+            UnknownSettingError: No setting that can be changed has this id.
+            ValueRefusedError: The setting does not accept the value.
+            SettingsNotStoredError: It could not be stored; the old value still holds.
+            StateFileMissingError: ``serve`` never ran here.
+            StateFileForeignOwnerError: This is not the user ``serve`` runs as.
+            StateFileUnreadableError: This user cannot reach ``serve``'s files.
+        """
+        ...
+
+    def set_aside_if_damaged(self) -> Path | None:
+        """Move a damaged file out of the way; where it lies now, ``None`` when it was sound."""
+        ...

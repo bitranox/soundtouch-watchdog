@@ -49,9 +49,7 @@ import dataclasses
 import errno
 import os
 import pwd
-import re
 import stat
-import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -77,6 +75,7 @@ from soundtouch_watchdog.domain.errors import (
 from ..config.watchdog import state_file
 from ..site_access import SystemClock
 from .document import StateDocument, document_of, state_of
+from .safe_file import AtomicFile, fsync_directory
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -86,7 +85,6 @@ if TYPE_CHECKING:
     from ..config.watchdog import WatchdogSettings
 
 __all__ = [
-    "MKSTEMP_RANDOM",
     "FileStateStore",
     "StoreSeams",
     "check_serve_instance",
@@ -97,10 +95,6 @@ __all__ = [
 _PRIVATE_DIRECTORY = 0o700
 _PRIVATE_FILE = 0o600
 _WAIT_FOREVER = -1
-_TEMPORARY_SUFFIX = ".tmp"
-#: What ``tempfile.mkstemp`` puts between the prefix and the suffix (a regular expression): a
-#: sweep matches its own names by it, never a file someone else made.
-MKSTEMP_RANDOM = "[a-z0-9_]+"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -155,10 +149,7 @@ class FileStateStore:
         self._create = create
         self._seams = seams if seams is not None else StoreSeams()
         self._file_lock = FileLock(self._lock_path, mode=_PRIVATE_FILE, fallback_to_soft=False)
-        self._temporary_prefix = f".{path.name}."
-        self._temporary_name = re.compile(
-            re.escape(self._temporary_prefix) + MKSTEMP_RANDOM + re.escape(_TEMPORARY_SUFFIX)
-        )
+        self._file = AtomicFile(path, replace=self._seams.replace, fsync=self._seams.fsync)
 
     @property
     def path(self) -> Path:
@@ -192,7 +183,7 @@ class FileStateStore:
             StateFileCorruptError: The file is corrupt and this store may not replace it.
         """
         self._require_lock("load")
-        self._sweep_leftover_temporaries()
+        self._file.sweep()
         raw = self._read()
         if raw is None:
             return self._start_fresh(corrupt_notice=None)
@@ -440,12 +431,6 @@ class FileStateStore:
         if not self._file_lock.is_locked:
             raise StateLockNotHeldError(f"state {operation} outside the state lock: {self._path}")
 
-    def _sweep_leftover_temporaries(self) -> None:
-        # Only this store's own temp names: anything else in the directory is not ours to remove.
-        for entry in self._path.parent.iterdir():
-            if self._temporary_name.fullmatch(entry.name) and entry.is_file():
-                entry.unlink(missing_ok=True)
-
     def _read(self) -> bytes | None:
         """The file's bytes; ``None`` when it is missing and this store may create it."""
         try:
@@ -477,7 +462,7 @@ class FileStateStore:
             with contextlib.suppress(OSError):
                 kept.unlink(missing_ok=True)
             raise
-        _fsync_directory(self._path.parent)
+        fsync_directory(self._path.parent)
         return fresh
 
     def _replacement(self, notice: CorruptNotice) -> StoredState:
@@ -501,25 +486,12 @@ class FileStateStore:
 
     def _write(self, state: StoredState) -> None:
         self._swap_in(state)
-        _fsync_directory(self._path.parent)
+        fsync_directory(self._path.parent)
 
     def _swap_in(self, state: StoredState) -> None:
         # The state file is replaced in one step; the directory entry is made durable by the caller.
         data = pydantic_core.to_json(document_of(state).saved_form(), indent=2, inf_nan_mode="null") + b"\n"
-        # mkstemp creates the file 0o600 in the state file's own directory, so the replace is a rename.
-        handle, temporary = tempfile.mkstemp(
-            dir=self._path.parent, prefix=self._temporary_prefix, suffix=_TEMPORARY_SUFFIX
-        )
-        try:
-            with os.fdopen(handle, "wb") as file:
-                file.write(data)
-                file.flush()
-                self._seams.fsync(file.fileno())
-            seams = self._seams
-            seams.replace(temporary, self._path)
-        except BaseException:
-            Path(temporary).unlink(missing_ok=True)
-            raise
+        self._file.swap_in(data)
 
 
 def _written_as_new(path: Path, data: bytes, *, fsync: Callable[[int], None]) -> bool:
@@ -754,15 +726,6 @@ def _cannot_make_in(directory: Path) -> int | None:
     if not os.access(directory, os.W_OK | os.X_OK, effective_ids=True):
         return errno.EACCES
     return None
-
-
-def _fsync_directory(directory: Path) -> None:
-    # The rename is durable only once the directory entry is.
-    handle = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(handle)
-    finally:
-        os.close(handle)
 
 
 class LatchingFileStateStore(FileStateStore):

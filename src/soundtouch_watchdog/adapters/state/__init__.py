@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .access import probe_state_access
 from .document import SCHEMA_VERSION, StateDocument, document_of, state_of
+from .settings_file import SettingsFile
 from .store import (
     FileStateStore,
     LatchingFileStateStore,
@@ -17,6 +18,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "FileStateStore",
     "LatchingFileStateStore",
+    "SettingsFile",
     "StateDocument",
     "StoreSeams",
     "check_serve_instance",

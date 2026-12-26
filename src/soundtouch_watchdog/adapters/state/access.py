@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 from soundtouch_watchdog.application.self_check import StateAccess
 
-from .store import MKSTEMP_RANDOM
+from .safe_file import MKSTEMP_RANDOM
 
 if TYPE_CHECKING:
     from collections.abc import Callable

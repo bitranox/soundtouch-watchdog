@@ -363,6 +363,20 @@ class StateFileCorruptError(Exception):
         self.path = path
 
 
+class SettingsNotStoredError(Exception):
+    """A changed setting could not be stored; what was stored before still holds.
+
+    Example:
+        >>> str(SettingsNotStoredError("No space left on device"))
+        'the setting was not stored: No space left on device'
+    """
+
+    def __init__(self, cause: str) -> None:
+        """Name the cause in the message."""
+        super().__init__(f"the setting was not stored: {cause}")
+        self.cause = cause
+
+
 class StateLockTimeoutError(Exception):
     """The state lock was not free within the time the caller would wait.
 
@@ -657,6 +671,7 @@ __all__ = [
     "ServeAlreadyRunsError",
     "ServiceAuthRequiredError",
     "ServiceUnavailableError",
+    "SettingsNotStoredError",
     "SqliteTooOldError",
     "StartMessageUndeliveredError",
     "StateFileCorruptError",
