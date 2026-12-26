@@ -301,7 +301,7 @@ class MessagesWire(_Wire, frozen=True):
 
 
 class StoppedWire(_Wire, frozen=True):
-    """Why automatic repair is off."""
+    """Why the preset and power-press repairs are stopped; the clock repair goes on."""
 
     reason: str
     since_at: int

@@ -228,7 +228,8 @@ class LiveStatus:
         speakers: Every speaker, by name.
         service: The AfterTouch service.
         messages: Whether the owner is told.
-        repairs_stopped: Why automatic repair is off for the site, and since when; ``None`` while it is not.
+        repairs_stopped: Why the preset and power-press repairs are stopped, and since when; ``None``
+            while they are not. The clock repair goes on.
         state_replaced_at: Epoch seconds a damaged state file was found that no message told of yet.
         samples_replaced_at: The same for the Wi-Fi sample database.
     """
