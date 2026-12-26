@@ -6,6 +6,21 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+- `serve` answers other programs on its host over a Unix socket: how the site stands, each speaker's Wi-Fi link
+  now, and its history over the last day, week or month. A page such as soundtouch-zonemaster's can show them.
+  It only answers; nothing asked there reaches a speaker. The protocol is in `docs/protocol.md`, with recorded
+  exchanges in `docs/examples/status-socket`.
+- `[watchdog.api]`: `enabled` (on), `socket_path`, `group`, `max_connections` and `request_timeout_s`. By
+  default the socket is `/run/soundtouch-watchdog/api.sock` and only root and the service's own user may ask.
+- `self-check` says where the status socket is; with `--json` as `status_socket`.
+
+### Changed
+- `[watchdog.wifi] retention_days` is 35 by default instead of 14, so a page can show a month. A value you set
+  stays.
+- The unit `install-service` writes has a `RuntimeDirectory`. An installed service has no status socket until
+  `sudo soundtouch-watchdog install-service` ran again.
+
 ## [0.8.0] - 2026-12-26
 
 ### Added

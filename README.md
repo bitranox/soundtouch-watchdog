@@ -571,5 +571,6 @@ send_notification(
 - [Development Handbook](https://github.com/bitranox/soundtouch-watchdog/blob/main/DEVELOPMENT.md)
 - [Contributor Guide](https://github.com/bitranox/soundtouch-watchdog/blob/main/CONTRIBUTING.md)
 - [Changelog](https://github.com/bitranox/soundtouch-watchdog/blob/main/CHANGELOG.md)
+- [Status Socket Protocol](https://github.com/bitranox/soundtouch-watchdog/blob/main/docs/protocol.md)
 - [Module Reference](https://github.com/bitranox/soundtouch-watchdog/blob/main/docs/systemdesign/module_reference.md)
 - [License](https://github.com/bitranox/soundtouch-watchdog/blob/main/LICENSE)

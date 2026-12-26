@@ -341,6 +341,9 @@ ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
+# holds the socket other programs ask for the status.
+RuntimeDirectory=soundtouch-watchdog
+RuntimeDirectoryMode=0755
 
 [Install]
 WantedBy=multi-user.target
@@ -538,6 +541,34 @@ after the speaker is back, up to `intervals.site_pass_s`, 10 minutes by default)
 `soundtouch-clock.service` only after that `held` report. Until then the keeper and the watchdog
 may both set a clock, which is harmless: both set it to the right time.
 
+#### 8. Optional: let another program ask for the status
+
+`serve` answers questions about the speakers, the open alerts and the Wi-Fi links on the socket
+`/run/soundtouch-watchdog/api.sock` (what to ask and how is in
+[docs/protocol.md](docs/protocol.md)). The unit makes that directory: a unit file without a
+`RuntimeDirectory=` line gives no socket until `install-service` has run again. Root and
+the service's own user may ask. For a program that runs as another user, here `webpage`, make a
+group that holds both:
+
+```bash
+sudo groupadd --system watchdog-readers
+sudo usermod --append --groups watchdog-readers soundtouch-watchdog
+sudo usermod --append --groups watchdog-readers webpage
+```
+
+name it in the configuration file of step 3:
+
+```toml
+[watchdog.api]
+group = "watchdog-readers"
+```
+
+and restart both programs, since a running one keeps the groups it started with
+(`sudo systemctl restart soundtouch-watchdog.service` for this one). A group that does not exist, or
+one the service's user is not in, is one warning in the log and no socket; the watching goes on.
+`self-check` prints a `status socket` line; it tells what is configured, not whether the socket is
+open. To switch the socket off, set `enabled = false` in the same table.
+
 ### Route B: Docker Compose
 
 Needs Docker Compose v2.23.1 or newer (check with `docker compose version`): before that
@@ -677,6 +708,18 @@ repair under Compose reports `ssh-missing` in `self-check` because the image has
 only looks the program up, so an image that adds ssh but no passwd entry passes it, and every
 attempt then ends with ssh's exit 255 ("No user exists for uid 10001"). `compose.yaml`'s header
 carries a recipe for a derived image that adds all three.
+
+There is no status socket in the container until `[watchdog.api] socket_path` names a place UID
+10001 can write to and another program can reach. The state volume is one: put
+
+```toml
+[watchdog.api]
+socket_path = "/var/lib/soundtouch-watchdog/api.sock"
+```
+
+into `config/config.toml` and mount the volume `soundtouch-watchdog-state` into the container that
+asks. That program runs as root or as UID 10001, and it can then also read and change the
+watchdog's state, so give the volume only to a program you trust with it.
 
 #### Docker Desktop for Windows
 

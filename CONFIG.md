@@ -134,7 +134,7 @@ soundtouch-watchdog config --profile staging --format json --section email
 Deploy bundled default configuration to platform-specific directories.
 
 Each target gets its `config.toml`, and beside it a `config.d` directory with the companion files
-(`40-layered-config.toml`, `50-mail.toml`, `60-watchdog-site.toml` through `68-watchdog-reachability.toml`,
+(`40-layered-config.toml`, `50-mail.toml`, `60-watchdog-site.toml` through `69-watchdog-api.toml`,
 `90-logging.toml`), every value in them commented out as an example with its default. Set your
 values in `config.toml`: a layer's `config.d` files are merged after its `config.toml`, so a value
 uncommented there would win over the one in `config.toml`.
@@ -182,7 +182,7 @@ soundtouch-watchdog config-deploy --target user --profile production --force
 ```
 
 Every target receives `config.toml` plus `config.d/40-layered-config.toml`, `config.d/50-mail.toml`,
-`config.d/60-watchdog-site.toml` through `config.d/68-watchdog-reachability.toml` (see "Where each setting
+`config.d/60-watchdog-site.toml` through `config.d/69-watchdog-api.toml` (see "Where each setting
 lives") and `config.d/90-logging.toml` (the host target writes `hosts/{hostname}.toml` and `hosts/{hostname}.d/`). With `--force`, a file whose content differs from the bundled one is
 replaced and the old file is kept as `<name>.bak` (numbered, `<name>.bak.1` and so on, when a
 backup already exists); a file whose content is already identical is left as it is, mode
@@ -565,6 +565,7 @@ The `defaultconfig.toml` and files in `defaultconfig.d/` (bundled with the packa
 | `66-watchdog-repair.toml`          | `[watchdog.repair]`, `[watchdog.repair.clock]`, `[watchdog.repair.account]`, `[watchdog.repair.short]`, `[watchdog.repair.wedged]` |
 | `67-watchdog-service-manager.toml` | `[watchdog.service_manager]`                                                                                                       |
 | `68-watchdog-reachability.toml`    | `[watchdog.ssh]`, `[watchdog.wifi]`                                                                                                |
+| `69-watchdog-api.toml`             | `[watchdog.api]`                                                                                                                   |
 
 The file names group the settings; the table names are what a configuration, an environment
 variable or `--set` addresses, so a value set in `config.toml` works whichever file ships it.
@@ -1481,7 +1482,7 @@ created nor read.
 | `tcp_timeout_s`          | number          | `3.0`     | Seconds port 8090 has to accept the connect: above 0, at most 30           |
 | `ssh_timeout_s`          | integer         | `30`      | Seconds one ssh call to the speaker may take, whole: 5..120                |
 | `max_parallel`           | integer         | `8`       | Speakers probed at once, 1..64; each next one as a probe ends              |
-| `retention_days`         | integer         | `14`      | Days of samples kept: 1..365                                               |
+| `retention_days`         | integer         | `35`      | Days of samples kept: 1..365; a page can show 30                           |
 | `report_at`              | string          | `"07:00"` | Local time the daily report is owed from, `"HH:MM"`                        |
 | `report_days`            | integer         | `7`       | Complete days the report covers: 1..14, below `retention_days`             |
 | `good_dbm`               | integer         | `-65`     | The weakest signal that is still good, in dBm                              |
@@ -1702,6 +1703,37 @@ hour's `state` is `ok`, `changed`, or the word its time goes by in `minutes`, su
 at. A link with `others` true stands for all the radios a speaker used past the twelfth and names
 neither address nor channel. It exits 0 when there are samples in these days, 1 when there are none, 2
 when it could not tell (no database yet, or one it cannot read), 78 for a configuration to fix.
+
+---
+
+## The status socket: what other programs may ask
+
+`[watchdog.api]` (shipped in `69-watchdog-api.toml`) sets up the Unix socket on which `serve` tells
+another program on the same host how the site stands: the speakers, the open alerts, each Wi-Fi link
+now and over the last day, week or month. A page such as soundtouch-zonemaster's shows them.
+Nothing asked there reaches a speaker, and no answer holds a password, a mail address, an ntfy topic
+or more of a URL than its host. What can be asked and what comes back is in
+[docs/protocol.md](docs/protocol.md).
+
+| Key                 | Type    | Default | What it sets                                                    |
+|---------------------|---------|---------|-----------------------------------------------------------------|
+| `enabled`           | boolean | `true`  | Answer other programs                                           |
+| `socket_path`       | string  | `""`    | Where the socket is, an absolute path of at most 107 bytes      |
+| `group`             | string  | `""`    | The group that may ask, beside root and the service's own user  |
+| `max_connections`   | integer | `8`     | Callers answered at a time, 1..64; one more is told `busy`      |
+| `request_timeout_s` | integer | `5`     | Seconds to send a question, and again to take the answer: 1..60 |
+
+With `socket_path` empty the socket is `api.sock` in the directory systemd makes for the service,
+`/run/soundtouch-watchdog/api.sock` for the default unit, so two units on one host have one each.
+`install-service` writes a unit that makes it. Where nothing makes such a directory, as in a
+container or after `serve` in a shell, there is no socket until a path is given, and one line in the
+log says so.
+
+- **Who may ask:** root and the service's own user. To let another user ask, name a group in
+  `group`, put that user and the service's user into it and restart the service.
+- **A socket that cannot be opened is one warning in the log**, and the watching goes on: another
+  file at the path (left alone), an unknown group, or a group the service's user is not in.
+- `self-check` shows where the socket is, or that it is off, and never counts it as a problem.
 
 ---
 

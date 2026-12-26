@@ -13,7 +13,7 @@ service or a compose container) beside the service. It reads the AfterTouch serv
 speaker over HTTP, fetches the start of every preset's stream, and reaches the speakers over ssh
 for the clock repair and the Wi-Fi sampler. It keeps its memory in a JSON state file and its Wi-Fi
 samples in an SQLite file, and it reaches the owner by email, by ntfy push and through a dead-man
-heartbeat ping. It reads its settings through lib_layered_config (packaged defaults, app, host
+heartbeat ping. Other programs on the host ask it for its status over a Unix socket. It reads its settings through lib_layered_config (packaged defaults, app, host
 and user files, `.env`, the environment, `--set`). Out of the box it only reads; the preset, clock
 and POWER-press repairs are opt-in.
 
@@ -39,6 +39,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `domain/wifi.py`                                                               | Pure Wi-Fi rules: the probe command, reading `iw` output, one sample, the set of Wi-Fi speakers  |
 | `domain/{wifi_report,wifi_fold,wifi_report_due,wifi_report_window}.py`         | The daily Wi-Fi report: its records, the fold of samples into them, when it is owed, which days  |
 | `domain/wifi_pace.py`                                                          | How long each stored sample stands for, read off the gaps; how far around the days to read       |
+| `domain/wifi_history.py`                                                       | One pass over the samples of a day, week or month into the buckets a page draws                  |
 | `domain/{wifi_report_text,wifi_report_message}.py`, `domain/access_point.py`   | The report as text and as a message; which neighbour owns a radio                                |
 | `domain/{errors,enums,text,shell,repair_types,repair_message}`                 | Shared values: typed errors, enums, cleaning of reported text, how a command ended               |
 | `application/{ports,install_ports}.py`                                         | The ports every use case acts through, as `Protocol` classes                                     |
@@ -50,6 +51,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `application/{wifi_report,wifi_preview}.py`                                    | Build the Wi-Fi report from the store and the network; the made-up ones `mail-preview` shows     |
 | `application/wifi_report_retry.py`                                             | Which notifier may be sent the Wi-Fi report now, after a send or a build that failed             |
 | `application/{sampler,wifi_set}.py`                                            | The Wi-Fi sampler thread and the set of Wi-Fi speakers each pass records                         |
+| `application/{live_status,wifi_view}.py`                                       | What a page may know: the last pass as a snapshot, and the Wi-Fi links now and over time         |
 | `application/{self_check,install_service,install_refusals,install_verdict}.py` | `self-check`, and `install-service` with its refusals and its verdict on the started unit        |
 | `application/{systemd_unit,unit_status}.py`                                    | Render the unit and its configuration drop-in; read what systemd says about the unit             |
 | `application/{alert_trial,mail_preview}.py`                                    | `test-alert` through each notifier, and every kind of message composed from sample data          |
@@ -59,6 +61,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `adapters/state/`                                                              | The state file: schema, atomic save, OS lock, and a probe of the rights to write it              |
 | `adapters/store/`                                                              | The SQLite database of Wi-Fi samples and the set of Wi-Fi speakers, with its migrations          |
 | `adapters/access_points.py`                                                    | Name access points from the host's neighbour table and the name service                          |
+| `adapters/api/`                                                                | The status socket: its protocol (docs/protocol.md), the answers and the Unix socket server       |
 | `adapters/notifiers/`                                                          | The email notifier (plain text and HTML) and the ntfy notifier, behind the `Notifier` port       |
 | `adapters/email/`                                                              | SMTP sending through btx_lib_mail and the `[email]` section as its configuration                 |
 | `adapters/heartbeat.py`                                                        | The dead-man ping to a monitoring service, its URL treated as a secret                           |
@@ -97,6 +100,9 @@ graph LR
     SSH -->|iw link and station dump| SMP
     DB --> SMP
     SMP --> DB
+    LOOP -->|a snapshot after each pass| API["status socket"]
+    DB --> API
+    API --> PAGE["another program on the host"]
 ```
 
 ## Key decisions
@@ -214,6 +220,14 @@ graph LR
   speaker and wall-clock grid minute, written by a sampler thread inside `serve`. **Why:** a
   missing row on the grid is a gap without ambiguity, retention is a delete, and ad-hoc questions
   are plain SQL queries. **Trade-off:** a schema with numbered migrations to maintain.
+- **Decision:** other programs ask the running `serve` over a Unix socket, one line of JSON each way,
+  and import nothing of the watchdog. **Why:** one process stays the only reader and writer of its
+  files, a caller needs neither its version nor its dependencies, and the file's mode says who may
+  ask. **Trade-off:** a versioned protocol to keep, and a page shows nothing while `serve` is down.
+- **Decision:** the loop hands the socket an immutable snapshot after each pass; an answer takes
+  neither the state lock nor the state file, and a socket that cannot open is a warning. **Why:** a
+  caller that hangs or floods must not delay a pass. **Trade-off:** the status is as old as the
+  last pass.
 - **Decision:** text a speaker or the service reported is cleaned of control and format characters
   before it joins a message, and again at the terminal sink; an account is shown by its ending and
   every URL in an error is cut to its host. **Why:** a message may go to a public ntfy topic, and
