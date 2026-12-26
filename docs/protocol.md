@@ -216,9 +216,9 @@ of time, also where nothing was measured.
 | `oldest_kept_at`                    | the oldest sample kept of this speaker, `null` without one: nothing is known of it before               |
 | `limits_dbm`                        | as in `wifi_now`                                                                                        |
 | `buckets`                           | the graph                                                                                               |
-| `stretches`                         | the newest 100 times that were not fine: `state`, `start_at`, `end_at`                                  |
+| `stretches`                         | the newest 100 times that were not fine, oldest first: `state`, `start_at`, `end_at`                    |
 | `stretch_count`                     | all of them                                                                                             |
-| `changes`                           | the newest 100 moves to another access point or channel: `changed_at`, `before`, `after`                |
+| `changes`                           | the newest 100 moves to another access point or channel, oldest first: `changed_at`, `before`, `after`  |
 | `change_count`                      | all of them                                                                                             |
 | `first_access_point`                | the one in use when the range began; the first one seen in it when none was seen in the 12 hours before |
 | `access_point`                      | the one named last                                                                                      |

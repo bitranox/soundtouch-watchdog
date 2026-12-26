@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from api_world import NOW, SPEAKER_B, STATUS, Board, answers, samples
-from wifi_samples import SPEAKER, StoredSamples, reading
+from wifi_samples import ATTIC_5, HALL_2, HALL_5, SPEAKER, StoredSamples, lost, reading
 
 from soundtouch_watchdog.adapters.api.protocol import ANSWER_LIMIT, REQUEST_LIMIT, word
 from soundtouch_watchdog.application.live_status import (
@@ -194,6 +194,17 @@ def test_a_history_tells_dropouts_changes_and_the_time_it_covers() -> None:
     empty = data["buckets"][0]
     assert (empty["samples"], empty["median_dbm"], empty["level"]) == (0, None, None)
     assert empty["seconds"] == {"no_samples": 300}
+
+
+def test_stretches_and_changes_are_told_oldest_first() -> None:
+    begins = NOW - 1200
+    links = [HALL_5, HALL_2, ATTIC_5]
+    taken = [
+        lost(begins + 60 * at) if at in {3, 12} else reading(begins + 60 * at, link=links[at // 7]) for at in range(20)
+    ]
+    data = _ask(answers(stored=StoredSamples({SPEAKER: taken})), HISTORY)["data"]
+    assert [each["start_at"] for each in data["stretches"] if each["state"] == "lost"] == [begins + 180, begins + 720]
+    assert [each["changed_at"] for each in data["changes"]] == [begins + 420, begins + 840]
 
 
 def test_the_id_of_a_speaker_may_be_asked_for_in_lower_case() -> None:
