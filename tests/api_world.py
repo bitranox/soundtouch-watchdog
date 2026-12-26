@@ -26,6 +26,7 @@ from soundtouch_watchdog.domain.account_repair import LatchReason
 from soundtouch_watchdog.domain.digest import VersionChange
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.readings import ServiceStatus
+from soundtouch_watchdog.domain.wifi import Interface, NetworkState, Sample, SpeakerAddress, SshOutcome, WifiSetEntry
 from soundtouch_watchdog.domain.wifi_report import SignalLimits
 
 if TYPE_CHECKING:
@@ -138,3 +139,40 @@ def answers(
     config = WifiViewConfig(interval_s=60, limits=SignalLimits(), access_points={HALL_5.bssid: "hall"})
     wifi = WifiView(config, open_samples=stored or samples(), names=None, clock=time) if sampling else None
     return Answers(view=lambda: shown.view, wifi=wifi, clock=time, version="1.2.3")
+
+
+#: The speaker as the set of measured speakers holds it.
+SET_ENTRY = WifiSetEntry(
+    device_id=SPEAKER,
+    name="Speaker A",
+    address=SpeakerAddress("192.0.2.21"),
+    state=NetworkState.WIFI,
+    interface=Interface("wlan0"),
+)
+
+
+def stored_sample(ts: int) -> Sample:
+    """One sample of it for the real database."""
+    return Sample(
+        device_id=SPEAKER,
+        ts=ts,
+        name="Speaker A",
+        ip="192.0.2.21",
+        reachable=True,
+        ssh_outcome=SshOutcome.OK,
+        connected=True,
+        bssid="00:00:5e:00:53:1c",
+        ssid="Example-SSID",
+        freq_mhz=5300,
+        signal_dbm=-61,
+        signal_avg_dbm=-60,
+        tx_bitrate_mbit=65.0,
+        rx_bitrate_mbit=72.2,
+        tx_retries=3,
+        tx_failed=1,
+        tx_packets=1000,
+        rx_packets=2000,
+        inactive_ms=40,
+        error=None,
+        took_ms=120,
+    )

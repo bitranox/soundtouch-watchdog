@@ -58,6 +58,7 @@ def render_self_check_text(report: SelfCheckReport, *, tz: tzinfo | None) -> str
         _line("state file", str(report.state_path)),
         _line("notifiers", ", ".join(config.notifiers) or "none"),
         _line("heartbeat", "configured" if config.heartbeat else "not configured"),
+        _line("status socket", _socket(config)),
         _line("repair", _modes(config)),
     ]
     if report.lock is not None:
@@ -89,6 +90,10 @@ def render_self_check_json(report: SelfCheckReport, *, stop: StopSizing | None =
         "checked_at": report.checked_at,
         "notifiers": list(config.notifiers),
         "heartbeat": config.heartbeat,
+        "status_socket": {
+            "enabled": config.status_socket,
+            "path": None if config.status_socket_path is None else str(config.status_socket_path),
+        },
         "site_pass_s": config.site_pass_s,
         "repair_modes": {kind.value: mode.value for kind, mode in config.repair_modes},
         "state_lock": None if report.lock is None else report.lock.value,
@@ -118,6 +123,12 @@ def _stop_json(stop: StopSizing) -> dict[str, Any]:
 
 def _line(label: str, what: str) -> str:
     return safe_console.strip_control_characters(f"{label + ':':<{_LABEL_WIDTH}} {what}")
+
+
+def _socket(config: SelfCheckConfig) -> str:
+    if not config.status_socket:
+        return "off"
+    return "in the service's runtime directory" if config.status_socket_path is None else str(config.status_socket_path)
 
 
 def _access_lines(access: StateAccess) -> list[str]:

@@ -68,6 +68,7 @@ from soundtouch_watchdog.domain.wifi import HOUR_S
 from soundtouch_watchdog.domain.wifi_report import LONG_UNKNOWN_MIN, UNKNOWN_TROUBLE_MIN, SignalLimits
 from soundtouch_watchdog.domain.wifi_report_due import ReportTime
 
+from .api_settings import ApiSettings
 from .text_fields import text_only
 
 if TYPE_CHECKING:
@@ -668,7 +669,7 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
     tcp_timeout_s: float = Field(default=3.0, gt=0, le=30)
     ssh_timeout_s: int = Field(default=30, ge=5, le=120)
     max_parallel: int = Field(default=8, ge=1, le=64)
-    retention_days: int = Field(default=14, ge=1, le=365)
+    retention_days: int = Field(default=35, ge=1, le=365)
     report_at: str = "07:00"
     report_days: int = Field(default=7, ge=1, le=14)
     good_dbm: int = Field(default=-65, ge=-110, le=0)
@@ -1313,6 +1314,7 @@ class WatchdogSettings(BaseModel, frozen=True, extra="forbid", hide_input_in_err
     ssh: SshSettings = Field(default_factory=SshSettings)
     wifi: WifiSettings = Field(default_factory=WifiSettings)
     service_manager: ServiceManagerSettings = Field(default_factory=ServiceManagerSettings)
+    api: ApiSettings = Field(default_factory=ApiSettings)
 
     @field_validator("service_url")
     @classmethod

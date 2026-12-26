@@ -10,6 +10,7 @@ import lib_log_rich.runtime
 import rich_click as click
 from click.exceptions import Exit
 
+from soundtouch_watchdog.adapters.config.api_settings import api_socket_path
 from soundtouch_watchdog.adapters.config.watchdog import account_repair_policy, message_routing, serve_stop_sizing
 from soundtouch_watchdog.adapters.speaker.ssh import keygen_beside
 from soundtouch_watchdog.application.check import CheckVerdict
@@ -145,6 +146,8 @@ def cli_self_check(ctx: click.Context, *, speakers: int, streams: int, as_json: 
         latch_words=latch_words(settings.repair.kinds),
         # The pass's own rule for keeping presence (watch_pass._with_presence), so the two cannot differ.
         short_listed=account_repair_policy(settings).repairs_shorts,
+        status_socket=settings.api.enabled,
+        status_socket_path=api_socket_path(settings.api, runtime_directory=""),
     )
     try:
         with lib_log_rich.runtime.bind(job_id="cli-self-check", extra={"command": _COMMAND}):

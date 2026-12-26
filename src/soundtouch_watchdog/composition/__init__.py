@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import shutil
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from .. import __init__conf__
 
 # The names of access points, from this host's own network
 from ..adapters.access_points import NetworkNames
@@ -13,6 +17,10 @@ from ..adapters.access_points import NetworkNames
 # The account repair's writer and the limits of one service call
 from ..adapters.aftertouch.client import ServiceCallLimits
 from ..adapters.aftertouch.repair_writer import HttpRepairWriter
+
+# The status socket
+from ..adapters.api import Answers, SocketConfig, StatusSocket
+from ..adapters.config.api_settings import api_socket_path
 
 # Configuration deploy and display
 from ..adapters.config.deploy import deploy_configuration
@@ -56,6 +64,7 @@ from ..adapters.systemd import production_install_ports
 from ..adapters.user_name import this_user
 from ..application.accept import AcceptConfig, run_accept
 from ..application.account_repair import AccountRepairPorts
+from ..application.live_status import StatusBoard
 from ..application.pass_guard import ProcessDeadline
 from ..application.release_speaker import ReleaseConfig, run_release_speaker
 from ..application.repair_command import RepairCommandConfig, run_repair_command
@@ -63,6 +72,7 @@ from ..application.repair_reset import ResetConfig, run_repair_reset
 from ..application.sampler import Sampler, SamplerConfig, SamplerPorts
 from ..application.serve import ServeLoop, ServePorts, ServeSeams
 from ..application.wifi_report import WifiReporter, WifiReportPorts, build_report
+from ..application.wifi_view import WifiView, WifiViewConfig
 
 # Static conformance assertions - pyright verifies that each adapter function
 # structurally satisfies its corresponding Protocol at type-check time.
@@ -103,6 +113,7 @@ if TYPE_CHECKING:
         MakePresetStorer,
         MakeRepairWriter,
         MakeSampler,
+        MakeStatusListener,
         MakeWifiReporter,
         Notifier,
         Now,
@@ -118,6 +129,7 @@ if TYPE_CHECKING:
         SendEmail,
         SendNotification,
         StateStore,
+        StatusListener,
         Which,
         WhoRuns,
         WifiSetStore,
@@ -433,6 +445,69 @@ def wifi_reporter_for(
     return WifiReporter(wifi_report_config(settings), _wifi_report_ports(settings, db_path=db_path, names=names))
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StatusHost:
+    """What the status socket takes from the host it runs on.
+
+    Attributes:
+        names: Looks access points up.
+        runtime_directory: The directory made for the service, empty for none.
+    """
+
+    names: AccessPointNames
+    runtime_directory: str
+
+    @classmethod
+    def this_one(cls) -> StatusHost:
+        """This host's own network, and the directory systemd put into the environment."""
+        return cls(names=NetworkNames(), runtime_directory=os.environ.get("RUNTIME_DIRECTORY", ""))
+
+
+def status_listener_for(
+    settings: WatchdogSettings,
+    /,
+    *,
+    board: StatusBoard,
+    db_path: Path,
+    clock: Clock,
+    host: StatusHost | None = None,
+) -> StatusListener | None:
+    """The status socket of ``[watchdog.api]``, not open yet; ``None`` where the settings leave none.
+
+    Args:
+        settings: The watchdog settings: ``[watchdog.api]`` and ``[watchdog.wifi]``.
+        board: Where the loop puts what each pass left.
+        db_path: The Wi-Fi sample database, opened for reading by each question about the Wi-Fi,
+            and only while sampling is on.
+        clock: The wall clock of the answers.
+        host: What it takes from the host; :meth:`StatusHost.this_one` when ``None``. Its names are
+            not asked while ``access_point_dns`` is off.
+    """
+    api, wifi = settings.api, settings.wifi
+    host = host or StatusHost.this_one()
+    path = api_socket_path(api, runtime_directory=host.runtime_directory)
+    if path is None:
+        if api.enabled:
+            _logger.info("no status socket: systemd made no runtime directory and [watchdog.api] socket_path is empty")
+        return None
+    view = None
+    if wifi.enabled:
+        config = WifiViewConfig(
+            interval_s=wifi.sample_interval_s,
+            limits=wifi_report_config(settings).limits,
+            access_points=wifi.access_points,
+        )
+        looked_up = host.names if wifi.access_point_dns else None
+        view = WifiView(
+            config, open_samples=lambda: WatchdogDb.open(db_path, read_only=True), names=looked_up, clock=clock
+        )
+    answers = Answers(view=lambda: board.view, wifi=view, clock=clock, version=__init__conf__.version)
+    socket_config = SocketConfig(
+        path=path, group=api.group, max_connections=api.max_connections, timeout_s=api.request_timeout_s
+    )
+    return StatusSocket(socket_config, answers)
+
+
 def wifi_report_builder(*, names: AccessPointNames | None = None) -> BuildWifiReport:
     """Build the ``build_wifi_report`` port: the report of any days, from the database beside the state file.
 
@@ -490,6 +565,8 @@ class ServeMakers:
         preset_storer: Makes the preset storer, or ``None`` while the short repair is not live.
         sampler: Makes the Wi-Fi sampler; asked only while ``[watchdog.wifi] enabled`` is on.
         wifi_report: Makes what builds the daily Wi-Fi report, asked under the same condition.
+        status_listener: Makes what answers other programs on this host, or ``None`` where the
+            settings leave none.
     """
 
     heartbeat: MakeHeartbeat = HttpHeartbeat
@@ -499,6 +576,7 @@ class ServeMakers:
     preset_storer: MakePresetStorer = preset_storer_for
     sampler: MakeSampler = sampler_for
     wifi_report: MakeWifiReporter = wifi_reporter_for
+    status_listener: MakeStatusListener = status_listener_for
 
 
 def serve_loop_builder(
@@ -531,6 +609,8 @@ def serve_loop_builder(
         store = open_state_store(settings, create=True)
         shell = SpeakerShell(settings.ssh, state_dir=store.path.parent)
         wifi = _wifi_ports(settings, state_dir=store.path.parent, speaker_shell=shell, clock=clock, makers=made)
+        board = StatusBoard()
+        listener = made.status_listener(settings, board=board, db_path=store.path.parent / DB_FILE_NAME, clock=clock)
         ports = ServePorts(
             open_site=lambda: open_site(settings),
             store=store,
@@ -547,6 +627,8 @@ def serve_loop_builder(
             wifi_set=wifi.wifi_set,
             sampler=wifi.sampler,
             wifi_report=wifi.wifi_report,
+            board=None if listener is None else board,
+            listener=listener,
         )
         return ServeLoop(
             ports, serve_config(settings, notifiers=[n.name for n in notifiers]), seams=ServeSeams(deadline=deadline)
@@ -737,6 +819,18 @@ def build_testing(
         # datagram or asks a name service.
         return wifi_reporter_for(settings, db_path=db_path, names=made.access_points)
 
+    def make_status_listener(
+        settings: WatchdogSettings, /, *, board: StatusBoard, db_path: Path, clock: Clock
+    ) -> StatusListener | None:
+        # The production socket, in the doubles' directory: none under a real /run.
+        return status_listener_for(
+            settings,
+            board=board,
+            db_path=db_path,
+            clock=clock,
+            host=StatusHost(names=made.access_points, runtime_directory=made.runtime_directory),
+        )
+
     def make_clock_setter(settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell) -> ClockSetter | None:
         # The same rule as production, but no test runs ssh through it: the shell is recorded, and
         # the directory its known_hosts is kept in, where the real setter's ssh would use it.
@@ -763,6 +857,7 @@ def build_testing(
             preset_storer=make_preset_storer,
             sampler=make_sampler,
             wifi_report=make_wifi_reporter,
+            status_listener=make_status_listener,
         ),
     )
 
@@ -804,6 +899,8 @@ def build_testing(
         who_runs=this_user,
     )
 
+
+_logger = logging.getLogger(__name__)
 
 __all__ = [
     "AppServices",

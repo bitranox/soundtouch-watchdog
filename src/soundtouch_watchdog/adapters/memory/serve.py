@@ -113,13 +113,16 @@ class ServeDoubles:
             records the state directory each maker built it for.
         sampler_shells: Each speaker shell the Wi-Fi sampler's maker was handed (only while
             sampling is on), so a test sees which shell its probes' ssh runs through.
-        access_points: Names the access points of the daily Wi-Fi report.
+        access_points: Names the access points of the daily Wi-Fi report and of the status socket.
+        runtime_directory: Where the status socket is made, what systemd names in production; empty
+            for none, so only a test that asks for one opens a socket.
     """
 
     heartbeat: SpyHeartbeat = field(default_factory=SpyHeartbeat)
     clock_setter: RecordingClockSetter = field(default_factory=RecordingClockSetter)
     sampler_shells: list[SpeakerShell] = field(default_factory=list["SpeakerShell"])
     access_points: NamedAccessPoints = field(default_factory=NamedAccessPoints)
+    runtime_directory: str = ""
 
 
 class RecordedTimer:

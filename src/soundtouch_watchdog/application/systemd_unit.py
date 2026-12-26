@@ -251,7 +251,15 @@ def render_unit(spec: UnitSpec) -> str:
     command = " ".join(
         [executable_word(spec.executable), *(argument_word(word) for word in spec.global_arguments), "serve"]
     )
-    sandbox = service_sandbox(spec.identity, state_directory_name=spec.state_directory_name)
+    sandbox = (
+        *service_sandbox(spec.identity, state_directory_name=spec.state_directory_name),
+        # Not part of the sandbox: install-service's check runs in it beside the running service,
+        # and systemd removes a runtime directory with the unit that ends.
+        UnitProperty(
+            "RuntimeDirectory", spec.state_directory_name, why="holds the socket other programs ask for the status."
+        ),
+        UnitProperty("RuntimeDirectoryMode", "0755"),
+    )
     lines = [
         UNIT_HEADER,
         "",

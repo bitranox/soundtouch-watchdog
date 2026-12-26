@@ -43,7 +43,7 @@ DEFAULTS: dict[str, object] = {
     "tcp_timeout_s": 3.0,
     "ssh_timeout_s": 30,
     "max_parallel": 8,
-    "retention_days": 14,
+    "retention_days": 35,
     "report_at": "07:00",
     "report_days": 7,
     "good_dbm": -65,

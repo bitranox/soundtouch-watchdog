@@ -15,13 +15,12 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from api_world import NOW, answers
+from api_world import NOW, SET_ENTRY, answers, stored_sample
 from wifi_samples import SPEAKER
 
 from soundtouch_watchdog.adapters.api import SocketConfig, SocketRefusedError, StatusSocket
 from soundtouch_watchdog.adapters.api.protocol import REQUEST_LIMIT
 from soundtouch_watchdog.adapters.store.sqlite import WatchdogDb
-from soundtouch_watchdog.domain.wifi import Interface, NetworkState, Sample, SpeakerAddress, SshOutcome, WifiSetEntry
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -260,10 +259,10 @@ def test_a_caller_that_goes_away_or_reads_nothing_harms_nobody(path: Path) -> No
 
 def test_the_stored_samples_are_read_from_the_real_database(path: Path) -> None:
     database = path.with_name("watchdog.sqlite")
-    taken = [_sample(ts) for ts in range(NOW - 600, NOW, 60)]
+    taken = [stored_sample(ts) for ts in range(NOW - 600, NOW, 60)]
     with WatchdogDb.open(database) as db:
         db.write_round(taken)
-        db.record_wifi_set([_SET_ENTRY], read_at=NOW)
+        db.record_wifi_set([SET_ENTRY], read_at=NOW)
     world = answers(stored=lambda: WatchdogDb.open(database, read_only=True))
     with _open(path, world):
         (link,) = _ask(path, b'{"version": 1, "command": "wifi_now"}\n')["data"]["speakers"]
@@ -273,38 +272,3 @@ def test_the_stored_samples_are_read_from_the_real_database(path: Path) -> None:
         assert sum(bucket["samples"] for bucket in history["buckets"]) == 10
         stranger = _ask(path, asked % b"F0F0000000FF")
         assert (stranger["error"]["code"], stranger["error"]["field"]) == ("bad_value", "device_id")
-
-
-_SET_ENTRY = WifiSetEntry(
-    device_id=SPEAKER,
-    name="Speaker A",
-    address=SpeakerAddress("192.0.2.21"),
-    state=NetworkState.WIFI,
-    interface=Interface("wlan0"),
-)
-
-
-def _sample(ts: int) -> Sample:
-    return Sample(
-        device_id=SPEAKER,
-        ts=ts,
-        name="Speaker A",
-        ip="192.0.2.21",
-        reachable=True,
-        ssh_outcome=SshOutcome.OK,
-        connected=True,
-        bssid="00:00:5e:00:53:1c",
-        ssid="Example-SSID",
-        freq_mhz=5300,
-        signal_dbm=-61,
-        signal_avg_dbm=-60,
-        tx_bitrate_mbit=65.0,
-        rx_bitrate_mbit=72.2,
-        tx_retries=3,
-        tx_failed=1,
-        tx_packets=1000,
-        rx_packets=2000,
-        inactive_ms=40,
-        error=None,
-        took_ms=120,
-    )

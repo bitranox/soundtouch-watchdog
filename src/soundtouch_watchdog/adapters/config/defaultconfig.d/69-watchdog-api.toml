@@ -1,0 +1,36 @@
+# ==============================================================================
+# Watchdog status socket - what another program on this host may ask serve
+# ==============================================================================
+#
+# Environment variables and .env keys are named as in 60-watchdog-site.toml, e.g.
+#   SOUNDTOUCH_WATCHDOG___WATCHDOG__API__ENABLED=false
+#
+# serve answers one JSON line per question on a Unix socket: the state of the speakers and the
+# open alerts, the Wi-Fi links now and over the last day, week or month. A page such as
+# soundtouch-zonemaster's shows them. It only answers: nothing asked there reaches a speaker, and
+# no password, mail address or ntfy topic is in an answer.
+#
+[watchdog.api]
+# Purpose: Answer other programs on this host. A socket that cannot be opened is a warning in the
+#          log; the watching goes on
+# Type: boolean
+enabled = true
+
+# Purpose: Where the socket is. Empty means "api.sock" in the directory systemd makes for the
+#          service (/run/soundtouch-watchdog/api.sock for the default unit); where nothing makes
+#          one, as in a container, there is no socket until a path is given
+# Type: string, an absolute path of at most 107 bytes, or ""
+socket_path = ""
+
+# Purpose: The group that may ask, beside root and the service's own user. The service's user must
+#          be in that group. Empty means nobody else
+# Type: string
+group = ""
+
+# Purpose: The most callers answered at the same time; one more is told to come back
+# Type: integer, 1..64
+max_connections = 8
+
+# Purpose: Seconds a caller has to send its question, and again to take the answer
+# Type: integer, 1..60
+request_timeout_s = 5

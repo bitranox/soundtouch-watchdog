@@ -174,6 +174,7 @@ def test_all_good_lists_every_fact_and_exits_0(cli_runner: CliRunner, tmp_path: 
         f"state file:       {path}",
         "notifiers:        ntfy",
         "heartbeat:        not configured",
+        "status socket:    in the service's runtime directory",
         "repair:           off",
         "state lock:       free",
         "state directory:  this user may create files",
@@ -204,6 +205,7 @@ def test_all_good_as_json_is_one_ok_envelope(cli_runner: CliRunner, tmp_path: Pa
         "checked_at": NOW,
         "notifiers": ["ntfy"],
         "heartbeat": True,
+        "status_socket": {"enabled": True, "path": None},
         "site_pass_s": SITE_PASS_S,
         "repair_modes": {},
         "state_lock": "free",
@@ -224,6 +226,24 @@ def test_all_good_as_json_is_one_ok_envelope(cli_runner: CliRunner, tmp_path: Pa
         "stop_latency": {"seconds": 381.0, "speaker_waves": 1, "stream_waves": 1, "speakers_in_state": 0},
     }
     assert "HC-URL-SENTINEL" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("api", "said", "record"),
+    [
+        ({"enabled": False}, "off", {"enabled": False, "path": None}),
+        ({"socket_path": "/srv/w.sock"}, "/srv/w.sock", {"enabled": True, "path": "/srv/w.sock"}),
+    ],
+)
+def test_the_status_socket_is_shown_as_it_is_set_and_never_as_a_problem(
+    cli_runner: CliRunner, tmp_path: Path, api: dict[str, object], said: str, record: dict[str, object]
+) -> None:
+    data = _data(tmp_path, api=api)
+    _saved(data)
+    result = _run(cli_runner, data)
+    assert result.exit_code == 0, result.output
+    assert f"status socket:    {said}" in result.stdout.splitlines()
+    assert _envelope(_run(cli_runner, data, as_json=True))["data"]["status_socket"] == record
 
 
 # --- the repair status -------------------------------------------------------------------------------
@@ -1621,7 +1641,7 @@ def test_without_short_listed_a_presence_the_file_still_holds_changes_no_byte_of
             "account_repair",
         ]
     else:
-        assert held.stdout.splitlines()[3:] == [
+        assert held.stdout.splitlines()[4:] == [
             "repair:           account-short dry run",
             "state lock:       free",
             "state directory:  this user may create files",

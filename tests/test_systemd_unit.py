@@ -129,6 +129,8 @@ def test_the_unit_sets_every_directive_the_install_relies_on() -> None:
         "ProtectControlGroups=yes",
         "RestrictSUIDSGID=yes",
         "LockPersonality=yes",
+        "RuntimeDirectory=soundtouch-watchdog",
+        "RuntimeDirectoryMode=0755",
         "[Install]",
         "WantedBy=multi-user.target",
     ]
@@ -166,12 +168,21 @@ def test_every_sandbox_line_of_the_unit_comes_from_the_one_definition_the_check_
         "RestartPreventExitStatus",
         "TimeoutStopSec",
         "KillSignal",
+        # Kept from the check: its end would remove the directory of the service that runs.
+        "RuntimeDirectory",
+        "RuntimeDirectoryMode",
     }
     lines = _lines(render_unit(_spec()))
     service = lines[lines.index("[Service]") + 1 : lines.index("[Install]")]
     sandboxed = [line for line in service if line.partition("=")[0] not in lifecycle]
     identity = RunIdentity(user="soundtouch-watchdog", group="soundtouch-watchdog")
     assert sandboxed == [prop.line() for prop in service_sandbox(identity, state_directory_name="soundtouch-watchdog")]
+
+
+def test_a_second_unit_has_a_runtime_directory_of_its_own() -> None:
+    # Two units on one host would otherwise share one socket path.
+    lines = _lines(render_unit(dataclasses.replace(_spec(), state_directory_name="watchdog-upstairs")))
+    assert "RuntimeDirectory=watchdog-upstairs" in lines
 
 
 def test_a_profile_reaches_the_command_line_before_serve() -> None:

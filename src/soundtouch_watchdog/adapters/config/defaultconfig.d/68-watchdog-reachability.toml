@@ -58,7 +58,7 @@ max_parallel = 8
 
 # Purpose: Days of samples kept
 # Type: integer, 1..365
-retention_days = 14
+retention_days = 35
 
 # Purpose: Local time of day the daily Wi-Fi report is owed from (in [watchdog.alerts] timezone,
 #          else this host's zone: a container without TZ runs in UTC, so name the zone there). It

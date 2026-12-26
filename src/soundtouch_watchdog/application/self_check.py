@@ -281,6 +281,9 @@ class SelfCheckConfig:
         short_listed: The short repair is listed, a dry run included
             (:attr:`~..domain.account_repair.AccountRepairPolicy.repairs_shorts`, what the pass keeps presence
             by): the report then shows the presence history.
+        status_socket: ``serve`` answers other programs on this host.
+        status_socket_path: Where, as the settings name it; ``None`` when they leave it to the
+            directory systemd makes for the service, which only the service itself is told.
     """
 
     notifiers: tuple[str, ...]
@@ -296,6 +299,8 @@ class SelfCheckConfig:
     account_ending_chars: int = ACCOUNT_ENDING_CHARS
     latch_words: LatchWords
     short_listed: bool = False
+    status_socket: bool = False
+    status_socket_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

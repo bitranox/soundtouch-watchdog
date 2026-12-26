@@ -228,7 +228,7 @@ from .wifi_report_retry import ReportRetry, rest_within
 from .wifi_set import WifiSetRecorder
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterable, Mapping
+    from collections.abc import Callable, Collection, Generator, Iterable, Mapping
     from contextlib import AbstractContextManager
     from datetime import date
     from enum import StrEnum
@@ -255,6 +255,7 @@ if TYPE_CHECKING:
         PresetStorer,
         RepairWriter,
         StateStore,
+        StatusListener,
         WifiSetStore,
     )
     from .sampler import Sampler
@@ -390,6 +391,9 @@ class ServePorts:
             Wi-Fi sampling is off, and then none is owed and the state keeps no day of one.
         board: Where the loop puts what each pass left, for other threads to read
             (:mod:`.live_status`); ``None`` while nobody reads it.
+        listener: Answers other programs on this host from that board, from the start message to
+            the end of the loop; ``None`` while the settings leave none. One that cannot open is a
+            warning: the watching does not depend on it.
     """
 
     open_site: Callable[[], AbstractContextManager[SiteAccess]]
@@ -408,6 +412,7 @@ class ServePorts:
     sampler: Sampler | None = None
     wifi_report: WifiReporter | None = None
     board: StatusBoard | None = None
+    listener: StatusListener | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -865,17 +870,36 @@ class ServeLoop:
             self._start()
             # After the start message: a sampler never runs for a serve that could not announce itself.
             self._start_sampler(stop)
-            while not stop.is_set():
-                now = self._ports.clock.now()
-                kind = self._schedule.due(now)
-                if kind is None:
-                    stop.wait(self._schedule.wait_s(now))
-                    continue
-                if kind is PassKind.SITE:
-                    self._revive_sampler(stop)
-                self._tick(kind, started=now)
+            with self._listening():
+                self._run_passes(stop)
             self._join_sampler()
             logger.info("serve stopped")
+
+    def _run_passes(self, stop: StopSignal) -> None:
+        while not stop.is_set():
+            now = self._ports.clock.now()
+            kind = self._schedule.due(now)
+            if kind is None:
+                stop.wait(self._schedule.wait_s(now))
+                continue
+            if kind is PassKind.SITE:
+                self._revive_sampler(stop)
+            self._tick(kind, started=now)
+
+    @contextlib.contextmanager
+    def _listening(self) -> Generator[None]:
+        listener = self._ports.listener
+        if listener is None:
+            yield
+            return
+        try:
+            listener.open()
+        except Exception as exc:
+            logger.warning("other programs cannot ask for the status: %s", _describe(exc))
+        try:
+            yield
+        finally:
+            listener.close()
 
     def _start_sampler(self, stop: StopSignal) -> None:
         sampler = self._ports.sampler

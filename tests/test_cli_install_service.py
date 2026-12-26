@@ -1284,8 +1284,19 @@ def test_json_prints_one_envelope_on_every_path(
 
 # --- the check runs in the unit's own sandbox ---------------------------------------------------
 
-#: The [Service] lines that run the service rather than confine it.
-_LIFECYCLE = {"Type", "ExecStart", "Restart", "RestartSec", "RestartPreventExitStatus", "TimeoutStopSec", "KillSignal"}
+#: The [Service] lines that run the service rather than confine it; a check that had the runtime
+#: directory too would take it from the running service when it ends.
+_LIFECYCLE = {
+    "Type",
+    "ExecStart",
+    "Restart",
+    "RestartSec",
+    "RestartPreventExitStatus",
+    "TimeoutStopSec",
+    "KillSignal",
+    "RuntimeDirectory",
+    "RuntimeDirectoryMode",
+}
 
 
 def test_the_check_gets_every_sandbox_line_of_the_unit_it_installs(cli_runner: CliRunner) -> None:

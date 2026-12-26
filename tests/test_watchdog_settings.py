@@ -70,6 +70,7 @@ SHIPPED_GROUPS: dict[str, set[str]] = {
     },
     "67-watchdog-service-manager.toml": {"watchdog.service_manager"},
     "68-watchdog-reachability.toml": {"watchdog.ssh", "watchdog.wifi"},
+    "69-watchdog-api.toml": {"watchdog.api"},
 }
 
 

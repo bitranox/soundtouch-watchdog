@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from ..domain.wifi_report import DayWindow, Reading, WifiReport
     from .accept import AcceptOutcome, AcceptRequest
     from .install_ports import InstallPorts
+    from .live_status import StatusBoard
     from .release_speaker import ReleaseOutcome, ReleaseRequest
     from .repair_command import RepairCommandOutcome, RepairCommandRequest
     from .repair_reset import ResetOutcome, ResetRequest
@@ -640,6 +641,30 @@ class MakeSampler(Protocol):
     def __call__(
         self, settings: WatchdogSettings, /, *, speaker_shell: SpeakerShell, db_path: Path, clock: Clock
     ) -> Sampler: ...
+
+
+class StatusListener(Protocol):
+    """What answers other programs on this host while ``serve`` runs."""
+
+    def open(self) -> None:
+        """Answer from now on, on threads of its own; raises when it cannot."""
+        ...
+
+    def close(self) -> None:
+        """Answer nobody any more."""
+        ...
+
+
+class MakeStatusListener(Protocol):
+    """Build what answers other programs, or ``None`` where the settings leave none.
+
+    It shows what ``serve`` puts on ``board`` and reads the Wi-Fi samples at ``db_path``, which it
+    opens only while sampling is on.
+    """
+
+    def __call__(
+        self, settings: WatchdogSettings, /, *, board: StatusBoard, db_path: Path, clock: Clock
+    ) -> StatusListener | None: ...
 
 
 class MakeRepairWriter(Protocol):
