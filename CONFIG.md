@@ -24,9 +24,12 @@ Configuration is loaded and merged in the following order (lowest to highest pre
 | 4        | **user**     | User's personal settings                        |
 | 5        | **.env**     | First `.env` found upward, else per-user `.env` |
 | 6        | **env vars** | Environment variables                           |
-| 7        | **CLI**      | Command-line `--set` flags (highest priority)   |
+| 7        | **CLI**      | Command-line `--set` flags (highest of these)   |
 
 **Merge behavior**: Each layer only needs to specify values it wants to override. Unspecified values inherit from lower layers.
+
+A few `[watchdog]` settings can also be [changed without a file](#changing-settings-without-a-file). Such a
+change is no layer: it wins over all of them, `--set` included, until it is reset.
 
 ---
 
@@ -359,6 +362,7 @@ On Linux, below the destination:
 
 Use `--set` to override configuration values without modifying files. This option:
 - Has the **highest precedence** among the configuration layers; for logging, lib_log_rich's own `LOG_*` variables still override it
+- Does not override a [setting changed without a file](#changing-settings-without-a-file)
 - Can be **repeated** to set multiple values
 - Must appear **before** the command name
 
@@ -753,7 +757,9 @@ Each configured notifier has its own table, `[watchdog.messages.email]` and
 `true` and `false` still work and mean `"always"` and `"never"`, and so do `1` and `0`, `on` and `off`,
 `yes` and `no`, as an environment variable or a `.env` line may spell them. A message kept from one notifier
 still goes to the other. A table for a notifier that is not configured has no effect. The shipped
-file is `64-watchdog-messages.toml`.
+file is `64-watchdog-messages.toml`. A level or a muted kind that was
+[changed without a file](#changing-settings-without-a-file) wins over these tables until it is reset;
+`settings list` shows which.
 
 | Key | Type | The message | At `"on_error"` |
 |---|---|---|---|
@@ -1499,7 +1505,7 @@ created nor read.
 | `ssh_timeout_s`          | integer         | `30`      | Seconds one ssh call to the speaker may take, whole: 5..120                |
 | `max_parallel`           | integer         | `8`       | Speakers probed at once, 1..64; each next one as a probe ends              |
 | `retention_days`         | integer         | `35`      | Days of samples kept: 1..365; a page can show 30                           |
-| `report_at`              | string          | `"07:00"` | Local time the daily report is owed from, `"HH:MM"`                        |
+| `report_at`              | string          | `"07:00"` | Local time the daily report is owed from, `"HH:MM"`; a stored change wins  |
 | `report_days`            | integer         | `7`       | Complete days the report covers: 1..14, below `retention_days`             |
 | `good_dbm`               | integer         | `-65`     | The weakest signal that is still good, in dBm                              |
 | `fair_dbm`               | integer         | `-70`     | The weakest that is still fair, below `good_dbm`                           |
@@ -1783,7 +1789,7 @@ sudo -u soundtouch-watchdog soundtouch-watchdog settings set messages.email.star
 sudo -u soundtouch-watchdog soundtouch-watchdog settings reset messages.email.start
 ```
 
-- A change wins over the configuration files and the environment until it is reset, even when it is the
+- A change wins over the configuration files, the environment and `--set` until it is reset, even when it is the
   value they give. `serve` takes it up before its next pass, so without a restart and at most one pass late.
 - The changes are in `settings.json` beside the state file. `config` does not show them; `settings list`
   does, and `self-check` has a line `changed settings:` while there are any. `self-check` judges what `serve`

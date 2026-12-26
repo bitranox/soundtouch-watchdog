@@ -280,12 +280,13 @@ Each of `settings`:
 | `changeable` | this one can be changed now                                                                             |
 | `why_fixed`  | why not; `null` when it can                                                                             |
 
-A change wins over the configuration files until it is reset, across restarts and updates too. The
+A change wins over the configuration, the environment included, until it is reset, across restarts and updates too. The
 files themselves stay as they are.
 
-A change that is stored can still pause a repair: the watchdog repairs a kind of fault by itself only
-while one notifier is sent both the alert for it and the reports of repairs. `short` is repaired as
-part of `account_short`, so it pauses with it.
+A change that is stored can still pause a repair, a level as well as a muted kind: the watchdog repairs
+`account_short` and `wedged` by itself only while one notifier is sent both the alert for it and the
+reports of repairs. `short` is repaired as part of `account_short`, so it pauses with it. The repair of
+`clock_reset` needs no message and goes on.
 
 ## `set_setting` and `reset_setting`
 
@@ -297,8 +298,9 @@ decide it again. Both answer with what holds then:
 | `holds_from` | as in `settings`                               |
 | `setting`    | the setting as it stands now, as in `settings` |
 
-- Send a `level` and a `time_of_day` as a text, and `finding_kinds` as a list of the words below
-  [Faults](#faults); an empty list mutes none.
+- Send a `level` and a `time_of_day` as a text, and `finding_kinds` as a list of the words its
+  `allowed` holds; an empty list mutes none. `unregistered` and `absolute_location` never alert, so they
+  are not among them and are refused.
 - Send the `value` you showed as `expected`, and a change somebody else made meanwhile is not
   overwritten: the answer is `changed`. Without it the change is made whatever the value was.
 - A change with a field its command does not take is refused as `bad_value`, so a misspelt `expected`
@@ -436,7 +438,7 @@ A move to another access point or channel is no state: a history tells it in `ch
 | Word            | Its `value`                                                                             |
 |-----------------|-----------------------------------------------------------------------------------------|
 | `level`         | when a message is sent: `always`, `on_error` (only when something was wrong) or `never` |
-| `finding_kinds` | a list of the words below [Faults](#faults)                                             |
+| `finding_kinds` | a list of words from [Faults](#faults); a changeable one takes those in `allowed`       |
 | `time_of_day`   | a text as `HH:MM`, from `00:00` to `23:59`                                              |
 | `boolean`       | `true` or `false`                                                                       |
 | `integer`       | a whole number, in the unit its `id` ends in                                            |

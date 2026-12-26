@@ -14,6 +14,9 @@
 # carries is logged as a warning. An alert kind no notifier carries is still found and logged
 # but never held, alerted or recovered. test-alert ignores these levels.
 #
+# A level or muted kind changed with `soundtouch-watchdog settings` or over the status socket wins over
+# this file until it is reset; `soundtouch-watchdog settings list` shows which ones are changed.
+#
 # Environment Variable: SOUNDTOUCH_WATCHDOG___WATCHDOG__MESSAGES__EMAIL__RECOVERIES=never
 # .env: WATCHDOG__MESSAGES__EMAIL__RECOVERIES=never
 #

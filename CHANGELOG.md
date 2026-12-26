@@ -17,6 +17,17 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - The status names what nobody is told (alerts, failing passes or damaged data set to `"never"` everywhere) and
   the repairs that pause because no notifier has both the alerts and the repair reports.
 - `self-check` lists the changed settings; with `--json` as `changed_settings`.
+- A damaged `settings.json` is moved aside and the owner is told where `corrupt_state` is on; until then the
+  status has `settings_replaced_at` and `self-check --json` has `settings_corrupt_notice`.
+
+### Changed
+- **Whoever may ask on the status socket may now also change these settings,** `"never"` for the alerts
+  included: with `[watchdog.api] group` set, every user in that group. The socket of 0.9.0 only answered. To
+  keep it so, set `[watchdog.api] change_settings = false`, and set it after the update: 0.9.0 refuses a
+  configuration with that key.
+- `self-check` judges what `serve` runs on, the configuration with the stored changes. What only a change
+  causes, a repair that pauses or every message at `"never"`, is shown and is no problem.
+- `repair` refuses, with exit code 78, a preset repair that a stored change pauses.
 
 ## [0.9.0] - 2026-12-26
 

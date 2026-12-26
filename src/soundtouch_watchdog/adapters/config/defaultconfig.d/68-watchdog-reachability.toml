@@ -64,7 +64,9 @@ retention_days = 35
 #          else this host's zone: a container without TZ runs in UTC, so name the zone there). It
 #          goes out with the first pass at or after it and has a limit of its own, one a day: it
 #          does not wait for the hourly floor. Which notifier gets it,
-#          [watchdog.messages.<notifier>] wifi_report says.
+#          [watchdog.messages.<notifier>] wifi_report says. A time changed with
+#          `soundtouch-watchdog settings` or over the status socket wins over this one until it is
+#          reset.
 # Type: string "HH:MM", 00:00 to 23:59
 report_at = "07:00"
 
