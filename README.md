@@ -84,25 +84,25 @@ CONFIG.md, "Repair: a wedged speaker (POWER)". Every repair starts as a dry run.
 
 There are 17 kinds of finding. Two of them are reported but never alert.
 
-| Finding                   | What it means                                                                                  | Alerts | What you do                                                                 |
-|---------------------------|------------------------------------------------------------------------------------------------|--------|-----------------------------------------------------------------------------|
-| `short`                   | a speaker answered, but a preset button is empty                                               | yes    | restore the preset, or "Keep ours" in the AfterTouch player                 |
-| `account-short`           | the speaker still has its presets, but the service's copy for its account is thin or empty     | yes    | restore the service's copy before the next account sync empties the speaker |
-| `disagrees`               | the service's copy and the speaker hold different stations on a button                         | yes    | settle each button in the player: "Keep ours" or "Take the speaker's"       |
-| `wedged`                  | the speaker answers but will not play (stuck in setup)                                         | yes    | press POWER on the speaker once, or switch on the wedge repair              |
-| `unreachable`             | the speaker did not answer (alerts after 18 passes, three hours)                               | yes    | check its power and network                                                 |
-| `fell-off`                | a speaker points at Bose again, its radio source is no longer ready, or its account is gone    | yes    | re-run the soundtouch-decloud migration step the alert names                |
-| `clock-reset`             | the speaker's clock is far off (it resets to 2015 after a power cut; HTTPS stations then fail) | yes    | switch on the clock repair, or set it with soundtouch-decloud's clock step  |
-| `station-dead`            | a preset's stream is gone, returns a web page, or is not audio (checked daily)                 | yes    | find the station's current stream (soundtouch-decloud `validate`)           |
-| `service-down`            | the AfterTouch service did not answer                                                          | yes    | look at the AfterTouch container                                            |
-| `no-speakers`             | the service is up but lists no speaker, and no last-known-good names one                       | yes    | check that `service_url` names the right AfterTouch instance                |
-| `registry-foreign`        | the radio registry the service hands out names a host no speaker uses                          | yes    | set AfterTouch's `server_url`, then restart the speakers                    |
-| `registry-entry-missing`  | the radio registry lacks the internet radio or TuneIn entry a speaker needs                    | yes    | look at the AfterTouch container and its release, then restart the speakers |
-| `registry-unreadable`     | the service answers, but its radio registry cannot be read (alerts after 3 passes)             | yes    | look at the AfterTouch container and its log                                |
-| `device-entry-unreadable` | an entry in the service's device list is not a usable IP address                               | yes    | fix that entry in AfterTouch's device list                                  |
-| `notifier-failing`        | the watchdog itself could not deliver its alerts (mail server, ntfy)                           | yes    | check that notifier's settings and server                                   |
-| `unregistered`            | a speaker reports no account (firmware 20 adapters do this)                                    | never  | nothing: it is expected                                                     |
-| `absolute-location`       | a radio preset is stored in an older address form; it still plays                              | never  | optional: AfterTouch's Health tab rewrites it                               |
+| Finding                   | What it means                                                                                      | Alerts | What you do                                                                 |
+|---------------------------|----------------------------------------------------------------------------------------------------|--------|-----------------------------------------------------------------------------|
+| `short`                   | a speaker answered, but a preset button is empty                                                   | yes    | restore the preset, or "Keep ours" in the AfterTouch player                 |
+| `account-short`           | the speaker still has its presets, but the service's copy for its account is thin or empty         | yes    | restore the service's copy before the next account sync empties the speaker |
+| `disagrees`               | the service's copy and the speaker hold different stations on a button                             | yes    | settle each button in the player: "Keep ours" or "Take the speaker's"       |
+| `wedged`                  | the speaker answers but will not play (stuck in setup)                                             | yes    | press POWER on the speaker once, or switch on the wedge repair              |
+| `unreachable`             | the speaker did not answer, or its radio source is not ready (alerts after 18 passes, three hours) | yes    | check its power and network                                                 |
+| `fell-off`                | a speaker points at Bose again, its account is lost or changed, or the service no longer lists it  | yes    | re-run the soundtouch-decloud migration step the alert names                |
+| `clock-reset`             | the speaker's clock is far off (it resets to 2015 after a power cut; HTTPS stations then fail)     | yes    | switch on the clock repair, or set it with soundtouch-decloud's clock step  |
+| `station-dead`            | a preset's stream is gone, returns a web page, or is not audio (checked daily)                     | yes    | find the station's current stream (soundtouch-decloud `validate`)           |
+| `service-down`            | the AfterTouch service did not answer                                                              | yes    | look at the AfterTouch container                                            |
+| `no-speakers`             | the service is up but lists no speaker, and no last-known-good names one                           | yes    | check that `service_url` names the right AfterTouch instance                |
+| `registry-foreign`        | the radio registry the service hands out names a host no speaker uses                              | yes    | set AfterTouch's `server_url`, then restart the speakers                    |
+| `registry-entry-missing`  | the radio registry lacks the internet radio or TuneIn entry a speaker needs                        | yes    | look at the AfterTouch container and its release, then restart the speakers |
+| `registry-unreadable`     | the service answers, but its radio registry cannot be read (alerts after 3 passes)                 | yes    | look at the AfterTouch container and its log                                |
+| `device-entry-unreadable` | an entry in the service's device list is not a usable IP address                                   | yes    | fix that entry in AfterTouch's device list                                  |
+| `notifier-failing`        | the watchdog itself could not deliver its alerts (mail server, ntfy)                               | yes    | check that notifier's settings and server                                   |
+| `unregistered`            | a speaker reports no account (firmware 20 adapters do this)                                        | never  | nothing: it is expected                                                     |
+| `absolute-location`       | a radio preset is stored in an older address form; it still plays                                  | never  | optional: AfterTouch's Health tab rewrites it                               |
 
 ### The commands
 
