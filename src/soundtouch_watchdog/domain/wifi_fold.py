@@ -20,6 +20,7 @@ from .wifi import HOUR_S
 from .wifi_pace import paced
 from .wifi_report import (
     OTHER_LINKS,
+    UNKNOWN_TROUBLE_MIN,
     DayRow,
     Failure,
     HourCell,
@@ -76,11 +77,13 @@ class FoldRules:
         interval_s: Seconds between two samples by today's setting; samples taken at another one
             say so themselves (:func:`.wifi_pace.paced`).
         tz: The zone times are shown in; ``None`` for the host's own.
+        unknown_minutes: The unknown minutes from which that is a day's trouble.
     """
 
     windows: tuple[DayWindow, ...]
     interval_s: int
     tz: tzinfo | None
+    unknown_minutes: int = UNKNOWN_TROUBLE_MIN
 
 
 class _Signal:
@@ -295,6 +298,7 @@ class _Day:
             off_wifi_at="" if off_wifi_ts is None else self._clock(off_wifi_ts),
             off_wifi_ts=off_wifi_ts or 0,
             failures=tuple(self._failures.values()),
+            unknown_limit_min=self._rules.unknown_minutes,
         )
 
 
@@ -563,8 +567,9 @@ def ranked(speakers: Sequence[SpeakerReport]) -> tuple[SpeakerReport, ...]:
     One no longer measured comes after all others, whatever its last day held. Of the rest, most
     minutes without Wi-Fi first; then the longest silence, when it was long enough to be trouble;
     then the day least is known of, when that is most of it, one without a sample before the
-    others; then the longest time on no network, when it was long enough; then a speaker with no
-    signal reading; then the weaker signal, then by name.
+    others; then the longest time on no network, when it was long enough; then the most unknown time,
+    when it reached the limit; then a speaker with no signal reading; then the weaker signal, then
+    by name.
 
     Args:
         speakers: The speakers.
@@ -572,7 +577,7 @@ def ranked(speakers: Sequence[SpeakerReport]) -> tuple[SpeakerReport, ...]:
     return tuple(sorted(speakers, key=_rank))
 
 
-def _rank(speaker: SpeakerReport) -> tuple[bool, int, int, int, bool, int, bool, int, str, str]:
+def _rank(speaker: SpeakerReport) -> tuple[bool, int, int, int, bool, int, int, bool, int, str, str]:
     day = speaker.last_day
     return (
         speaker.left is not None,
@@ -581,6 +586,7 @@ def _rank(speaker: SpeakerReport) -> tuple[bool, int, int, int, bool, int, bool,
         -day.time.unknown if day.mostly_unknown else 0,
         day.samples > 0,
         -day.time.off_wifi if day.off_wifi_for_long else 0,
+        -day.time.unknown if day.too_unknown else 0,
         day.median_dbm is not None,
         day.median_dbm or 0,
         speaker.name,

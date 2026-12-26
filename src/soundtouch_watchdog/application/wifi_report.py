@@ -72,6 +72,7 @@ class WifiReportConfig:
         days: How many days it covers.
         interval_s: Seconds between two samples.
         limits: The signal levels' limits.
+        unknown_minutes: The unknown minutes from which that is a day's trouble.
         access_points: The names set by hand, by radio address; they win over a looked-up name.
     """
 
@@ -80,6 +81,7 @@ class WifiReportConfig:
     days: int
     interval_s: int
     limits: SignalLimits
+    unknown_minutes: int
     access_points: Mapping[str, str] = MappingProxyType({})
 
 
@@ -125,10 +127,14 @@ def build_report(
         WifiStoreError: The database refused the open or a read, or a stored sample is damaged.
     """
     limit = _ReadLimit(budget_s, ports.monotonic)
+    rules = FoldRules(
+        windows=tuple(windows),
+        interval_s=config.interval_s,
+        tz=config.due.tz,
+        unknown_minutes=config.unknown_minutes,
+    )
     with ports.open_samples() as reader:
-        speakers = _speakers(
-            reader, FoldRules(windows=tuple(windows), interval_s=config.interval_s, tz=config.due.tz), limit
-        )
+        speakers = _speakers(reader, rules, limit)
     return WifiReport(
         site=config.site,
         interval_s=config.interval_s,

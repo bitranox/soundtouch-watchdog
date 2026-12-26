@@ -44,6 +44,8 @@ from soundtouch_watchdog.domain.wifi_report import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from soundtouch_watchdog.domain.wifi_report import SpeakerReport
+
 SPRING, AUTUMN = date(2026, 3, 29), date(2026, 10, 25)
 DAY_BEFORE = DAY - timedelta(days=1)
 
@@ -385,6 +387,44 @@ def test_a_speaker_little_is_known_of_ranks_below_trouble_and_above_the_healthy(
     reports = [fold_speaker(name, seen, rules=rules()) for name, seen in names.items()]
     order = [report.device_id for report in ranked([report for report in reports if report is not None])]
     assert order == ["lost", "silent", "z-few-samples", "y-no-login", "x-off-wifi", "a-healthy"]
+
+
+def test_a_speaker_partly_unknown_ranks_below_one_on_no_network_and_above_one_without_a_signal() -> None:
+    minutes = [at("00:00") + 60 * minute for minute in range(1440)]
+    names = {
+        "a-no-signal": [reading(ts, signal_dbm=None) for ts in minutes],
+        "b-unknown-119": [refused(ts) if ts < at("01:59") else reading(ts, signal_dbm=-40) for ts in minutes],
+        "x-unknown-120": [refused(ts) if ts < at("02:00") else reading(ts, signal_dbm=-40) for ts in minutes],
+        "y-unknown-180": [refused(ts) if ts < at("03:00") else reading(ts, signal_dbm=-40) for ts in minutes],
+        "z-off-wifi": [off_wifi(ts) if ts < at("00:15") else reading(ts, signal_dbm=-40) for ts in minutes],
+    }
+    order = [speaker.device_id for speaker in ranked([_fold(name, seen) for name, seen in names.items()])]
+    assert order == ["z-off-wifi", "y-unknown-180", "x-unknown-120", "a-no-signal", "b-unknown-119"]
+
+
+def _fold(name: str, seen: list[Reading]) -> SpeakerReport:
+    report = fold_speaker(name, seen, rules=rules())
+    assert report is not None
+    return report
+
+
+@pytest.mark.parametrize(
+    ("limit", "unknown", "trouble"), [(720, 719, False), (720, 721, True), (30, 29, False), (30, 30, True)]
+)
+def test_the_limit_of_unknown_minutes_decides_and_most_of_a_day_is_always_too_much(
+    limit: int, unknown: int, *, trouble: bool
+) -> None:
+    seen = [refused(at("00:00") + 60 * i) if i < unknown else reading(at("00:00") + 60 * i) for i in range(1440)]
+    assert folded(seen, unknown_minutes=limit).last_day.trouble is (HourState.NO_LOGIN if trouble else None)
+
+
+def test_most_of_a_short_day_is_too_much_below_the_longest_limit() -> None:
+    # 23 hours: more than half of it is less than the longest limit the settings allow.
+    spring = date(2026, 3, 29)
+    start = at("00:00", spring)
+    seen = [refused(start + 60 * i) if i < 691 else reading(start + 60 * i) for i in range(1380)]
+    day = folded(seen, last=spring, unknown_minutes=720).last_day
+    assert (day.too_unknown, day.trouble) == (True, HourState.NO_LOGIN)
 
 
 def test_one_sample_that_tells_no_radio_cuts_no_lane_whatever_the_interval() -> None:

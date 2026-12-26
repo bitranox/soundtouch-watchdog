@@ -269,11 +269,16 @@ def _bar(cell: HourCell | None, report: WifiReport) -> tuple[int, str]:
 
 def _column_part(steps: int, fill: str, *, starts: Sequence[int], index: int) -> str:
     if steps == starts[index]:
-        return f"<td rowspan={len(starts) - index} bgcolor={fill}>"
+        return f"<td{_rowspan(len(starts) - index)} bgcolor={fill}>"
     if index:
         return ""
     # A column without a reading is empty all the way down.
-    return f"<td rowspan={starts.index(steps) if steps else len(starts)}>"
+    return f"<td{_rowspan(starts.index(steps) if steps else len(starts))}>"
+
+
+def _rowspan(rows: int) -> str:
+    # One row is what a cell spans without being told: a report writes hundreds, and its room is short.
+    return f" rowspan={rows}" if rows > 1 else ""
 
 
 def _event(cell: HourCell | None) -> str:

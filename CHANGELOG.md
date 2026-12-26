@@ -6,6 +6,16 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+- `[watchdog.wifi] report_unknown_minutes` (120, from 15 to 720): from how many unknown minutes on a day
+  does not count as `OK` in the daily Wi-Fi report. Unknown are the minutes whose ssh login or check failed
+  and those without a sample.
+
+### Changed
+- A day with two unknown hours or more has the badge `NO LOGIN`, `CHECK FAILED` or `NO SAMPLES`, and with
+  `wifi_report` at `"on_error"` the report is sent. Until now that took more than half of the day, so a day
+  with eleven blind hours passed as `OK` and nobody was told. The signal of the known hours stays in the report.
+
 ## [0.7.0] - 2026-12-25
 
 ### Added

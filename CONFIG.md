@@ -1473,22 +1473,23 @@ the passes run on. A sampler thread that ends any other way is logged as an erro
 at the next site pass. While `enabled` is false, nothing samples and `watchdog.sqlite` is neither
 created nor read.
 
-| Key                 | Type            | Default   | What it sets                                                               |
-|---------------------|-----------------|-----------|----------------------------------------------------------------------------|
-| `enabled`           | boolean         | `false`   | Sample the Wi-Fi speakers                                                  |
-| `exclude`           | list of strings | `[]`      | Speakers never sampled, each by its name or its device id                  |
-| `sample_interval_s` | integer         | `60`      | Seconds between two samples of a speaker, on the wall-clock grid: 30..3600 |
-| `tcp_timeout_s`     | number          | `3.0`     | Seconds port 8090 has to accept the connect: above 0, at most 30           |
-| `ssh_timeout_s`     | integer         | `30`      | Seconds one ssh call to the speaker may take, whole: 5..120                |
-| `max_parallel`      | integer         | `8`       | Speakers probed at once, 1..64; each next one as a probe ends              |
-| `retention_days`    | integer         | `14`      | Days of samples kept: 1..365                                               |
-| `report_at`         | string          | `"07:00"` | Local time the daily report is owed from, `"HH:MM"`                        |
-| `report_days`       | integer         | `7`       | Complete days the report covers: 1..14, below `retention_days`             |
-| `good_dbm`          | integer         | `-65`     | The weakest signal that is still good, in dBm                              |
-| `fair_dbm`          | integer         | `-70`     | The weakest that is still fair, below `good_dbm`                           |
-| `weak_dbm`          | integer         | `-76`     | The weakest that is weak; anything below is very weak                      |
-| `access_point_dns`  | boolean         | `true`    | Look up access points' names in the name service                           |
-| `access_points`     | table           | `{}`      | Names given by hand, by radio address (BSSID); they win                    |
+| Key                      | Type            | Default   | What it sets                                                               |
+|--------------------------|-----------------|-----------|----------------------------------------------------------------------------|
+| `enabled`                | boolean         | `false`   | Sample the Wi-Fi speakers                                                  |
+| `exclude`                | list of strings | `[]`      | Speakers never sampled, each by its name or its device id                  |
+| `sample_interval_s`      | integer         | `60`      | Seconds between two samples of a speaker, on the wall-clock grid: 30..3600 |
+| `tcp_timeout_s`          | number          | `3.0`     | Seconds port 8090 has to accept the connect: above 0, at most 30           |
+| `ssh_timeout_s`          | integer         | `30`      | Seconds one ssh call to the speaker may take, whole: 5..120                |
+| `max_parallel`           | integer         | `8`       | Speakers probed at once, 1..64; each next one as a probe ends              |
+| `retention_days`         | integer         | `14`      | Days of samples kept: 1..365                                               |
+| `report_at`              | string          | `"07:00"` | Local time the daily report is owed from, `"HH:MM"`                        |
+| `report_days`            | integer         | `7`       | Complete days the report covers: 1..14, below `retention_days`             |
+| `good_dbm`               | integer         | `-65`     | The weakest signal that is still good, in dBm                              |
+| `fair_dbm`               | integer         | `-70`     | The weakest that is still fair, below `good_dbm`                           |
+| `weak_dbm`               | integer         | `-76`     | The weakest that is weak; anything below is very weak                      |
+| `report_unknown_minutes` | integer         | `120`     | Unknown minutes from which a day does not count as `OK`: 15..720           |
+| `access_point_dns`       | boolean         | `true`    | Look up access points' names in the name service                           |
+| `access_points`          | table           | `{}`      | Names given by hand, by radio address (BSSID); they win                    |
 
 Which speakers are Wi-Fi speakers, the pass finds out: while `enabled` is true, every site pass
 (and every station pass, which takes a site pass's place) asks each speaker it reads for
@@ -1580,9 +1581,9 @@ as a grid, the channels and access points it was on, and what happened; the plai
 as letters and a table, with each day's median and weakest signal in dBm.
 
 The speakers in most trouble on the last day come first, in the page and in the subject: those with
-minutes without Wi-Fi, then those on Wi-Fi that did not answer, then those little is known of, then
-those that answered while on no Wi-Fi network, then those without a signal reading, then the weaker
-signal first.
+minutes without Wi-Fi, then those on Wi-Fi that did not answer, then those most of whose day is
+unknown, then those that answered while on no Wi-Fi network, then those with at least
+`report_unknown_minutes` unknown, then those without a signal reading, then the weaker signal first.
 
 A speaker that is no longer measured, since it was put on the network cable, named in `exclude` or
 taken off AfterTouch's device list, stays in the report until its last sample is older than the days
@@ -1596,14 +1597,16 @@ A speaker that did not answer for 15 minutes
 or more in the day has the badge `! NO ANSWER`, unless it also had minutes without Wi-Fi: then the
 badge is `DROPOUTS`. Fewer minutes stand in its figures only, since a healthy speaker misses a few a day.
 
-The report says what it does not know. When for more than half of the day the ssh login failed, the
-check failed or no sample was taken, the badge is `NO LOGIN`, `CHECK FAILED` or `NO SAMPLES`, whichever
-took most of it, never `OK`; so it is on the day sampling began, when it began after noon. Minutes
-without Wi-Fi and 15 minutes without an answer win over it. From 15 such minutes in the day on, the
-subject names them, as in `Speaker A lost 0 slow 0 (no login 1435 min)`; up to half of the day the
-badge stays that of the known rest. `CHECK FAILED` is a check that brought no usable answer for another
-reason than a refused login, such as a failing `iw` on the speaker or no ssh program on this host: the
-error stands under "What happened". `NOT ON WI-FI` is a speaker that let the watchdog log in and said
+The report says what it does not know. When for `report_unknown_minutes` (120) of the day or longer the
+ssh login failed, the check failed or no sample was taken, the badge is `NO LOGIN`, `CHECK FAILED` or
+`NO SAMPLES`, whichever took most of that time, never `OK`, and a report at `"on_error"` is sent; more
+than half of the day does this whatever the setting is. So it is on the day sampling began, when it
+began two hours or more after midnight, and after an outage of the watchdog's host of two hours or
+more. Minutes without Wi-Fi and 15 minutes without an answer win over it, and up to half of the day so
+do 15 minutes on no Wi-Fi network. From 15 unknown minutes in the day on, the subject names them, as
+in `Speaker A lost 0 slow 0 (no login 1435 min)`. `CHECK FAILED` is a check that brought no usable
+answer for another reason than a refused login, such as a failing `iw` on the speaker or no ssh program
+on this host: the error stands under "What happened". `NOT ON WI-FI` is a speaker that let the watchdog log in and said
 its radio is on no network, for 15 minutes or more: look for a network cable. `SIGNAL UNKNOWN` is a day
 with none of these troubles in which no check named a signal.
 

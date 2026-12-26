@@ -28,6 +28,7 @@ __all__ = [
     "LONG_SILENCE_MIN",
     "LONG_UNKNOWN_MIN",
     "OTHER_LINKS",
+    "UNKNOWN_TROUBLE_MIN",
     "DayRow",
     "DayWindow",
     "Failure",
@@ -61,6 +62,9 @@ LONG_SILENCE_MIN = 15
 #: update of the watchdog or one slow round costs a healthy site a few, which would be noise in
 #: every subject.
 LONG_UNKNOWN_MIN = 15
+#: The default of the minutes a day may be unknown before that is its trouble. A site's normal day has
+#: a few and a restart of its host an hour at most; a failure that lasts for hours has to be told.
+UNKNOWN_TROUBLE_MIN = 120
 
 _CLOCK_HOURS = 24
 #: The MHz a band's channel numbers count from, by the lowest frequency of the band.
@@ -486,6 +490,7 @@ class DayRow:
             without one.
         off_wifi_ts: The same minute, epoch seconds.
         failures: The day's first failed login and its first failed check, those there were.
+        unknown_limit_min: The unknown minutes from which so little is known that it is the day's trouble.
     """
 
     window: DayWindow
@@ -516,6 +521,7 @@ class DayRow:
     off_wifi_at: str
     off_wifi_ts: int
     failures: tuple[Failure, ...]
+    unknown_limit_min: int = UNKNOWN_TROUBLE_MIN
 
     @property
     def silent_for_long(self) -> bool:
@@ -531,6 +537,14 @@ class DayRow:
     def mostly_unknown(self) -> bool:
         """Whether nothing is known of the Wi-Fi for more than half of the day."""
         return 2 * self.time.unknown > self.window.seconds
+
+    @property
+    def too_unknown(self) -> bool:
+        """Whether so much of the day is unknown that it cannot count as one that went well.
+
+        From the limit on, and always when it is most of the day, however high the limit is set.
+        """
+        return self.mostly_unknown or whole_minutes(self.time.unknown) >= self.unknown_limit_min
 
     @property
     def most_unknown_by(self) -> HourState:
@@ -562,7 +576,9 @@ class DayRow:
             return HourState.SILENT
         if self.mostly_unknown:
             return self.most_unknown_by
-        return HourState.OFF_WIFI if self.off_wifi_for_long else None
+        if self.off_wifi_for_long:
+            return HourState.OFF_WIFI
+        return self.most_unknown_by if self.too_unknown else None
 
     def fine(self, limits: SignalLimits) -> bool:
         """Whether nothing went wrong and the signal was known and not weak: the badge ``OK``.

@@ -38,7 +38,12 @@ def _report(gone: list[Any], *, here: list[Any] | None = None, in_set: tuple[str
     stays = [reading(at("08:00"), name="Stays")] if here is None else here
     samples = StoredSamples({GONE: gone, SPEAKER: stays}, in_set=in_set)
     config = WifiReportConfig(
-        site="home", due=ReportTime(time(7), VIENNA), days=2, interval_s=60, limits=SignalLimits()
+        site="home",
+        due=ReportTime(time(7), VIENNA),
+        days=2,
+        interval_s=60,
+        limits=SignalLimits(),
+        unknown_minutes=120,
     )
     windows = day_windows(DAY, days=2, tz=VIENNA)
     return build_report(config, WifiReportPorts(open_samples=samples, names=None), windows=windows)

@@ -79,6 +79,12 @@ good_dbm = -65
 fair_dbm = -70
 weak_dbm = -76
 
+# Purpose: Minutes of a day without a login, a usable check or a sample, from which the day does not
+#          count as one that went well: the badge says so, and a wifi_report at "on_error" is sent.
+#          More than half of a day always does
+# Type: integer, 15..720
+report_unknown_minutes = 120
+
 # Purpose: Look up the access points' names in the name service (DNS). The report finds the access
 #          point among this host's neighbours by its address, asks for the name of that address, and
 #          shows the end of the radio address when it finds none

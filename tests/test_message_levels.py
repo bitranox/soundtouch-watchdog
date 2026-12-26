@@ -171,6 +171,9 @@ def _hours(kind: Callable[[int], Reading], count: int) -> list[Reading]:
         pytest.param(_day(*_hours(silent, 6)), True, id="long-silent"),
         pytest.param(_day(*_hours(off_wifi, 6)), True, id="long-off-the-wifi"),
         pytest.param(_day(*_hours(check_failed, 14)), True, id="mostly-unknown"),
+        pytest.param(_day(*_hours(check_failed, 2)[1:]), False, id="unknown-for-119-minutes"),
+        pytest.param(_day(*_hours(check_failed, 2)), True, id="unknown-for-two-hours"),
+        pytest.param([r for r in _day() if not at("09:00") <= r.ts < at("11:00")], True, id="two-hours-not-sampled"),
     ],
 )
 def test_a_report_is_sent_on_error_only_when_a_speaker_was_not_fine(samples: Iterable[Reading], sent: bool) -> None:

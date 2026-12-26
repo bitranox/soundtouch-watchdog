@@ -49,6 +49,7 @@ DEFAULTS: dict[str, object] = {
     "good_dbm": -65,
     "fair_dbm": -70,
     "weak_dbm": -76,
+    "report_unknown_minutes": 120,
     "access_point_dns": True,
     "access_points": {},
 }
@@ -109,6 +110,8 @@ def test_the_shipped_reachability_file_carries_the_wifi_table_with_the_models_de
         ("report_days", 15),
         ("good_dbm", 1),
         ("weak_dbm", -111),
+        ("report_unknown_minutes", 14),
+        ("report_unknown_minutes", 721),
     ],
 )
 def test_a_wifi_value_out_of_range_is_refused_by_its_key(key: str, value: float) -> None:
@@ -132,6 +135,8 @@ def test_a_wifi_value_out_of_range_is_refused_by_its_key(key: str, value: float)
         {"report_days": 14},
         {"good_dbm": 0},
         {"weak_dbm": -110},
+        {"report_unknown_minutes": 15},
+        {"report_unknown_minutes": 720},
     ],
     ids=repr,
 )

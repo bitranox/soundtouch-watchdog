@@ -606,10 +606,30 @@ def test_an_error_is_pointed_at_only_above_a_line_of_its_own_kind() -> None:
     assert told == ["? 08:00: no ssh login, broken", "\u25b3 08:00: the check failed, broken"]
 
 
-def test_half_a_day_of_samples_is_enough_to_call_it_ok() -> None:
-    half = _all_day(reading)[720:]
-    assert _badge(_card(half)) == "\u2713 OK"
-    assert _badge(_card(half[1:])) == "NO SAMPLES"
+def test_a_day_with_two_unknown_hours_is_not_ok_and_keeps_its_signal() -> None:
+    all_but = _all_day(reading)[119:]
+    assert _badge(_card(all_but)) == "\u2713 OK"
+    summary, _, card = _cards(_page(report_of({A: all_but[1:]})))
+    [row] = list(summary.all("tr"))[1:]
+    assert _badge(card) == "NO SAMPLES"
+    assert " ".join(row.text.split()).endswith("-60 dBm, good, 120 min no samples")
+    assert "No samples: 120 min on 4 December, 120 min in 1 day." in card.text
+    assert "Where it is known" not in card.text
+    assert "Too little is known of 1 day to say whether anything happened." in card.text
+
+
+def test_the_figures_name_only_the_unknown_time_the_day_itself_had() -> None:
+    before = _all_day(refused, day=DAY - timedelta(days=1))
+    card = _card([*before, *_all_day(reading)[120:]], days=2)
+    assert "No samples: 120 min on 4 December, 120 min in 2 days." in card.text
+    assert "No login:" not in card.text
+
+
+def test_the_known_trouble_wins_over_a_few_unknown_hours() -> None:
+    unknown, rest = _all_day(refused)[:180], _all_day(reading)[180:]
+    off = [off_wifi(each.ts) for each in rest[:15]]
+    assert _badge(_card([*unknown, *off, *rest[15:]])) == "\u25cb NOT ON WI-FI"
+    assert _badge(_card([*unknown, *rest])) == "NO LOGIN"
 
 
 def test_trouble_wins_over_a_day_little_is_known_of() -> None:
@@ -668,9 +688,9 @@ _WORDS_BESIDE = {
     "! NO ANSWER": {"not on Wi-Fi", "signal unknown", "mostly unknown"},
     "\u25cb NOT ON WI-FI": {"not on Wi-Fi"},
     "SIGNAL UNKNOWN": {"signal unknown"},
-    "NO LOGIN": {"mostly unknown"},
-    "CHECK FAILED": {"mostly unknown"},
-    "NO SAMPLES": {"mostly unknown"},
+    "NO LOGIN": {"mostly unknown", "signal unknown"},
+    "CHECK FAILED": {"mostly unknown", "signal unknown"},
+    "NO SAMPLES": {"mostly unknown", "signal unknown"},
 }
 _SWATCHES = {"no Wi-Fi": "\u00d7", "not on Wi-Fi": "\u25cb", "signal unknown": ""}
 

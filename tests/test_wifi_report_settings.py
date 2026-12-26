@@ -39,6 +39,7 @@ def test_every_setting_of_the_report_reaches_it() -> None:
         good_dbm=-50,
         fair_dbm=-61,
         weak_dbm=-72,
+        report_unknown_minutes=45,
         access_points={HALL_5.bssid: "hall"},
     )
     settings = WatchdogSettings(alerts=AlertSettings(site="home", timezone="Europe/Vienna"), wifi=wifi)
@@ -48,6 +49,7 @@ def test_every_setting_of_the_report_reaches_it() -> None:
         days=3,
         interval_s=120,
         limits=SignalLimits(good=-50, fair=-61, weak=-72),
+        unknown_minutes=45,
         access_points={HALL_5.bssid: "hall"},
     )
 

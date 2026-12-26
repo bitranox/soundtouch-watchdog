@@ -91,9 +91,10 @@ def filled(readings: Iterable[Reading], *, last: date = DAY, days: int = 1, ever
         yield seen.get(ts) or replace(well, ts=ts, signal_dbm=-60 if like.signal_dbm is None else like.signal_dbm)
 
 
-def rules(*, last: date = DAY, days: int = 1, interval_s: int = 60) -> FoldRules:
+def rules(*, last: date = DAY, days: int = 1, interval_s: int = 60, unknown_minutes: int = 120) -> FoldRules:
     """The fold's rules for ``days`` days in Vienna."""
-    return FoldRules(windows=day_windows(last, days=days, tz=VIENNA), interval_s=interval_s, tz=VIENNA)
+    windows = day_windows(last, days=days, tz=VIENNA)
+    return FoldRules(windows=windows, interval_s=interval_s, tz=VIENNA, unknown_minutes=unknown_minutes)
 
 
 def folded(readings: Iterable[Reading], **kwargs: Any) -> SpeakerReport:

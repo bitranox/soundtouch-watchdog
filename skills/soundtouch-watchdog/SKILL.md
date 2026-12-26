@@ -208,11 +208,17 @@ smtp_password = "replace-with-your-smtp-password"
   was refused or could not be made); `wifi_report = "always"` sends it every day. It shows
   signal, dropouts, minutes on Wi-Fi without an answer, channels and access points per speaker,
   the ones in most trouble first.
-  The badges `NO LOGIN`, `CHECK FAILED` and `NO SAMPLES` mean that more than half of the day is
-  unknown (for the first, look at the speaker's ssh login and host key; for the second, at the
-  error under "What happened": `iw` on the speaker, or no ssh program on the host), `NOT ON WI-FI`
-  that the speaker answered while its radio was on no network, `SIGNAL UNKNOWN` that no check of
-  the day named a signal. `NOT MEASURED` is a speaker that is on the network cable, excluded, or
+  `OK` is a day with no dropout, a good or fair signal, fewer than 15 minutes each without an
+  answer or on no Wi-Fi network, and fewer unknown minutes than `[watchdog.wifi]
+  report_unknown_minutes` (120, from 15 to 720). Unknown are the minutes whose ssh login failed,
+  whose check failed, or that have no sample, all three together. From that limit on, and always when
+  they are more than half of the day, the badge is `NO LOGIN`, `CHECK FAILED` or `NO SAMPLES`,
+  whichever took most of that time, unless a dropout, no answer or no network wins over it. For
+  `NO LOGIN` look at the speaker's ssh login and host key; for `CHECK FAILED` at the error under
+  "What happened": `iw` on the speaker, or no ssh program on the host. `NOT ON WI-FI` means that the
+  speaker answered while its radio was on no network, `SIGNAL UNKNOWN` that no check of the day named
+  a signal.
+  `NOT MEASURED` is a speaker that is on the network cable, excluded, or
   gone from AfterTouch's device list. It stands last, with the day of its last sample, until that
   sample is older than the report's days, and never causes the mail: nothing to do, unless the
   speaker should be on Wi-Fi. The report names the day it is about: after an outage, a report sent

@@ -12,7 +12,7 @@ import json
 import logging
 import smtplib
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from email import policy
 from email.parser import BytesParser
 from typing import IO, TYPE_CHECKING, Any
@@ -453,7 +453,8 @@ def test_a_quiet_day_one_notifier_wants_anyway_goes_to_that_one_only(home_site: 
 def _all_day(*trouble: Reading) -> list[Reading]:
     """A good sample every minute of yesterday, a day longer on both sides for the zone, with ``trouble`` in it."""
     readings = [reading(_utc(YESTERDAY, 8)), *trouble]
-    return list(filled(readings, last=TODAY, days=3))
+    # A day more after today: these days are Vienna's, and today's report covers the host's.
+    return list(filled(readings, last=TODAY + timedelta(days=1), days=4))
 
 
 def test_the_report_neither_waits_for_the_message_an_hour_before_it_nor_holds_the_next_one(

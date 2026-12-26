@@ -59,6 +59,7 @@ def _config(**changed: Any) -> WifiReportConfig:
         "days": 2,
         "interval_s": 60,
         "limits": SignalLimits(),
+        "unknown_minutes": 120,
     }
     return WifiReportConfig(**{**fields, **changed})
 
@@ -103,6 +104,13 @@ def test_each_speaker_is_read_over_the_window_and_the_samples_that_tell_its_inte
 def test_a_speaker_without_a_sample_in_the_days_is_left_out() -> None:
     samples = StoredSamples({SPEAKER: [reading(at("08:00"))], OTHER: [reading(at("08:00", date(2026, 11, 20)))]})
     assert [speaker.device_id for speaker in _built(samples).speakers] == [SPEAKER]
+
+
+@pytest.mark.parametrize(("limit", "too_much"), [(30, True), (31, False)])
+def test_the_configured_limit_of_unknown_minutes_judges_the_day(limit: int, *, too_much: bool) -> None:
+    samples = StoredSamples({SPEAKER: [reading(at("00:00") + 60 * minute) for minute in range(30, 1440)]})
+    [speaker] = _built(samples, days=1, unknown_minutes=limit).speakers
+    assert speaker.last_day.too_unknown is too_much
 
 
 def test_a_name_set_by_hand_wins_and_only_the_other_radios_are_looked_up() -> None:

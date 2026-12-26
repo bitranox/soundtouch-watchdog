@@ -25,7 +25,12 @@ from soundtouch_watchdog.domain.wifi_report_message import with_wifi_report
 def main(database: str, last: str, days: str) -> None:
     """Build, compose and render, then print the three figures."""
     config = WifiReportConfig(
-        site="home", due=ReportTime(clock_time(7), UTC), days=int(days), interval_s=60, limits=SignalLimits()
+        site="home",
+        due=ReportTime(clock_time(7), UTC),
+        days=int(days),
+        interval_s=60,
+        limits=SignalLimits(),
+        unknown_minutes=120,
     )
     ports = WifiReportPorts(open_samples=lambda: WatchdogDb.open(Path(database), read_only=True), names=None)
     started = time.perf_counter()

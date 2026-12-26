@@ -65,7 +65,7 @@ from soundtouch_watchdog.domain.routing import MessageRouting, NotifierSwitches
 from soundtouch_watchdog.domain.text import exception_text, is_control_character, strip_control_characters
 from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
 from soundtouch_watchdog.domain.wifi import HOUR_S
-from soundtouch_watchdog.domain.wifi_report import SignalLimits
+from soundtouch_watchdog.domain.wifi_report import LONG_UNKNOWN_MIN, UNKNOWN_TROUBLE_MIN, SignalLimits
 from soundtouch_watchdog.domain.wifi_report_due import ReportTime
 
 from .text_fields import text_only
@@ -648,7 +648,9 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
     counts back from now and the report from the last midnight, so with the two equal the oldest day
     would already have lost its first hours. ``good_dbm``, ``fair_dbm`` and ``weak_dbm`` are the
     weakest reading of each level (a weaker one is "very weak"), refused unless they fall in that
-    order. ``access_points`` names an access point by its radio address (the BSSID, six hex pairs);
+    order. ``report_unknown_minutes`` is how much of a day may be unknown before that is its trouble; it
+    starts where the report begins to name those minutes and ends at half a day, past which a day is
+    always in trouble. ``access_points`` names an access point by its radio address (the BSSID, six hex pairs);
     a name written there wins over the one from the name service, which ``access_point_dns`` turns off.
 
     Examples:
@@ -672,6 +674,7 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
     good_dbm: int = Field(default=-65, ge=-110, le=0)
     fair_dbm: int = Field(default=-70, ge=-110, le=0)
     weak_dbm: int = Field(default=-76, ge=-110, le=0)
+    report_unknown_minutes: int = Field(default=UNKNOWN_TROUBLE_MIN, ge=LONG_UNKNOWN_MIN, le=720)
     access_point_dns: bool = True
     access_points: dict[str, str] = Field(default_factory=dict, max_length=_ACCESS_POINTS_MOST)
 
@@ -1866,6 +1869,7 @@ def wifi_report_config(settings: WatchdogSettings) -> WifiReportConfig:
         days=wifi.report_days,
         interval_s=wifi.sample_interval_s,
         limits=SignalLimits(good=wifi.good_dbm, fair=wifi.fair_dbm, weak=wifi.weak_dbm),
+        unknown_minutes=wifi.report_unknown_minutes,
         access_points=wifi.access_points,
     )
 
