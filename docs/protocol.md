@@ -112,7 +112,7 @@ The site as the last completed pass left it. The answer does not start a pass.
 | `failing`             | `count` passes failed in a row since `since_at`; `null` while none has                                 |
 | `findings`            | the faults that stand, at most 50                                                                      |
 | `finding_count`       | all of them                                                                                            |
-| `speakers`            | every speaker once, by name; one listed at two addresses is told at the one it answers at              |
+| `speakers`            | one entry for each `device_id`, by name                                                                |
 | `service`             | the AfterTouch service                                                                                 |
 | `messages`            | whether the owner is told of anything                                                                  |
 | `repairs_stopped`     | why automatic repair is off (`reason`) and `since_at`; `null` while it is not                          |
@@ -158,6 +158,10 @@ Each of `speakers`:
 | `last_good_at`   | when it was last seen healthy                                                                                   |
 | `repairs`        | the repairs still on record, newest first: `kind` of fault, `started_at` and `result`, see [Repairs](#repairs)  |
 
+A speaker the service lists at two addresses is told at the one it answers at. It is `reachable` then,
+while the fault `unreachable` for the other address stands. A silent speaker the service lists by its
+address only can be there twice: once by that address and once by its id.
+
 On record are the speaker's last clock repair, its last press of the power key, and the last repair
 of buttons in its account when that was on this speaker. A later repair of buttons on another
 speaker of the account takes its place, so a missing entry does not say that nothing was repaired.
@@ -166,8 +170,9 @@ speaker of the account takes its place, so a missing entry does not say that not
 answer, `changed` its latest version change (`old`, `new`, `changed_at`), and `unreadable_entries`
 the number of entries in its device list that name no address, `null` while it is `down`.
 
-`messages`: `silent` when no notifier is sent anything, `not_sent` the kinds of fault no notifier is
-sent, and `failing` the notifiers (`name`) whose last deliveries failed, `failures` in a row.
+`messages`: `silent` when no notifier is sent anything, `not_sent` the kinds of fault that would alert
+and that no notifier is sent, and `failing` the notifiers (`name`) whose last deliveries failed,
+`failures` in a row. Without any notifier `silent` is `true` and `not_sent` is empty.
 
 ## `wifi_now`
 
