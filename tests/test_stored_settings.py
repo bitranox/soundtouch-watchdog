@@ -9,6 +9,7 @@ import pytest
 from soundtouch_watchdog.adapters.config.stored_settings import (
     configured_values,
     live_settings,
+    run_settings,
     unheard_repairs,
     with_changes,
 )
@@ -99,6 +100,22 @@ def test_a_repair_nobody_would_hear_of_pauses_and_the_others_go_on() -> None:
     live = live_settings(settings, {"messages.email.muted_kinds": ("short",)}, notifiers=("email",))
     assert live.paused_repairs == (FindingKind.SHORT,)
     assert live.settings.repair.kinds == (FindingKind.CLOCK_RESET, FindingKind.ACCOUNT_SHORT, FindingKind.WEDGED)
+
+
+@pytest.mark.os_agnostic
+def test_the_short_repair_pauses_with_the_account_repair_it_needs() -> None:
+    settings = load_watchdog_settings(_repairing(), resolve=lambda _host: ())
+    live = live_settings(settings, {"messages.email.muted_kinds": ("account-short",)}, notifiers=("email",))
+    assert live.paused_repairs == (FindingKind.ACCOUNT_SHORT, FindingKind.SHORT)
+    assert live.settings.repair.kinds == (FindingKind.CLOCK_RESET, FindingKind.WEDGED)
+    told = run_settings(live, notifiers=("email",))
+    assert told.paused_repairs == live.paused_repairs
+    assert [kind for kind, _mode in live.settings.repair.repair_modes] == [FindingKind.CLOCK_RESET, FindingKind.WEDGED]
+
+    accounts = ["clock-reset", "account-short"]
+    alone = load_watchdog_settings(_repairing(kinds=accounts), resolve=lambda _host: ())
+    live = live_settings(alone, {"messages.email.muted_kinds": ("account-short",)}, notifiers=("email",))
+    assert live.paused_repairs == (FindingKind.ACCOUNT_SHORT,)
 
 
 @pytest.mark.os_agnostic

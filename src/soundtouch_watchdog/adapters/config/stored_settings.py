@@ -35,7 +35,8 @@ class LiveSettings:
     Attributes:
         settings: The configuration with the stored changes, and without the paused repairs.
         paused_repairs: The kinds the configuration has repaired and nobody would hear of now
-            (:func:`unheard_repairs`); they are not repaired until somebody would.
+            (:func:`unheard_repairs`), and ``short`` with ``account-short``; they are not repaired
+            until somebody would.
     """
 
     settings: WatchdogSettings
@@ -85,12 +86,20 @@ def live_settings(
         notifiers: The names of the configured notifiers.
     """
     changed = with_changes(settings, changes)
-    paused = unheard_repairs(changed, notifiers=notifiers)
+    paused = _paused(changed, notifiers=notifiers)
     if not paused:
         return LiveSettings(settings=changed)
     kinds = tuple(kind for kind in changed.repair.kinds if kind not in paused)
     repair = changed.repair.model_copy(update={"kinds": kinds})
     return LiveSettings(settings=changed.model_copy(update={"repair": repair}), paused_repairs=paused)
+
+
+def _paused(settings: WatchdogSettings, *, notifiers: Collection[str]) -> tuple[FindingKind, ...]:
+    unheard = unheard_repairs(settings, notifiers=notifiers)
+    # The short repair is a step of the account repair, so it stands still with it.
+    with_it = FindingKind.ACCOUNT_SHORT in unheard and settings.repair.repairs_shorts
+    paused = {*unheard, FindingKind.SHORT} if with_it else set(unheard)
+    return tuple(sorted(paused))
 
 
 def run_settings(live: LiveSettings, *, notifiers: Collection[str]) -> RunSettings:

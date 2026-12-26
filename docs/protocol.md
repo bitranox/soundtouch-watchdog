@@ -113,23 +113,23 @@ request's field that is wrong or is `null`, `versions` lists the versions this w
 
 The site as the last completed pass left it. The answer does not start a pass.
 
-| Field                  | Value                                                                                                                                                            |
-|------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `watchdog_version`     | the program's version                                                                                                                                            |
-| `site`                 | the site's name from the settings                                                                                                                                |
-| `last_pass`            | `kind` (see [Passes](#passes)), `started_at`, `completed_at`                                                                                                     |
-| `site_pass_s`          | seconds from the start of one regular pass to the next: a `completed_at` older than twice that is late                                                           |
-| `failing`              | `count` passes failed in a row since `since_at`; `null` while none has                                                                                           |
-| `findings`             | the faults that stand, at most 50                                                                                                                                |
-| `finding_count`        | all of them                                                                                                                                                      |
-| `speakers`             | one entry for each `device_id`, by name                                                                                                                          |
-| `service`              | the AfterTouch service                                                                                                                                           |
-| `messages`             | whether the owner is told of anything                                                                                                                            |
-| `repairs_stopped`      | why the repairs of buttons and by the power key are stopped (`reason`), and `since_at`; `null` while they are not                                                |
-| `repairs_paused`       | the kinds of fault the watchdog is set to repair and does not, since a changed setting leaves no notifier that is sent both the alert and the reports of repairs |
-| `state_replaced_at`    | a damaged state file was found and replaced then, and no message told it yet                                                                                     |
-| `samples_replaced_at`  | the same for the Wi-Fi samples                                                                                                                                   |
-| `settings_replaced_at` | the same for the settings changed at run time; the configuration holds since                                                                                     |
+| Field                  | Value                                                                                                                                                                                                 |
+|------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `watchdog_version`     | the program's version                                                                                                                                                                                 |
+| `site`                 | the site's name from the settings                                                                                                                                                                     |
+| `last_pass`            | `kind` (see [Passes](#passes)), `started_at`, `completed_at`                                                                                                                                          |
+| `site_pass_s`          | seconds from the start of one regular pass to the next: a `completed_at` older than twice that is late                                                                                                |
+| `failing`              | `count` passes failed in a row since `since_at`; `null` while none has                                                                                                                                |
+| `findings`             | the faults that stand, at most 50                                                                                                                                                                     |
+| `finding_count`        | all of them                                                                                                                                                                                           |
+| `speakers`             | one entry for each `device_id`, by name                                                                                                                                                               |
+| `service`              | the AfterTouch service                                                                                                                                                                                |
+| `messages`             | whether the owner is told of anything                                                                                                                                                                 |
+| `repairs_stopped`      | why the repairs of buttons and by the power key are stopped (`reason`), and `since_at`; `null` while they are not                                                                                     |
+| `repairs_paused`       | the kinds of fault the watchdog is set to repair and does not, since a changed setting leaves no notifier that is sent both the alert and the reports of repairs; `short` pauses with `account_short` |
+| `state_replaced_at`    | a damaged state file was found and replaced then, and no message told it yet                                                                                                                          |
+| `samples_replaced_at`  | the same for the Wi-Fi samples                                                                                                                                                                        |
+| `settings_replaced_at` | the same for the settings changed at run time; the configuration holds since                                                                                                                          |
 
 When more than 50 faults stand, the site and each speaker take turns: the first fault of each kind
 that is the site's own, then the first of each speaker, then the second of each, and so on. In
@@ -279,7 +279,8 @@ A change wins over the configuration files until it is reset, across restarts an
 files themselves stay as they are.
 
 A change that is stored can still pause a repair: the watchdog repairs a kind of fault by itself only
-while one notifier is sent both the alert for it and the reports of repairs.
+while one notifier is sent both the alert for it and the reports of repairs. `short` is repaired as
+part of `account_short`, so it pauses with it.
 
 ## `set_setting` and `reset_setting`
 

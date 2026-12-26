@@ -11,6 +11,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..domain.findings import FindingKind
 from ..domain.text import describe_exception
 from .settings_store import SettingsProblem, StoredSettings
 
@@ -18,7 +19,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from ..domain.changeable import SettingValue
-    from ..domain.findings import FindingKind
     from ..domain.wifi_report_due import ReportTime
     from .serve import ServeConfig
     from .settings_store import ReplacedFile, SettingsStore
@@ -171,9 +171,11 @@ class SettingsFeed:
 
     def _log_paused(self, paused: tuple[FindingKind, ...]) -> None:
         if paused:
+            both = {FindingKind.ACCOUNT_SHORT, FindingKind.SHORT} <= set(paused)
             logger.warning(
-                "repair pauses for %s: no one notifier carries both its alert and the repair reports",
+                "repair pauses for %s: no one notifier carries both its alert and the repair reports%s",
                 ", ".join(paused),
+                " (short is repaired only together with account-short)" if both else "",
                 extra={"repair_paused": [kind.value for kind in paused]},
             )
         elif self._paused:
