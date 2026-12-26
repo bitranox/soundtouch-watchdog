@@ -11,11 +11,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
+from soundtouch_watchdog.application.settings_feed import RunSettings
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, SettingValue, checked_value
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.message_part import MessageLevel, MessagePart
 
-from .watchdog import message_routing
+from .watchdog import message_routing, serve_config, wifi_report_config
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
 
     from .watchdog import WatchdogSettings
 
-__all__ = ["LiveSettings", "configured_values", "live_settings", "unheard_repairs", "with_changes"]
+__all__ = ["LiveSettings", "configured_values", "live_settings", "run_settings", "unheard_repairs", "with_changes"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -90,6 +91,20 @@ def live_settings(
     kinds = tuple(kind for kind in changed.repair.kinds if kind not in paused)
     repair = changed.repair.model_copy(update={"kinds": kinds})
     return LiveSettings(settings=changed.model_copy(update={"repair": repair}), paused_repairs=paused)
+
+
+def run_settings(live: LiveSettings, *, notifiers: Collection[str]) -> RunSettings:
+    """What ``serve``'s loop takes from ``live``.
+
+    Args:
+        live: The configuration with the stored changes.
+        notifiers: The names of the configured notifiers.
+    """
+    return RunSettings(
+        config=serve_config(live.settings, notifiers=notifiers),
+        report_time=wifi_report_config(live.settings).due,
+        paused_repairs=live.paused_repairs,
+    )
 
 
 def unheard_repairs(settings: WatchdogSettings, *, notifiers: Collection[str]) -> tuple[FindingKind, ...]:

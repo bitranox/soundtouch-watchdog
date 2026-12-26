@@ -380,6 +380,8 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
     account_repairs: AccountRepairsDoc = _NO_ACCOUNT_REPAIRS
     # A file saved before the Wi-Fi sample database was checked has none: none was moved aside.
     db_corrupt_notice: CorruptNoticeDoc | None = None
+    # A file saved before settings could be changed at run time has none: none was moved aside.
+    settings_corrupt_notice: CorruptNoticeDoc | None = None
     # A file saved before the start message had a floor of its own has none: every start floor is open.
     start_floors: dict[str, MessageFloorDoc] = Field(default_factory=lambda: {})
     # A file saved before the daily Wi-Fi report existed has none: no day was settled.
@@ -389,6 +391,7 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
         """The JSON object the state file holds for this document.
 
         ``db_corrupt_notice`` is left out while no damaged database waits to be reported,
+        ``settings_corrupt_notice`` while no damaged settings file does,
         ``start_floors`` while no notifier was sent or held a start message, ``wifi_reported_day``
         while no pass ever ran with Wi-Fi sampling on,
         ``account_repairs`` while it holds nothing, its ``wedges`` while no speaker was pressed,
@@ -412,6 +415,8 @@ class StateDocument(_Stored, frozen=True, extra="forbid"):
             ['baselines', 'clock_repairs', 'corrupt_notice']
         """
         left_out: dict[str, Any] = {"db_corrupt_notice": True} if self.db_corrupt_notice is None else {}
+        if self.settings_corrupt_notice is None:
+            left_out["settings_corrupt_notice"] = True
         if not self.start_floors:
             left_out["start_floors"] = True
         if self.wifi_reported_day is None:
@@ -506,6 +511,7 @@ def document_of(state: StoredState) -> StateDocument:
         message_floors={name: _floor_doc(floor) for name, floor in state.message_floors.items()},
         account_repairs=_account_repairs_doc(state.account_repairs),
         db_corrupt_notice=_notice_doc(state.db_corrupt_notice),
+        settings_corrupt_notice=_notice_doc(state.settings_corrupt_notice),
         start_floors={name: _floor_doc(floor) for name, floor in state.start_floors.items()},
         wifi_reported_day=state.wifi_reported_day,
     )
@@ -545,6 +551,7 @@ def state_of(document: StateDocument) -> StoredState:
         start_floors={name: _floor(doc) for name, doc in document.start_floors.items()},
         account_repairs=_account_repairs(document.account_repairs),
         db_corrupt_notice=_notice(document.db_corrupt_notice),
+        settings_corrupt_notice=_notice(document.settings_corrupt_notice),
         wifi_reported_day=document.wifi_reported_day,
     )
 

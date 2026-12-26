@@ -28,6 +28,7 @@ from ..adapters.config.display import display_config
 
 # Configuration services
 from ..adapters.config.loader import get_config, get_default_config_path
+from ..adapters.config.stored_settings import live_settings, run_settings
 from ..adapters.config.watchdog import (
     NameLookupUnavailableError,
     load_watchdog_settings,
@@ -59,6 +60,7 @@ from ..adapters.speaker.ssh import SpeakerShell
 from ..adapters.speaker.ssh_clock import SshClockSetter
 from ..adapters.speaker.wifi_probe import WifiProbe
 from ..adapters.state import check_serve_instance, probe_state_access, serve_instance_lock, state_store_opener
+from ..adapters.state.settings_file import SettingsFile
 from ..adapters.store.sqlite import DB_FILE_NAME, PerCallWifiSet, WatchdogDb, set_aside_if_damaged
 from ..adapters.systemd import production_install_ports
 from ..adapters.user_name import this_user
@@ -71,6 +73,7 @@ from ..application.repair_command import RepairCommandConfig, run_repair_command
 from ..application.repair_reset import ResetConfig, run_repair_reset
 from ..application.sampler import Sampler, SamplerConfig, SamplerPorts
 from ..application.serve import ServeLoop, ServePorts, ServeSeams
+from ..application.settings_feed import SettingsFeed
 from ..application.wifi_report import WifiReporter, WifiReportPorts, build_report
 from ..application.wifi_view import WifiView, WifiViewConfig
 
@@ -611,6 +614,11 @@ def serve_loop_builder(
         wifi = _wifi_ports(settings, state_dir=store.path.parent, speaker_shell=shell, clock=clock, makers=made)
         board = StatusBoard()
         listener = made.status_listener(settings, board=board, db_path=store.path.parent / DB_FILE_NAME, clock=clock)
+        names = [notifier.name for notifier in notifiers]
+        feed = SettingsFeed(
+            SettingsFile(store.path, clock=clock),
+            lambda changes: run_settings(live_settings(settings, changes, notifiers=names), notifiers=names),
+        )
         ports = ServePorts(
             open_site=lambda: open_site(settings),
             store=store,
@@ -629,10 +637,9 @@ def serve_loop_builder(
             wifi_report=wifi.wifi_report,
             board=None if listener is None else board,
             listener=listener,
+            settings=feed,
         )
-        return ServeLoop(
-            ports, serve_config(settings, notifiers=[n.name for n in notifiers]), seams=ServeSeams(deadline=deadline)
-        )
+        return ServeLoop(ports, serve_config(settings, notifiers=names), seams=ServeSeams(deadline=deadline))
 
     return build_serve_loop
 

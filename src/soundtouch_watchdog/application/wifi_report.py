@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -269,6 +269,14 @@ class WifiReporter:
     def budget_s(self) -> float:
         """The longest one report can take: its read and the look-up of its access points."""
         return READ_BUDGET_S + (0.0 if self._ports.names is None else self._ports.names.budget_s)
+
+    def reschedule(self, due: ReportTime) -> None:
+        """Take another time of day for the report from now on; a day already settled stays settled.
+
+        Args:
+            due: When each day's report is due.
+        """
+        self._config = replace(self._config, due=due)
 
     def due(self, settled: date | None, *, now: int) -> ReportDue:
         """What is owed at ``now``.

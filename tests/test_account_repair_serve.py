@@ -44,7 +44,7 @@ from soundtouch_watchdog.adapters.memory.account_fixtures import (
 from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTimers, SimulatedKill, SpyNotifier
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite
 from soundtouch_watchdog.adapters.site_access import site_opener
-from soundtouch_watchdog.adapters.state import FileStateStore, state_store_opener
+from soundtouch_watchdog.adapters.state import FileStateStore, SettingsFile, state_store_opener
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
 from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
 from soundtouch_watchdog.composition import ServeMakers, serve_loop_builder, writer_for
@@ -362,6 +362,40 @@ def test_the_loop_serve_builds_sleeps_the_settle_out_though_a_stop_came_in_it(tm
     assert time.monotonic() - started >= 1.0
     assert rig.site.adopted == [(TARGET.ip, 3)]
     assert rig.record().result is RepairResult.NOT_VERIFIED
+
+
+def test_a_repair_nobody_would_hear_of_pauses_while_serve_runs_and_goes_on_after_the_reset(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    settings = rig.settings.model_copy(update={"repair": rig.settings.repair.model_copy(update={"settle_s": 0})})
+    rig.site.adopt(TARGET.ip, then={TARGET.ip: WHOLE, PEER.ip: WHOLE})
+    transport = rig.site.transport()
+    opener = site_opener(transport=transport, clock=rig.clock)
+    changes = SettingsFile(rig.store().path, clock=rig.clock)
+
+    def silence(now: int) -> None:
+        # Inside the first pass, long after the loop was built.
+        if now == T0:
+            changes.change("messages.ntfy.repairs", "never")
+
+    rig.events.append(silence)
+
+    def open_site(settings: WatchdogSettings) -> AbstractContextManager[SiteAccess]:
+        for event in rig.events:
+            event(rig.clock.now())
+        return opener(settings)
+
+    build = serve_loop_builder(
+        open_site=open_site,
+        open_state_store=state_store_opener(clock=rig.clock),
+        clock=rig.clock,
+        deadline=ProcessDeadline(timers=rig.timers, exit_process=rig.exits.append, monotonic=rig.clock.monotonic),
+        makers=ServeMakers(repair_writer=lambda chosen: writer_for(chosen, transport=transport)),
+    )
+    build(settings, notifiers=[SpyNotifier("ntfy")]).run(ClockedStop(rig.clock, waits=5))
+    assert rig.site.adopted == []
+    changes.change("messages.ntfy.repairs", None)
+    build(settings, notifiers=[SpyNotifier("ntfy")]).run(ClockedStop(rig.clock, waits=2))
+    assert rig.site.adopted == [(TARGET.ip, 3)]
 
 
 # --- one repair per pass --------------------------------------------------------------------------

@@ -199,6 +199,7 @@ def _rich_state() -> StoredState:
         failing_passes=FailingPasses(consecutive=2, since=1500, reported=1500),
         corrupt_notice=CorruptNotice(moved_to=Path("/state/state.json.corrupt-1700"), found_at=1700),
         db_corrupt_notice=CorruptNotice(moved_to=Path("/state/watchdog.sqlite.corrupt-1750"), found_at=1750),
+        settings_corrupt_notice=CorruptNotice(moved_to=Path("/state/settings.json.corrupt-1760"), found_at=1760),
         first_pass_summary=FirstPassSummary(due_since=1200),
         notifier_health=NotifierHealth(
             streaks={"ntfy": NotifierStreak(failures=2, last_reason="the ntfy server answered HTTP 503")}
@@ -566,13 +567,14 @@ _PREVIOUS_BUILD_KEYS = frozenset(
 
 @pytest.mark.parametrize(
     "state",
-    # No damaged database waits and no Wi-Fi report was settled: their keys are written only then.
+    # No damaged database or settings file waits and no Wi-Fi report was settled: their keys are written only then.
     [
         StoredState.fresh(),
         replace(
             _rich_state(),
             account_repairs=AccountRepairs.empty(),
             db_corrupt_notice=None,
+            settings_corrupt_notice=None,
             start_floors={},
             wifi_reported_day=None,
         ),

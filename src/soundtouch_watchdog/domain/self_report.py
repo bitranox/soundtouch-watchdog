@@ -47,6 +47,7 @@ __all__ = [
 
 _CORRUPT_SUBJECT = "the state file was corrupt"
 _DB_CORRUPT_SUBJECT = "the Wi-Fi sample database was corrupt"
+_SETTINGS_CORRUPT_SUBJECT = "the changed settings were corrupt"
 _RECOVERED_SUBJECT = "passes complete again"
 
 
@@ -79,6 +80,7 @@ class Start:
             while repair is off.
         db_corrupt: A damaged Wi-Fi sample database moved aside that no delivered message has
             reported yet.
+        settings_corrupt: The same for a damaged file with the settings changed at run time.
     """
 
     started_at: int
@@ -88,6 +90,7 @@ class Start:
     repair_latch: str = ""
     repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
     db_corrupt: CorruptReport | None = None
+    settings_corrupt: CorruptReport | None = None
 
     def troubled(self, *, outage_s: int) -> bool:
         """Whether the start tells of something wrong: lost data, an unreadable state or a long gap.
@@ -108,9 +111,14 @@ class Start:
             >>> [replace(first, last_pass_at=at).troubled(outage_s=3600) for at in (9001, 9000, 5400, 5399)]
             [True, False, False, True]
         """
-        if self.corrupt is not None or self.db_corrupt is not None or not self.state_read:
+        if self.damage.troubled or not self.state_read:
             return True
         return self.gap_s is not None and not 0 <= self.gap_s <= outage_s
+
+    @property
+    def damage(self) -> SelfNotes:
+        """What this start owes about damaged files, every one of them."""
+        return SelfNotes(corrupt=self.corrupt, db_corrupt=self.db_corrupt, settings_corrupt=self.settings_corrupt)
 
     @property
     def gap_s(self) -> int | None:
@@ -128,12 +136,14 @@ class SelfNotes:
         failed_in_a_row: How long that streak was; 0 when it is not known.
         db_corrupt: A damaged Wi-Fi sample database moved aside that no delivered message has
             reported yet.
+        settings_corrupt: The same for a damaged file with the settings changed at run time.
     """
 
     corrupt: CorruptReport | None = None
     recovered: bool = False
     failed_in_a_row: int = 0
     db_corrupt: CorruptReport | None = None
+    settings_corrupt: CorruptReport | None = None
 
     @property
     def empty(self) -> bool:
@@ -142,8 +152,8 @@ class SelfNotes:
 
     @property
     def troubled(self) -> bool:
-        """A corrupt state file or a damaged database is owed: what makes a note urgent."""
-        return self.corrupt is not None or self.db_corrupt is not None
+        """A damaged file is owed: what makes a note urgent."""
+        return any(each is not None for each in (self.corrupt, self.db_corrupt, self.settings_corrupt))
 
 
 def compose_start(start: Start, *, site: str, tz: tzinfo | None, report_corrupt: bool = True) -> Message:
@@ -175,7 +185,7 @@ def compose_start(start: Start, *, site: str, tz: tzinfo | None, report_corrupt:
     lines = [_gap_line(start, tz)]
     parts = ["started"]
     switches = {MessagePart.START}
-    reported = SelfNotes(corrupt=start.corrupt, db_corrupt=start.db_corrupt) if report_corrupt else SelfNotes()
+    reported = start.damage if report_corrupt else SelfNotes()
     _add_corrupt(reported, tz=tz, lines=lines, parts=parts, switches=switches)
     if start.repair_modes:
         # Each kind's own dry run decides whether it writes: the owner reads here which ones do.
@@ -306,13 +316,16 @@ def _gap_line(start: Start, tz: tzinfo | None) -> str:
 def _add_corrupt(
     notes: SelfNotes, *, tz: tzinfo | None, lines: list[str], parts: list[str], switches: set[MessagePart]
 ) -> None:
-    # The state file first, then the database: each in its own words, both under corrupt_state.
+    # The state file first, then the database, then the settings: each in its own words, all under corrupt_state.
     if notes.corrupt is not None:
         lines.append(_corrupt_line(notes.corrupt, tz))
         parts.append(_CORRUPT_SUBJECT)
     if notes.db_corrupt is not None:
         lines.append(_db_corrupt_line(notes.db_corrupt, tz))
         parts.append(_DB_CORRUPT_SUBJECT)
+    if notes.settings_corrupt is not None:
+        lines.append(_settings_corrupt_line(notes.settings_corrupt, tz))
+        parts.append(_SETTINGS_CORRUPT_SUBJECT)
     if notes.troubled:
         switches.add(MessagePart.CORRUPT_STATE)
 
@@ -322,6 +335,14 @@ def _db_corrupt_line(corrupt: CorruptReport, tz: tzinfo | None) -> str:
         f"The Wi-Fi sample database was corrupt and was moved aside to {clean_field(corrupt.moved_to)} at "
         f"{shown_at(corrupt.found_at, tz)}, with its -wal and -shm files; a new database was started, so the "
         "Wi-Fi samples taken before then are not in it."
+    )
+
+
+def _settings_corrupt_line(corrupt: CorruptReport, tz: tzinfo | None) -> str:
+    return (
+        f"The file with the settings changed at run time was corrupt and was moved aside to "
+        f"{clean_field(corrupt.moved_to)} at {shown_at(corrupt.found_at, tz)}; the settings in the "
+        "configuration hold again, so make your changes once more."
     )
 
 

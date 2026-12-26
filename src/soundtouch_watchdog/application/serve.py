@@ -122,6 +122,11 @@ The watchdog tells its owner it lives (C1 decision 2, plan decisions 7 to 9):
 * A message that reached some of a notifier's recipients (:class:`~..domain.notify.Reached`) is
   taken by that notifier like one that reached all: everything in it is settled, and the log says
   how many have it.
+* The settings changed while it runs (:attr:`ServePorts.settings`) are taken up before the start
+  message and before each pass, never inside one: the routing, the alert policy and the repairs
+  are swapped together (:mod:`.settings_feed`). A notifier that hears nothing any more loses its
+  failure streak, since no delivery is left to end it. A damaged file is told of like a corrupt
+  state file.
 * The daily Wi-Fi report (:mod:`.wifi_report`) is settled by a notifier that took it. An error while the
   report is built or composed leaves the pass's message as it was; when the tries have failed for an
   hour, a note with the reason goes in the report's place, once for each day's report, and settles
@@ -259,6 +264,7 @@ if TYPE_CHECKING:
         WifiSetStore,
     )
     from .sampler import Sampler
+    from .settings_feed import SettingsFeed
     from .site import SiteAccess
     from .state import StoredState
     from .watch_pass import PassConfig, PassOutcome
@@ -391,6 +397,8 @@ class ServePorts:
             Wi-Fi sampling is off, and then none is owed and the state keeps no day of one.
         board: Where the loop puts what each pass left, for other threads to read
             (:mod:`.live_status`); ``None`` while nobody reads it.
+        settings: What was changed at run time, asked before the start message and before each
+            pass; ``None`` for a loop that runs on its first configuration alone.
         listener: Answers other programs on this host from that board, from the start message to
             the end of the loop; ``None`` while the settings leave none. One that cannot open is a
             warning: the watching does not depend on it.
@@ -413,6 +421,7 @@ class ServePorts:
     wifi_report: WifiReporter | None = None
     board: StatusBoard | None = None
     listener: StatusListener | None = None
+    settings: SettingsFeed | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -780,6 +789,8 @@ class ServeLoop:
         if ports.wifi_report is not None:
             # Built once the pass is over, so it is paid for out of the same extension.
             self._delivery_s += ports.wifi_report.budget_s
+        # A damaged settings file moved aside that the state does not hold yet.
+        self._settings_notice: CorruptNotice | None = None
         self._schedule = _Schedule(site_pass_s=config.site_pass_s, station_pass_s=config.station_pass_s)
         self._failing = FailingPasses()
         # Each notifier's two hourly floors: loaded at start, then decided here and written whole
@@ -851,6 +862,7 @@ class ServeLoop:
         """
         instance = self._ports.instance
         with contextlib.nullcontext() if instance is None else instance():
+            self._take_up_settings()
             # Only now, past the last refusal at its start (another serve, a state directory it
             # cannot set up), has serve started. Each repair kind's mode goes into the line's text:
             # the console and dump formats show the message, never a structured extra.
@@ -938,6 +950,45 @@ class ServeLoop:
         guard = PassGuard(wait=wait, deadline=deadline, budget=self._config.budget, site=self._site)
         return guard, deadline.close
 
+    def _take_up_settings(self) -> bool:
+        # Everything a change can alter is swapped here, between passes, as one: the routing, the
+        # alert policy made from it and the repairs it pauses must never be of two minds.
+        feed = self._ports.settings
+        if feed is None:
+            return False
+        _guard, close = self._guard(self._config.budget.base_s)
+        try:
+            refreshed = feed.refresh()
+        finally:
+            close()
+        if refreshed.moved_to is not None:
+            self._settings_notice = CorruptNotice(moved_to=refreshed.moved_to, found_at=self._ports.clock.now())
+        changed = refreshed.settings
+        if changed is None:
+            return False
+        _require_routed_like_ported(self._ports, changed.config)
+        self._config = changed.config
+        self._configured = changed.config.passes.routing.heard_from()
+        if self._ports.wifi_report is not None:
+            self._ports.wifi_report.reschedule(changed.report_time)
+        return True
+
+    def _with_settings_taken_up(self, state: StoredState) -> StoredState:
+        # A notifier that hears nothing any more keeps no streak: no delivery is left to end it.
+        pruned = dataclasses.replace(
+            state, notifier_health=state.notifier_health.after({}, configured=self._configured)
+        )
+        if self._settings_notice is None:
+            return pruned
+        return dataclasses.replace(pruned, settings_corrupt_notice=self._settings_notice)
+
+    def _record_settings(self, guard: PassGuard) -> None:
+        unrecorded = self._update(self._with_settings_taken_up, guard)
+        if unrecorded is None:
+            self._settings_notice = None
+            return
+        logger.warning("what the changed settings alter in the state was not recorded: %s", unrecorded)
+
     def _start(self) -> None:
         guard, close = self._guard(self._config.budget.base_s)
         try:
@@ -956,10 +1007,10 @@ class ServeLoop:
             with guard.hold():
                 loaded = store.load()
                 opened = self._db_checked(loaded)
-                pruned = opened.notifier_health.after({}, configured=self._configured)
-                opened = dataclasses.replace(opened, notifier_health=pruned)
+                opened = self._with_settings_taken_up(opened)
                 if opened != loaded:
                     store.save(opened)
+                self._settings_notice = None
                 self._failing = loaded.failing_passes.live(last_pass_at=loaded.watch.last_pass_at)
                 self._floors = Floors(messages=loaded.message_floors, starts=loaded.start_floors)
                 self._site = self._known_site(loaded)
@@ -979,7 +1030,7 @@ class ServeLoop:
         return _Opening(
             read=True,
             last_pass_at=loaded.watch.last_pass_at,
-            notices=CorruptNotices(state_file=loaded.corrupt_notice, database=opened.db_corrupt_notice),
+            notices=opened.pending_notices,
             latch=loaded.account_repairs.latch,
         )
 
@@ -1028,6 +1079,7 @@ class ServeLoop:
             state_read=opening.read,
             corrupt=_report(opening.notices.state_file),
             db_corrupt=_report(opening.notices.database),
+            settings_corrupt=_report(opening.notices.settings),
             repair_latch=""
             if opening.latch is None
             else latch_line(opening.latch, tz=passes.tz, words=passes.latch_words),
@@ -1070,6 +1122,7 @@ class ServeLoop:
         for notice, lost, extra_key in (
             (carried.notices.state_file, "the state file", "corrupt_moved_to"),
             (carried.notices.database, "the Wi-Fi sample database", "db_corrupt_moved_to"),
+            (carried.notices.settings, "the file with the changed settings", "settings_corrupt_moved_to"),
         ):
             if notice is None:
                 continue
@@ -1142,9 +1195,12 @@ class ServeLoop:
         guard.working()
 
     def _tick(self, kind: PassKind, *, started: int) -> None:
+        settings_changed = self._take_up_settings()
         guard, close = self._guard(self._config.budget.base_s)
         self._recorded = None
         try:
+            if settings_changed or self._settings_notice is not None:
+                self._record_settings(guard)
             outcome = self._pass(kind, guard)
             self._deliver(outcome, guard)
         except StateLockWaitStoppedError:
@@ -1453,6 +1509,7 @@ class ServeLoop:
             recovered=carried.recovery,
             failed_in_a_row=streak,
             db_corrupt=_report(carried.notices.database),
+            settings_corrupt=_report(carried.notices.settings),
         )
         passes = self._config.passes
         switches = passes.routing.by_notifier

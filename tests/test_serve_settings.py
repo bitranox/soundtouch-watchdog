@@ -1,0 +1,424 @@
+"""Settings changed at run time reach the running loop: before the start message and before each pass.
+
+The loop runs on the real state store and the real settings file in ``tmp_path``; the site and the
+notifiers are the serve doubles.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from message_levels import every_message
+
+from soundtouch_watchdog.adapters.config.stored_settings import live_settings, run_settings, with_changes
+from soundtouch_watchdog.adapters.config.watchdog import (
+    AlertSettings,
+    Intervals,
+    StateSettings,
+    WatchdogSettings,
+    load_watchdog_settings,
+    serve_config,
+    state_file,
+)
+from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTimers, ServeDoubles, SpyNotifier
+from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, ManualMonotonic
+from soundtouch_watchdog.adapters.site_access import site_opener
+from soundtouch_watchdog.adapters.state import FileStateStore, SettingsFile
+from soundtouch_watchdog.application.pass_guard import ProcessDeadline
+from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
+from soundtouch_watchdog.application.settings_feed import Refreshed, RunSettings, SettingsFeed
+from soundtouch_watchdog.application.settings_store import SettingsProblem, StoredSettings
+from soundtouch_watchdog.composition import build_testing
+from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, checked_value
+from soundtouch_watchdog.domain.errors import SettingsNotStoredError
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+    from pathlib import Path
+
+    from soundtouch_watchdog.application.state import StoredState
+    from soundtouch_watchdog.domain.changeable import SettingValue
+    from soundtouch_watchdog.domain.digest import Message
+
+NOW = 1_790_519_120
+NAMES = ("email", "ntfy")
+SETTINGS_LINE = "The file with the settings changed at run time was corrupt and was moved aside to"
+FEED_LOGGER = "soundtouch_watchdog.application.settings_feed"
+
+
+def _no_exit(code: int) -> None:
+    raise AssertionError(f"the deadline ended the process with {code}")
+
+
+@dataclass
+class Rig:
+    site: FakeSite
+    settings: WatchdogSettings
+    clock: FakeClock
+    store: FileStateStore
+    email: SpyNotifier = field(default_factory=lambda: SpyNotifier("email"))
+    ntfy: SpyNotifier = field(default_factory=lambda: SpyNotifier("ntfy"))
+
+    @property
+    def file(self) -> SettingsFile:
+        return SettingsFile(self.store.path, clock=self.clock)
+
+    def feed(self) -> SettingsFeed:
+        return SettingsFeed(
+            self.file,
+            lambda changes: run_settings(live_settings(self.settings, changes, notifiers=NAMES), notifiers=NAMES),
+        )
+
+    def run(self, *, waits: int = 0) -> None:
+        opener = site_opener(transport=self.site.transport(), clock=self.clock)
+        ports = ServePorts(
+            open_site=lambda: opener(self.settings),
+            store=self.store,
+            notifiers=(self.email, self.ntfy),
+            clock=self.clock,
+            settings=self.feed(),
+        )
+        deadline = ProcessDeadline(timers=RecordingTimers(), exit_process=_no_exit, monotonic=ManualMonotonic())
+        loop = ServeLoop(ports, serve_config(self.settings, notifiers=NAMES), seams=ServeSeams(deadline=deadline))
+        loop.run(ClockedStop(self.clock, waits=waits))
+
+    def state(self) -> StoredState:
+        with self.store.lock():
+            return self.store.load()
+
+    def save(self, change: Callable[[StoredState], StoredState]) -> None:
+        with self.store.lock():
+            self.store.save(change(self.store.load()))
+
+    def damage(self) -> None:
+        self.store.path.with_name("settings.json").write_text("{", encoding="utf-8")
+
+
+@pytest.fixture
+def rig(home_site: FakeSite, tmp_path: Path) -> Rig:
+    settings = WatchdogSettings(
+        service_url="http://192.0.2.10:8000",
+        clock_tolerance_s=30 * 86_400,
+        intervals=Intervals(site_pass_s=600, station_pass_s=86_400, pass_deadline_s=300),
+        alerts=AlertSettings(site="home", timezone="UTC", min_interval_s=0),
+        messages=every_message(),
+        state=StateSettings(directory=str(tmp_path / "state")),
+    )
+    clock = FakeClock(NOW)
+    store = FileStateStore(state_file(settings.state), clock=clock, create=True)
+    with store.lock():
+        store.load()
+    return Rig(site=home_site, settings=settings, clock=clock, store=store)
+
+
+def _started(messages: list[Message]) -> list[Message]:
+    return [message for message in messages if "started" in message.subject]
+
+
+def _no_advice(_needed: float) -> str:
+    return ""
+
+
+def _comparable(settings: RunSettings) -> RunSettings:
+    """``settings`` without the one function in them: two builds of the same values make two of it."""
+    passes = settings.config.passes
+    repair = replace(passes.account_repair, budget_advice=_no_advice)
+    return replace(settings, config=replace(settings.config, passes=replace(passes, account_repair=repair)))
+
+
+def _in_a_file(setting_id: str, value: object) -> dict[str, Any]:
+    tree: Any = value
+    for key in reversed(("watchdog", *setting_id.split("."))):
+        tree = {key: tree}
+    return tree
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize("setting_id", CHANGEABLE)
+def test_every_change_gives_the_loop_what_the_same_line_in_the_configuration_gives(setting_id: str) -> None:
+    setting = CHANGEABLE[setting_id]
+    samples: Mapping[SettingType, list[object]] = {
+        SettingType.LEVEL: list(setting.allowed),
+        SettingType.FINDING_KINDS: [[], [setting.allowed[0]] if setting.allowed else []],
+        SettingType.TIME_OF_DAY: ["06:30"],
+    }
+    for value in samples[setting.type]:
+        changes = {setting_id: checked_value(setting_id, value)}
+        changed = run_settings(live_settings(WatchdogSettings(), changes, notifiers=NAMES), notifiers=NAMES)
+        same = load_watchdog_settings(_in_a_file(setting_id, value))
+        assert _comparable(changed) == _comparable(
+            run_settings(live_settings(same, {}, notifiers=NAMES), notifiers=NAMES)
+        )
+
+
+@pytest.mark.os_agnostic
+def test_a_change_stored_before_the_start_decides_the_start_message(rig: Rig) -> None:
+    rig.file.change("messages.email.start", "never")
+    rig.run()
+    assert not _started(rig.email.sent)
+    assert _started(rig.ntfy.sent)
+
+
+@pytest.mark.os_agnostic
+def test_the_loop_serve_builds_takes_changes_up_from_the_file_beside_its_state(rig: Rig) -> None:
+    rig.file.change("messages.email.start", "never")
+    services = build_testing(site=rig.site, now=NOW, doubles=ServeDoubles())
+    services.serve_loop(rig.settings, notifiers=(rig.email, rig.ntfy)).run(ClockedStop(rig.clock, waits=0))
+    assert not _started(rig.email.sent)
+    assert _started(rig.ntfy.sent)
+
+
+@pytest.mark.os_agnostic
+def test_a_change_made_while_serve_runs_holds_from_the_next_pass_for_that_notifier_only(rig: Rig) -> None:
+    rig.run()
+    summaries = [message.subject for message in rig.email.sent if message not in _started(rig.email.sent)]
+    assert summaries, "the first pass has a message of its own to switch off"
+    rig.store.path.unlink()
+    rig.email.sent.clear()
+    rig.ntfy.sent.clear()
+    parts = ("alerts", "first_pass_summary", "recoveries")
+
+    def switch_off(_message: Message) -> None:
+        for part in parts:
+            rig.file.change(f"messages.email.{part}", "never")
+        rig.email.on_send = None
+
+    rig.email.on_send = switch_off
+    rig.run()
+    assert [message.subject for message in rig.email.sent] == [_started(rig.email.sent)[0].subject]
+    assert [message.subject for message in rig.ntfy.sent if message not in _started(rig.ntfy.sent)] == summaries
+
+
+@pytest.mark.os_agnostic
+def test_a_reset_gives_the_configured_value_back_at_the_next_look(rig: Rig) -> None:
+    feed = rig.feed()
+    rig.file.change("messages.email.start", "never")
+    assert feed.refresh().settings is not None
+    assert feed.refresh() == Refreshed()
+    rig.file.change("messages.email.start", None)
+    back = feed.refresh().settings
+    assert back is not None
+    configured = run_settings(live_settings(rig.settings, {}, notifiers=NAMES), notifiers=NAMES)
+    assert _comparable(back) == _comparable(configured)
+
+
+@pytest.mark.os_agnostic
+def test_a_notifier_switched_off_while_failing_loses_its_streak_and_starts_anew_when_it_comes_back(rig: Rig) -> None:
+    streaks = {name: NotifierStreak(failures=9, last_reason="refused") for name in NAMES}
+    levels = [setting_id for setting_id in CHANGEABLE if setting_id.startswith("messages.email.")]
+
+    def silence(_message: Message) -> None:
+        rig.save(lambda state: replace(state, notifier_health=NotifierHealth(streaks=streaks)))
+        for setting_id in levels:
+            if CHANGEABLE[setting_id].type is SettingType.LEVEL:
+                rig.file.change(setting_id, "never")
+        rig.ntfy.on_send = None
+
+    # ntfy is sent last, so this runs after both got the start message.
+    rig.ntfy.on_send = silence
+    # Refused at the start, so the start message itself does not end the streak.
+    rig.email.fails_with = "refused"
+    rig.run()
+    assert "email" not in rig.state().notifier_health.streaks
+    # Not even judged as failing: the pass read the state after the streak was gone.
+    assert not [key for key in rig.state().watch.keys if key.kind is FindingKind.NOTIFIER_FAILING]
+    rig.file.change("messages.email.start", None)
+    rig.run()
+    assert rig.state().notifier_health.streaks["email"].failures == 1
+
+
+@pytest.mark.os_agnostic
+def test_a_file_damaged_before_the_start_is_moved_aside_and_told_with_the_start_message(rig: Rig) -> None:
+    rig.damage()
+    rig.run()
+    moved = rig.store.path.with_name(f"settings.json.corrupt-{NOW}")
+    assert moved.read_text(encoding="utf-8") == "{"
+    start = _started(rig.email.sent)[0]
+    assert "the changed settings were corrupt" in start.subject
+    assert start.urgent
+    line = next(line for line in start.body.splitlines() if line.startswith(SETTINGS_LINE))
+    assert line == (
+        f"{SETTINGS_LINE} {moved} at 2026-09-27 14:25 UTC; the settings in the configuration hold again, "
+        "so make your changes once more."
+    )
+    assert rig.state().settings_corrupt_notice is None
+    assert sum(SETTINGS_LINE in message.body for message in rig.email.sent) == 1
+
+
+@pytest.mark.os_agnostic
+def test_a_file_damaged_while_serve_runs_is_told_with_the_next_pass_and_the_configuration_holds(rig: Rig) -> None:
+    rig.file.change("messages.email.first_pass_summary", "never")
+
+    def damage(_message: Message) -> None:
+        rig.damage()
+        rig.email.on_send = None
+
+    rig.email.on_send = damage
+    rig.run(waits=3)
+    assert SETTINGS_LINE not in rig.email.sent[0].body
+    assert SETTINGS_LINE in rig.email.sent[1].body
+    assert sum(SETTINGS_LINE in message.body for message in rig.email.sent) == 1
+    assert rig.state().settings_corrupt_notice is None
+
+
+@pytest.mark.os_agnostic
+def test_a_damage_notice_no_notifier_took_stays_owed_over_a_restart(rig: Rig) -> None:
+    rig.damage()
+    rig.email.fails_with = rig.ntfy.fails_with = None
+    rig.file.change("messages.ntfy.corrupt_state", "never")
+    rig.damage()
+    rig.email.fails_with = "refused"
+    # The damaged file took the change with it: both notifiers carry the notice, ntfy takes it.
+    rig.run()
+    assert rig.state().settings_corrupt_notice is None
+    quiet = every_message({"ntfy": {"corrupt_state": "never"}})
+    rig.settings = rig.settings.model_copy(update={"messages": quiet})
+    rig.damage()
+    rig.run()
+    assert rig.state().settings_corrupt_notice is not None
+    rig.email.fails_with = None
+    rig.email.sent.clear()
+    rig.run()
+    assert SETTINGS_LINE in rig.email.sent[0].body
+    assert rig.state().settings_corrupt_notice is None
+
+
+@dataclass
+class ScriptedStore:
+    """A settings store that answers as scripted, one entry a read."""
+
+    reads: list[StoredSettings | OSError]
+    aside: Path | Exception | None = None
+
+    def read(self) -> StoredSettings:
+        answer = self.reads.pop(0)
+        if isinstance(answer, OSError):
+            raise answer
+        return answer
+
+    def change(self, setting_id: str, value: object, *, check: object = None) -> StoredSettings:
+        raise NotImplementedError
+
+    def set_aside_if_damaged(self) -> Path | None:
+        if isinstance(self.aside, Exception):
+            raise self.aside
+        return self.aside
+
+
+def _built(changes: Mapping[str, SettingValue]) -> RunSettings:
+    return _comparable(run_settings(live_settings(WatchdogSettings(), changes, notifiers=NAMES), notifiers=NAMES))
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == FEED_LOGGER and r.levelno == logging.WARNING]
+
+
+CHANGED = StoredSettings(values={"wifi.report_at": "06:30"})
+
+
+@pytest.mark.os_agnostic
+def test_a_file_that_cannot_be_read_keeps_the_last_values_and_is_warned_about_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    refused = PermissionError(13, "refused")
+    feed = SettingsFeed(ScriptedStore([CHANGED, refused, refused, CHANGED, refused]), _built)
+    with caplog.at_level(logging.INFO, logger=FEED_LOGGER):
+        assert feed.refresh().settings is not None
+        assert [feed.refresh() for _ in range(2)] == [Refreshed(), Refreshed()]
+        assert len(_warnings(caplog)) == 1
+        assert "could not be read; the last ones hold" in _warnings(caplog)[0]
+        assert feed.refresh() == Refreshed()
+        feed.refresh()
+    assert len(_warnings(caplog)) == 2
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    ("stored", "said"),
+    [
+        (StoredSettings(problem=SettingsProblem.NEWER), "a newer version wrote the changed settings"),
+        (StoredSettings(ignored=("messages.sms.start",)), "are ignored: messages.sms.start"),
+    ],
+)
+def test_what_this_version_cannot_take_leaves_the_configuration_and_is_said_once(
+    caplog: pytest.LogCaptureFixture, stored: StoredSettings, said: str
+) -> None:
+    feed = SettingsFeed(ScriptedStore([CHANGED, stored, stored]), _built)
+    with caplog.at_level(logging.INFO, logger=FEED_LOGGER):
+        feed.refresh()
+        assert feed.refresh() == Refreshed(settings=_built({}))
+        assert feed.refresh() == Refreshed()
+    assert len(_warnings(caplog)) == 1
+    assert said in _warnings(caplog)[0]
+
+
+@pytest.mark.os_agnostic
+def test_a_damaged_file_that_cannot_be_moved_leaves_the_configuration_and_is_said_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    damaged = StoredSettings(problem=SettingsProblem.DAMAGED)
+    store = ScriptedStore([CHANGED, *[damaged] * 4], aside=SettingsNotStoredError("read-only file system"))
+    feed = SettingsFeed(store, _built)
+    with caplog.at_level(logging.INFO, logger=FEED_LOGGER):
+        feed.refresh()
+        assert feed.refresh() == Refreshed(settings=_built({}))
+        assert feed.refresh() == Refreshed()
+    assert len(_warnings(caplog)) == 1
+
+
+@pytest.mark.os_agnostic
+def test_a_change_the_loop_cannot_be_built_with_keeps_the_last_one_and_is_tried_again(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    broken = True
+
+    def build(changes: Mapping[str, SettingValue]) -> RunSettings:
+        if broken:
+            raise RuntimeError("no")
+        return _built(changes)
+
+    feed = SettingsFeed(ScriptedStore([CHANGED, CHANGED]), build)
+    with caplog.at_level(logging.INFO, logger=FEED_LOGGER):
+        assert feed.refresh() == Refreshed()
+    broken = False
+    assert feed.refresh() == Refreshed(settings=_built(CHANGED.values))
+    assert "could not be taken up" in _warnings(caplog)[0]
+
+
+@pytest.mark.os_agnostic
+def test_a_repair_nobody_would_hear_of_is_logged_as_paused_and_as_going_on(caplog: pytest.LogCaptureFixture) -> None:
+    def build(changes: Mapping[str, SettingValue]) -> RunSettings:
+        paused = (FindingKind.WEDGED,) if changes else ()
+        return replace(_built(changes), paused_repairs=paused)
+
+    feed = SettingsFeed(ScriptedStore([CHANGED, StoredSettings()]), build)
+    with caplog.at_level(logging.INFO, logger=FEED_LOGGER):
+        feed.refresh()
+        feed.refresh()
+    said = [r.getMessage() for r in caplog.records if r.getMessage().startswith("repair ")]
+    assert said == [
+        "repair pauses for wedged: no one notifier carries both its alert and the repair reports",
+        "repair goes on for wedged",
+    ]
+
+
+@pytest.mark.os_agnostic
+def test_a_changed_report_time_moves_the_next_report_and_repeats_none() -> None:
+    settings = WatchdogSettings.model_validate({"alerts": {"timezone": "UTC"}})
+    seven = run_settings(live_settings(settings, {}, notifiers=NAMES), notifiers=NAMES).report_time
+    nine = run_settings(live_settings(settings, {"wifi.report_at": "09:00"}, notifiers=NAMES), notifiers=NAMES)
+    assert with_changes(settings, {"wifi.report_at": "09:00"}).wifi.report_at == "09:00"
+    at_eight = NOW - NOW % 86_400 + 8 * 3600
+    day_before = nine.report_time.latest(at_eight)
+    today = seven.latest(at_eight)
+    assert (today - day_before).days == 1
+    # Sent at seven, moved to nine: that day is not owed again, neither now nor at nine.
+    for now in (at_eight, at_eight + 7200):
+        assert nine.report_time.due(today, now=now).day is None
+    # Not sent yet, moved forward to seven: owed at once.
+    assert seven.due(day_before, now=at_eight).day == today

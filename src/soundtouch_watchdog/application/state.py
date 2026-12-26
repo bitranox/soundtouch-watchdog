@@ -31,8 +31,9 @@ __all__ = ["CorruptNotice", "CorruptNotices", "FailingPasses", "FirstPassSummary
 class CorruptNotice:
     """A corrupt file was moved aside, and no delivered message has said so yet.
 
-    The state file's (:attr:`StoredState.corrupt_notice`) or the Wi-Fi sample database's
-    (:attr:`StoredState.db_corrupt_notice`): which one, the slot that holds it says.
+    The state file's (:attr:`StoredState.corrupt_notice`), the Wi-Fi sample database's
+    (:attr:`StoredState.db_corrupt_notice`) or the changed settings'
+    (:attr:`StoredState.settings_corrupt_notice`): which one, the slot that holds it says.
 
     Attributes:
         moved_to: Where the corrupt file now lies, for a person to look at.
@@ -45,7 +46,7 @@ class CorruptNotice:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CorruptNotices:
-    """The corrupt notices one message carries, the state file's and the database's, as one value.
+    """The corrupt notices one message carries, one for each file kept, as one value.
 
     One switch carries both, so whatever reads, reports or clears them takes this whole value:
     a caller cannot hand on one notice and forget the other (:meth:`StoredState.notices_delivered`).
@@ -53,6 +54,8 @@ class CorruptNotices:
     Attributes:
         state_file: The corrupt state file's notice; ``None`` when there is none.
         database: The damaged Wi-Fi sample database's notice; ``None`` when there is none.
+        settings: The notice of the damaged file with the settings changed at run time; ``None``
+            when there is none.
 
     Examples:
         >>> CorruptNotices().any
@@ -61,11 +64,12 @@ class CorruptNotices:
 
     state_file: CorruptNotice | None = None
     database: CorruptNotice | None = None
+    settings: CorruptNotice | None = None
 
     @property
     def any(self) -> bool:
-        """It holds a notice, the state file's or the database's."""
-        return self.state_file is not None or self.database is not None
+        """It holds a notice, whichever file's."""
+        return any(notice is not None for notice in (self.state_file, self.database, self.settings))
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,6 +240,8 @@ class StoredState:
         db_corrupt_notice: A damaged Wi-Fi sample database ``serve``'s start moved aside, which
             the next delivered message must report; cleared like ``corrupt_notice``, by the same
             :meth:`notices_delivered`.
+        settings_corrupt_notice: The damaged file with the settings changed at run time ``serve``
+            moved aside; reported and cleared the same way.
         wifi_reported_day: The last day whose daily Wi-Fi report is settled
             (:mod:`~..domain.wifi_report_due`); ``None`` until a pass ran with sampling on. Changed
             only by :meth:`wifi_reported`.
@@ -253,6 +259,7 @@ class StoredState:
     start_floors: Mapping[str, MessageFloor]
     account_repairs: AccountRepairs
     db_corrupt_notice: CorruptNotice | None
+    settings_corrupt_notice: CorruptNotice | None
     wifi_reported_day: date | None
 
     def __post_init__(self) -> None:
@@ -282,13 +289,16 @@ class StoredState:
             start_floors={},
             account_repairs=AccountRepairs.empty(),
             db_corrupt_notice=None,
+            settings_corrupt_notice=None,
             wifi_reported_day=None,
         )
 
     @property
     def pending_notices(self) -> CorruptNotices:
-        """The corrupt notices no delivered message has reported yet, the two slots as one value."""
-        return CorruptNotices(state_file=self.corrupt_notice, database=self.db_corrupt_notice)
+        """The corrupt notices no delivered message has reported yet, every slot as one value."""
+        return CorruptNotices(
+            state_file=self.corrupt_notice, database=self.db_corrupt_notice, settings=self.settings_corrupt_notice
+        )
 
     def notices_delivered(self, delivered: CorruptNotices) -> StoredState:
         """This state without the corrupt notices a delivered message reported.
@@ -324,6 +334,8 @@ class StoredState:
             state = dataclasses.replace(state, corrupt_notice=None)
         if delivered.database is not None and state.db_corrupt_notice == delivered.database:
             state = dataclasses.replace(state, db_corrupt_notice=None)
+        if delivered.settings is not None and state.settings_corrupt_notice == delivered.settings:
+            state = dataclasses.replace(state, settings_corrupt_notice=None)
         return state
 
     def wifi_reported(self, day: date, *, after: date | None) -> StoredState:

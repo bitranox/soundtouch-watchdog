@@ -417,7 +417,7 @@ def route_start(switches: NotifierSwitches, *, start: Start, outage_s: int, site
         The message (``None`` when the notifier carries neither) and whether it reports the corrupt
         notices (the state file's, the database's, or both).
     """
-    owed = SelfNotes(corrupt=start.corrupt, db_corrupt=start.db_corrupt)
+    owed = start.damage
     corrupt = owed.troubled and switches.carries(MessagePart.CORRUPT_STATE)
     if switches.sends(MessagePart.START, trouble=start.troubled(outage_s=outage_s)):
         return Routed(message=compose_start(start, site=site, tz=tz, report_corrupt=corrupt), corrupt=corrupt)
@@ -448,6 +448,7 @@ def with_routed_notes(
         recovered=recovered,
         failed_in_a_row=notes.failed_in_a_row,
         db_corrupt=notes.db_corrupt if carried else None,
+        settings_corrupt=notes.settings_corrupt if carried else None,
     )
     message = with_self_notes(routed.message, notes=kept, site=site, tz=tz)
     return replace(routed, message=message, corrupt=kept.troubled, recovered=recovered)

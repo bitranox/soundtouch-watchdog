@@ -21,6 +21,7 @@ import pytest
 from message_levels import every_message
 from wifi_samples import SPEAKER, StoredSamples, filled, lost, reading
 
+from soundtouch_watchdog.adapters.config.stored_settings import live_settings, run_settings
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
     Intervals,
@@ -45,9 +46,11 @@ from soundtouch_watchdog.adapters.memory.serve import (
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, ManualMonotonic
 from soundtouch_watchdog.adapters.notifiers.email import EmailNotifier
 from soundtouch_watchdog.adapters.site_access import site_opener
+from soundtouch_watchdog.adapters.state.settings_file import SettingsFile
 from soundtouch_watchdog.adapters.state.store import FileStateStore
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
 from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
+from soundtouch_watchdog.application.settings_feed import SettingsFeed
 from soundtouch_watchdog.application.wifi_report import WifiReporter, WifiReportPorts
 from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.errors import StoreFault, WifiReportTooSlowError, WifiStoreError
@@ -125,6 +128,12 @@ class Rig:
             heartbeat=self.heartbeat,
             wifi_report=WifiReporter(config, ports) if sampling else None,
         )
+        names = [n.name for n in told]
+        feed = SettingsFeed(
+            self.changes,
+            lambda values: run_settings(live_settings(self.settings, values, notifiers=names), notifiers=names),
+        )
+        serve_ports = dataclasses.replace(serve_ports, settings=feed)
         deadline = ProcessDeadline(timers=self.timers, exit_process=_no_exit, monotonic=self.monotonic)
         loop = ServeLoop(
             serve_ports,
@@ -132,6 +141,11 @@ class Rig:
             seams=ServeSeams(deadline=deadline),
         )
         loop.run(ClockedStop(self.clock, waits=passes - 1))
+
+    @property
+    def changes(self) -> SettingsFile:
+        """The settings changed while serve runs."""
+        return SettingsFile(self.store.path, clock=self.clock)
 
     def restart(self, *, at: int, passes: int, wifi: WifiSettings | None = None) -> None:
         """Start serve anew on the same state with its clock at ``at``, and ``wifi`` settings changed meanwhile."""
@@ -197,6 +211,32 @@ def test_switched_on_at_six_the_first_report_comes_at_seven_the_same_morning(
     rig.run(passes=4)
     assert rig.hours == ["28 07"]
     assert "Wi-Fi 2026-09-27" in rig.reports[0][1]
+
+
+def test_a_report_time_moved_while_serve_runs_holds_for_the_same_morning(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 6))
+
+    def move(_message: Message) -> None:
+        rig.changes.change("wifi.report_at", "09:00")
+
+    # Called with the start message, so the change comes after the loop was built.
+    rig.run(passes=6, others=(SpyNotifier("ntfy", on_send=move),))
+    assert rig.hours == ["28 09"]
+
+
+def test_a_report_time_moved_after_the_report_sends_none_for_that_day_again(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    levels = every_message({"ntfy": {"wifi_report": "always"}})
+    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 6), messages=levels)
+
+    def move(message: Message) -> None:
+        if "Wi-Fi 20" in message.subject:
+            rig.changes.change("wifi.report_at", "09:00")
+
+    rig.run(passes=80, others=(SpyNotifier("ntfy", on_send=move),))
+    assert rig.clock.now() > _utc(date(2026, 9, 29), 10)
+    assert rig.hours == ["28 07", "29 09"]
 
 
 def test_after_two_days_without_serve_one_report_comes_at_once(home_site: FakeSite, tmp_path: Path) -> None:
