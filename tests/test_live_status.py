@@ -237,6 +237,14 @@ def test_what_nobody_is_told_is_said_for_alerts_own_trouble_and_damaged_data_eac
     assert (messages.alerts_off, messages.failing_passes_off, messages.damaged_data_off) == off
 
 
+def test_alerts_are_off_when_every_kind_is_muted_for_everyone(home_site: FakeSite, tmp_path: Path) -> None:
+    muted = {"muted_kinds": [kind.value for kind in FindingKind if kind.alerts]}
+    nobody = every_message({"email": muted, "ntfy": muted})
+    messages = _rig(home_site, tmp_path, messages=nobody).run(SpyNotifier("email"), SpyNotifier("ntfy")).messages
+    assert messages.alerts_off
+    assert not messages.silent
+
+
 @pytest.mark.parametrize("part", ["alerts", "failing_passes", "corrupt_state"])
 def test_what_one_notifier_is_still_told_is_not_off(home_site: FakeSite, tmp_path: Path, part: str) -> None:
     one = every_message({"email": {part: False}})

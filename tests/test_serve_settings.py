@@ -38,6 +38,7 @@ from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, checked_value
 from soundtouch_watchdog.domain.errors import SettingsNotStoredError
 from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
 
 if TYPE_CHECKING:
@@ -200,6 +201,13 @@ def test_a_look_at_the_settings_that_never_returns_ends_at_the_deadline(rig: Rig
 
 
 @pytest.mark.os_agnostic
+def test_no_deadline_of_a_look_at_the_settings_outlives_the_look(rig: Rig) -> None:
+    rig.file.change("messages.email.start", "never")
+    rig.run(waits=2)
+    assert rig.timers.running == 0
+
+
+@pytest.mark.os_agnostic
 def test_the_loop_serve_builds_takes_changes_up_from_the_file_beside_its_state(rig: Rig) -> None:
     rig.file.change("messages.email.start", "never")
     services = build_testing(site=rig.site, now=NOW, doubles=ServeDoubles())
@@ -227,6 +235,55 @@ def test_a_change_made_while_serve_runs_holds_from_the_next_pass_for_that_notifi
     rig.run()
     assert [message.subject for message in rig.email.sent] == [_started(rig.email.sent)[0].subject]
     assert [message.subject for message in rig.ntfy.sent if message not in _started(rig.ntfy.sent)] == summaries
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    ("part", "configured", "changed", "sent"),
+    [
+        ("alerts", "never", "always", ["10 alerts", "1 alert"]),
+        ("alerts", "never", "on_error", ["10 alerts", "1 alert"]),
+        ("recoveries", "never", "always", ["10 alerts", "1 alert", "1 recovered"]),
+        ("first_pass_summary", "never", "always", ["watching 2 speakers"]),
+        ("first_pass_summary", "always", "on_error", []),
+    ],
+)
+def test_a_level_changed_while_serve_runs_decides_the_messages_really_sent(
+    rig: Rig, part: str, configured: str, changed: str, sent: list[str]
+) -> None:
+    others = {each.value: "never" for each in MessagePart}
+    email = {**others, "start": "always", "alerts": "always" if part == "recoveries" else "never", part: configured}
+    at_once = AlertSettings(site="home", timezone="UTC", min_interval_s=0, confirm_hold_s=0)
+    rig.settings = rig.settings.model_copy(update={"messages": every_message({"email": email}), "alerts": at_once})
+
+    def change(_message: Message) -> None:
+        rig.file.change(f"messages.email.{part}", changed)
+        rig.ntfy.on_send = None
+
+    # ntfy is sent last, so this runs after the start message and before the first pass.
+    rig.ntfy.on_send = change
+    rig.run()
+    rig.site.service_up = False
+    rig.run(waits=9)
+    rig.site.service_up = True
+    rig.run(waits=1)
+    assert [
+        message.subject.removeprefix("[home] soundtouch-watchdog: ")
+        for message in rig.email.sent
+        if message not in _started(rig.email.sent)
+    ] == sent
+
+
+@pytest.mark.os_agnostic
+def test_a_start_message_changed_to_on_error_is_sent_after_an_outage_only(rig: Rig) -> None:
+    rig.run()
+    rig.file.change("messages.email.start", "on_error")
+    rig.email.sent.clear()
+    rig.run()
+    assert not _started(rig.email.sent)
+    rig.clock.advance(2 * 3600)
+    rig.run()
+    assert len(_started(rig.email.sent)) == 1
 
 
 @pytest.mark.os_agnostic
@@ -302,6 +359,28 @@ def test_a_file_damaged_while_serve_runs_is_told_with_the_next_pass_and_the_conf
 
 
 @pytest.mark.os_agnostic
+def test_a_file_damaged_while_serve_runs_on_the_configuration_alone_is_told_once(rig: Rig) -> None:
+    def damage(_message: Message) -> None:
+        rig.damage()
+        rig.email.on_send = None
+
+    rig.email.on_send = damage
+    rig.run(waits=3)
+    assert [SETTINGS_LINE in message.body for message in rig.email.sent].count(True) == 1
+
+
+@pytest.mark.os_agnostic
+def test_damage_met_by_a_change_that_silences_the_start_is_told_in_one_message_over_later_passes(rig: Rig) -> None:
+    rig.file.change("messages.email.recoveries", "never")
+    rig.damage()
+    rig.file.change("messages.email.start", "never")
+    rig.run(waits=2)
+    assert not _started(rig.email.sent)
+    assert sum(SETTINGS_LINE in message.body for message in rig.email.sent) == 1
+    assert rig.state().settings_corrupt_notice is None
+
+
+@pytest.mark.os_agnostic
 def test_damage_a_change_met_while_serve_was_stopped_is_told_once_at_the_next_start(rig: Rig) -> None:
     rig.damage()
     rig.file.change("messages.ntfy.recoveries", "never")
@@ -341,6 +420,32 @@ def test_a_damage_notice_the_state_file_did_not_take_is_owed_at_the_next_start(r
     rig.run()
     assert rig.file.read().replaced is not None
     rig.store = FileStateStore(rig.store.path, clock=rig.clock, create=False)
+    rig.email.sent.clear()
+    rig.run()
+    assert SETTINGS_LINE in _started(rig.email.sent)[0].body
+    assert rig.file.read().replaced is None
+
+
+@pytest.mark.os_agnostic
+def test_a_damage_notice_a_pass_could_not_store_is_still_owed(rig: Rig) -> None:
+    full: list[bool] = []
+
+    def sync(handle: int) -> None:
+        if full:
+            _full_disk(handle)
+        os.fsync(handle)
+
+    def damage(_message: Message) -> None:
+        rig.damage()
+        full.append(True)
+        rig.email.on_send = None
+
+    rig.store = FileStateStore(rig.store.path, clock=rig.clock, create=False, seams=StoreSeams(fsync=sync))
+    rig.email.on_send = damage
+    rig.run()
+    assert rig.state().settings_corrupt_notice is None
+    assert rig.file.read().replaced is not None
+    full.clear()
     rig.email.sent.clear()
     rig.run()
     assert SETTINGS_LINE in _started(rig.email.sent)[0].body

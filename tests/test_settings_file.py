@@ -10,6 +10,7 @@ import threading
 from typing import TYPE_CHECKING
 
 import pytest
+from conftest import try_lock_from_another_thread
 from filelock import FileLock
 
 from soundtouch_watchdog.adapters.memory.site import FixedClock
@@ -278,6 +279,25 @@ def test_a_record_of_a_replaced_file_nobody_wrote_so_is_passed_over(tmp_path: Pa
 
 
 @pytest.mark.os_agnostic
+def test_a_change_stored_while_the_damage_is_looked_at_is_not_set_aside(tmp_path: Path) -> None:
+    other = _settings(tmp_path)
+    (tmp_path / "settings.json").write_bytes(b"{broken")
+
+    class Overtaken(SettingsFile):
+        looks = 0
+
+        def read(self) -> StoredSettings:
+            seen = super().read()
+            self.looks += 1
+            if self.looks == 1:
+                other.change(START, "never")
+            return seen
+
+    Overtaken(tmp_path / "state.json", clock=FixedClock(EPOCH)).set_aside_if_damaged()
+    assert dict(other.read().values) == {START: "never"}
+
+
+@pytest.mark.os_agnostic
 def test_a_sound_file_is_not_set_aside(tmp_path: Path) -> None:
     file = _settings(tmp_path)
     file.set_aside_if_damaged()
@@ -376,6 +396,28 @@ def test_another_user_than_serves_may_not_change_and_leaves_nothing(tmp_path: Pa
 
 
 @pytest.mark.os_agnostic
+def test_another_user_than_serves_replaces_no_damaged_file(tmp_path: Path) -> None:
+    file = _settings(tmp_path, user=os.geteuid() + 1)
+    (tmp_path / "settings.json").write_bytes(b"{broken")
+    names = sorted(entry.name for entry in tmp_path.iterdir())
+    with pytest.raises(StateFileForeignOwnerError):
+        file.set_aside_if_damaged()
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == names
+
+
+@pytest.mark.os_agnostic
+def test_another_user_than_serves_forgets_no_replaced_file(tmp_path: Path) -> None:
+    file = _settings(tmp_path)
+    (tmp_path / "settings.json").write_bytes(b"{broken")
+    file.set_aside_if_damaged()
+    replaced = file.read().replaced
+    assert replaced is not None
+    with pytest.raises(StateFileForeignOwnerError):
+        _settings(tmp_path, user=os.geteuid() + 1).forget_replaced(replaced)
+    assert file.read().replaced == replaced
+
+
+@pytest.mark.os_agnostic
 def test_a_site_serve_never_ran_on_cannot_be_changed(tmp_path: Path) -> None:
     file = SettingsFile(tmp_path / "nowhere" / "state.json", clock=FixedClock(EPOCH))
     assert file.read() == StoredSettings()
@@ -400,6 +442,17 @@ def test_the_callers_check_sees_what_is_stored_and_can_stop_the_change(tmp_path:
         file.change(START, "always", check=check)
     assert seen == [{START: "never"}]
     assert dict(file.read().values) == {START: "never"}
+
+
+@pytest.mark.os_agnostic
+def test_nobody_else_can_change_anything_while_the_caller_checks(tmp_path: Path) -> None:
+    held: list[str] = []
+
+    def check(_stored: StoredSettings) -> None:
+        held.append(try_lock_from_another_thread(tmp_path / "settings.json.lock"))
+
+    _settings(tmp_path).change(START, "never", check=check)
+    assert held == ["timed out"]
 
 
 @pytest.mark.os_agnostic

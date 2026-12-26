@@ -218,6 +218,11 @@ def test_a_setting_somebody_else_changed_meanwhile_stays_as_they_left_it(site: S
     assert site.ask("set_setting", id=START, value="on_error", expected="never")["ok"] is True
 
 
+def test_an_outdated_view_of_a_setting_nobody_changed_is_refused(site: Site) -> None:
+    assert site.refused("set_setting", id=START, value="never", expected="on_error") == ("changed", "expected")
+    assert site.ask("set_setting", id=START, value="never", expected="always")["ok"] is True
+
+
 def test_the_expected_kinds_are_compared_in_the_spelling_they_are_told_in(site: Site) -> None:
     site.ask("set_setting", id=MUTED, value=["station_dead"])
     assert site.refused("set_setting", id=MUTED, value=[], expected=["short"]) == ("changed", "expected")
@@ -349,6 +354,13 @@ def test_a_damaged_file_is_told_and_the_next_change_replaces_it(site: Site) -> N
     assert site.ask("settings")["data"]["problem"] is None
 
 
+def test_settings_that_cannot_be_read_are_never_told_as_the_configured_ones(site: Site) -> None:
+    site.path.mkdir()
+    told = site.ask("settings")
+    assert told["ok"] is False
+    assert told["error"]["code"] == "internal_error"
+
+
 def test_a_full_disk_is_not_stored_and_its_reason_stays_in_the_log(
     site: Site, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -364,6 +376,16 @@ def test_a_site_whose_files_are_gone_stores_nothing_and_tells_no_path(site: Site
     told = site.ask("set_setting", id=START, value="never")
     assert told["error"]["code"] == "not_stored"
     assert str(site.state.parent) not in json.dumps(told)
+
+
+def test_a_state_file_of_another_user_or_none_can_read_stores_nothing(site: Site) -> None:
+    stranger = SettingsFile(site.state, clock=FixedClock(NOW), user=os.geteuid() + 1)
+    desk = settings_desk(CONFIGURED, store=stranger)
+    world = answers(settings=SettingsAnswers(desk=desk, may_change=True, notifiers=("ntfy",)))
+    assert site.refused("set_setting", world=world, id=START, value="never") == ("not_stored", None)
+    site.state.unlink()
+    site.state.mkdir()
+    assert site.refused("set_setting", id=START, value="never") == ("not_stored", None)
 
 
 def test_a_change_and_a_reset_stand_in_the_log(site: Site, caplog: pytest.LogCaptureFixture) -> None:

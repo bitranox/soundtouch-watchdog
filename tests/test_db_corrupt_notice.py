@@ -67,3 +67,11 @@ def test_the_state_files_own_notice_is_not_cleared_by_the_databases() -> None:
     both = dataclasses.replace(StoredState.fresh(), corrupt_notice=NOTICE, db_corrupt_notice=NOTICE)
     assert both.notices_delivered(CorruptNotices(database=NOTICE)).corrupt_notice == NOTICE
     assert both.notices_delivered(CorruptNotices(state_file=NOTICE)).db_corrupt_notice == NOTICE
+
+
+@pytest.mark.os_agnostic
+def test_a_delivered_settings_notice_clears_itself_and_no_newer_one() -> None:
+    newer = dataclasses.replace(NOTICE, found_at=NOTICE.found_at + 1)
+    waiting = dataclasses.replace(StoredState.fresh(), settings_corrupt_notice=newer)
+    assert waiting.notices_delivered(CorruptNotices(settings=NOTICE)) == waiting
+    assert waiting.notices_delivered(CorruptNotices(settings=newer)).settings_corrupt_notice is None
