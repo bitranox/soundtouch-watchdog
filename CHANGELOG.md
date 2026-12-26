@@ -17,7 +17,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Changed
 - `[watchdog.wifi] retention_days` is 35 by default instead of 14, so a page can show a month. A value you set
-  stays.
+  stays. 35 days take about 6 MB of disk per speaker at one sample a minute.
 - The unit `install-service` writes has a `RuntimeDirectory`. An installed service has no status socket until
   `sudo soundtouch-watchdog install-service` ran again.
 

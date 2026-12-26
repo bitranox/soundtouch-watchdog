@@ -1466,7 +1466,7 @@ While `enabled` is true, `serve` starts the sampler right after its start messag
 its own beside the passes. Every Wi-Fi speaker of the set is sampled once per `sample_interval_s`,
 on the wall-clock grid (each sample stamped with its grid minute), and each round is written to
 `watchdog.sqlite` in the state directory (mode 0600, created by `serve`), which keeps
-`retention_days` of samples. A stop of `serve` waits for at most the probes of the round then
+`retention_days` of samples: about 6 MB per speaker for 35 days at one sample a minute. A stop of `serve` waits for at most the probes of the round then
 running, one speaker's `tcp_timeout_s + ssh_timeout_s`, which fits inside the stop timeout
 `install-service` gives the unit. A `watchdog.sqlite` that a newer release wrote is left untouched:
 sampling is off until `serve` restarts, an error line names the file and both schema versions, and

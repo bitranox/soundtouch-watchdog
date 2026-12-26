@@ -151,7 +151,9 @@ _INCREMENTAL = 2
 WAL_SIZE_LIMIT = 4 * 1024 * 1024
 #: How long a connection waits for a lock another connection holds, in milliseconds (design 7.1).
 BUSY_TIMEOUT_MS = 5000
-#: Every connection's page cache: 2000 KiB, so ``serve``'s two connections hold about 4 MiB at most.
+#: Every connection's page cache: 2000 KiB at most. ``serve`` holds two, and each question about the
+#: Wi-Fi on the status socket opens one more while it is answered, up to ``max_connections``: about
+#: 20 MiB by default.
 _CACHE_SIZE = "PRAGMA cache_size=-2000"
 _WAL = "PRAGMA journal_mode=WAL"
 #: How long a first open waits before it asks for WAL again after SQLite answered it busy (D-32).
