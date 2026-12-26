@@ -226,6 +226,13 @@ def test_the_sample_just_before_the_range_says_how_it_began() -> None:
     assert sum(bucket.samples for bucket in answer.history.buckets) == 0
 
 
+def test_an_hourly_sample_before_the_range_says_how_it_began_too() -> None:
+    """Samples can stand an hour apart, so the last one before the range is looked for further back."""
+    begins = NOW - 86_400
+    answer = _view(_stored(reading(begins - 1800, link=HALL_2))).history(SPEAKER, HistoryRange.DAY)
+    assert answer.history.first_link == HALL_2
+
+
 def test_a_radio_left_in_the_oldest_change_still_told_is_named() -> None:
     between = Link("00:00:5e:00:53:1d", 2437)
     # 101 changes, one more than are told: only the oldest told one still mentions ``between``.
