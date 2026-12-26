@@ -309,6 +309,29 @@ def test_a_change_in_place_is_no_failure_when_only_the_folder_cannot_be_synced(
 
 
 @pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    "unknown",
+    [
+        pytest.param('"' + "x" * 65_430 + '"', id="size"),
+        pytest.param("[" * 190 + "]" * 190, id="depth"),
+        pytest.param("1e400", id="number"),
+    ],
+)
+def test_a_change_never_writes_a_file_its_own_reader_refuses(tmp_path: Path, unknown: str) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"format": 1, "settings": {"of.later": %s}}' % unknown, encoding="utf-8")
+    before = path.read_bytes()
+    file = _settings(tmp_path)
+    assert file.read().ignored == ("of.later",), "the file is sound before the change"
+
+    with pytest.raises(SettingsNotStoredError, match="could not be read back"):
+        file.change(START, "never")
+
+    assert path.read_bytes() == before
+    assert file.read().ignored == ("of.later",)
+
+
+@pytest.mark.os_agnostic
 def test_a_file_that_cannot_be_opened_is_an_error_not_an_empty_answer(tmp_path: Path) -> None:
     file = _settings(tmp_path)
     (tmp_path / "settings.json").mkdir()

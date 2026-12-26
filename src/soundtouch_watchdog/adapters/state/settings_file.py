@@ -219,11 +219,15 @@ class SettingsFile:
             self._fsync(copy.fileno())
 
     def _write(self, content: _Content) -> None:
-        document: dict[str, object] = {"format": _FORMAT, "settings": dict(content.entries)}
-        if content.replaced is not None:
-            document["replaced"] = {"moved_to": content.replaced.moved_to.name, "found_at": content.replaced.found_at}
+        data = _rendered(content)
+        try:
+            # Entries of another version are carried along as they are, and one of them can grow past
+            # what the reader takes. Refused here, or the next look would find a damaged file.
+            _parsed(data, self._path.parent)
+        except ValueError:
+            raise SettingsNotStoredError("the settings file could not be read back after this change") from None
         self._file.sweep()
-        self._file.swap_in(pydantic_core.to_json(document, indent=2) + b"\n")
+        self._file.swap_in(data)
         self._sync_folder()
 
     def _sync_folder(self) -> None:
@@ -243,6 +247,17 @@ def _not_stored() -> Generator[None]:
         yield
     except OSError as exc:
         raise SettingsNotStoredError(exc.strerror or type(exc).__name__) from exc
+
+
+def _rendered(content: _Content) -> bytes:
+    document: dict[str, object] = {"format": _FORMAT, "settings": dict(content.entries)}
+    if content.replaced is not None:
+        document["replaced"] = {"moved_to": content.replaced.moved_to.name, "found_at": content.replaced.found_at}
+    try:
+        return pydantic_core.to_json(document, indent=2) + b"\n"
+    except ValueError:
+        # Nested deeper than the writer goes, which on some systems is less than the reader takes.
+        raise SettingsNotStoredError("the settings file cannot be written with what is in it") from None
 
 
 def _parsed(raw: bytes, directory: Path) -> _Content:
