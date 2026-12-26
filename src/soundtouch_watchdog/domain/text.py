@@ -43,10 +43,14 @@ _STR_FAILED = "<exception str() failed>"
 #: characters outside Cc on which ``str.splitlines()`` breaks a line, so without them cleaned text
 #: could still be two lines. Printable Unicode (umlauts, CJK, an ordinary emoji) is in none of these.
 _STRIPPED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
-#: A URL inside free text: a scheme, ``://``, then everything up to a blank or a quote.
-_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
+#: A scheme and its ``://`` inside free text: the group ``url`` starts at its first letter, and
+#: ``lead`` is what cannot start a scheme before it. A match starts only where a run of scheme
+#: characters does and gives nothing of it back: tried from every character of a long run, the
+#: search would take the square of its length, and a peer chooses how long a name it sends.
+_SCHEME = re.compile(r"(?<![A-Za-z0-9+.-])(?P<lead>[0-9+.-]*+)(?P<url>[A-Za-z][A-Za-z0-9+.-]*+://)")
+#: A URL inside free text: a scheme, then everything up to a blank or a quote.
+_URL = re.compile(_SCHEME.pattern.removesuffix(")") + r"[^\s'\"<>]+)")
 _REDACTED_REST = "/..."
-_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 #: What names a host at the start of a URL's address part: a name or an address, and a port.
 _HOST = re.compile(r"(?:[\w.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?")
 
@@ -198,7 +202,7 @@ def cut_at_url(text: str) -> str:
     credentials, _, rest = address.rpartition("@")
     host = _HOST.match(rest)
     if host is None:
-        return f"{text[: scheme.start()]}<url>"
+        return f"{text[: scheme.start('url')]}<url>"
     whole = scheme.end() + len(credentials) + bool(credentials) + host.end() == len(text)
     return f"{text[: scheme.end()]}{host.group(0)}{'' if whole else _REDACTED_REST}"
 
@@ -280,7 +284,10 @@ def scrubbed_traceback(exc: BaseException) -> str:
 
 
 def _shortened(match: re.Match[str]) -> str:
-    url = match.group(0)
+    return f"{match['lead']}{_shortened_url(match['url'])}"
+
+
+def _shortened_url(url: str) -> str:
     try:
         parts = urlsplit(url)
         host = parts.netloc.rpartition("@")[2]

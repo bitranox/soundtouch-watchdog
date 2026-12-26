@@ -2,9 +2,59 @@
 
 from __future__ import annotations
 
+import itertools
+import re
+import time
+from typing import TYPE_CHECKING
+
 import pytest
 
-from soundtouch_watchdog.domain.text import clip, scrubbed_traceback, strip_control_characters
+from soundtouch_watchdog.domain.text import (
+    clip,
+    cut_at_url,
+    scrubbed_traceback,
+    strip_control_characters,
+    without_url_secrets,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+#: What a URL in free text is, said the plain way: the first letter of a scheme starts it. Slow on
+#: a long run of scheme characters, so it only judges short texts here.
+_PLAIN_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+_PLAIN_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>]+")
+
+
+def _seconds(run: Callable[[str], str], text: str) -> float:
+    """The best of five: load only ever makes a run slower."""
+    took: list[float] = []
+    for _ in range(5):
+        started = time.perf_counter()
+        run(text)
+        took.append(time.perf_counter() - started)
+    return min(took)
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize("run", [cut_at_url, without_url_secrets])
+@pytest.mark.parametrize("unit", ["a", "7", "+", ".", "-", "a1", "7a", "://", "a://", "a:// "])
+def test_the_time_to_find_a_url_grows_with_the_text_and_not_with_its_square(
+    run: Callable[[str], str], unit: str
+) -> None:
+    """Eight times the text takes about eight times as long; a search per start takes 64 times."""
+    short = unit * 4000
+    assert _seconds(run, short * 8) < 24 * max(_seconds(run, short), 0.00002)
+
+
+@pytest.mark.os_agnostic
+def test_a_url_starts_at_the_first_letter_of_its_scheme_whatever_is_before_it() -> None:
+    parts = ("a", "7", "-", "://", " ", "@", "/")
+    for text in map("".join, itertools.chain.from_iterable(itertools.product(parts, repeat=n) for n in range(6))):
+        assert without_url_secrets(text) == _PLAIN_URL.sub(lambda url: without_url_secrets(url.group(0)), text), text
+        scheme = _PLAIN_SCHEME.search(text)
+        cut = text if scheme is None else text[: scheme.start()] + cut_at_url(text[scheme.start() :])
+        assert cut_at_url(text) == cut, text
 
 
 @pytest.mark.os_agnostic
