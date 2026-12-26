@@ -323,10 +323,11 @@ They stay off until `soundtouch-watchdog repair-reset`.
 | `lost`          | the link was gone                                                |
 | `not_reachable` | the link was up and the speaker did not answer                   |
 | `not_on_wifi`   | the speaker is on no wireless network                            |
-| `changed`       | another access point or channel than before                      |
 | `no_login`      | the speaker refused the login: nothing is known of the link      |
 | `check_failed`  | the check brought no usable answer: nothing is known of the link |
 | `no_samples`    | nothing was recorded                                             |
+
+A move to another access point or channel is no state: a history tells it in `changes`.
 
 ### Signal levels
 

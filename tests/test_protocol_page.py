@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 from pydantic import BaseModel
 from status_socket_examples import FOLDER, examples
+from wifi_samples import HALL_2, check_failed, lost, off_wifi, reading, refused, silent
 
 from soundtouch_watchdog.adapters.api import protocol
 from soundtouch_watchdog.adapters.api.protocol import ANSWER_LIMIT, REQUEST_LIMIT, Command, ErrorCode, word
@@ -23,7 +24,14 @@ from soundtouch_watchdog.domain.clock_repair import ClockRepairResult
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.readings import ServiceStatus
 from soundtouch_watchdog.domain.wedge_repair import WedgeResult
-from soundtouch_watchdog.domain.wifi_history import CHANGES_KEPT, MOST_BUCKETS, STRETCHES_KEPT, HistoryRange
+from soundtouch_watchdog.domain.wifi_history import (
+    CHANGES_KEPT,
+    MOST_BUCKETS,
+    STRETCHES_KEPT,
+    HistoryRange,
+    fold_history,
+    history_window,
+)
 from soundtouch_watchdog.domain.wifi_report import HourState, SignalLevel
 
 if TYPE_CHECKING:
@@ -57,10 +65,17 @@ def test_each_list_of_words_is_whole(heading: str, lists: tuple[type[StrEnum], .
     assert set(told) == {word(member) for each in lists for member in each}
 
 
-def test_the_list_of_wifi_states_is_whole() -> None:
+def test_the_list_of_wifi_states_is_the_states_an_answer_holds() -> None:
     told = re.findall(r"^\| `([a-z_]+)` ", _section("Wi-Fi states"), flags=re.MULTILINE)
+    window = history_window(HistoryRange.DAY, now=1_796_400_000)
+    makers = (reading, lost, silent, off_wifi, refused, check_failed)
+    moved = reading(window.start + 60 * len(makers), link=HALL_2)
+    samples = [*(make(window.start + 60 * at) for at, make in enumerate(makers)), moved]
+    history = fold_history(samples, window=window, usual_s=60)
+    assert history.change_count == 1
+    held = {state for bucket in history.buckets for state in bucket.seconds}
     assert WIFI_STATE_WORDS.keys() == set(HourState)
-    assert sorted(told) == sorted(WIFI_STATE_WORDS.values())
+    assert sorted(told) == sorted(WIFI_STATE_WORDS[state] for state in held)
 
 
 def test_every_field_of_every_answer_is_described() -> None:
