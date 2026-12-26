@@ -1,0 +1,103 @@
+"""docs/protocol.md and its recorded exchanges say what the status socket does."""
+
+from __future__ import annotations
+
+import inspect
+import json
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+from pydantic import BaseModel
+from status_socket_examples import FOLDER, examples
+
+from soundtouch_watchdog.adapters.api import protocol
+from soundtouch_watchdog.adapters.api.protocol import ANSWER_LIMIT, REQUEST_LIMIT, Command, ErrorCode, word
+from soundtouch_watchdog.adapters.config.api_settings import SOCKET_NAME, ApiSettings
+from soundtouch_watchdog.application.live_status import Standing, WhoKnows
+from soundtouch_watchdog.application.watch_pass import PassKind
+from soundtouch_watchdog.domain.account_repair import LatchReason, RepairResult
+from soundtouch_watchdog.domain.clock_repair import ClockRepairResult
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.readings import ServiceStatus
+from soundtouch_watchdog.domain.wedge_repair import WedgeResult
+from soundtouch_watchdog.domain.wifi_history import CHANGES_KEPT, MOST_BUCKETS, STRETCHES_KEPT, HistoryRange
+from soundtouch_watchdog.domain.wifi_report import HourState, SignalLevel
+
+if TYPE_CHECKING:
+    from enum import StrEnum
+
+PAGE = (Path(__file__).resolve().parents[1] / "docs" / "protocol.md").read_text(encoding="utf-8")
+
+
+def _section(heading: str) -> str:
+    (body,) = re.findall(rf"^#+ {re.escape(heading)}\n(.*?)(?=^#|\Z)", PAGE, flags=re.MULTILINE | re.DOTALL)
+    return body
+
+
+@pytest.mark.parametrize(
+    ("heading", "lists"),
+    [
+        ("Error codes", (ErrorCode,)),
+        ("Passes", (PassKind,)),
+        ("Faults", (FindingKind,)),
+        ("Alerts", (Standing,)),
+        ("Speakers", (WhoKnows,)),
+        ("Service", (ServiceStatus,)),
+        ("Repairs", (RepairResult, ClockRepairResult, WedgeResult)),
+        ("Stopped repairs", (LatchReason,)),
+        ("Wi-Fi states", (HourState,)),
+        ("Signal levels", (SignalLevel,)),
+    ],
+)
+def test_each_list_of_words_is_whole(heading: str, lists: tuple[type[StrEnum], ...]) -> None:
+    told = re.findall(r"^\| `([a-z_]+)` ", _section(heading), flags=re.MULTILINE)
+    assert len(told) == len(set(told))
+    assert set(told) == {word(member) for each in lists for member in each}
+
+
+def test_every_field_of_every_answer_is_described() -> None:
+    models = [each for _, each in inspect.getmembers(protocol, inspect.isclass) if issubclass(each, BaseModel)]
+    fields = {name for each in models if each.__module__ == protocol.__name__ for name in each.model_fields}
+    assert len(fields) > 60
+    spans = {part for span in re.findall(r"`([^`\n]+)`", PAGE) for part in span.split(".")}
+    assert fields - spans == set()
+
+
+def test_the_commands_the_ranges_and_the_bounds_are_those_of_the_program() -> None:
+    settings = ApiSettings()
+    for said in (
+        *(f"`{each}`" for each in (*Command, *HistoryRange)),
+        f"at most {REQUEST_LIMIT // 1024} KiB",
+        f"at most {ANSWER_LIMIT // 1024} KiB",
+        f"`request_timeout_s` ({settings.request_timeout_s} s)",
+        f"`max_connections` ({settings.max_connections})",
+        f"at most {MOST_BUCKETS} buckets",
+        f"newest {STRETCHES_KEPT} times",
+        f"newest {CHANGES_KEPT} moves",
+        f"/run/soundtouch-watchdog/{SOCKET_NAME}",
+        f"version {protocol.VERSION}.",
+    ):
+        assert said in " ".join(PAGE.split()), said
+
+
+def test_the_recorded_exchanges_are_what_the_socket_answers() -> None:
+    # Written anew by: python tests/status_socket_examples.py
+    recorded = {each.name: each.read_bytes() for each in FOLDER.iterdir()}
+    assert recorded == examples()
+
+
+def test_the_page_names_each_recorded_exchange() -> None:
+    assert set(re.findall(r"^\| `([a-z-]+\.jsonl)` ", PAGE, flags=re.MULTILINE)) == set(examples())
+
+
+@pytest.mark.parametrize("name", sorted(examples()))
+def test_an_exchange_is_two_lines_and_holds_what_its_name_says(name: str) -> None:
+    asked, answered, rest = examples()[name].split(b"\n")
+    request, answer = json.loads(asked), json.loads(answered)
+    assert rest == b""
+    if answer["ok"]:
+        assert answer["command"] == request["command"]
+    else:
+        assert name == f"{answer['error']['code'].replace('_', '-')}.jsonl"

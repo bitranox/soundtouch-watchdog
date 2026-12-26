@@ -1,0 +1,2 @@
+{"version": 1, "command": "wifi_now"}
+{"version":1,"ok":true,"command":"wifi_now","answered_at":1796400017,"data":{"sampling":false,"interval_s":null,"limits_dbm":null,"speakers":[]}}

@@ -1,0 +1,2 @@
+{"version": 1, "command": "wifi_now"}
+{"version":1,"ok":false,"answered_at":1796400017,"error":{"code":"busy","message":"the sample database is locked","field":null,"versions":[1],"failing":null}}

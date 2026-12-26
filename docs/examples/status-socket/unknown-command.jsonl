@@ -1,0 +1,2 @@
+{"version": 1, "command": "reboot"}
+{"version":1,"ok":false,"answered_at":1796400017,"error":{"code":"unknown_command","message":"the commands are status, wifi_now, wifi_history","field":"command","versions":[1],"failing":null}}

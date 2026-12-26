@@ -1,0 +1,2 @@
+{"version": 1, "command": "wifi_now"}
+{"version":1,"ok":true,"command":"wifi_now","answered_at":1796400017,"data":{"sampling":true,"interval_s":60,"limits_dbm":{"good":-65,"fair":-70,"weak":-76},"speakers":[{"device_id":"F0F000000001","name":"Speaker A","sampled_at":1796399957,"state":"ok","signal_dbm":-60,"level":"good","access_point":{"bssid":"00:00:5e:00:53:1f","name":null,"frequency_mhz":5300,"channel":60,"band":"5 GHz"}}]}}

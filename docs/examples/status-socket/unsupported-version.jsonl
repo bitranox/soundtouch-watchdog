@@ -1,0 +1,2 @@
+{"version": 2, "command": "status"}
+{"version":1,"ok":false,"answered_at":1796400017,"error":{"code":"unsupported_version","message":"this watchdog speaks version 1","field":"version","versions":[1],"failing":null}}

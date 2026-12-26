@@ -1,0 +1,2 @@
+{"version": 1, "command": "wifi_history", "device_id": "F0F000000001", "range": "1y"}
+{"version":1,"ok":false,"answered_at":1796400017,"error":{"code":"bad_value","message":"range is missing or not allowed","field":"range","versions":[1],"failing":null}}

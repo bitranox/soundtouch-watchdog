@@ -1,0 +1,332 @@
+# The status socket
+
+`soundtouch-watchdog serve` answers other programs on its host over a Unix socket: how the site
+stands, how each speaker's Wi-Fi is now, and how it was over the last day, week or month. A page
+that shows the speakers is written against this contract, version 1.
+
+The socket only tells. No request reaches a speaker, and no answer holds a password, a mail address
+or an ntfy topic. A URL inside a name or a text ends at its host.
+
+## Reaching it
+
+The socket is `api.sock` in the directory systemd makes for the service, so
+`/run/soundtouch-watchdog/api.sock` for a unit of the default name. `[watchdog.api] socket_path`
+moves it, and `soundtouch-watchdog self-check` prints where it is. Root and the service's own user
+may open it; `[watchdog.api] group` names a group that may as well.
+
+| What a caller sees                            | What it means                                     |
+|-----------------------------------------------|---------------------------------------------------|
+| no socket file, or the connection refused     | the watchdog is not running, or its socket is off |
+| permission denied                             | this user may not ask                             |
+| connected, and no answer in the caller's time | the watchdog is not answering                     |
+| `not_ready`                                   | it runs and has not completed its first pass      |
+
+## One question, one answer
+
+A caller connects, sends one JSON object on one line, reads one JSON object on one line, and the
+watchdog closes the connection. The next question is a new connection.
+
+- A request is at most 4 KiB, its line end included. An answer is at most 256 KiB.
+- A caller has `request_timeout_s` (5 s) to send its line and as long again to take the answer.
+- At most `max_connections` (8) callers are answered at a time; one more is told `busy` and closed
+  without its question being read. Its own send can then fail: read the answer all the same.
+- A caller that sends nothing is closed without an answer.
+
+`status` and `wifi_now` are cheap enough to ask every 10 seconds. A history reads the stored samples
+of its whole range: ask for it once a minute, and one at a time.
+
+### The request
+
+| Field       | Value                                                               |
+|-------------|---------------------------------------------------------------------|
+| `version`   | `1`                                                                 |
+| `command`   | `status`, `wifi_now` or `wifi_history`                              |
+| `device_id` | `wifi_history` only: the speaker's id, 12 hex digits in either case |
+| `range`     | `wifi_history` only: `24h`, `7d` or `30d`, up to now                |
+
+### The answer
+
+| Field         | Value                                             |
+|---------------|---------------------------------------------------|
+| `version`     | the version of the answer                         |
+| `ok`          | `true` with `data`, `false` with `error`          |
+| `command`     | what was asked; only while `ok`                   |
+| `answered_at` | the watchdog's clock when it answered             |
+| `data`        | the answer, as described for each command below   |
+| `error`       | `code`, `message`, `field`, `versions`, `failing` |
+
+In an `error`, `code` is one of the words below, `message` says it for a person, `field` names the
+request's field that is wrong or is `null`, `versions` lists the versions this watchdog speaks, and
+`failing` is as in `status`, set only for `not_ready`.
+
+#### Error codes
+
+| Word                  | Meaning                                                                             |
+|-----------------------|-------------------------------------------------------------------------------------|
+| `unknown_command`     | `command` is missing or not one of the three                                        |
+| `bad_value`           | `field` is missing or not allowed; without a `field` the line is no JSON object     |
+| `too_large`           | the request, or the answer it asks for, is over its limit                           |
+| `busy`                | too many callers, another history being read, or a locked database: ask again later |
+| `not_ready`           | no pass has completed since the watchdog started                                    |
+| `unsupported_version` | the request's `version` is not one of `versions`                                    |
+| `internal_error`      | the watchdog could not read its own data; its log says why                          |
+
+## Reading an answer
+
+- **Ignore a field you do not know, and show a word you do not know as unknown.** New fields and new
+  words come without a new version. A word is never used again with another meaning.
+- **Decide on the words, never on the texts.** `name`, `detail`, `error`, `fix` and `message` are
+  for a person and may change. A name or a text can hold any character: escape it.
+- **`null` means nobody knows.** It never stands as `0` or an empty text.
+- Times are whole epoch seconds (UTC) in fields that end in `_at`; lengths of time are seconds in
+  fields that end in `_s`. Signals are dBm, so nearer to 0 is better.
+- A speaker is the same one while its `device_id` is the same; its name and its address change.
+
+## `status`
+
+The site as the last completed pass left it. The answer does not start a pass.
+
+| Field                 | Value                                                                         |
+|-----------------------|-------------------------------------------------------------------------------|
+| `watchdog_version`    | the program's version                                                         |
+| `site`                | the site's name from the settings                                             |
+| `last_pass`           | `kind` (see [Passes](#passes)), `started_at`, `completed_at`                  |
+| `site_pass_s`         | seconds between two regular passes: an older `completed_at` is late           |
+| `failing`             | `count` passes failed in a row since `since_at`; `null` while none has        |
+| `findings`            | the faults that stand                                                         |
+| `speakers`            | every speaker, by name                                                        |
+| `service`             | the AfterTouch service                                                        |
+| `messages`            | whether the owner is told of anything                                         |
+| `repairs_stopped`     | why automatic repair is off (`reason`) and `since_at`; `null` while it is not |
+| `state_replaced_at`   | a damaged state file was found and replaced then, and no message told it yet  |
+| `samples_replaced_at` | the same for the Wi-Fi samples                                                |
+
+Each of `findings`:
+
+| Field      | Value                                                                                                    |
+|------------|----------------------------------------------------------------------------------------------------------|
+| `kind`     | what is wrong, see [Faults](#faults)                                                                     |
+| `subject`  | who it is wrong with: a speaker's `device_id`, or a text that names the service, a station or a notifier |
+| `name`     | the same for a person                                                                                    |
+| `detail`   | what was measured; empty for `notifier_failing`                                                          |
+| `since_at` | when it was first seen                                                                                   |
+| `standing` | what became of its alert, see [Alerts](#alerts)                                                          |
+| `fix`      | what the owner can do                                                                                    |
+
+Each of `speakers`:
+
+| Field            | Value                                                                                       |
+|------------------|---------------------------------------------------------------------------------------------|
+| `device_id`      | its id; its address while nobody knows the id                                               |
+| `name`, `ip`     | its name and its address                                                                    |
+| `known_by`       | who names it, see [Speakers](#speakers)                                                     |
+| `reachable`      | it answered                                                                                 |
+| `error`          | why it did not; `null` when it did                                                          |
+| `read_at`        | when it was read                                                                            |
+| `radio_ready`    | it can play internet radio                                                                  |
+| `wedged`         | it answers and cannot play                                                                  |
+| `source`         | the speaker's own word for what it plays from, such as `STANDBY`; `null` for none           |
+| `presets`        | its buttons: `slot` 1 to 6, `name`, and the speaker's own word for the `source`             |
+| `presets_read`   | `false`: the buttons are those it held when it last answered                                |
+| `clock_offset_s` | its clock less the watchdog's                                                               |
+| `last_good_at`   | when it was last seen healthy                                                               |
+| `repairs`        | the last repair of each `kind` of fault: `started_at` and `result`, see [Repairs](#repairs) |
+
+`service`: `status` is `up` or `down`, `version` the one it last named, `error` why it did not
+answer, `changed` its latest version change (`old`, `new`, `changed_at`), and `unreadable_entries`
+the number of entries in its device list that name no address.
+
+`messages`: `silent` when no notifier is sent anything, `not_sent` the kinds of fault no notifier is
+sent, and `failing` the notifiers (`name`) whose last deliveries failed, `failures` in a row.
+
+## `wifi_now`
+
+| Field        | Value                                                                                  |
+|--------------|----------------------------------------------------------------------------------------|
+| `sampling`   | `false` while Wi-Fi sampling is off; the rest is then `null` and empty                 |
+| `interval_s` | seconds between two samples                                                            |
+| `limits_dbm` | the weakest signal that is still `good`, `fair` and `weak`; below that it is very weak |
+| `speakers`   | every speaker that is measured, by `device_id`                                         |
+
+Each of `speakers`:
+
+| Field          | Value                                                                                                      |
+|----------------|------------------------------------------------------------------------------------------------------------|
+| `device_id`    | its id                                                                                                     |
+| `name`         | its name at that sample                                                                                    |
+| `sampled_at`   | its last sample; `null` without one in the last 12 hours                                                   |
+| `state`        | what that sample says, see [Wi-Fi states](#wi-fi-states); `no_samples` when it is too old to speak for now |
+| `signal_dbm`   | the signal                                                                                                 |
+| `level`        | how good that is, see [Signal levels](#signal-levels)                                                      |
+| `access_point` | `bssid`, `name`, `frequency_mhz`, `channel` and `band`                                                     |
+
+An access point's `name` comes from the settings or the name service. It is looked up in the
+background, so it can be `null` in one answer and there in the next.
+
+## `wifi_history`
+
+The range up to now in at most 300 buckets of equal width, oldest first, with one for every stretch
+of time, also where nothing was measured.
+
+| Field                               | Value                                                                                    |
+|-------------------------------------|------------------------------------------------------------------------------------------|
+| `device_id`, `range`                | what was asked                                                                           |
+| `start_at`, `end_at`                | the time covered; the last bucket may reach past `end_at`                                |
+| `bucket_s`                          | seconds of one bucket                                                                    |
+| `first_sample_at`, `last_sample_at` | the first and last sample in it                                                          |
+| `oldest_kept_at`                    | the oldest sample kept of any speaker: before it, nothing can be known                   |
+| `limits_dbm`                        | as in `wifi_now`                                                                         |
+| `buckets`                           | the graph                                                                                |
+| `stretches`                         | the newest 100 times that were not fine: `state`, `start_at`, `end_at`                   |
+| `stretch_count`                     | all of them                                                                              |
+| `changes`                           | the newest 100 moves to another access point or channel: `changed_at`, `before`, `after` |
+| `change_count`                      | all of them                                                                              |
+| `first_access_point`                | the one in use when the range began                                                      |
+| `access_point`                      | the one named last                                                                       |
+
+Each of `buckets`:
+
+| Field                                        | Value                                                                                       |
+|----------------------------------------------|---------------------------------------------------------------------------------------------|
+| `start_at`                                   | where it begins                                                                             |
+| `samples`                                    | samples in it, failed ones included                                                         |
+| `weakest_dbm`, `median_dbm`, `strongest_dbm` | the signal; `null` when no sample told one                                                  |
+| `level`                                      | how good the median is, as the daily mail colours it                                        |
+| `seconds`                                    | seconds spent in each [Wi-Fi state](#wi-fi-states); a state that did not occur is not there |
+
+## The words
+
+### Passes
+
+| Word      | Meaning                                               |
+|-----------|-------------------------------------------------------|
+| `site`    | the service and every speaker                         |
+| `station` | the same, and every station's stream                  |
+| `recheck` | a second look at faults that are about to be reported |
+
+### Faults
+
+| Word                      | Meaning                                                               |
+|---------------------------|-----------------------------------------------------------------------|
+| `short`                   | the speaker lost a button                                             |
+| `account_short`           | the service's copy of the buttons is thin or empty                    |
+| `disagrees`               | the service's copy and the speaker hold different stations            |
+| `unregistered`            | the speaker reports no account; expected on some models               |
+| `wedged`                  | the speaker answers and will not play                                 |
+| `unreachable`             | the speaker does not answer; `subject` `site` when none does          |
+| `fell_off`                | the speaker points at Bose again, or lost its account or radio source |
+| `clock_reset`             | the speaker's clock is far off                                        |
+| `station_dead`            | a station's stream is gone or is not audio                            |
+| `service_down`            | the AfterTouch service does not answer                                |
+| `device_entry_unreadable` | an entry of the service's device list is no address                   |
+| `notifier_failing`        | the watchdog cannot deliver its messages                              |
+| `registry_foreign`        | the service's radio registry names a host no speaker uses             |
+| `registry_entry_missing`  | the registry lacks an entry the speakers need                         |
+| `registry_unreadable`     | the registry cannot be read                                           |
+| `absolute_location`       | a button is stored in an older form; it still plays                   |
+| `no_speakers`             | there is nothing to watch                                             |
+
+### Alerts
+
+| Word          | Meaning                                                     |
+|---------------|-------------------------------------------------------------|
+| `reported`    | the owner was told                                          |
+| `owed`        | the owner is to be told, and no notifier has taken it yet   |
+| `confirming`  | a second look comes first                                   |
+| `watched`     | not seen often enough yet, or too soon after its last alert |
+| `not_sent`    | no notifier is sent this kind: the owner is not told        |
+| `information` | worth showing; it never alerts                              |
+
+### Speakers
+
+| Word            | Meaning                                                             |
+|-----------------|---------------------------------------------------------------------|
+| `both`          | the service lists it and the watchdog knows it                      |
+| `watchdog_only` | the service does not list it; it is read where it last answered     |
+| `service_only`  | the service lists it; it does not answer and was never seen healthy |
+| `unknown`       | the service's list could not be read, or was empty                  |
+
+### Service
+
+| Word   | Meaning           |
+|--------|-------------------|
+| `up`   | it answered       |
+| `down` | it did not answer |
+
+### Repairs
+
+| Word                 | Meaning                                                    |
+|----------------------|------------------------------------------------------------|
+| `in_progress`        | it has begun                                               |
+| `held`               | a later reading found the fault gone                       |
+| `did_not_hold`       | the fault came back or never went                          |
+| `spread`             | another speaker of the account changed with it             |
+| `not_verified`       | no later reading could judge it                            |
+| `interrupted`        | the watchdog stopped in the middle of it                   |
+| `refused`            | the service refused the write                              |
+| `dry_run`            | only said what it would do                                 |
+| `cleared`            | the fault was gone at the second look, so nothing was done |
+| `press_failed`       | the key press never reached the speaker                    |
+| `pressed`            | the key was pressed; the next pass judges it               |
+| `woke`               | the press started the speaker playing                      |
+| `no_source_answered` | no time server answered the speaker                        |
+| `not_connected`      | the watchdog could not log in to the speaker               |
+| `no_time`            | the pass ended before the repair could                     |
+
+### Stopped repairs
+
+| Word               | Meaning                                        |
+|--------------------|------------------------------------------------|
+| `did_not_hold`     | a repair did not hold                          |
+| `spread`           | a repair changed another speaker               |
+| `interrupted`      | the watchdog stopped in the middle of a repair |
+| `state_replaced`   | the record of earlier repairs was damaged      |
+| `woke_after_press` | a key press started a speaker playing          |
+
+They stay off until `soundtouch-watchdog repair-reset`.
+
+### Wi-Fi states
+
+| Word           | Meaning                                                          |
+|----------------|------------------------------------------------------------------|
+| `ok`           | the link was fine; the signal can still be unknown               |
+| `lost`         | the link was gone                                                |
+| `silent`       | the link was up and the speaker did not answer                   |
+| `not_on_wi_fi` | the speaker is on no wireless network                            |
+| `changed`      | another access point or channel than before                      |
+| `no_login`     | the speaker refused the login: nothing is known of the link      |
+| `check_failed` | the check brought no usable answer: nothing is known of the link |
+| `no_samples`   | nothing was recorded                                             |
+
+### Signal levels
+
+| Word        | Meaning                    |
+|-------------|----------------------------|
+| `good`      | at least `limits_dbm.good` |
+| `fair`      | at least `limits_dbm.fair` |
+| `weak`      | at least `limits_dbm.weak` |
+| `very_weak` | below that                 |
+
+## Trying it
+
+```bash
+printf '{"version": 1, "command": "status"}\n' |
+    sudo socat -t 5 - UNIX-CONNECT:/run/soundtouch-watchdog/api.sock
+```
+
+[`docs/examples/status-socket/`](https://github.com/bitranox/soundtouch-watchdog/tree/main/docs/examples/status-socket)
+holds recorded exchanges of a made-up site to test a reader with. Each file is a request line and
+the line it was answered with.
+
+| File                        | What it holds                                                     |
+|-----------------------------|-------------------------------------------------------------------|
+| `status.jsonl`              | a site with a fault, a failed notifier and stopped repairs        |
+| `status-newer.jsonl`        | the same from a later watchdog: fields and a word this page lacks |
+| `not-ready.jsonl`           | no pass completed yet, and two have failed                        |
+| `wifi-now.jsonl`            | one speaker's link                                                |
+| `wifi-now-off.jsonl`        | Wi-Fi sampling is off                                             |
+| `wifi-history.jsonl`        | a day with a dropout, a move, and no samples before both          |
+| `bad-value.jsonl`           | a range that does not exist                                       |
+| `unknown-command.jsonl`     | a command that does not exist                                     |
+| `unsupported-version.jsonl` | a version this watchdog does not speak                            |
+| `busy.jsonl`                | a locked database                                                 |
