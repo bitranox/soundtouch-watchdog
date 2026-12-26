@@ -85,6 +85,8 @@ class ErrorCode(StrEnum):
     BUSY = "busy"
     #: No pass has completed since the watchdog started.
     NOT_READY = "not_ready"
+    #: A Wi-Fi history was asked for and the settings switch sampling off.
+    SAMPLING_OFF = "sampling_off"
     #: ``versions`` names those spoken.
     UNSUPPORTED_VERSION = "unsupported_version"
     #: The watchdog could not read its own data; its log says why.

@@ -131,7 +131,7 @@ def test_while_sampling_is_off_nothing_is_opened() -> None:
     world = answers(sampling=False)
     data = _ask(world, {"command": "wifi_now"})["data"]
     assert data == {"sampling": False, "interval_s": None, "limits_dbm": None, "speakers": []}
-    assert _code(world, HISTORY) == ("bad_value", "device_id")
+    assert _code(world, HISTORY) == ("sampling_off", None)
 
 
 def test_a_history_tells_dropouts_changes_and_the_time_it_covers() -> None:

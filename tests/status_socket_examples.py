@@ -48,6 +48,7 @@ def examples() -> dict[str, bytes]:
         "wifi-now.jsonl": _NOW + site.answer(_NOW),
         "wifi-now-off.jsonl": _NOW + answers(sampling=False).answer(_NOW),
         "wifi-history.jsonl": _history("24h") + site.answer(_history("24h")),
+        "sampling-off.jsonl": _history("24h") + answers(sampling=False).answer(_history("24h")),
         "bad-value.jsonl": _history("1y") + site.answer(_history("1y")),
         "unknown-command.jsonl": unknown + site.answer(unknown),
         "unsupported-version.jsonl": future + site.answer(future),

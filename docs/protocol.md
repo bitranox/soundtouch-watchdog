@@ -66,15 +66,16 @@ request's field that is wrong or is `null`, `versions` lists the versions this w
 
 #### Error codes
 
-| Word                  | Meaning                                                                             |
-|-----------------------|-------------------------------------------------------------------------------------|
-| `unknown_command`     | `command` is missing or not one of the three                                        |
-| `bad_value`           | `field` is missing or not allowed; without a `field` the line is no JSON object     |
-| `too_large`           | the request, or the answer it asks for, is over its limit                           |
-| `busy`                | too many callers, another history being read, or a locked database: ask again later |
-| `not_ready`           | no pass has completed since the watchdog started                                    |
-| `unsupported_version` | the request's `version` is not one of `versions`                                    |
-| `internal_error`      | the watchdog could not read its own data; its log says why                          |
+| Word                  | Meaning                                                                                                                                 |
+|-----------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
+| `unknown_command`     | `command` is missing or not one of the three                                                                                            |
+| `bad_value`           | `field` is missing or not allowed, or the `device_id` is of no speaker with Wi-Fi samples; without a `field` the line is no JSON object |
+| `too_large`           | the request, or the answer it asks for, is over its limit                                                                               |
+| `busy`                | too many callers, another history being read, or a locked database: ask again later                                                     |
+| `not_ready`           | no pass has completed since the watchdog started                                                                                        |
+| `sampling_off`        | `wifi_history` while Wi-Fi sampling is switched off in the settings, for any speaker                                                    |
+| `unsupported_version` | the request's `version` is not one of `versions`                                                                                        |
+| `internal_error`      | the watchdog could not read its own data; its log says why                                                                              |
 
 ## Reading an answer
 
@@ -335,6 +336,7 @@ the line it was answered with.
 | `not-ready.jsonl`           | no pass completed yet, and two have failed                        |
 | `wifi-now.jsonl`            | one speaker's link                                                |
 | `wifi-now-off.jsonl`        | Wi-Fi sampling is off                                             |
+| `sampling-off.jsonl`        | a history asked for while sampling is off                         |
 | `wifi-history.jsonl`        | a day with a dropout, a move, and no samples before both          |
 | `bad-value.jsonl`           | a range that does not exist                                       |
 | `unknown-command.jsonl`     | a command that does not exist                                     |

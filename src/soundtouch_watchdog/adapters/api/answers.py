@@ -106,13 +106,12 @@ class Answers:
         )
 
     def _history(self, request: wire.WifiHistoryRequest) -> wire.HistoryWire:
-        unknown = RefusedError(ErrorCode.BAD_VALUE, "no samples of this speaker", field="device_id")
         if self.wifi is None:
-            raise unknown
+            raise RefusedError(ErrorCode.SAMPLING_OFF, "Wi-Fi sampling is off")
         try:
             told = self.wifi.history(request.device_id, request.range)
         except UnknownSpeakerError:
-            raise unknown from None
+            raise RefusedError(ErrorCode.BAD_VALUE, "no samples of this speaker", field="device_id") from None
         except HistoryBusyError as error:
             raise RefusedError(ErrorCode.BUSY, "another history is being read") from error
         except WifiStoreError as error:

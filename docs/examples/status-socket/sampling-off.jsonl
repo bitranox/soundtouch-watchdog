@@ -1,0 +1,2 @@
+{"version": 1, "command": "wifi_history", "device_id": "F0F000000001", "range": "24h"}
+{"version":1,"ok":false,"answered_at":1796400017,"error":{"code":"sampling_off","message":"Wi-Fi sampling is off","field":null,"versions":[1],"failing":null}}
