@@ -55,6 +55,7 @@ from soundtouch_watchdog.application.wedge_repair import press_reserve_s
 from soundtouch_watchdog.application.wifi_report import READ_BUDGET_S, WifiReportConfig
 from soundtouch_watchdog.domain.account_repair import AccountRepairPolicy, latch_words
 from soundtouch_watchdog.domain.baseline import ACCOUNT_ENDING_CHARS
+from soundtouch_watchdog.domain.changeable import is_time_of_day
 from soundtouch_watchdog.domain.clock_repair import ClockRepairPolicy
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.locations import is_cloud_host
@@ -623,7 +624,6 @@ class SshSettings(BaseModel, frozen=True, extra="forbid"):
         return value
 
 
-_TIME_OF_DAY = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 _RADIO_ADDRESS = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}")
 #: The longest access point name a report shows, and the most radios a site names.
 _ACCESS_POINT_NAME_MOST = 32
@@ -694,7 +694,7 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
     @field_validator("report_at")
     @classmethod
     def _a_time_of_day(cls, value: str) -> str:
-        if _TIME_OF_DAY.fullmatch(value) is None:
+        if not is_time_of_day(value):
             raise ValueError('must be a time of day as "HH:MM", 00:00 to 23:59')
         return value
 
