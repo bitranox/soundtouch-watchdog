@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ...domain.text import exception_text
 from .protocol import REQUEST_LIMIT, ErrorCode, RefusedError, encoded_refusal
 
 if TYPE_CHECKING:
@@ -109,7 +110,7 @@ class StatusSocket:
                 self._remove()
                 raise
         except (OSError, RuntimeError) as error:
-            reason = error.strerror if isinstance(error, OSError) and error.strerror else str(error)
+            reason = error.strerror if isinstance(error, OSError) and error.strerror else exception_text(error)
             refused = SocketRefusedError(f"cannot open {path}: {reason}")
         else:
             return
