@@ -958,8 +958,10 @@ class ServeLoop:
         feed = self._ports.settings
         if feed is None:
             return False
-        _guard, close = self._guard(self._config.budget.base_s)
+        guard, close = self._guard(self._config.budget.base_s)
         try:
+            # A read that hangs would otherwise stop serve for good, with nothing to restart it.
+            guard.working()
             refreshed = feed.refresh()
         finally:
             close()

@@ -58,8 +58,16 @@ def _full_disk(_handle: int) -> None:
     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
 
-def _no_exit(code: int) -> None:
-    raise AssertionError(f"the deadline ended the process with {code}")
+class WatchedFile(SettingsFile):
+    """The real settings file, with something that happens while ``serve`` reads it."""
+
+    def __init__(self, state_path: Path, *, clock: FakeClock, during_a_look: Callable[[], None]) -> None:
+        super().__init__(state_path, clock=clock)
+        self._during_a_look = during_a_look
+
+    def read(self) -> StoredSettings:
+        self._during_a_look()
+        return super().read()
 
 
 @dataclass
@@ -71,6 +79,9 @@ class Rig:
     email: SpyNotifier = field(default_factory=lambda: SpyNotifier("email"))
     ntfy: SpyNotifier = field(default_factory=lambda: SpyNotifier("ntfy"))
     board: StatusBoard = field(default_factory=StatusBoard)
+    timers: RecordingTimers = field(default_factory=RecordingTimers)
+    exits: list[int] = field(default_factory=list[int])
+    during_a_look: Callable[[], None] = lambda: None
 
     @property
     def file(self) -> SettingsFile:
@@ -78,7 +89,7 @@ class Rig:
 
     def feed(self) -> SettingsFeed:
         return SettingsFeed(
-            self.file,
+            WatchedFile(self.store.path, clock=self.clock, during_a_look=self.during_a_look),
             lambda changes: run_settings(live_settings(self.settings, changes, notifiers=NAMES), notifiers=NAMES),
         )
 
@@ -92,7 +103,7 @@ class Rig:
             settings=self.feed(),
             board=self.board,
         )
-        deadline = ProcessDeadline(timers=RecordingTimers(), exit_process=_no_exit, monotonic=ManualMonotonic())
+        deadline = ProcessDeadline(timers=self.timers, exit_process=self.exits.append, monotonic=ManualMonotonic())
         loop = ServeLoop(ports, serve_config(self.settings, notifiers=NAMES), seams=ServeSeams(deadline=deadline))
         loop.run(ClockedStop(self.clock, waits=waits))
 
@@ -171,6 +182,21 @@ def test_a_change_stored_before_the_start_decides_the_start_message(rig: Rig) ->
     rig.run()
     assert not _started(rig.email.sent)
     assert _started(rig.ntfy.sent)
+
+
+@pytest.mark.os_agnostic
+def test_a_look_at_the_settings_that_never_returns_ends_at_the_deadline(rig: Rig) -> None:
+    ended: list[list[int]] = []
+
+    def hang() -> None:
+        # What a real timer does once its interval is over, while this read still blocks.
+        rig.exits.clear()
+        rig.timers.fire_all()
+        ended.append(list(rig.exits))
+
+    rig.during_a_look = hang
+    rig.run()
+    assert ended == [[70], [70]], "at the start and before the pass"
 
 
 @pytest.mark.os_agnostic
