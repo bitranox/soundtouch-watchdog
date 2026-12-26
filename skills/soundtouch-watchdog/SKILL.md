@@ -101,10 +101,11 @@ the container has no ssh client and no `ip`.
 7. As the run user: `test-alert`, then `self-check` (both must exit 0).
 
 **Running it (route A).** `serve` reads its configuration only when it starts, so after an edit run
-`self-check` as the run user (it judges the files as they are now, not what the running `serve`
-loaded), then `sudo systemctl restart soundtouch-watchdog.service`. Run `install-service` again
-instead (it restarts the unit) when the edit changes how long a stop may take: `pass_deadline_s`, a
-timeout or `max_parallel` in `[watchdog.timeouts]` (`email_budget_s`, which bounds a whole mail
+`self-check` as the run user (it judges the files as they are now together with the changes
+made without a file, not what the running `serve` loaded), then
+`sudo systemctl restart soundtouch-watchdog.service`. Run `install-service` again instead (it
+restarts the unit) when the edit changes how long a stop may take: `pass_deadline_s`, a timeout
+or `max_parallel` in `[watchdog.timeouts]` (`email_budget_s`, which bounds a whole mail
 delivery, included), ntfy's or the heartbeat's `timeout_s`, `[watchdog.service_manager]`,
 `[watchdog.wifi] enabled` (on, a stop may take 30 s longer), or more speakers or streams
 (`--speakers`, `--streams`). `[email] timeout` bounds one SMTP step inside that
@@ -280,7 +281,11 @@ smtp_password = "replace-with-your-smtp-password"
   - To let the program see these settings and change none, set `change_settings = false` in
     `[watchdog.api]` and restart the service. It is `true` by default. Changes made before stay in
     force until they are reset, and `settings` works either way.
-  - Recipients, the mail server, passwords and repairs can only be changed in the files.
+  - A repair pauses while a changed level or muted kind leaves no one notifier with both its alert
+    and the repair reports. `self-check` shows it and does not count it as a problem;
+    `settings list` shows the change, and `settings reset <id>` lets the repair go on.
+  - Recipients, the mail server, passwords and the switches of `[watchdog.repair]` can only be
+    changed in the files.
 
 ## Make the first run a good one
 
@@ -382,7 +387,9 @@ If neither preset repair was live, the watchdog did not put it back.
 All are off by default (`[watchdog.repair] enabled = false`, `dry_run = true`); `kinds` picks
 which (default `["account-short"]`). A dry run reports what it would do and writes nothing. It acts
 only on a fault, so on a healthy site it reports nothing, and that is the result to wait for before
-switching a kind live. `self-check` names each kind as live or dry run from the files as they are;
+switching a kind live. `self-check` names each kind as live or dry run from the files as they are,
+and adds `paused by a changed setting: <kind>` for one that a change made
+without a file pauses, by a command or over the status socket;
 the running `serve` names what it loaded in the line it logs at its start, such as
 `serve started; repair: account-short dry run, wedged live`. A start message names them too, but a
 restart alone sends none by default. By default a dry run and a repair that failed send a report,
