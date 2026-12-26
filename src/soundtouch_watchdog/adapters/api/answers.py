@@ -14,6 +14,7 @@ from ...application.live_status import shown_name
 from ...application.wifi_view import HistoryBusyError, UnknownSpeakerError
 from ...domain.errors import StoreFault, WifiStoreError
 from ...domain.text import describe_exception, without_url_secrets
+from ..wifi_words import WIFI_STATE_WORDS
 from . import protocol as wire
 from .protocol import Command, ErrorCode, RefusedError, word
 
@@ -129,7 +130,7 @@ class Answers:
             limits_dbm=_limits(limits),
             buckets=tuple(_bucket(each, limits) for each in history.buckets),
             stretches=tuple(
-                wire.StretchWire(state=word(each.state), start_at=each.start, end_at=each.end)
+                wire.StretchWire(state=WIFI_STATE_WORDS[each.state], start_at=each.start, end_at=each.end)
                 for each in history.stretches
             ),
             stretch_count=history.stretch_count,
@@ -241,7 +242,7 @@ def _link(link: LinkNow, names: Mapping[str, str]) -> wire.LinkWire:
         device_id=shown_name(link.device_id),
         name=shown_name(link.name) or None,
         sampled_at=link.sampled_at,
-        state=word(link.state),
+        state=WIFI_STATE_WORDS[link.state],
         signal_dbm=link.signal_dbm,
         level=None if link.level is None else word(link.level),
         access_point=_access_point_or_none(link.link, names),
@@ -256,7 +257,7 @@ def _bucket(bucket: HistoryBucket, limits: SignalLimits) -> wire.BucketWire:
         median_dbm=bucket.median_dbm,
         strongest_dbm=bucket.strongest_dbm,
         level=None if bucket.median_dbm is None else word(limits.level(bucket.median_dbm)),
-        seconds={word(state): seconds for state, seconds in bucket.seconds.items()},
+        seconds={WIFI_STATE_WORDS[state]: seconds for state, seconds in bucket.seconds.items()},
     )
 
 

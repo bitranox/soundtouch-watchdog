@@ -61,6 +61,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `adapters/state/`                                                              | The state file: schema, atomic save, OS lock, and a probe of the rights to write it              |
 | `adapters/store/`                                                              | The SQLite database of Wi-Fi samples and the set of Wi-Fi speakers, with its migrations          |
 | `adapters/access_points.py`                                                    | Name access points from the host's neighbour table and the name service                          |
+| `adapters/wifi_words.py`                                                       | The word each Wi-Fi state has in JSON, for the report and the status socket                      |
 | `adapters/api/`                                                                | The status socket: its protocol (docs/protocol.md), the answers and the Unix socket server       |
 | `adapters/notifiers/`                                                          | The email notifier (plain text and HTML) and the ntfy notifier, behind the `Notifier` port       |
 | `adapters/email/`                                                              | SMTP sending through btx_lib_mail and the `[email]` section as its configuration                 |

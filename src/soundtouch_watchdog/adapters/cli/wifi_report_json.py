@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any
 
+from soundtouch_watchdog.adapters.wifi_words import WIFI_STATE_WORDS
 from soundtouch_watchdog.domain.wifi_report import OTHER_LINKS, HourState, whole_minutes
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from soundtouch_watchdog.domain.wifi_report import (
         DayRow,
         DayWindow,
@@ -22,21 +20,6 @@ if TYPE_CHECKING:
     )
 
 __all__ = ["wifi_report_json"]
-
-#: What the JSON calls an hour's state, as the day's figures spell it. The state's own value is the
-#: word the mail shows, which may be reworded without a reader of the JSON noticing.
-_STATES: Final[Mapping[HourState, str]] = MappingProxyType(
-    {
-        HourState.LOST: "lost",
-        HourState.SILENT: "not_reachable",
-        HourState.OFF_WIFI: "not_on_wifi",
-        HourState.CHANGED: "changed",
-        HourState.NO_LOGIN: "no_login",
-        HourState.CHECK_FAILED: "check_failed",
-        HourState.OK: "ok",
-        HourState.NO_SAMPLES: "no_samples",
-    }
-)
 
 
 def wifi_report_json(report: WifiReport) -> dict[str, Any]:
@@ -124,7 +107,7 @@ def _link(link: Link) -> dict[str, Any]:
 def _cell(cell: HourCell) -> dict[str, Any]:
     return {
         "hour": cell.hour,
-        "state": _STATES[cell.state],
+        "state": WIFI_STATE_WORDS[cell.state],
         "median_dbm": cell.median_dbm,
         "link": None if cell.link is None else _link(cell.link),
     }

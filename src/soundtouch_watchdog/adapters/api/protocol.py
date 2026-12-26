@@ -205,8 +205,8 @@ def word(value: StrEnum | str) -> str:
     """A word of the program as the protocol spells it.
 
     Examples:
-        >>> word("fell-off"), word("not on wi-fi")
-        ('fell_off', 'not_on_wi_fi')
+        >>> word("fell-off"), word("very weak")
+        ('fell_off', 'very_weak')
     """
     return value.replace("-", "_").replace(" ", "_")
 

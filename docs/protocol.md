@@ -313,16 +313,16 @@ They stay off until `soundtouch-watchdog repair-reset`.
 
 ### Wi-Fi states
 
-| Word           | Meaning                                                          |
-|----------------|------------------------------------------------------------------|
-| `ok`           | the link was fine; the signal can still be unknown               |
-| `lost`         | the link was gone                                                |
-| `silent`       | the link was up and the speaker did not answer                   |
-| `not_on_wi_fi` | the speaker is on no wireless network                            |
-| `changed`      | another access point or channel than before                      |
-| `no_login`     | the speaker refused the login: nothing is known of the link      |
-| `check_failed` | the check brought no usable answer: nothing is known of the link |
-| `no_samples`   | nothing was recorded                                             |
+| Word            | Meaning                                                          |
+|-----------------|------------------------------------------------------------------|
+| `ok`            | the link was fine; the signal can still be unknown               |
+| `lost`          | the link was gone                                                |
+| `not_reachable` | the link was up and the speaker did not answer                   |
+| `not_on_wifi`   | the speaker is on no wireless network                            |
+| `changed`       | another access point or channel than before                      |
+| `no_login`      | the speaker refused the login: nothing is known of the link      |
+| `check_failed`  | the check brought no usable answer: nothing is known of the link |
+| `no_samples`    | nothing was recorded                                             |
 
 ### Signal levels
 

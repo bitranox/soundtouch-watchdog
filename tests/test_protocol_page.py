@@ -15,6 +15,7 @@ from status_socket_examples import FOLDER, examples
 from soundtouch_watchdog.adapters.api import protocol
 from soundtouch_watchdog.adapters.api.protocol import ANSWER_LIMIT, REQUEST_LIMIT, Command, ErrorCode, word
 from soundtouch_watchdog.adapters.config.api_settings import SOCKET_NAME, ApiSettings
+from soundtouch_watchdog.adapters.wifi_words import WIFI_STATE_WORDS
 from soundtouch_watchdog.application.live_status import NAME_CHARS, PRESETS_SHOWN, TEXT_CHARS, Standing, WhoKnows
 from soundtouch_watchdog.application.watch_pass import PassKind
 from soundtouch_watchdog.domain.account_repair import LatchReason, RepairResult
@@ -47,7 +48,6 @@ def _section(heading: str) -> str:
         ("Service", (ServiceStatus,)),
         ("Repairs", (RepairResult, ClockRepairResult, WedgeResult)),
         ("Stopped repairs", (LatchReason,)),
-        ("Wi-Fi states", (HourState,)),
         ("Signal levels", (SignalLevel,)),
     ],
 )
@@ -55,6 +55,12 @@ def test_each_list_of_words_is_whole(heading: str, lists: tuple[type[StrEnum], .
     told = re.findall(r"^\| `([a-z_]+)` ", _section(heading), flags=re.MULTILINE)
     assert len(told) == len(set(told))
     assert set(told) == {word(member) for each in lists for member in each}
+
+
+def test_the_list_of_wifi_states_is_whole() -> None:
+    told = re.findall(r"^\| `([a-z_]+)` ", _section("Wi-Fi states"), flags=re.MULTILINE)
+    assert WIFI_STATE_WORDS.keys() == set(HourState)
+    assert sorted(told) == sorted(WIFI_STATE_WORDS.values())
 
 
 def test_every_field_of_every_answer_is_described() -> None:

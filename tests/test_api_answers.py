@@ -30,7 +30,7 @@ from soundtouch_watchdog.domain.errors import DatabaseMissingError, StoreFault, 
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.readings import ServiceStatus
 from soundtouch_watchdog.domain.wedge_repair import WedgeResult
-from soundtouch_watchdog.domain.wifi_report import HourState, Link, SignalLevel
+from soundtouch_watchdog.domain.wifi_report import Link, SignalLevel
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -353,7 +353,6 @@ def test_every_word_of_the_program_has_one_spelling_of_its_own_in_the_protocol()
         ClockRepairResult,
         WedgeResult,
         RepairResult,
-        HourState,
         SignalLevel,
     )
     for each in enums:
@@ -366,3 +365,16 @@ def test_the_samples_of_the_world_are_read_through_one_open_each() -> None:
     stored = samples()
     _ask(answers(stored=stored), {"command": "wifi_now"})
     assert (stored.opened, stored.is_open) == (1, False)
+
+
+def test_a_wifi_state_has_the_word_the_wifi_report_has_for_it() -> None:
+    """One program reads both, so the socket and `wifi report --json` name a state alike."""
+    silent = reading(NOW - 60, reachable=False)
+    off = reading(NOW - 60, connected=False, link=None, signal_dbm=None)
+    for sample, told in ((silent, "not_reachable"), (off, "not_on_wifi")):
+        world = answers(stored=StoredSamples({SPEAKER: [sample]}))
+        (link,) = _ask(world, {"command": "wifi_now"})["data"]["speakers"]
+        history = _ask(world, HISTORY)["data"]
+        assert link["state"] == told
+        assert told in {each["state"] for each in history["stretches"]}
+        assert told in {name for bucket in history["buckets"] for name in bucket["seconds"]}
