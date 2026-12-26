@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
 ### Added
 - `serve` answers other programs on its host over a Unix socket: how the site stands, each speaker's Wi-Fi link
   now, and its history over the last day, week or month. A page such as soundtouch-zonemaster's can show them.
@@ -20,6 +22,10 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   stays. 35 days take about 6 MB of disk per speaker at one sample a minute.
 - The unit `install-service` writes has a `RuntimeDirectory`. An installed service has no status socket until
   `sudo soundtouch-watchdog install-service` ran again.
+
+### Fixed
+- A very long name a speaker reports does not hold up a pass: the search for URLs in it takes time in line
+  with its length.
 
 ## [0.8.0] - 2026-12-26
 
