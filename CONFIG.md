@@ -1739,7 +1739,8 @@ log says so.
   `group`, put that user and the service's user into it and restart the service.
 - **A socket that cannot be opened is one warning in the log**, and the watching goes on: another
   file at the path (left alone), an unknown group, or a group the service's user is not in.
-- `self-check` shows where the socket is, or that it is off, and never counts it as a problem.
+- `self-check` shows where the socket is configured to be, or that it is off. It does not look whether it
+  is open, and never counts it as a problem.
 
 ---
 

@@ -13,7 +13,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   exchanges in `docs/examples/status-socket`.
 - `[watchdog.api]`: `enabled` (on), `socket_path`, `group`, `max_connections` and `request_timeout_s`. By
   default the socket is `/run/soundtouch-watchdog/api.sock` and only root and the service's own user may ask.
-- `self-check` says where the status socket is; with `--json` as `status_socket`.
+- `self-check` says where the status socket is configured to be; with `--json` as `status_socket`.
 
 ### Changed
 - `[watchdog.wifi] retention_days` is 35 by default instead of 14, so a page can show a month. A value you set
