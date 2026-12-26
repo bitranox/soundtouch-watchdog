@@ -651,7 +651,7 @@ class StatusListener(Protocol):
         ...
 
     def close(self) -> None:
-        """Answer nobody any more."""
+        """Answer nobody any more; called once at the end, also when :meth:`open` raised."""
         ...
 
 

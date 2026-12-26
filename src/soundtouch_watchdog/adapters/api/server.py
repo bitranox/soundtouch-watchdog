@@ -103,10 +103,12 @@ class StatusSocket:
                     os.chown(path, -1, gid, follow_symlinks=False)
                     path.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IWGRP)
                 listener.listen(_WAITING)
-                self._accepting = threading.Thread(target=self._accept, args=(listener,), daemon=True, name="api")
-                self._accepting.start()
+                accepting = threading.Thread(target=self._accept, args=(listener,), daemon=True, name="api")
+                accepting.start()
+                self._accepting = accepting
             except BaseException:
                 listener.close()
+                self._listener = None
                 self._remove()
                 raise
         except (OSError, RuntimeError) as error:
@@ -117,7 +119,7 @@ class StatusSocket:
         raise refused
 
     def close(self) -> None:
-        """Take no more callers and remove the file. An answer under way may still end."""
+        """Take no more callers and remove the file, if one was opened. An answer under way may still end."""
         self._closing.set()
         listener, self._listener = self._listener, None
         if listener is not None:

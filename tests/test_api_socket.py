@@ -179,6 +179,19 @@ def test_a_path_that_cannot_be_opened_says_so(path: Path, name: str) -> None:
         _socket(path.parent / name).open()
 
 
+def test_a_socket_whose_thread_cannot_start_is_refused_and_closes_cleanly(path: Path) -> None:
+    served = _socket(path)
+    # More than an address space holds: the system gives no thread, as at its limit.
+    before = threading.stack_size(1 << 47)
+    try:
+        with pytest.raises(SocketRefusedError):
+            served.open()
+    finally:
+        threading.stack_size(before)
+    served.close()
+    assert not path.exists()
+
+
 def test_a_close_takes_the_file_away_and_ends_the_thread(path: Path) -> None:
     with _open(path):
         assert any(thread.name == "api" for thread in threading.enumerate())

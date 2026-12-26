@@ -25,15 +25,15 @@ from soundtouch_watchdog.adapters.config.watchdog import (
 from soundtouch_watchdog.adapters.memory.serve import ClockedStop, ServeDoubles, SpyNotifier
 from soundtouch_watchdog.adapters.memory.site import FakeClock
 from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
+from soundtouch_watchdog.application.serve import ServeLoop
 from soundtouch_watchdog.application.state import FailingPasses
-from soundtouch_watchdog.composition import build_testing
+from soundtouch_watchdog.composition import build_testing, serve_config
 from soundtouch_watchdog.domain.errors import StartMessageUndeliveredError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from soundtouch_watchdog.adapters.memory.site import FakeSite
-    from soundtouch_watchdog.application.serve import ServeLoop
 
 NOW = 1_790_519_120
 
@@ -154,6 +154,39 @@ def test_a_socket_that_cannot_be_opened_is_one_warning_and_the_watching_goes_on(
     assert loop.failing_passes.consecutive == 0
     assert any("pass" in r.getMessage() and r.levelno == logging.INFO for r in caplog.records)
     assert rig.path.read_text(encoding="utf-8") == "mine"
+
+
+class _BrokenAtTheEnd:
+    def open(self) -> None:
+        """Nothing to do."""
+
+    def close(self) -> None:
+        raise RuntimeError("cannot join")
+
+
+def _broken_loop(rig: _Rig) -> ServeLoop:
+    loop = rig.loop()
+    config = serve_config(WatchdogSettings(service_url="http://192.0.2.10:8000"), notifiers=["ntfy"])
+    return ServeLoop(replace(loop.ports, listener=_BrokenAtTheEnd()), config)
+
+
+def test_a_socket_that_cannot_be_closed_is_one_warning_and_serve_ends_as_always(
+    rig: _Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO):
+        _broken_loop(rig).run(ClockedStop(FakeClock(NOW), waits=1))
+    said = [r.getMessage() for r in caplog.records]
+    assert [each for each in said if "cannot join" in each and "status" in each] != []
+    assert said[-1] == "serve stopped"
+
+
+def test_a_socket_that_cannot_be_closed_hides_no_reason_of_the_end(rig: _Rig) -> None:
+    class _Interrupted(ClockedStop):
+        def is_set(self) -> bool:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        _broken_loop(rig).run(_Interrupted(FakeClock(NOW), waits=1))
 
 
 def test_switched_off_there_is_no_socket_and_no_board(rig: _Rig) -> None:

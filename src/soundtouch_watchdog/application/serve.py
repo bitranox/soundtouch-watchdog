@@ -902,7 +902,11 @@ class ServeLoop:
         try:
             yield
         finally:
-            listener.close()
+            # What serve does after this, and the reason it ends for, never depend on the socket.
+            try:
+                listener.close()
+            except Exception as exc:
+                logger.warning("closing the status socket failed: %s", _describe(exc))
 
     def _start_sampler(self, stop: StopSignal) -> None:
         sampler = self._ports.sampler
