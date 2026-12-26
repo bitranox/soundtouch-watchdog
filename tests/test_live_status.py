@@ -341,6 +341,7 @@ def test_a_speaker_that_went_quiet_keeps_the_buttons_it_was_last_seen_with(home_
     home_site.speakers["192.0.2.11"].reachable = False
     quiet = rig.run(SpyNotifier("ntfy")).speakers[0]
     assert (quiet.reachable, quiet.presets_read, quiet.clock_offset_s) == (False, False, None)
+    assert (quiet.radio_ready, quiet.wedged) == (None, None)
     assert quiet.error
     assert quiet.presets == seen
     assert quiet.last_good_at == NOW
@@ -375,6 +376,7 @@ def test_who_knows_a_speaker_is_unknown_while_the_service_lists_none(home_site: 
     status = rig.run(SpyNotifier("ntfy"))
     # The version it last told stays, while it tells none.
     assert status.service.version == "v0.137.1"
+    assert status.service.unreadable_entries is None
     assert [each.known_by for each in status.speakers] == [WhoKnows.UNKNOWN, WhoKnows.UNKNOWN]
 
 

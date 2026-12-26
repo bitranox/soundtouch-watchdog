@@ -255,8 +255,8 @@ class SpeakerWire(_Wire, frozen=True):
     reachable: bool
     error: str | None
     read_at: int
-    radio_ready: bool
-    wedged: bool
+    radio_ready: bool | None
+    wedged: bool | None
     source: str | None
     presets: tuple[PresetWire, ...]
     presets_read: bool
@@ -280,7 +280,7 @@ class ServiceWire(_Wire, frozen=True):
     version: str | None
     error: str | None
     changed: VersionChangeWire | None
-    unreadable_entries: int
+    unreadable_entries: int | None
 
 
 class NotifierWire(_Wire, frozen=True):

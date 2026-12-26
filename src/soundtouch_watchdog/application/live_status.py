@@ -16,6 +16,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
 from ..domain.findings import FindingKind
+from ..domain.readings import ServiceStatus
 from ..domain.text import clip, cut_at_url, without_url_secrets
 from .state import FailingPasses
 
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
     from ..domain.account_repair import LatchReason
-    from ..domain.readings import Preset, ServiceStatus, SiteReading, SpeakerReading
+    from ..domain.readings import Preset, SiteReading, SpeakerReading
     from ..domain.watch import KeyState
     from .state import CorruptNotice, StoredState, VersionChange
     from .watch_pass import PassConfig, PassKind, PassOutcome
@@ -144,8 +145,8 @@ class LiveSpeaker:
         reachable: It answered.
         error: Why it did not; empty when it did.
         read_at: Epoch seconds of the reading.
-        radio_ready: It can play internet radio.
-        wedged: It answers and cannot play.
+        radio_ready: It can play internet radio; ``None`` when it did not answer.
+        wedged: It answers and cannot play; ``None`` when it did not answer.
         source: What it plays from; ``None`` when it named nothing.
         presets: Its buttons; while it does not answer, those it held when it last did.
         presets_read: The buttons are from this reading.
@@ -161,8 +162,8 @@ class LiveSpeaker:
     reachable: bool
     error: str
     read_at: int
-    radio_ready: bool
-    wedged: bool
+    radio_ready: bool | None
+    wedged: bool | None
     source: str | None
     presets: tuple[LivePreset, ...]
     presets_read: bool
@@ -180,14 +181,14 @@ class LiveService:
         version: The version it last named; ``None`` before one was read.
         error: Why it did not answer; empty when it did.
         changed: Its latest version change; ``None`` when none is known.
-        unreadable_entries: Entries of its device list that name no address.
+        unreadable_entries: Entries of its device list that name no address; ``None`` when it was not read.
     """
 
     status: ServiceStatus
     version: str | None
     error: str
     changed: VersionChange | None
-    unreadable_entries: int
+    unreadable_entries: int | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -335,7 +336,7 @@ def _service(site: SiteReading, state: StoredState) -> LiveService:
         version=None if version is None else shown_name(version),
         error=clip(without_url_secrets(site.service.error), TEXT_CHARS),
         changed=None if changed is None else replace(changed, old=shown_name(changed.old), new=shown_name(changed.new)),
-        unreadable_entries=len(site.unreadable_device_entries),
+        unreadable_entries=len(site.unreadable_device_entries) if site.service.status is ServiceStatus.UP else None,
     )
 
 
@@ -366,8 +367,8 @@ def _speaker(reading: SpeakerReading, site: SiteReading, state: StoredState, *, 
         reachable=reading.reachable,
         error=clip(without_url_secrets(reading.error), TEXT_CHARS),
         read_at=now if reading.clock_read_at is None else reading.clock_read_at,
-        radio_ready=reading.radio_ready,
-        wedged=reading.wedged,
+        radio_ready=reading.radio_ready if reading.reachable else None,
+        wedged=reading.wedged if reading.reachable else None,
         source=None if reading.playing is None else shown_name(reading.playing.source),
         presets=tuple(_preset(each) for each in held[:PRESETS_SHOWN]),
         presets_read=reading.reachable,
