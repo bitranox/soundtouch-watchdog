@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from .wifi_pace import PacedReading
     from .wifi_report import DayWindow, Reading
 
-__all__ = ["RUNS_KEPT", "FoldRules", "fold_speaker", "ranked"]
+__all__ = ["RUNS_KEPT", "FoldRules", "SignalTally", "fold_speaker", "ranked"]
 
 #: The range a reading is counted in; one outside it counts at the nearer end.
 _WEAKEST_DBM = -110
@@ -86,21 +86,30 @@ class FoldRules:
     unknown_minutes: int = UNKNOWN_TROUBLE_MIN
 
 
-class _Signal:
-    """The signal readings of an hour or a day, as a count per dBm value."""
+class SignalTally:
+    """The signal readings of a stretch of time, as a count per dBm value: its size never grows.
 
-    __slots__ = ("_counts", "_total", "weakest")
+    Attributes:
+        weakest: The weakest reading; ``None`` before the first.
+        strongest: The strongest reading; ``None`` before the first.
+    """
+
+    __slots__ = ("_counts", "_total", "strongest", "weakest")
 
     def __init__(self) -> None:
+        """Start without a reading."""
         self._counts = [0] * (_STRONGEST_DBM - _WEAKEST_DBM + 1)
         self._total = 0
         self.weakest: int | None = None
+        self.strongest: int | None = None
 
     def add(self, dbm: int) -> None:
+        """Count one reading; one outside the range counts at the nearer end."""
         clamped = min(max(dbm, _WEAKEST_DBM), _STRONGEST_DBM)
         self._counts[clamped - _WEAKEST_DBM] += 1
         self._total += 1
         self.weakest = clamped if self.weakest is None else min(self.weakest, clamped)
+        self.strongest = clamped if self.strongest is None else max(self.strongest, clamped)
 
     def median(self) -> int | None:
         """The middle reading, the weaker of the two middle ones for an even count."""
@@ -151,7 +160,7 @@ class _Run:
 @dataclass(slots=True)
 class _Hour:
     states: set[HourState] = field(default_factory=set[HourState])
-    signal: _Signal = field(default_factory=_Signal)
+    signal: SignalTally = field(default_factory=SignalTally)
     links: Counter[Link] = field(default_factory=Counter[Link])
 
     def cell(self, hour: int) -> HourCell:
@@ -172,7 +181,7 @@ class _Day:
         self._seconds: Counter[HourState] = Counter()
         self._missed = 0
         self._intervals: set[int] = set()
-        self._signal = _Signal()
+        self._signal = SignalTally()
         self._links: Counter[Link] = Counter()
         self._lost = _Spans(_SPAN_GAP_S)
         self._silent = _Spans(_SPAN_GAP_S)
