@@ -409,6 +409,18 @@ CHANGED = StoredSettings(values={"wifi.report_at": "06:30"})
 
 
 @pytest.mark.os_agnostic
+def test_ids_of_the_file_are_logged_short_few_and_on_one_line(caplog: pytest.LogCaptureFixture) -> None:
+    ids = ("a.later\n2026-01-01 ERROR forged \x1b[31m", "x" * 5000, *(f"later.{number}" for number in range(300)))
+    SettingsFeed(ScriptedStore([StoredSettings(values={}, ignored=ids)]), _built).refresh()
+    (warning,) = _warnings(caplog)
+    assert "a.later2026-01-01 ERROR forged [31m, xxx" in warning
+    assert warning.isprintable()
+    assert "later.0" in warning
+    assert warning.endswith("and 292 more")
+    assert len(warning) < 1000
+
+
+@pytest.mark.os_agnostic
 def test_a_file_that_cannot_be_read_keeps_the_last_values_and_is_warned_about_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..domain.findings import FindingKind
-from ..domain.text import describe_exception
+from ..domain.text import clip, describe_exception, strip_control_characters
 from .settings_store import SettingsProblem, StoredSettings
 
 if TYPE_CHECKING:
@@ -26,6 +26,10 @@ if TYPE_CHECKING:
 __all__ = ["Refreshed", "RunSettings", "SettingsFeed"]
 
 logger = logging.getLogger(__name__)
+
+#: How many ids of the file one log line names, and how much of each; a known one is shorter.
+_IDS_NAMED = 10
+_ID_CHARS = 60
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -118,7 +122,7 @@ class SettingsFeed:
         if stored.problem is SettingsProblem.NEWER:
             warnings.append("a newer version wrote the changed settings; the configuration holds instead of them")
         if stored.ignored:
-            warnings.append(f"changed settings this version does not take are ignored: {', '.join(stored.ignored)}")
+            warnings.append(f"changed settings this version does not take are ignored: {_ids(stored.ignored)}")
         return stored
 
     def _set_aside(self, warnings: list[str]) -> None:
@@ -188,3 +192,10 @@ class SettingsFeed:
             if warning not in self._warned:
                 logger.warning("%s", warning)
         self._warned = frozenset(warnings)
+
+
+def _ids(ids: tuple[str, ...]) -> str:
+    # Whoever can write the file wrote these, so they reach the log short, few and on one line.
+    named = ", ".join(clip(strip_control_characters(each), _ID_CHARS) for each in ids[:_IDS_NAMED])
+    more = len(ids) - _IDS_NAMED
+    return f"{named} and {more} more" if more > 0 else named
