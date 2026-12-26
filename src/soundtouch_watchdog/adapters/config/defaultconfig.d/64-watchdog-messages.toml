@@ -27,9 +27,9 @@ start_outage_s = 3600
 
 # Purpose: For a script of your own that updates the watchdog and mails the result: the watchdog
 #          sends no such message itself. The script reads this level with
-#          `soundtouch-watchdog config --format json --section watchdog.messages`.
-#          config prints the value as it is written, so the script must also take true (always) and
-#          false (never). on_error: only an update that failed or was rolled back.
+#          `soundtouch-watchdog settings list --json`, run as the user serve runs as: the value of the
+#          entry messages.updates, always one of the three words, a level changed without a file
+#          included. on_error: only an update that failed or was rolled back.
 # Type: "always", "on_error" or "never"
 updates = "on_error"
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -10,11 +12,25 @@ from soundtouch_watchdog.adapters.config.watchdog import MessagesSettings, Watch
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.routing import MessagePart, NotifierSwitches
 
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULTS = ROOT / "src/soundtouch_watchdog/adapters/config/defaultconfig.d"
+REFERENCE = ROOT / "CONFIG.md"
+
 
 def _refused(section: dict[str, object]) -> tuple[str, ...]:
     with pytest.raises(ValidationError) as caught:
         WatchdogSettings.model_validate(section)
     return rejection_problems(caught.value, section="watchdog")
+
+
+def test_the_shipped_file_and_the_reference_name_one_command_for_an_update_scripts_level() -> None:
+    # `config` shows neither a level changed without a file nor always one of the three words.
+    shipped = DEFAULTS.joinpath("64-watchdog-messages.toml").read_text(encoding="utf-8")
+    reference = REFERENCE.read_text(encoding="utf-8")
+    for text in (shipped, reference):
+        assert "soundtouch-watchdog settings list --json" in text
+        assert "messages.updates" in text
+        assert "--section watchdog.messages" not in text
 
 
 def test_every_message_is_sent_on_an_error_only_by_default_and_ntfys_wifi_report_never() -> None:
