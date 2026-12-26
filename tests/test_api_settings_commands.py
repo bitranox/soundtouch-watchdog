@@ -281,6 +281,35 @@ def test_an_odd_value_is_refused_as_a_wrong_field_and_never_as_a_fault(
 
 
 @pytest.mark.parametrize("command", ["set_setting", "reset_setting"])
+@pytest.mark.parametrize(
+    ("more", "field"),
+    [
+        ({"expected": None}, "expected"),
+        ({"expectd": "always"}, "expectd"),
+        ({"x" * 3000: 1}, None),
+        ({"a\nb": 1}, None),
+    ],
+    ids=["null", "misspelt", "long", "control"],
+)
+def test_a_change_that_may_mean_something_else_is_refused(
+    site: Site, command: str, more: dict[str, object], field: str | None
+) -> None:
+    sound: dict[str, object] = {"id": START} if command == "reset_setting" else {"id": START, "value": "never"}
+    assert site.refused(command, world=None, **sound, **more) == ("bad_value", field)
+    assert site.ask(command, world=None, **sound)["ok"] is True
+
+
+def test_a_reset_takes_no_value(site: Site) -> None:
+    assert site.refused("reset_setting", id=START, value="never") == ("bad_value", "value")
+
+
+@pytest.mark.parametrize("command", ["status", "settings"])
+def test_a_question_with_a_field_too_many_is_answered(site: Site, command: str) -> None:
+    told = site.ask(command, more=1)
+    assert told["ok"] is True or told["error"]["code"] == "not_ready"
+
+
+@pytest.mark.parametrize("command", ["set_setting", "reset_setting"])
 def test_half_a_character_makes_the_whole_line_no_json(site: Site, command: str) -> None:
     assert site.refused(command, id=chr(0xD800), value="never") == ("bad_value", None)
 

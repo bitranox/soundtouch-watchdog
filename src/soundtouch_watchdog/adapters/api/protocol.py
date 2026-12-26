@@ -6,16 +6,19 @@ used again with another meaning. ``name``, ``detail``, ``error``, ``fix`` and ``
 for a person and may change. Times are whole epoch seconds (UTC) in keys that end in ``_at``, and a
 value nobody knows is ``null``, never 0 or an empty text.
 
-A new field or a new word does not change :data:`VERSION`; a reader ignores what it does not know.
+A new field or a new word does not change :data:`VERSION`; a reader of an answer ignores what it does
+not know. A request that changes a setting is the exception: a field it does not know is refused, or a
+misspelt condition would be a change without one.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, StrictStr, StringConstraints, TypeAdapter, ValidationError
+from pydantic import BaseModel, StrictStr, StringConstraints, TypeAdapter, ValidationError, field_validator
 
 from ...domain.wifi_history import HistoryRange
 
@@ -184,23 +187,36 @@ class SettingsRequest(_Wire, frozen=True):
 _Asked = StrictStr | tuple[StrictStr, ...]
 
 
-class SetSettingRequest(_Wire, frozen=True):
+class _ChangeRequest(_Wire, frozen=True, extra="forbid"):
     """Change one setting, whatever it is or only while it is ``expected``."""
 
-    command: Literal[Command.SET_SETTING]
     id: StrictStr
-    value: _Asked
     expected: _Asked | None = None
 
+    @field_validator("expected", mode="before")
+    @classmethod
+    def _sent_means_something(cls, value: object) -> object:
+        # Leaving it out changes the setting whatever it is. A caller that sends null has more
+        # likely lost the value it meant.
+        if value is None:
+            raise ValueError("expected is a value, or left out")
+        return value
 
-class ResetSettingRequest(_Wire, frozen=True):
+
+class SetSettingRequest(_ChangeRequest, frozen=True):
+    """Give one setting a new value."""
+
+    command: Literal[Command.SET_SETTING]
+    value: _Asked
+
+
+class ResetSettingRequest(_ChangeRequest, frozen=True):
     """Go back to what the configuration says for one setting."""
 
     command: Literal[Command.RESET_SETTING]
-    id: StrictStr
-    expected: _Asked | None = None
 
 
+_FIELD_NAME = re.compile(r"[A-Za-z_]{1,40}")
 _OBJECT = TypeAdapter(dict[str, object])
 Request = (
     StatusRequest | WifiNowRequest | WifiHistoryRequest | SettingsRequest | SetSettingRequest | ResetSettingRequest
@@ -237,12 +253,20 @@ def parsed_request(line: bytes) -> Request:
     name = values.get("command")
     if not isinstance(name, str) or name not in Command:
         raise RefusedError(ErrorCode.UNKNOWN_COMMAND, f"the commands are {', '.join(Command)}", field="command")
+    # Judged above, and no field of any one command.
+    del values["version"]
     try:
         return _REQUESTS[Command(name)].model_validate(values)
     except ValidationError as error:
-        field = str(error.errors()[0]["loc"][0])
-        refusal = RefusedError(ErrorCode.BAD_VALUE, f"{field} is missing or not allowed", field=field)
+        refusal = _wrong_field(str(error.errors()[0]["loc"][0]))
     raise refusal
+
+
+def _wrong_field(name: str) -> RefusedError:
+    # The name is the caller's own text where the field is one the command does not know.
+    if _FIELD_NAME.fullmatch(name) is None:
+        return RefusedError(ErrorCode.BAD_VALUE, "the request has a field this command does not take")
+    return RefusedError(ErrorCode.BAD_VALUE, f"{name} is missing or not allowed", field=name)
 
 
 def _json_object(line: bytes) -> dict[str, object]:

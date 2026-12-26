@@ -49,15 +49,15 @@ its next question for a history can be told `busy`.
 
 ### The request
 
-| Field       | Value                                                                                      |
-|-------------|--------------------------------------------------------------------------------------------|
-| `version`   | `1`                                                                                        |
-| `command`   | `status`, `wifi_now`, `wifi_history`, `settings`, `set_setting` or `reset_setting`         |
-| `device_id` | `wifi_history` only: the speaker's id, 12 hex digits in either case                        |
-| `range`     | `wifi_history` only: `24h`, `7d` or `30d`, up to now                                       |
-| `id`        | `set_setting` and `reset_setting`: the setting's `id`, as `settings` tells it              |
-| `value`     | `set_setting` only: the new value, a text or a list of texts, as the setting's `type` asks |
-| `expected`  | `set_setting` and `reset_setting`, may be left out: the value the caller last saw          |
+| Field       | Value                                                                                                                     |
+|-------------|---------------------------------------------------------------------------------------------------------------------------|
+| `version`   | `1`                                                                                                                       |
+| `command`   | `status`, `wifi_now`, `wifi_history`, `settings`, `set_setting` or `reset_setting`                                        |
+| `device_id` | `wifi_history` only: the speaker's id, 12 hex digits in either case                                                       |
+| `range`     | `wifi_history` only: `24h`, `7d` or `30d`, up to now                                                                      |
+| `id`        | `set_setting` and `reset_setting`: the setting's `id`, as `settings` tells it                                             |
+| `value`     | `set_setting` only: the new value, a text or a list of texts, as the setting's `type` asks                                |
+| `expected`  | `set_setting` and `reset_setting`, the value the caller last saw; leave it out, never `null`, to change whatever is there |
 
 ### The answer
 
@@ -76,23 +76,23 @@ request's field that is wrong or is `null`, `versions` lists the versions this w
 
 #### Error codes
 
-| Word                  | Meaning                                                                                                                                                  |
-|-----------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `unknown_command`     | `command` is missing or not one of those above                                                                                                           |
-| `bad_value`           | `field` is missing or not allowed, or the `device_id` is of no speaker that is measured or has samples; without a `field` the line is no JSON object     |
-| `too_large`           | the request, or the answer it asks for, is over its limit                                                                                                |
-| `busy`                | too many callers, another history being read, or a locked database: ask again later                                                                      |
-| `not_ready`           | no pass has completed since the watchdog started                                                                                                         |
-| `sampling_off`        | `wifi_history` while Wi-Fi sampling is switched off in the settings, for any speaker                                                                     |
-| `unsupported_version` | the request's `version` is not one of `versions`                                                                                                         |
-| `not_changeable`      | with the `field` `id`: only the configuration files set this one; without a `field`: nothing can be changed, and `why_fixed` of `settings` says why  |
-| `changed`             | the setting's value is no longer the one `expected` names: read `settings` again                                                                         |
-| `not_stored`          | the change could not be stored, for example on a full disk; the old value holds, and the watchdog's log says why                                         |
-| `internal_error`      | the watchdog could not read its own data; its log says why                                                                                               |
+| Word                  | Meaning                                                                                                                                                                                    |
+|-----------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `unknown_command`     | `command` is missing or not one of those above                                                                                                                                             |
+| `bad_value`           | `field` is missing or not allowed, or the `device_id` is of no speaker that is measured or has samples; without a `field` the line is no JSON object, or it holds a field no command takes |
+| `too_large`           | the request, or the answer it asks for, is over its limit                                                                                                                                  |
+| `busy`                | too many callers, another history being read, or a locked database: ask again later                                                                                                        |
+| `not_ready`           | no pass has completed since the watchdog started                                                                                                                                           |
+| `sampling_off`        | `wifi_history` while Wi-Fi sampling is switched off in the settings, for any speaker                                                                                                       |
+| `unsupported_version` | the request's `version` is not one of `versions`                                                                                                                                           |
+| `not_changeable`      | with the `field` `id`: only the configuration files set this one; without a `field`: nothing can be changed, and `why_fixed` of `settings` says why                                        |
+| `changed`             | the setting's value is no longer the one `expected` names: read `settings` again                                                                                                           |
+| `not_stored`          | the change could not be stored, for example on a full disk; the old value holds, and the watchdog's log says why                                                                           |
+| `internal_error`      | the watchdog could not read its own data; its log says why                                                                                                                                 |
 
 ## Reading an answer
 
-- **Ignore a field you do not know, and show a word you do not know as unknown.** New fields and new
+- **Ignore a field of an answer you do not know, and show a word you do not know as unknown.** New fields and new
   words come without a new version. A word is never used again with another meaning.
 - **Decide on the words, never on the texts.** `name`, `detail`, `error`, `fix` and `message` are
   for a person and may change. A name or a text can hold any character: escape it.
@@ -295,6 +295,8 @@ decide it again. Both answer with what holds then:
   [Faults](#faults); an empty list mutes none.
 - Send the `value` you showed as `expected`, and a change somebody else made meanwhile is not
   overwritten: the answer is `changed`. Without it the change is made whatever the value was.
+- A change with a field its command does not take is refused as `bad_value`, so a misspelt `expected`
+  never changes a setting unasked. The other commands ignore such a field.
 - The same request twice is no error, so a caller that got no answer can ask again.
 - Setting a value the configuration has too is a change as well: it holds even when the files are
   edited later, until it is reset.
