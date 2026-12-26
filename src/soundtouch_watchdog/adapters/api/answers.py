@@ -119,7 +119,7 @@ class Answers:
             raise _busy_or(error) from error
         history, limits, names = told.history, self.wifi.config.limits, told.access_points
         return wire.HistoryWire(
-            device_id=request.device_id,
+            device_id=told.device_id,
             range=request.range.value,
             start_at=history.window.start,
             end_at=history.window.end,

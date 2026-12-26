@@ -107,11 +107,13 @@ class SpeakerHistory:
     """One speaker's history.
 
     Attributes:
+        device_id: The speaker's id as it is stored.
         history: The history.
         oldest_kept: Epoch seconds of its oldest stored sample; ``None`` without one.
         access_points: The names of the access points in it, by radio address.
     """
 
+    device_id: str
     history: WifiHistory
     oldest_kept: int | None
     access_points: Mapping[str, str]
@@ -274,7 +276,7 @@ class WifiView:
         """One speaker's history up to now.
 
         Args:
-            device_id: The speaker.
+            device_id: The speaker, its hex digits in either case.
             asked: How far back.
 
         Raises:
@@ -299,17 +301,30 @@ class WifiView:
         window = history_window(asked, now=now)
         near: set[str] = set()
         with self._open_samples() as reader:
+            measured = reader.wifi_set_ids()
+            device_id = _as_stored(device_id, measured.union(reader.device_ids()))
             oldest = next(reader.readings(device_id, since=0, until=now + 1), None)
-            if oldest is None and device_id not in reader.wifi_set_ids():
+            if oldest is None and device_id not in measured:
                 raise UnknownSpeakerError(device_id)
             readings = reader.readings(device_id, since=window.start - LOOK_BACK_S, until=window.end)
             history = fold_history(_noting(near, readings), window=window, usual_s=self.config.interval_s)
         radios = {link.bssid for link in _radios(history)}
         return SpeakerHistory(
+            device_id=device_id,
             history=history,
             oldest_kept=None if oldest is None else oldest.ts,
             access_points=self.names.known(radios, near=near),
         )
+
+
+def _as_stored(device_id: str, known: Collection[str]) -> str:
+    """The one of ``known`` that is ``device_id``, spelled alike or in the other case."""
+    if device_id in known:
+        return device_id
+    for each in sorted(known):
+        if each.upper() == device_id.upper():
+            return each
+    raise UnknownSpeakerError(device_id)
 
 
 def _noting(near: set[str], readings: Iterator[Reading]) -> Iterator[Reading]:

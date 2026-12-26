@@ -159,6 +159,18 @@ def test_the_id_of_a_speaker_may_be_asked_for_in_lower_case() -> None:
     assert answer["data"]["device_id"] == SPEAKER
 
 
+@pytest.mark.parametrize("in_set", [None, ()])
+def test_the_id_wifi_now_hands_out_works_as_it_stands(in_set: tuple[str, ...] | None) -> None:
+    """A device that spells its id in lower case is stored so; it keeps its history off the set too."""
+    spelled = SPEAKER.lower()
+    world = answers(stored=StoredSamples({spelled: (reading(NOW - 60),)}, in_set=in_set))
+    if in_set is None:
+        assert [each["device_id"] for each in _ask(world, {"command": "wifi_now"})["data"]["speakers"]] == [spelled]
+    for asked in (spelled, SPEAKER):
+        data = _ask(world, {**HISTORY, "device_id": asked})["data"]
+        assert (data["device_id"], data["oldest_kept_at"]) == (spelled, NOW - 60)
+
+
 @pytest.mark.parametrize(
     ("line", "code", "field"),
     [

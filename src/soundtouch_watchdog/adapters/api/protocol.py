@@ -139,7 +139,7 @@ class WifiHistoryRequest(_Wire, frozen=True):
     """Ask for one speaker's Wi-Fi history."""
 
     command: Literal[Command.WIFI_HISTORY]
-    device_id: Annotated[StrictStr, StringConstraints(to_upper=True, pattern=r"^[0-9A-Fa-f]{12}$")]
+    device_id: Annotated[StrictStr, StringConstraints(pattern=r"^[0-9A-Fa-f]{12}$")]
     range: HistoryRange
 
 
@@ -165,7 +165,7 @@ def parsed_request(line: bytes) -> Request:
         >>> line = b'{"version": 1, "command": "wifi_history", "device_id": "00005e005301", "range": "7d"}\n'
         >>> asked = parsed_request(line)
         >>> asked.command.value, asked.device_id, asked.range.value
-        ('wifi_history', '00005E005301', '7d')
+        ('wifi_history', '00005e005301', '7d')
     """
     if len(line) > REQUEST_LIMIT:
         raise RefusedError(ErrorCode.TOO_LARGE, f"a request is at most {REQUEST_LIMIT} bytes")

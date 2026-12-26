@@ -177,7 +177,8 @@ of time, also where nothing was measured.
 
 | Field                               | Value                                                                                    |
 |-------------------------------------|------------------------------------------------------------------------------------------|
-| `device_id`, `range`                | what was asked                                                                           |
+| `device_id`                         | the speaker, its id spelled as in `wifi_now`                                             |
+| `range`                             | what was asked                                                                           |
 | `start_at`, `end_at`                | the time covered; the last bucket may reach past `end_at`                                |
 | `bucket_s`                          | seconds of one bucket                                                                    |
 | `first_sample_at`, `last_sample_at` | the first and last sample in it                                                          |
