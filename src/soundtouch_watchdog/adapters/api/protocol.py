@@ -11,6 +11,7 @@ A new field or a new word does not change :data:`VERSION`; a reader ignores what
 
 from __future__ import annotations
 
+import json
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -462,4 +463,7 @@ def encoded_refusal(refused: RefusedError, *, now: int) -> bytes:
 
 
 def _line(answer: _Answer | _Refusal) -> bytes:
-    return answer.model_dump_json().encode("utf-8") + b"\n"
+    # Not model_dump_json: a name from an environment that is not UTF-8 holds a surrogate, which it
+    # refuses. A page can show the "?" that stands for it here.
+    text = json.dumps(answer.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":"))
+    return text.encode("utf-8", "replace") + b"\n"

@@ -231,6 +231,12 @@ def test_a_missing_database_shows_nobody() -> None:
     assert _ask(world, {"command": "wifi_now"})["data"]["speakers"] == []
 
 
+def test_a_byte_of_the_settings_that_is_no_text_does_not_stop_the_answer() -> None:
+    """A site name from an environment that is not UTF-8 holds what no JSON text can carry."""
+    world = answers(board=Board(LiveView(replace(STATUS, site="K" + chr(0xDCFC) + "che"))))
+    assert _ask(world, {"command": "status"})["data"]["site"] == "K?che"
+
+
 def test_an_answer_past_the_limit_is_refused_whole() -> None:
     asked = b'{"version": 1, "command": "status"}'
 
