@@ -38,7 +38,10 @@ watchdog closes the connection. The next question is a new connection.
 - A caller that sends nothing is closed without an answer.
 
 `status` and `wifi_now` are cheap enough to ask every 10 seconds. A history reads the stored samples
-of its whole range: ask for it once a minute, and one at a time.
+of its whole range: ask for it once a minute, and one at a time. Wait at least 10 seconds for an
+answer: 30 days can take some seconds to read on a small host, and a locked database is waited for
+5 seconds before the answer is `busy`. A caller that leaves earlier does not stop the reading, so
+its next question for a history can be told `busy`.
 
 ### The request
 
