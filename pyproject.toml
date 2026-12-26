@@ -18,7 +18,7 @@ dependencies = [
     "lxml>=6.2.1",
     "platformdirs>=4.16.0",
     "tzdata>=2026.6",
-    "filelock>=4.6.2",
+    "filelock>=4.7.0",
     "tomlkit>=0.15.3",
     # Imported directly, not only through another dependency: rich (adapters/config/display.py),
     # pydantic-core (adapters/config/watchdog.py, JSON everywhere), httpcore2 (adapters/deadline_transport.py).
