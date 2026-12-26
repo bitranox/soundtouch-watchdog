@@ -12,7 +12,9 @@ or an ntfy topic. A URL inside a name or a text ends at its host.
 The socket is `api.sock` in the directory systemd makes for the service, so
 `/run/soundtouch-watchdog/api.sock` for a unit of the default name. `[watchdog.api] socket_path`
 moves it, and `soundtouch-watchdog self-check` prints where it is. Root and the service's own user
-may open it; `[watchdog.api] group` names a group that may as well.
+may open it; `[watchdog.api] group` names a group that may as well. A path of your own must be in a
+directory the service may write and the caller can see, which `/tmp` is not: see
+[CONFIG.md](../CONFIG.md#the-status-socket-what-other-programs-may-ask).
 
 | What a caller sees                            | What it means                                           |
 |-----------------------------------------------|---------------------------------------------------------|

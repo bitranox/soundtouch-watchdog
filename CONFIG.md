@@ -1729,6 +1729,12 @@ With `socket_path` empty the socket is `api.sock` in the directory systemd makes
 container or after `serve` in a shell, there is no socket until a path is given, and one line in the
 log says so.
 
+- **Where a path of your own works:** the unit `install-service` writes lets the service write only
+  its own directories. In `/run/soundtouch-watchdog` every user can reach the socket, and `group`
+  decides who may open it. In the state directory `/var/lib/soundtouch-watchdog` only root and the
+  service's user reach it, whatever `group` says. **Not below `/tmp` or `/var/tmp`:** the service has
+  a `/tmp` and a `/var/tmp` of its own, so the socket opens there, no warning is logged and no other
+  program finds it. Anywhere else it cannot be opened, which is a warning in the log.
 - **Who may ask:** root and the service's own user. To let another user ask, name a group in
   `group`, put that user and the service's user into it and restart the service.
 - **A socket that cannot be opened is one warning in the log**, and the watching goes on: another

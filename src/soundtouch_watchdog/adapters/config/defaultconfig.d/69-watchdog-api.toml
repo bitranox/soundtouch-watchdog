@@ -18,7 +18,9 @@ enabled = true
 
 # Purpose: Where the socket is. Empty means "api.sock" in the directory systemd makes for the
 #          service (/run/soundtouch-watchdog/api.sock for the default unit); where nothing makes
-#          one, as in a container, there is no socket until a path is given
+#          one, as in a container, there is no socket until a path is given. With the installed
+#          unit a path of your own belongs in that directory: below /tmp or /var/tmp the service has
+#          a directory only it sees, so nobody finds the socket
 # Type: string, an absolute path of at most 107 bytes, or ""
 socket_path = ""
 
