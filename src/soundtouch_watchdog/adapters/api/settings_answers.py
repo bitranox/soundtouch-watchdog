@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from ...application.change_settings import FixedType, SettingChangedError
 from ...application.settings_store import SettingsProblem
@@ -86,7 +86,7 @@ class SettingsAnswers:
         if request.id not in CHANGEABLE:
             raise self._no_such(request.id)
         value = None if isinstance(request, wire.ResetSettingRequest) else _checked(request.id, "value", request.value)
-        expected = None if request.expected is None else _checked(request.id, "expected", request.expected)
+        expected = _checked(request.id, "expected", request.expected) if request.guarded else None
         try:
             state = self.desk.change(request.id, value, expected=expected)
         except SettingChangedError:
@@ -117,7 +117,7 @@ class SettingsAnswers:
         return RefusedError(ErrorCode.BAD_VALUE, "there is no such setting", field="id")
 
 
-def _checked(setting_id: str, field: str, sent: str | tuple[str, ...]) -> SettingValue:
+def _checked(setting_id: str, field: str, sent: object) -> SettingValue:
     try:
         return checked_value(setting_id, _from_words(setting_id, sent))
     except ValueRefusedError:
@@ -125,11 +125,11 @@ def _checked(setting_id: str, field: str, sent: str | tuple[str, ...]) -> Settin
     raise refused
 
 
-def _from_words(setting_id: str, sent: str | tuple[str, ...]) -> object:
-    if isinstance(sent, str):
+def _from_words(setting_id: str, sent: object) -> object:
+    if not isinstance(sent, list):
         return sent
     spelled = {word(each): each for each in CHANGEABLE[setting_id].allowed}
-    return tuple(spelled.get(each) for each in sent)
+    return tuple(spelled.get(each) if isinstance(each, str) else None for each in cast("list[object]", sent))
 
 
 def _told(value: SettingValue) -> str:

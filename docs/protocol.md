@@ -79,7 +79,7 @@ request's field that is wrong or is `null`, `versions` lists the versions this w
 | Word                  | Meaning                                                                                                                                                                                    |
 |-----------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `unknown_command`     | `command` is missing or not one of those above                                                                                                                                             |
-| `bad_value`           | `field` is missing or not allowed, or the `device_id` is of no speaker that is measured or has samples; without a `field` the line is no JSON object, or it holds a field no command takes |
+| `bad_value`           | `field` is missing or not allowed, or the `device_id` is of no speaker that is measured or has samples; without a `field` the line is no JSON object, or it holds a field no command takes whose name is no plain word |
 | `too_large`           | the request, or the answer it asks for, is over its limit                                                                                                                                  |
 | `busy`                | too many callers, another history being read, or a locked database: ask again later                                                                                                        |
 | `not_ready`           | no pass has completed since the watchdog started                                                                                                                                           |
@@ -302,7 +302,12 @@ decide it again. Both answer with what holds then:
 - Send the `value` you showed as `expected`, and a change somebody else made meanwhile is not
   overwritten: the answer is `changed`. Without it the change is made whatever the value was.
 - A change with a field its command does not take is refused as `bad_value`, so a misspelt `expected`
-  never changes a setting unasked. The other commands ignore such a field.
+  never changes a setting unasked. `field` names the field sent, such as `expectd`; it is `null` when that
+  name is not made of 1 to 40 of the letters `A` to `Z`, `a` to `z` and `_`, as with `x-y`. The other
+  commands ignore such a field.
+- The `id` is judged before what `value` and `expected` hold: a setting only the files set is told as
+  `not_changeable`, and an `id` that does not exist as `bad_value` with the `field` `id`, whatever type
+  those two are of.
 - The same request twice is no error, so a caller that got no answer can ask again.
 - Setting a value the configuration has too is a change as well: it holds even when the files are
   edited later, until it is reset.

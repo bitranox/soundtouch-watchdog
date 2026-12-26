@@ -40,7 +40,7 @@ def _newer(answer: bytes) -> bytes:
     return json.dumps(told, separators=(",", ":")).encode() + b"\n"
 
 
-def _setting(command: str, **asked: str) -> bytes:
+def _setting(command: str, **asked: object) -> bytes:
     return json.dumps({"version": 1, "command": command, **asked}).encode() + b"\n"
 
 
@@ -55,7 +55,7 @@ def _settings_examples(directory: Path) -> dict[str, bytes]:
     level = "messages.email.wifi_report"
     change, reset = _setting("set_setting", id=level, value="never"), _setting("reset_setting", id=level)
     late = _setting("set_setting", id=level, value="always", expected="on_error")
-    fixed = _setting("set_setting", id="repair.enabled", value="true")
+    fixed = _setting("set_setting", id="repair.enabled", value=True)
     read = _setting("settings")
     told = {
         "set-setting.jsonl": change + site.answer(change),

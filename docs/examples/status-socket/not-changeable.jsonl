@@ -1,2 +1,2 @@
-{"version": 1, "command": "set_setting", "id": "repair.enabled", "value": "true"}
+{"version": 1, "command": "set_setting", "id": "repair.enabled", "value": true}
 {"version":1,"ok":false,"answered_at":1796400017,"error":{"code":"not_changeable","message":"only the configuration sets this one","field":"id","versions":[1],"failing":null}}

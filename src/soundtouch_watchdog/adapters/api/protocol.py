@@ -18,7 +18,7 @@ import re
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, StrictStr, StringConstraints, TypeAdapter, ValidationError, field_validator
+from pydantic import BaseModel, StrictStr, StringConstraints, TypeAdapter, ValidationError
 
 from ...domain.wifi_history import HistoryRange
 
@@ -183,31 +183,27 @@ class SettingsRequest(_Wire, frozen=True):
     command: Literal[Command.SETTINGS]
 
 
-#: A word, a time of day, or the words of a list.
-_Asked = StrictStr | tuple[StrictStr, ...]
-
-
 class _ChangeRequest(_Wire, frozen=True, extra="forbid"):
-    """Change one setting, whatever it is or only while it is ``expected``."""
+    """Change one setting, whatever it is or only while it is ``expected``.
+
+    What ``expected`` and ``value`` hold is of any type here: which ones a setting takes hangs on its
+    id, and a fixed setting is to be told as fixed, not its value as wrong.
+    """
 
     id: StrictStr
-    expected: _Asked | None = None
+    expected: object = None
 
-    @field_validator("expected", mode="before")
-    @classmethod
-    def _sent_means_something(cls, value: object) -> object:
-        # Leaving it out changes the setting whatever it is. A caller that sends null has more
-        # likely lost the value it meant.
-        if value is None:
-            raise ValueError("expected is a value, or left out")
-        return value
+    @property
+    def guarded(self) -> bool:
+        """``expected`` was sent, be it ``null``: leaving it out changes the setting whatever it is."""
+        return "expected" in self.model_fields_set
 
 
 class SetSettingRequest(_ChangeRequest, frozen=True):
     """Give one setting a new value."""
 
     command: Literal[Command.SET_SETTING]
-    value: _Asked
+    value: object
 
 
 class ResetSettingRequest(_ChangeRequest, frozen=True):

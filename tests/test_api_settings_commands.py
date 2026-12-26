@@ -292,10 +292,13 @@ def test_an_odd_value_is_refused_as_a_wrong_field_and_never_as_a_fault(
     [
         ({"expected": None}, "expected"),
         ({"expectd": "always"}, "expectd"),
+        ({"x-y": 1}, None),
+        ({"x" * 40: 1}, "x" * 40),
+        ({"x" * 41: 1}, None),
         ({"x" * 3000: 1}, None),
         ({"a\nb": 1}, None),
     ],
-    ids=["null", "misspelt", "long", "control"],
+    ids=["null", "misspelt", "odd", "40-letters", "41-letters", "long", "control"],
 )
 def test_a_change_that_may_mean_something_else_is_refused(
     site: Site, command: str, more: dict[str, object], field: str | None
@@ -323,6 +326,34 @@ def test_half_a_character_makes_the_whole_line_no_json(site: Site, command: str)
 def test_a_setting_only_the_files_set_cannot_be_changed(site: Site) -> None:
     assert site.refused("set_setting", id="repair.enabled", value="true") == ("not_changeable", "id")
     assert site.refused("reset_setting", id="ntfy.token") == ("not_changeable", "id")
+
+
+#: One value of every JSON type; no request may be judged by it before its id is.
+EVERY_TYPE = [True, 7, 1.5, None, "true", ["never"], [["never"]], {"a": 1}]
+
+
+@pytest.mark.parametrize("sent", EVERY_TYPE, ids=repr)
+@pytest.mark.parametrize(
+    ("setting_id", "code"),
+    [
+        ("repair.enabled", "not_changeable"),
+        ("intervals.site_pass_s", "not_changeable"),
+        ("messages.email.nothing", "bad_value"),
+    ],
+)
+def test_the_id_is_judged_before_the_value_whatever_type_that_has(
+    site: Site, setting_id: str, code: str, sent: object
+) -> None:
+    assert site.refused("set_setting", id=setting_id, value=sent) == (code, "id")
+    assert site.refused("set_setting", id=setting_id, value="never", expected=sent) == (code, "id")
+    assert site.refused("reset_setting", id=setting_id, expected=sent) == (code, "id")
+
+
+@pytest.mark.parametrize("sent", [True, None, {"a": 1}], ids=repr)
+def test_where_nothing_can_be_changed_that_is_the_answer_whatever_was_sent(site: Site, sent: object) -> None:
+    world = site.answers(may_change=False)
+    assert site.refused("set_setting", world=world, id="repair.enabled", value=sent) == ("not_changeable", None)
+    assert site.refused("set_setting", world=world, id=START, value=sent) == ("not_changeable", None)
 
 
 def test_where_the_owner_switched_changing_off_everything_is_shown_and_nothing_changes(site: Site) -> None:
