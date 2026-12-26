@@ -265,9 +265,9 @@ smtp_password = "replace-with-your-smtp-password"
 - **Mail levels can be changed while `serve` runs, by that program or by hand, without a file and
   without a restart:** the level of each message (`messages.email.alerts`,
   `messages.ntfy.start`), `messages.email.muted_kinds` and `messages.ntfy.muted_kinds`,
-  `messages.updates` and `wifi.report_at`. A change wins over `config.toml` and the environment
-  until it is reset, over a restart too, and `serve` takes it up before its next pass. As the run
-  user:
+  `messages.updates` and `wifi.report_at`. A change wins over `config.toml`, the environment and
+  `--set` until it is reset, over a restart too, and `serve` takes it up before its next pass. As
+  the run user:
 
   ```bash
   soundtouch-watchdog settings list                               # every one, and what was changed
@@ -281,9 +281,12 @@ smtp_password = "replace-with-your-smtp-password"
   - To let the program see these settings and change none, set `change_settings = false` in
     `[watchdog.api]` and restart the service. It is `true` by default. Changes made before stay in
     force until they are reset, and `settings` works either way.
-  - A repair pauses while a changed level or muted kind leaves no one notifier with both its alert
-    and the repair reports. `self-check` shows it and does not count it as a problem;
-    `settings list` shows the change, and `settings reset <id>` lets the repair go on.
+  - The preset repair and the POWER-press repair each pause while a changed level or muted kind
+    leaves no one notifier with both its alert and the repair reports. The clock repair never
+    pauses. `self-check` shows a pause and does not count it as a problem; `settings list` shows
+    the change, and `settings reset <id>` lets the repair go on. While the preset repair is paused,
+    `repair --speaker` refuses too, with `--dry-run` as well (exit 78), and names the setting to
+    reset.
   - Recipients, the mail server, passwords and the switches of `[watchdog.repair]` can only be
     changed in the files.
 
@@ -461,14 +464,14 @@ repair_budget_s = 160
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                                                                                                                     |
-|------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 0    | done, or nothing wrong: no findings (`check`), nothing to repair (`repair`), every notifier took it (`test-alert`)                                                                                                          |
-| 1    | it ran and the answer is no: findings (`check`), problems listed (`self-check`, `install-service`), a delivery failed (`test-alert`), not repaired (`repair`), latched again (`repair-reset`), not held (`release-speaker`) |
-| 2    | could not tell: no speaker list, a corrupt or locked state file, or the command itself failed; also a mistyped option                                                                                                       |
-| 70   | a pass ran past its deadline; the service manager restarts `serve`                                                                                                                                                          |
-| 75   | try again later: the name in `repair.speaker_service_url` did not resolve now, or `serve` sent a start message no notifier took                                                                                             |
-| 78   | configuration, or run as the wrong user: no notifier, an unknown key, a state or lock file another user owns (a `serve` once run as root). Read the line it prints                                                          |
+| Code | Meaning                                                                                                                                                                                                                      |
+|------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 0    | done, or nothing wrong: no findings (`check`), nothing to repair (`repair`), every notifier took it (`test-alert`)                                                                                                           |
+| 1    | it ran and the answer is no: findings (`check`), problems listed (`self-check`, `install-service`), a delivery failed (`test-alert`), not repaired (`repair`), latched again (`repair-reset`), not held (`release-speaker`)  |
+| 2    | could not tell: no speaker list, a corrupt or locked state file, or the command itself failed; also a mistyped option                                                                                                        |
+| 70   | a pass ran past its deadline; the service manager restarts `serve`                                                                                                                                                           |
+| 75   | try again later: the name in `repair.speaker_service_url` did not resolve now, or `serve` sent a start message no notifier took                                                                                              |
+| 78   | configuration, or run as the wrong user: no notifier, an unknown key, a state or lock file another user owns (a `serve` once run as root), a preset repair that a changed setting pauses (`repair`). Read the line it prints |
 
 ## Common mistakes
 
