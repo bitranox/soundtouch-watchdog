@@ -185,22 +185,22 @@ background, so it can be `null` in one answer and there in the next.
 The range up to now in at most 300 buckets of equal width, oldest first, with one for every stretch
 of time, also where nothing was measured.
 
-| Field                               | Value                                                                                    |
-|-------------------------------------|------------------------------------------------------------------------------------------|
-| `device_id`                         | the speaker, its id spelled as in `wifi_now`                                             |
-| `range`                             | what was asked                                                                           |
-| `start_at`, `end_at`                | the time covered; the last bucket may reach past `end_at`                                |
-| `bucket_s`                          | seconds of one bucket                                                                    |
-| `first_sample_at`, `last_sample_at` | the first and last sample in it                                                          |
-| `oldest_kept_at`                    | the oldest sample kept of any speaker: before it, nothing can be known                   |
-| `limits_dbm`                        | as in `wifi_now`                                                                         |
-| `buckets`                           | the graph                                                                                |
-| `stretches`                         | the newest 100 times that were not fine: `state`, `start_at`, `end_at`                   |
-| `stretch_count`                     | all of them                                                                              |
-| `changes`                           | the newest 100 moves to another access point or channel: `changed_at`, `before`, `after` |
-| `change_count`                      | all of them                                                                              |
-| `first_access_point`                | the one in use when the range began                                                      |
-| `access_point`                      | the one named last                                                                       |
+| Field                               | Value                                                                                     |
+|-------------------------------------|-------------------------------------------------------------------------------------------|
+| `device_id`                         | the speaker, its id spelled as in `wifi_now`                                              |
+| `range`                             | what was asked                                                                            |
+| `start_at`, `end_at`                | the time covered; the last bucket may reach past `end_at`                                 |
+| `bucket_s`                          | seconds of one bucket                                                                     |
+| `first_sample_at`, `last_sample_at` | the first and last sample in it                                                           |
+| `oldest_kept_at`                    | the oldest sample kept of this speaker, `null` without one: nothing is known of it before |
+| `limits_dbm`                        | as in `wifi_now`                                                                          |
+| `buckets`                           | the graph                                                                                 |
+| `stretches`                         | the newest 100 times that were not fine: `state`, `start_at`, `end_at`                    |
+| `stretch_count`                     | all of them                                                                               |
+| `changes`                           | the newest 100 moves to another access point or channel: `changed_at`, `before`, `after`  |
+| `change_count`                      | all of them                                                                               |
+| `first_access_point`                | the one in use when the range began                                                       |
+| `access_point`                      | the one named last                                                                        |
 
 Each of `buckets`:
 

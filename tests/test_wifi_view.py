@@ -243,6 +243,11 @@ def test_the_oldest_kept_sample_may_be_far_before_the_range() -> None:
     assert sum(bucket.samples for bucket in answer.history.buckets) == 1
 
 
+def test_the_oldest_kept_sample_is_the_asked_speakers_own() -> None:
+    samples = StoredSamples({SPEAKER: (reading(NOW - 7200),), OTHER: (reading(NOW - 20 * 86_400),)})
+    assert _view(samples).history(SPEAKER, HistoryRange.DAY).oldest_kept == NOW - 7200
+
+
 def test_a_measured_speaker_without_a_sample_has_an_empty_history_and_a_stranger_none() -> None:
     samples = StoredSamples({SPEAKER: (), OTHER: ()}, in_set=(SPEAKER,))
     answer = _view(samples).history(SPEAKER, HistoryRange.WEEK)
