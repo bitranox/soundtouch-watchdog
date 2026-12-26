@@ -217,6 +217,7 @@ from .clock_repair import ClockRepairPorts
 from .confirm_clock import ConfirmClock
 from .delivery import deliver_each
 from .floor_gate import FloorKind, FloorPolicy, Floors, floors_after, gate
+from .live_status import live_status
 from .pass_guard import LOCK_WAIT_SLICE_S, LockWait, PassGuard, ProcessDeadline, SiteWaves
 from .site import speaker_waves
 from .state import CorruptNotice, CorruptNotices, FailingPasses
@@ -243,6 +244,7 @@ if TYPE_CHECKING:
     from ..domain.wifi_report_message import ReportNotMade
     from .delivery import Delivery
     from .floor_gate import Gated
+    from .live_status import StatusBoard
     from .pass_guard import DeadlineBudget, StateLock
     from .ports import (
         Clock,
@@ -386,6 +388,8 @@ class ServePorts:
             Wi-Fi sampling is off, and then nothing samples.
         wifi_report: Builds the daily Wi-Fi report between a pass and its delivery; ``None`` while
             Wi-Fi sampling is off, and then none is owed and the state keeps no day of one.
+        board: Where the loop puts what each pass left, for other threads to read
+            (:mod:`.live_status`); ``None`` while nobody reads it.
     """
 
     open_site: Callable[[], AbstractContextManager[SiteAccess]]
@@ -403,6 +407,7 @@ class ServePorts:
     wifi_set: WifiSetStore | None = None
     sampler: Sampler | None = None
     wifi_report: WifiReporter | None = None
+    board: StatusBoard | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -778,6 +783,8 @@ class ServeLoop:
         # True while the stored streak is unknown (the start could not read the state): the first
         # read of it joins this process's count and mark to it (FailingPasses.then).
         self._streak_unknown = False
+        # The state as this pass's delivery left it; None while the delivery recorded nothing.
+        self._recorded: StoredState | None = None
         self._stop: StopSignal | None = None
         # The guard of the pass (or start) already given the notifiers' budgets: see _for_delivery.
         self._extended_for_delivery: PassGuard | None = None
@@ -1105,6 +1112,7 @@ class ServeLoop:
 
     def _tick(self, kind: PassKind, *, started: int) -> None:
         guard, close = self._guard(self._config.budget.base_s)
+        self._recorded = None
         try:
             outcome = self._pass(kind, guard)
             self._deliver(outcome, guard)
@@ -1114,14 +1122,30 @@ class ServeLoop:
         except Exception as exc:
             self._failed(kind, exc, guard, at=started)
             self._schedule.failed(kind, started=started)
+            if self._ports.board is not None:
+                self._ports.board.failed(self._failing)
         else:
             self._failing = self._failing.ended()
             self._schedule.ran(kind, started=started, recheck_at=outcome.folded.recheck_at)
+            self._show(outcome)
         finally:
             # However the pass ended, no deadline outlives it; what its read learned of the site
             # sizes every later wait.
             close()
             self._site = guard.site
+
+    def _show(self, outcome: PassOutcome) -> None:
+        # Showing a pass must never end the loop: what it read is already saved and sent.
+        board = self._ports.board
+        if board is None:
+            return
+        state = outcome.state if self._recorded is None else self._recorded
+        try:
+            board.completed(
+                live_status(outcome, state, passes=self._config.passes, site_pass_s=self._config.site_pass_s)
+            )
+        except Exception as exc:
+            logger.error("what the pass left could not be put on the status board: %s", _describe(exc))
 
     def _pass(self, kind: PassKind, guard: PassGuard) -> PassOutcome:
         setter, writer, storer = self._ports.clock_setter, self._ports.repair_writer, self._ports.preset_storer
@@ -1414,7 +1438,9 @@ class ServeLoop:
         try:
             with guard.hold():
                 loaded = store.load()
-                store.save(recorded_state(loaded, outcome, sent, at=at, failing=failing))
+                recorded = recorded_state(loaded, outcome, sent, at=at, failing=failing)
+                store.save(recorded)
+                self._recorded = recorded
         except StateLockBusyError:
             return DELIVERY_NOT_RECORDED
         except StateLockWaitStoppedError:

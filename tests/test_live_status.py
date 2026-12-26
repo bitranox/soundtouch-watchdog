@@ -1,0 +1,426 @@
+"""What ``serve`` puts on the status board, driven through the real loop on a fake site."""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from message_levels import every_message
+
+from soundtouch_watchdog.adapters.config.watchdog import (
+    AlertSettings,
+    Intervals,
+    MessagesSettings,
+    StateSettings,
+    Thresholds,
+    WatchdogSettings,
+    serve_config,
+    state_file,
+)
+from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTimers, SpyNotifier
+from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, FakeStream, ManualMonotonic
+from soundtouch_watchdog.adapters.site_access import site_opener
+from soundtouch_watchdog.adapters.state.store import FileStateStore
+from soundtouch_watchdog.application.live_status import LiveStatus, Standing, StatusBoard, WhoKnows
+from soundtouch_watchdog.application.pass_guard import ProcessDeadline
+from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
+from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses, StoredState
+from soundtouch_watchdog.application.watch_pass import PassKind
+from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, LatchReason, RepairLatch, RepairResult
+from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.readings import ServiceStatus
+from soundtouch_watchdog.domain.wedge_repair import WedgeRecord, WedgeResult
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from contextlib import AbstractContextManager
+
+    import pytest
+
+    from soundtouch_watchdog.application.site import SiteAccess
+
+NOW = 1_790_519_120
+SITE_S = 600
+ONE = "F0F000000003"
+TWO = "F0F00000000D"
+FIXTURES = Path(__file__).parent / "fixtures"
+NO_START = every_message({"email": {"start": False}, "ntfy": {"start": False}})
+
+
+@dataclass
+class Rig:
+    """One serve loop's world, and the board it writes on."""
+
+    site: FakeSite
+    settings: WatchdogSettings
+    clock: FakeClock
+    store: FileStateStore
+    board: StatusBoard = field(default_factory=StatusBoard)
+
+    def loop(
+        self, *notifiers: SpyNotifier, open_site: Callable[[], AbstractContextManager[SiteAccess]] | None = None
+    ) -> ServeLoop:
+        opener = site_opener(transport=self.site.transport(), clock=self.clock)
+        ports = ServePorts(
+            open_site=open_site if open_site is not None else lambda: opener(self.settings),
+            store=self.store,
+            notifiers=notifiers,
+            clock=self.clock,
+            board=self.board,
+        )
+        deadline = ProcessDeadline(timers=RecordingTimers(), exit_process=_no_exit, monotonic=ManualMonotonic())
+        config = serve_config(self.settings, notifiers=[notifier.name for notifier in notifiers])
+        return ServeLoop(ports, config, seams=ServeSeams(deadline=deadline))
+
+    def run(self, *notifiers: SpyNotifier, passes: int = 1) -> LiveStatus:
+        self.loop(*notifiers).run(ClockedStop(self.clock, waits=passes - 1))
+        return self.shown()
+
+    def shown(self) -> LiveStatus:
+        status = self.board.view.status
+        assert status is not None
+        return status
+
+    def save(self, change: Callable[[StoredState], StoredState]) -> None:
+        with self.store.lock():
+            self.store.save(change(self.store.load()))
+
+
+def _no_exit(code: int) -> None:
+    raise AssertionError(f"the deadline ended the process with {code}")
+
+
+def _rig(site: FakeSite, tmp_path: Path, *, hold_s: int = 0, messages: MessagesSettings = NO_START) -> Rig:
+    settings = WatchdogSettings(
+        service_url="http://192.0.2.10:8000",
+        # The fixtures' clocks are one captured instant.
+        clock_tolerance_s=30 * 86_400,
+        intervals=Intervals(site_pass_s=SITE_S, station_pass_s=86_400, pass_deadline_s=300),
+        thresholds=Thresholds(service_down=2),
+        alerts=AlertSettings(site="home", confirm_hold_s=hold_s, min_interval_s=0),
+        messages=messages,
+        state=StateSettings(directory=str(tmp_path / "state")),
+    )
+    clock = FakeClock(NOW)
+    for stream in _streams(site, settings):
+        site.streams[stream] = FakeStream(200, "audio/mpeg", b"\xff\xfb" * 64)
+    store = FileStateStore(state_file(settings.state), clock=clock, create=True)
+    return Rig(site=site, settings=settings, clock=clock, store=store)
+
+
+def _streams(site: FakeSite, settings: WatchdogSettings) -> set[str]:
+    with site_opener(transport=site.transport(), clock=FakeClock(NOW))(settings) as access:
+        return {
+            preset.stream
+            for device in access.service.devices().devices
+            for preset in access.speakers.read(device).presets
+            if preset.stream
+        }
+
+
+def _standing(status: LiveStatus, kind: FindingKind) -> Standing | None:
+    return next((each.standing for each in status.findings if each.kind is kind), None)
+
+
+def test_there_is_nothing_to_show_before_the_first_pass() -> None:
+    view = StatusBoard().view
+    assert view.status is None
+    assert view.failing == FailingPasses()
+
+
+def test_a_completed_pass_shows_the_site_and_every_speaker(home_site: FakeSite, tmp_path: Path) -> None:
+    status = _rig(home_site, tmp_path).run(SpyNotifier("ntfy"))
+    assert (status.site, status.pass_kind, status.pass_at, status.site_pass_s) == ("home", PassKind.STATION, NOW, 600)
+    assert (status.service.status, status.service.version) == (ServiceStatus.UP, "v0.137.1")
+    assert [(each.name, each.device_id, each.reachable) for each in status.speakers] == [
+        ("Speaker 1", ONE, True),
+        ("Speaker 2", TWO, True),
+    ]
+    first = status.speakers[0]
+    assert first.known_by is WhoKnows.BOTH
+    assert first.presets_read
+    assert [preset.slot for preset in first.presets] == [1, 2, 3, 4, 5, 6]
+    assert all(preset.name for preset in first.presets)
+    assert first.read_at == NOW
+    # The recorded clock reads 1790519117, three seconds before this pass.
+    assert first.clock_offset_s == -3
+    assert first.repairs == ()
+
+
+def test_a_reported_fault_reads_reported_on_the_pass_that_reported_it(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path)
+    home_site.service_up = False
+    first = rig.run(SpyNotifier("ntfy"))
+    assert _standing(first, FindingKind.SERVICE_DOWN) is Standing.WATCHED
+    ntfy = SpyNotifier("ntfy")
+    second = rig.run(ntfy)
+    assert [message.urgent for message in ntfy.sent] == [True]
+    fault = next(each for each in second.findings if each.kind is FindingKind.SERVICE_DOWN)
+    assert fault.standing is Standing.REPORTED
+    assert fault.since == NOW
+    assert fault.fix == FindingKind.SERVICE_DOWN.fix
+    assert second.service.status is ServiceStatus.DOWN
+
+
+def test_an_alert_no_notifier_took_is_owed(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path)
+    home_site.service_up = False
+    status = rig.run(SpyNotifier("ntfy", fails_with="refused"), passes=2)
+    assert _standing(status, FindingKind.SERVICE_DOWN) is Standing.OWED
+
+
+def test_an_alert_held_for_a_second_look_is_being_confirmed(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path, hold_s=300)
+    home_site.service_up = False
+    status = rig.run(SpyNotifier("ntfy"), passes=2)
+    assert _standing(status, FindingKind.SERVICE_DOWN) is Standing.CONFIRMING
+
+
+def test_a_kind_nobody_is_sent_is_named_and_its_fault_still_shows(home_site: FakeSite, tmp_path: Path) -> None:
+    muted = every_message(
+        {"email": {"muted_kinds": ["service-down"]}, "ntfy": {"start": False, "muted_kinds": ["service-down"]}}
+    )
+    rig = _rig(home_site, tmp_path, messages=muted)
+    home_site.service_up = False
+    status = rig.run(SpyNotifier("ntfy"), passes=3)
+    assert _standing(status, FindingKind.SERVICE_DOWN) is Standing.NOT_SENT
+    assert status.messages.not_sent == (FindingKind.SERVICE_DOWN,)
+    assert not status.messages.silent
+
+
+def test_a_fault_that_went_is_no_longer_shown(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path)
+    home_site.service_up = False
+    rig.run(SpyNotifier("ntfy"), passes=2)
+    home_site.service_up = True
+    assert _standing(rig.run(SpyNotifier("ntfy")), FindingKind.SERVICE_DOWN) is None
+
+
+def test_a_later_pass_with_nothing_to_send_shows_its_own_state(home_site: FakeSite, tmp_path: Path) -> None:
+    ntfy = SpyNotifier("ntfy")
+    status = _rig(home_site, tmp_path).run(ntfy, passes=2)
+    assert len(ntfy.sent) == 1
+    assert [each.last_good_at for each in status.speakers] == [NOW + SITE_S, NOW + SITE_S]
+
+
+def test_a_fault_that_never_alerts_is_shown_once_as_information(home_site: FakeSite, tmp_path: Path) -> None:
+    status = _rig(home_site, tmp_path).run(SpyNotifier("ntfy"), passes=2)
+    assert [(each.kind, each.subject, each.standing, each.since) for each in status.findings] == [
+        (FindingKind.ABSOLUTE_LOCATION, ONE, Standing.INFORMATION, NOW),
+        (FindingKind.ABSOLUTE_LOCATION, TWO, Standing.INFORMATION, NOW),
+        (FindingKind.UNREGISTERED, TWO, Standing.INFORMATION, NOW),
+    ]
+
+
+def test_a_url_in_a_faults_detail_is_cut_to_its_host(home_site: FakeSite, tmp_path: Path) -> None:
+    foreign = (FIXTURES / "service" / "registry_foreign.json").read_bytes()
+    home_site.registry = foreign
+    status = _rig(home_site, tmp_path).run(SpyNotifier("ntfy"))
+    detail = next(each.detail for each in status.findings if each.kind is FindingKind.REGISTRY_FOREIGN)
+    assert "://" in detail
+    assert not [url for url in re.findall(r"https?://[^/\s\"']+/[^\s\"']*", detail) if not url.endswith("/...")]
+
+
+def test_the_speakers_stand_in_the_order_of_their_names(home_site: FakeSite, tmp_path: Path) -> None:
+    # Against the order they are listed in and that of their ids.
+    home_site.list_devices(
+        {
+            "192.0.2.11": {"info": {"device_id": ONE, "name": "Speaker B"}},
+            "192.0.2.12": {"info": {"device_id": TWO, "name": "Speaker A"}},
+        }
+    )
+    speakers = _rig(home_site, tmp_path).run(SpyNotifier("ntfy")).speakers
+    assert [(each.name, each.device_id) for each in speakers] == [("Speaker A", TWO), ("Speaker B", ONE)]
+
+
+def test_a_dead_station_stands_on_through_a_pass_that_probes_none_and_its_url_is_cut(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path)
+    for stream in home_site.streams:
+        home_site.streams[stream] = FakeStream(404, "text/html", b"gone")
+    status = rig.run(SpyNotifier("ntfy"), passes=2)
+    dead = [each for each in status.findings if each.kind is FindingKind.STATION_DEAD]
+    assert status.pass_kind is PassKind.SITE
+    assert dead
+    assert all(each.subject.startswith("station:http") and each.subject.endswith("/...") for each in dead)
+    assert not [stream for stream in home_site.streams if stream in repr(status)]
+
+
+def test_a_speaker_that_went_quiet_keeps_the_buttons_it_was_last_seen_with(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path)
+    seen = rig.run(SpyNotifier("ntfy")).speakers[0].presets
+    home_site.speakers["192.0.2.11"].reachable = False
+    quiet = rig.run(SpyNotifier("ntfy")).speakers[0]
+    assert (quiet.reachable, quiet.presets_read, quiet.clock_offset_s) == (False, False, None)
+    assert quiet.error
+    assert quiet.presets == seen
+    assert quiet.last_good_at == NOW
+    assert quiet.known_by is WhoKnows.BOTH
+
+
+def test_a_speaker_the_service_dropped_is_known_to_the_watchdog_only(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path)
+    rig.run(SpyNotifier("ntfy"))
+    home_site.list_only("192.0.2.11")
+    known = {each.device_id: each.known_by for each in rig.run(SpyNotifier("ntfy")).speakers}
+    assert known == {ONE: WhoKnows.BOTH, TWO: WhoKnows.WATCHDOG_ONLY}
+
+
+def test_a_listed_speaker_that_never_answered_is_known_to_the_service_only(home_site: FakeSite, tmp_path: Path) -> None:
+    home_site.speakers["192.0.2.12"].reachable = False
+    known = {each.device_id: each.known_by for each in _rig(home_site, tmp_path).run(SpyNotifier("ntfy")).speakers}
+    assert known == {ONE: WhoKnows.BOTH, TWO: WhoKnows.SERVICE_ONLY}
+
+
+def test_a_speaker_that_answers_but_was_never_healthy_is_known_to_both(home_site: FakeSite, tmp_path: Path) -> None:
+    speaker = home_site.speakers["192.0.2.11"]
+    speaker.sources = (FIXTURES / "speaker" / "sources_radio_unavailable.xml").read_bytes()
+    first = _rig(home_site, tmp_path).run(SpyNotifier("ntfy")).speakers[0]
+    assert (first.radio_ready, first.last_good_at, first.known_by) == (False, None, WhoKnows.BOTH)
+
+
+def test_who_knows_a_speaker_is_unknown_while_the_service_lists_none(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path)
+    rig.run(SpyNotifier("ntfy"))
+    home_site.service_up = False
+    status = rig.run(SpyNotifier("ntfy"))
+    # The version it last told stays, while it tells none.
+    assert status.service.version == "v0.137.1"
+    assert [each.known_by for each in status.speakers] == [WhoKnows.UNKNOWN, WhoKnows.UNKNOWN]
+
+
+def test_the_repairs_of_a_speaker_come_newest_first(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path)
+    clock = ClockRepairRecord(
+        at=NOW - 900,
+        result=ClockRepairResult.HELD,
+        clock_before=0,
+        source=None,
+        clock_after=NOW - 890,
+        detail="",
+        reported=True,
+    )
+    press = WedgeRecord(at=NOW - 800, name="Speaker 1", account=None, result=WedgeResult.DRY_RUN, reported=True)
+    store = AccountRepairRecord(
+        at=NOW - 700,
+        result=RepairResult.DRY_RUN,
+        target=TWO,
+        writes=(),
+        before={},
+        after={},
+        pending_verify=(),
+        detail="",
+        kind=FindingKind.SHORT,
+    )
+    rig.save(
+        lambda state: replace(
+            state,
+            clock_repairs={ONE: clock},
+            account_repairs=replace(state.account_repairs, wedges={ONE: press}, records={"1000001": store}),
+        )
+    )
+    first, second = rig.run(SpyNotifier("ntfy")).speakers
+    assert [(each.kind, each.at, each.result) for each in second.repairs] == [
+        (FindingKind.SHORT, NOW - 700, "dry-run"),
+    ]
+    assert [(each.kind, each.at, each.result) for each in first.repairs] == [
+        (FindingKind.WEDGED, NOW - 800, "dry-run"),
+        (FindingKind.CLOCK_RESET, NOW - 900, "held"),
+    ]
+
+
+def test_a_failing_notifier_is_counted_and_its_servers_answer_is_kept_out(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path)
+    home_site.service_up = False
+    refused = SpyNotifier("email", fails_with="550 owner@example.com is unknown")
+    status = rig.run(refused, SpyNotifier("ntfy", fails_with="refused"), passes=6)
+    assert dict(status.messages.failing)["email"] >= 3
+    failing = [each for each in status.findings if each.kind is FindingKind.NOTIFIER_FAILING]
+    assert failing
+    assert "owner@example.com" not in repr(status)
+
+
+def test_a_watchdog_without_a_notifier_says_that_nobody_is_told(home_site: FakeSite, tmp_path: Path) -> None:
+    assert _rig(home_site, tmp_path).run().messages.silent
+
+
+def test_stopped_repairs_and_damaged_data_are_shown(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path)
+    latch = RepairLatch(since=NOW - 50, reason=LatchReason.SPREAD, detail="")
+
+    def damaged(state: StoredState) -> StoredState:
+        return replace(
+            state,
+            corrupt_notice=CorruptNotice(moved_to=tmp_path / "state.bad", found_at=NOW - 30),
+            db_corrupt_notice=CorruptNotice(moved_to=tmp_path / "db.bad", found_at=NOW - 20),
+            account_repairs=replace(state.account_repairs, latch=latch),
+        )
+
+    # Found while serve runs: a start would report them, or end with nobody to tell.
+    rig.loop(SpyNotifier("ntfy", fails_with="refused")).run(_BetweenPasses(rig.clock, lambda: rig.save(damaged)))
+    status = rig.shown()
+    assert status.repairs_stopped == (LatchReason.SPREAD, NOW - 50)
+    assert (status.state_replaced_at, status.samples_replaced_at) == (NOW - 30, NOW - 20)
+
+
+def test_failed_passes_stand_beside_the_last_completed_one_until_one_completes(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    rig = _rig(home_site, tmp_path)
+    opener = site_opener(transport=home_site.transport(), clock=rig.clock)
+    script = [True, True, False]
+
+    def open_site() -> AbstractContextManager[SiteAccess]:
+        if script and script.pop():
+            raise RuntimeError("the site could not be opened")
+        return opener(rig.settings)
+
+    loop = rig.loop(SpyNotifier("ntfy"), open_site=open_site)
+    loop.run(ClockedStop(rig.clock, waits=2))
+    assert rig.shown().pass_at == NOW
+    assert rig.board.view.failing == FailingPasses(consecutive=2, since=NOW + SITE_S)
+    loop.run(ClockedStop(rig.clock, waits=1))
+    assert rig.shown().pass_at == NOW + 3 * SITE_S
+    assert rig.board.view.failing == FailingPasses()
+
+
+class _BetweenPasses(ClockedStop):
+    """Two passes, and one act in the wait between them."""
+
+    def __init__(self, clock: FakeClock, act: Callable[[], None]) -> None:
+        super().__init__(clock, waits=1)
+        self._act = act
+
+    def wait(self, timeout: float | None = None) -> bool:
+        if not self.waited:
+            self._act()
+        return super().wait(timeout)
+
+
+class _BrokenBoard(StatusBoard):
+    """A board that takes nothing."""
+
+    def completed(self, status: LiveStatus) -> None:
+        raise RuntimeError(f"no room for {status.site}")
+
+
+def test_a_board_that_fails_is_logged_and_the_loop_goes_on(
+    home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = _rig(home_site, tmp_path)
+    rig.board = _BrokenBoard()
+    with caplog.at_level(logging.ERROR):
+        rig.loop(SpyNotifier("ntfy")).run(ClockedStop(rig.clock, waits=1))
+    errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert (
+        errors
+        == [
+            "what the pass left could not be put on the status board: RuntimeError: no room for home",
+        ]
+        * 2
+    )

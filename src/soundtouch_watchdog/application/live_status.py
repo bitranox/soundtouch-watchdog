@@ -1,0 +1,398 @@
+"""What ``serve`` knows right now, as one value another thread may read at any time.
+
+The loop builds a :class:`LiveStatus` after each completed pass and swaps it into the
+:class:`StatusBoard`. A reader takes what is there: it never waits for the state lock, never opens
+the state file and never sees half a pass.
+
+The page that shows it has no login, so nothing here is a secret: no mail address, no topic, no
+text a mail server or a push service answered with, and every URL cut to its host, since a stream's
+can carry a listener's key.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
+from ..domain.findings import FindingKind
+from ..domain.text import without_url_secrets
+from .state import FailingPasses
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from ..domain.account_repair import LatchReason
+    from ..domain.readings import Preset, ServiceStatus, SiteReading, SpeakerReading
+    from ..domain.watch import KeyState
+    from .state import CorruptNotice, StoredState, VersionChange
+    from .watch_pass import PassConfig, PassKind, PassOutcome
+
+__all__ = [
+    "LiveFinding",
+    "LiveMessages",
+    "LivePreset",
+    "LiveRepair",
+    "LiveService",
+    "LiveSpeaker",
+    "LiveStatus",
+    "LiveView",
+    "Standing",
+    "StatusBoard",
+    "WhoKnows",
+    "live_status",
+]
+
+
+class Standing(StrEnum):
+    """What became of a fault's alert."""
+
+    #: An alert went out for it.
+    REPORTED = "reported"
+    #: Its alert is due and no notifier has taken it yet.
+    OWED = "owed"
+    #: Its alert waits for a second look.
+    CONFIRMING = "confirming"
+    #: Seen, and not yet often enough, or too soon after its last alert.
+    WATCHED = "watched"
+    #: No notifier is sent this kind.
+    NOT_SENT = "not-sent"
+    #: Worth showing; it never alerts.
+    INFORMATION = "information"
+
+
+class WhoKnows(StrEnum):
+    """Who names a speaker."""
+
+    BOTH = "both"
+    #: AfterTouch does not list it; the watchdog reads it where it last answered.
+    WATCHDOG_ONLY = "watchdog-only"
+    #: AfterTouch lists it; the watchdog has never seen it healthy and it does not answer.
+    SERVICE_ONLY = "service-only"
+    #: AfterTouch's list could not be read, or was empty.
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LiveFinding:
+    """One fault that stands now.
+
+    Attributes:
+        kind: What is wrong.
+        subject: Who it is wrong with, as ``Finding.subject`` names it, a station's URL cut to its host.
+        name: What a person calls the subject.
+        detail: What was measured; empty where it may quote what a notifier's server answered.
+        since: Epoch seconds of the first pass that found it.
+        standing: What became of its alert.
+        fix: What the owner can do about it.
+    """
+
+    kind: FindingKind
+    subject: str
+    name: str
+    detail: str
+    since: int
+    standing: Standing
+    fix: str
+
+
+@dataclass(frozen=True, slots=True)
+class LivePreset:
+    """One button: its number, its station and where that plays from."""
+
+    slot: int
+    name: str
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
+class LiveRepair:
+    """The last repair of one kind on a speaker.
+
+    Attributes:
+        kind: The fault it was for.
+        at: Epoch seconds it started.
+        result: How it ended, by its own kind's words.
+    """
+
+    kind: FindingKind
+    at: int
+    result: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LiveSpeaker:
+    """One speaker as the pass read it.
+
+    Attributes:
+        device_id: Its id; its address while nobody knows the id.
+        name: Its name.
+        ip: The address it was read at.
+        known_by: Who names it.
+        reachable: It answered.
+        error: Why it did not; empty when it did.
+        read_at: Epoch seconds of the reading.
+        radio_ready: It can play internet radio.
+        wedged: It answers and cannot play.
+        source: What it plays from; ``None`` when it named nothing.
+        presets: Its buttons; while it does not answer, those it held when it last did.
+        presets_read: The buttons are from this reading.
+        clock_offset_s: Its clock less the watchdog's, in seconds; ``None`` when it was not read.
+        last_good_at: Epoch seconds it was last seen healthy; ``None`` for never.
+        repairs: The last repair of each kind, newest first.
+    """
+
+    device_id: str
+    name: str
+    ip: str
+    known_by: WhoKnows
+    reachable: bool
+    error: str
+    read_at: int
+    radio_ready: bool
+    wedged: bool
+    source: str | None
+    presets: tuple[LivePreset, ...]
+    presets_read: bool
+    clock_offset_s: int | None
+    last_good_at: int | None
+    repairs: tuple[LiveRepair, ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LiveService:
+    """The AfterTouch service.
+
+    Attributes:
+        status: Whether it answered.
+        version: The version it last named; ``None`` before one was read.
+        error: Why it did not answer; empty when it did.
+        changed: Its latest version change; ``None`` when none is known.
+        unreadable_entries: Entries of its device list that name no address.
+    """
+
+    status: ServiceStatus
+    version: str | None
+    error: str
+    changed: VersionChange | None
+    unreadable_entries: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LiveMessages:
+    """Whether the owner is told of anything.
+
+    Attributes:
+        silent: No notifier is sent anything.
+        not_sent: Kinds that would alert and that no notifier is sent, in name order.
+        failing: Notifiers whose latest deliveries failed, with how many in a row, in name order.
+    """
+
+    silent: bool
+    not_sent: tuple[FindingKind, ...]
+    failing: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LiveStatus:
+    """What one completed pass left.
+
+    Attributes:
+        site: The site's name.
+        pass_kind: The pass.
+        pass_at: Epoch seconds it started.
+        pass_duration_s: Seconds it took.
+        site_pass_s: Seconds between two site passes.
+        findings: Every fault that stands, by kind and subject.
+        speakers: Every speaker, by name.
+        service: The AfterTouch service.
+        messages: Whether the owner is told.
+        repairs_stopped: Why automatic repair is off for the site, and since when; ``None`` while it is not.
+        state_replaced_at: Epoch seconds a damaged state file was found that no message told of yet.
+        samples_replaced_at: The same for the Wi-Fi sample database.
+    """
+
+    site: str
+    pass_kind: PassKind
+    pass_at: int
+    pass_duration_s: float
+    site_pass_s: int
+    findings: tuple[LiveFinding, ...]
+    speakers: tuple[LiveSpeaker, ...]
+    service: LiveService
+    messages: LiveMessages
+    repairs_stopped: tuple[LatchReason, int] | None
+    state_replaced_at: int | None
+    samples_replaced_at: int | None
+
+
+def live_status(outcome: PassOutcome, state: StoredState, *, passes: PassConfig, site_pass_s: int) -> LiveStatus:
+    """What to show after a pass.
+
+    Args:
+        outcome: The pass.
+        state: The state as its delivery left it, which knows whether the alerts went out;
+            ``outcome.state`` is from before.
+        passes: What the pass ran on: the site's name and who is sent what.
+        site_pass_s: Seconds between two site passes.
+    """
+    latch = state.account_repairs.latch
+    unrouted = passes.routing.unrouted_kinds()
+    return LiveStatus(
+        site=passes.site,
+        pass_kind=outcome.kind,
+        pass_at=outcome.now,
+        pass_duration_s=outcome.duration_s,
+        site_pass_s=site_pass_s,
+        findings=tuple(_findings(state, unrouted)),
+        speakers=tuple(
+            sorted(
+                (_speaker(each, outcome.site, state, now=outcome.now) for each in outcome.site.speakers),
+                key=lambda speaker: (speaker.name, speaker.device_id),
+            )
+        ),
+        service=_service(outcome.site, state),
+        messages=LiveMessages(
+            silent=passes.routing.sends_nothing,
+            not_sent=tuple(sorted(unrouted)),
+            failing=tuple(sorted((name, each.failures) for name, each in state.notifier_health.streaks.items())),
+        ),
+        repairs_stopped=None if latch is None else (latch.reason, latch.since),
+        state_replaced_at=_found_at(state.corrupt_notice),
+        samples_replaced_at=_found_at(state.db_corrupt_notice),
+    )
+
+
+def _found_at(notice: CorruptNotice | None) -> int | None:
+    return None if notice is None else notice.found_at
+
+
+def _findings(state: StoredState, unrouted: frozenset[FindingKind]) -> Iterator[LiveFinding]:
+    # The keys, not the pass's findings: a site pass probes no station, and the fault the last
+    # station pass found stands on in them. A key without a streak is kept for its cooldown alone.
+    for key, held in sorted(state.watch.keys.items()):
+        if held.streak:
+            yield LiveFinding(
+                kind=key.kind,
+                subject=without_url_secrets(key.subject),
+                name=held.subject_name,
+                # A mail server's or a push service's answer can quote an address or a topic.
+                detail="" if key.kind is FindingKind.NOTIFIER_FAILING else without_url_secrets(held.detail),
+                since=held.first_seen_at,
+                standing=_standing(key.kind, held, unrouted),
+                fix=key.kind.fix,
+            )
+
+
+def _standing(kind: FindingKind, held: KeyState, unrouted: frozenset[FindingKind]) -> Standing:
+    if not kind.alerts:
+        return Standing.INFORMATION
+    if held.alerted:
+        return Standing.REPORTED
+    if kind in unrouted:
+        return Standing.NOT_SENT
+    if held.due_at is not None:
+        return Standing.OWED
+    return Standing.WATCHED if held.confirm_at is None else Standing.CONFIRMING
+
+
+def _service(site: SiteReading, state: StoredState) -> LiveService:
+    return LiveService(
+        status=site.service.status,
+        version=site.service.version or state.service_version,
+        error=without_url_secrets(site.service.error),
+        changed=state.version_change,
+        unreadable_entries=len(site.unreadable_device_entries),
+    )
+
+
+def _speaker(reading: SpeakerReading, site: SiteReading, state: StoredState, *, now: int) -> LiveSpeaker:
+    device = reading.device
+    good = state.watch.baselines.get(device.device_id)
+    held = reading.presets if reading.reachable else state.watch.last_seen.get(device.device_id, ())
+    offset = (
+        None
+        if reading.clock_epoch is None or reading.clock_read_at is None
+        else reading.clock_epoch - reading.clock_read_at
+    )
+    return LiveSpeaker(
+        device_id=device.device_id,
+        name=device.name,
+        ip=device.ip,
+        known_by=_known_by(reading, site, seen_healthy=good is not None),
+        reachable=reading.reachable,
+        error=without_url_secrets(reading.error),
+        read_at=now if reading.clock_read_at is None else reading.clock_read_at,
+        radio_ready=reading.radio_ready,
+        wedged=reading.wedged,
+        source=None if reading.playing is None else reading.playing.source,
+        presets=tuple(_preset(each) for each in held),
+        presets_read=reading.reachable,
+        clock_offset_s=offset,
+        last_good_at=None if good is None else good.taken_at,
+        repairs=_repairs(device.device_id, state),
+    )
+
+
+def _preset(preset: Preset) -> LivePreset:
+    return LivePreset(preset.slot, preset.name, preset.source)
+
+
+def _known_by(reading: SpeakerReading, site: SiteReading, *, seen_healthy: bool) -> WhoKnows:
+    if not site.listed:
+        return WhoKnows.UNKNOWN
+    if reading.device.device_id in site.read_at_last_known_address:
+        return WhoKnows.WATCHDOG_ONLY
+    return WhoKnows.BOTH if seen_healthy or reading.reachable else WhoKnows.SERVICE_ONLY
+
+
+def _repairs(device_id: str, state: StoredState) -> tuple[LiveRepair, ...]:
+    clock = state.clock_repairs.get(device_id)
+    press = state.account_repairs.wedges.get(device_id)
+    done = [
+        LiveRepair(each.kind, each.at, each.result.value)
+        for each in state.account_repairs.records.values()
+        if each.target == device_id
+    ]
+    if clock is not None:
+        done.append(LiveRepair(FindingKind.CLOCK_RESET, clock.at, clock.result.value))
+    if press is not None:
+        done.append(LiveRepair(FindingKind.WEDGED, press.at, press.result.value))
+    return tuple(sorted(done, key=lambda repair: (-repair.at, repair.kind)))
+
+
+@dataclass(frozen=True, slots=True)
+class LiveView:
+    """What the board shows at one moment.
+
+    Attributes:
+        status: The last completed pass; ``None`` until this process completed one.
+        failing: The passes that failed since.
+    """
+
+    status: LiveStatus | None = None
+    failing: FailingPasses = field(default_factory=FailingPasses)
+
+
+class StatusBoard:
+    """Where the loop puts its latest status and any thread reads it.
+
+    One reference is swapped, so a reader has a whole view, the one before or the one after.
+    """
+
+    def __init__(self) -> None:
+        """Start with nothing to show."""
+        self._view = LiveView()
+
+    @property
+    def view(self) -> LiveView:
+        """What there is to show now."""
+        return self._view
+
+    def completed(self, status: LiveStatus) -> None:
+        """Show a completed pass, which ends the failures before it."""
+        self._view = LiveView(status)
+
+    def failed(self, failing: FailingPasses) -> None:
+        """Show that passes fail, beside the last one that completed."""
+        self._view = replace(self._view, failing=failing)
