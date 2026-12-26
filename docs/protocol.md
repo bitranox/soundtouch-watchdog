@@ -14,12 +14,13 @@ The socket is `api.sock` in the directory systemd makes for the service, so
 moves it, and `soundtouch-watchdog self-check` prints where it is. Root and the service's own user
 may open it; `[watchdog.api] group` names a group that may as well.
 
-| What a caller sees                            | What it means                                     |
-|-----------------------------------------------|---------------------------------------------------|
-| no socket file, or the connection refused     | the watchdog is not running, or its socket is off |
-| permission denied                             | this user may not ask                             |
-| connected, and no answer in the caller's time | the watchdog is not answering                     |
-| `not_ready`                                   | it runs and has not completed its first pass      |
+| What a caller sees                            | What it means                                           |
+|-----------------------------------------------|---------------------------------------------------------|
+| no socket file, or the connection refused     | the watchdog is not running, or its socket is off       |
+| permission denied                             | this user may not ask                                   |
+| `EAGAIN` while connecting                     | too many callers wait: ask again later, as after `busy` |
+| connected, and no answer in the caller's time | the watchdog is not answering                           |
+| `not_ready`                                   | it runs and has not completed its first pass            |
 
 ## One question, one answer
 
@@ -30,6 +31,8 @@ watchdog closes the connection. The next question is a new connection.
 - A caller has `request_timeout_s` (5 s) to send its line and as long again to take the answer.
 - At most `max_connections` (8) callers are answered at a time; one more is told `busy` and closed
   without its question being read. Its own send can then fail: read the answer all the same.
+- Read the answer up to its line end, not up to the end of the connection: behind a refusal the
+  connection can end with a reset, and a read that fails there loses the line before it.
 - A caller that sends nothing is closed without an answer.
 
 `status` and `wifi_now` are cheap enough to ask every 10 seconds. A history reads the stored samples
