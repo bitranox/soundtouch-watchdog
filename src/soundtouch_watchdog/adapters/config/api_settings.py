@@ -22,7 +22,8 @@ _GROUP_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}")
 class ApiSettings(BaseModel, frozen=True, extra="forbid"):
     """Whether ``serve`` answers other programs of this host, where, and whom.
 
-    It only answers questions: nothing asked there reaches a speaker. ``socket_path`` is for a
+    Nothing asked there reaches a speaker. With ``change_settings`` off a caller sees the settings
+    and changes none; the ``settings`` command changes them either way. ``socket_path`` is for a
     service manager that makes no runtime directory (a container) and for a caller that looks
     elsewhere; left empty, :func:`api_socket_path` says where the socket is. ``group`` is the group that
     may ask beside root and the service's own user, which has to be in it to hand it on.
@@ -39,6 +40,7 @@ class ApiSettings(BaseModel, frozen=True, extra="forbid"):
     group: str = ""
     max_connections: int = Field(default=8, ge=1, le=64)
     request_timeout_s: int = Field(default=5, ge=1, le=60)
+    change_settings: bool = True
 
     @field_validator("socket_path")
     @classmethod

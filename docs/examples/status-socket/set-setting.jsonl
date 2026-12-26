@@ -1,0 +1,2 @@
+{"version": 1, "command": "set_setting", "id": "messages.email.wifi_report", "value": "never"}
+{"version":1,"ok":true,"command":"set_setting","answered_at":1796400017,"data":{"holds_from":"next_pass","setting":{"id":"messages.email.wifi_report","type":"level","allowed":["always","on_error","never"],"value":"never","configured":"on_error","default":"on_error","source":"changed","changeable":true,"why_fixed":null}}}

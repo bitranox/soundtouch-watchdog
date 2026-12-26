@@ -19,7 +19,7 @@ from ..adapters.aftertouch.client import ServiceCallLimits
 from ..adapters.aftertouch.repair_writer import HttpRepairWriter
 
 # The status socket
-from ..adapters.api import Answers, SocketConfig, StatusSocket
+from ..adapters.api import Answers, SettingsAnswers, SocketConfig, StatusSocket
 from ..adapters.config.api_settings import api_socket_path
 
 # Configuration deploy and display
@@ -28,6 +28,7 @@ from ..adapters.config.display import display_config
 
 # Configuration services
 from ..adapters.config.loader import get_config, get_default_config_path
+from ..adapters.config.shown_settings import settings_desk
 from ..adapters.config.stored_settings import live_settings, run_settings
 from ..adapters.config.watchdog import (
     NameLookupUnavailableError,
@@ -471,7 +472,7 @@ def status_listener_for(
     /,
     *,
     board: StatusBoard,
-    db_path: Path,
+    state_path: Path,
     clock: Clock,
     host: StatusHost | None = None,
 ) -> StatusListener | None:
@@ -480,8 +481,9 @@ def status_listener_for(
     Args:
         settings: The watchdog settings: ``[watchdog.api]`` and ``[watchdog.wifi]``.
         board: Where the loop puts what each pass left.
-        db_path: The Wi-Fi sample database, opened for reading by each question about the Wi-Fi,
-            and only while sampling is on.
+        state_path: The state file. Beside it lie the file of changed settings and the Wi-Fi
+            sample database, which each question about the Wi-Fi opens for reading, and only while
+            sampling is on.
         clock: The wall clock of the answers.
         host: What it takes from the host; :meth:`StatusHost.this_one` when ``None``. Its names are
             not asked while ``access_point_dns`` is off.
@@ -494,6 +496,7 @@ def status_listener_for(
             _logger.info("no status socket: systemd made no runtime directory and [watchdog.api] socket_path is empty")
         return None
     view = None
+    db_path = state_path.parent / DB_FILE_NAME
     if wifi.enabled:
         config = WifiViewConfig(
             interval_s=wifi.sample_interval_s,
@@ -504,7 +507,15 @@ def status_listener_for(
         view = WifiView(
             config, open_samples=lambda: WatchdogDb.open(db_path, read_only=True), names=looked_up, clock=clock
         )
-    answers = Answers(view=lambda: board.view, wifi=view, clock=clock, version=__init__conf__.version)
+    answers = Answers(
+        view=lambda: board.view,
+        wifi=view,
+        settings=SettingsAnswers(
+            desk=settings_desk(settings, store=SettingsFile(state_path, clock=clock)), may_change=api.change_settings
+        ),
+        clock=clock,
+        version=__init__conf__.version,
+    )
     socket_config = SocketConfig(
         path=path, group=api.group, max_connections=api.max_connections, timeout_s=api.request_timeout_s
     )
@@ -613,7 +624,7 @@ def serve_loop_builder(
         shell = SpeakerShell(settings.ssh, state_dir=store.path.parent)
         wifi = _wifi_ports(settings, state_dir=store.path.parent, speaker_shell=shell, clock=clock, makers=made)
         board = StatusBoard()
-        listener = made.status_listener(settings, board=board, db_path=store.path.parent / DB_FILE_NAME, clock=clock)
+        listener = made.status_listener(settings, board=board, state_path=store.path, clock=clock)
         names = [notifier.name for notifier in notifiers]
         feed = SettingsFeed(
             SettingsFile(store.path, clock=clock),
@@ -827,13 +838,13 @@ def build_testing(
         return wifi_reporter_for(settings, db_path=db_path, names=made.access_points)
 
     def make_status_listener(
-        settings: WatchdogSettings, /, *, board: StatusBoard, db_path: Path, clock: Clock
+        settings: WatchdogSettings, /, *, board: StatusBoard, state_path: Path, clock: Clock
     ) -> StatusListener | None:
         # The production socket, in the doubles' directory: none under a real /run.
         return status_listener_for(
             settings,
             board=board,
-            db_path=db_path,
+            state_path=state_path,
             clock=clock,
             host=StatusHost(names=made.access_points, runtime_directory=made.runtime_directory),
         )

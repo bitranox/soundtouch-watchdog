@@ -17,9 +17,12 @@ from soundtouch_watchdog.adapters.api import protocol
 from soundtouch_watchdog.adapters.api.protocol import ANSWER_LIMIT, REQUEST_LIMIT, Command, ErrorCode, word
 from soundtouch_watchdog.adapters.config.api_settings import SOCKET_NAME, ApiSettings
 from soundtouch_watchdog.adapters.wifi_words import WIFI_STATE_WORDS
+from soundtouch_watchdog.application.change_settings import FixedType
 from soundtouch_watchdog.application.live_status import NAME_CHARS, PRESETS_SHOWN, TEXT_CHARS, Standing, WhoKnows
+from soundtouch_watchdog.application.settings_store import SettingsProblem
 from soundtouch_watchdog.application.watch_pass import PassKind
 from soundtouch_watchdog.domain.account_repair import LatchReason, RepairResult
+from soundtouch_watchdog.domain.changeable import SettingType
 from soundtouch_watchdog.domain.clock_repair import ClockRepairResult
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.readings import ServiceStatus
@@ -57,6 +60,9 @@ def _section(heading: str) -> str:
         ("Repairs", (RepairResult, ClockRepairResult, WedgeResult)),
         ("Stopped repairs", (LatchReason,)),
         ("Signal levels", (SignalLevel,)),
+        ("Types of settings", (SettingType, FixedType)),
+        ("Why a setting is fixed", (protocol.WhyFixed,)),
+        ("Trouble with stored changes", (SettingsProblem,)),
     ],
 )
 def test_each_list_of_words_is_whole(heading: str, lists: tuple[type[StrEnum], ...]) -> None:

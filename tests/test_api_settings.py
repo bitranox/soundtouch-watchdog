@@ -24,7 +24,14 @@ SHIPPED = (
     / "defaultconfig.d"
     / "69-watchdog-api.toml"
 )
-DEFAULTS = {"enabled": True, "socket_path": "", "group": "", "max_connections": 8, "request_timeout_s": 5}
+DEFAULTS = {
+    "enabled": True,
+    "socket_path": "",
+    "group": "",
+    "max_connections": 8,
+    "request_timeout_s": 5,
+    "change_settings": True,
+}
 
 
 def test_the_shipped_file_says_what_the_model_defaults_to() -> None:

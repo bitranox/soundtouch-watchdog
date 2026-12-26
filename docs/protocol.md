@@ -1,11 +1,13 @@
 # The status socket
 
 `soundtouch-watchdog serve` answers other programs on its host over a Unix socket: how the site
-stands, how each speaker's Wi-Fi is now, and how it was over the last day, week or month. A page
+stands, how each speaker's Wi-Fi is now, and how it was over the last day, week or month. They can
+also read the watchdog's settings and change some of them: which messages it sends, and when. A page
 that shows the speakers is written against this contract, version 1.
 
-The socket only tells. No request reaches a speaker, and no answer holds a password, a mail address
-or an ntfy topic. A URL inside a name or a text ends at its host.
+No request reaches a speaker, and no answer holds a password, a mail address or an ntfy topic. A URL
+inside a name or a text ends at its host. Nobody logs in here: whoever may open the socket may change
+those settings, unless `[watchdog.api] change_settings = false` keeps them as they are.
 
 ## Reaching it
 
@@ -47,12 +49,15 @@ its next question for a history can be told `busy`.
 
 ### The request
 
-| Field       | Value                                                               |
-|-------------|---------------------------------------------------------------------|
-| `version`   | `1`                                                                 |
-| `command`   | `status`, `wifi_now` or `wifi_history`                              |
-| `device_id` | `wifi_history` only: the speaker's id, 12 hex digits in either case |
-| `range`     | `wifi_history` only: `24h`, `7d` or `30d`, up to now                |
+| Field       | Value                                                                                      |
+|-------------|--------------------------------------------------------------------------------------------|
+| `version`   | `1`                                                                                        |
+| `command`   | `status`, `wifi_now`, `wifi_history`, `settings`, `set_setting` or `reset_setting`         |
+| `device_id` | `wifi_history` only: the speaker's id, 12 hex digits in either case                        |
+| `range`     | `wifi_history` only: `24h`, `7d` or `30d`, up to now                                       |
+| `id`        | `set_setting` and `reset_setting`: the setting's `id`, as `settings` tells it              |
+| `value`     | `set_setting` only: the new value, a text or a list of texts, as the setting's `type` asks |
+| `expected`  | `set_setting` and `reset_setting`, may be left out: the value the caller last saw          |
 
 ### The answer
 
@@ -73,13 +78,16 @@ request's field that is wrong or is `null`, `versions` lists the versions this w
 
 | Word                  | Meaning                                                                                                                                              |
 |-----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `unknown_command`     | `command` is missing or not one of the three                                                                                                         |
+| `unknown_command`     | `command` is missing or not one of those above                                                                                                       |
 | `bad_value`           | `field` is missing or not allowed, or the `device_id` is of no speaker that is measured or has samples; without a `field` the line is no JSON object |
 | `too_large`           | the request, or the answer it asks for, is over its limit                                                                                            |
 | `busy`                | too many callers, another history being read, or a locked database: ask again later                                                                  |
 | `not_ready`           | no pass has completed since the watchdog started                                                                                                     |
 | `sampling_off`        | `wifi_history` while Wi-Fi sampling is switched off in the settings, for any speaker                                                                 |
 | `unsupported_version` | the request's `version` is not one of `versions`                                                                                                     |
+| `not_changeable`      | with the `field` `id`: only the configuration files set this one; without a `field`: nobody may change settings over this socket                     |
+| `changed`             | the setting's value is no longer the one `expected` names: read `settings` again                                                                     |
+| `not_stored`          | the change could not be stored, for example on a full disk; the old value holds, and the watchdog's log says why                                     |
 | `internal_error`      | the watchdog could not read its own data; its log says why                                                                                           |
 
 ## Reading an answer
@@ -97,7 +105,9 @@ request's field that is wrong or is `null`, `versions` lists the versions this w
 - **`null` means nobody knows.** It never stands as `0` or an empty text.
 - Times are whole epoch seconds (UTC) in fields that end in `_at`; lengths of time are seconds in
   fields that end in `_s`. Signals are dBm, so nearer to 0 is better.
-- A speaker is the same one while its `device_id` is the same; its name and its address change.
+- A speaker is the same one while its `device_id` is the same; its name and its address change. An
+  id is spelled as the speaker or the service gives it, so compare ids without regard to upper and
+  lower case. In `status` it is the speaker's address while nobody knows the id.
 
 ## `status`
 
@@ -233,6 +243,57 @@ Each of `buckets`:
 | `level`                                      | how good the median is, as the daily mail colours it                                        |
 | `seconds`                                    | seconds spent in each [Wi-Fi state](#wi-fi-states); a state that did not occur is not there |
 
+## `settings`
+
+The settings of this watchdog, those a caller may change and those it can only show.
+
+| Field        | Value                                                                                                   |
+|--------------|---------------------------------------------------------------------------------------------------------|
+| `changeable` | `set_setting` and `reset_setting` are answered here                                                     |
+| `why_fixed`  | why they are not, see [Why a setting is fixed](#why-a-setting-is-fixed); `null` while they are          |
+| `problem`    | why no stored change holds, see [Trouble with stored changes](#trouble-with-stored-changes); or `null`  |
+| `holds_from` | when a change holds: always `next_pass`, the start of the next pass of any kind                         |
+| `time_zone`  | the zone a time of day is meant in, such as `Europe/Vienna`; `null` for that of the watchdog's own host |
+| `settings`   | one entry for each setting                                                                              |
+
+Each of `settings`:
+
+| Field        | Value                                                                                                   |
+|--------------|---------------------------------------------------------------------------------------------------------|
+| `id`         | its key in the configuration below `[watchdog]`, such as `messages.email.start`; it never changes       |
+| `type`       | what its value is, see [Types of settings](#types-of-settings)                                          |
+| `allowed`    | every word it accepts, for a `level` and for `finding_kinds` that may be changed; `null` for the others |
+| `value`      | what it is set to now; a change holds from the next pass                                                |
+| `configured` | what the configuration files say, and what a reset gives back                                           |
+| `default`    | what the watchdog takes when the files say nothing                                                      |
+| `source`     | where `value` comes from: `changed` for a change made at run time, `configuration` for the files        |
+| `changeable` | this one can be changed now                                                                             |
+| `why_fixed`  | why not; `null` when it can                                                                             |
+
+A change wins over the configuration files until it is reset, across restarts and updates too. The
+files themselves stay as they are.
+
+A change that is stored can still pause a repair: the watchdog repairs a kind of fault by itself only
+while one notifier is sent both the alert for it and the reports of repairs.
+
+## `set_setting` and `reset_setting`
+
+`set_setting` changes one setting, `reset_setting` forgets its change, so the configuration files
+decide it again. Both answer with what holds then:
+
+| Field        | Value                                          |
+|--------------|------------------------------------------------|
+| `holds_from` | as in `settings`                               |
+| `setting`    | the setting as it stands now, as in `settings` |
+
+- Send a `level` and a `time_of_day` as a text, and `finding_kinds` as a list of the words below
+  [Faults](#faults); an empty list mutes none.
+- Send the `value` you showed as `expected`, and a change somebody else made meanwhile is not
+  overwritten: the answer is `changed`. Without it the change is made whatever the value was.
+- The same request twice is no error, so a caller that got no answer can ask again.
+- Setting a value the configuration has too is a change as well: it holds even when the files are
+  edited later, until it is reset.
+
 ## The words
 
 ### Passes
@@ -352,6 +413,33 @@ A move to another access point or channel is no state: a history tells it in `ch
 | `weak`      | at least `limits_dbm.weak` |
 | `very_weak` | below that                 |
 
+### Types of settings
+
+| Word            | Its `value`                                                                             |
+|-----------------|-----------------------------------------------------------------------------------------|
+| `level`         | when a message is sent: `always`, `on_error` (only when something was wrong) or `never` |
+| `finding_kinds` | a list of the words below [Faults](#faults)                                             |
+| `time_of_day`   | a text as `HH:MM`, from `00:00` to `23:59`                                              |
+| `boolean`       | `true` or `false`                                                                       |
+| `integer`       | a whole number, in the unit its `id` ends in                                            |
+| `text`          | a text                                                                                  |
+| `secret`        | `true` while it is set, `false` while it is not; never the secret                       |
+
+### Why a setting is fixed
+
+| Word            | Meaning                                                               |
+|-----------------|-----------------------------------------------------------------------|
+| `file_only`     | only the configuration files set it                                   |
+| `switched_off`  | the owner lets nobody change settings over this socket                |
+| `newer_version` | a newer watchdog stored the changes, in a form this one does not know |
+
+### Trouble with stored changes
+
+| Word      | Meaning                                                                                     |
+|-----------|---------------------------------------------------------------------------------------------|
+| `damaged` | the file of the changes cannot be read: the configuration holds, a change replaces the file |
+| `newer`   | a newer watchdog wrote it: the configuration holds, and nothing can be changed              |
+
 ## Trying it
 
 ```bash
@@ -376,3 +464,9 @@ the line it was answered with.
 | `unknown-command.jsonl`     | a command that does not exist                                     |
 | `unsupported-version.jsonl` | a version this watchdog does not speak                            |
 | `busy.jsonl`                | a locked database                                                 |
+| `settings.jsonl`            | every setting, one of them changed                                |
+| `set-setting.jsonl`         | a message switched off                                            |
+| `reset-setting.jsonl`       | the same back to what the configuration says                      |
+| `not-changeable.jsonl`      | a change of a setting only the configuration files set            |
+| `changed.jsonl`             | a change of a setting somebody else changed meanwhile             |
+| `not-stored.jsonl`          | a change that cannot be stored                                    |

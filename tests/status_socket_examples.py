@@ -7,10 +7,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from api_world import NOW, Board, answers, samples
 from wifi_samples import SPEAKER, StoredSamples
 
+from soundtouch_watchdog.adapters.api import SettingsAnswers
+from soundtouch_watchdog.adapters.config.shown_settings import settings_desk
+from soundtouch_watchdog.adapters.config.watchdog import AlertSettings, WatchdogSettings
+from soundtouch_watchdog.adapters.memory.site import FixedClock
+from soundtouch_watchdog.adapters.state import FileStateStore, SettingsFile
 from soundtouch_watchdog.application.live_status import LiveView
 from soundtouch_watchdog.application.state import FailingPasses
 from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
@@ -34,6 +40,34 @@ def _newer(answer: bytes) -> bytes:
     return json.dumps(told, separators=(",", ":")).encode() + b"\n"
 
 
+def _setting(command: str, **asked: str) -> bytes:
+    return json.dumps({"version": 1, "command": command, **asked}).encode() + b"\n"
+
+
+def _settings_examples(directory: Path) -> dict[str, bytes]:
+    state, clock = directory / "state.json", FixedClock(NOW)
+    configured = WatchdogSettings(alerts=AlertSettings(timezone="Europe/Vienna"))
+    kept = FileStateStore(state, clock=clock, create=True)
+    with kept.lock():
+        kept.save(kept.load())
+    desk = settings_desk(configured, store=SettingsFile(state, clock=clock))
+    site = answers(settings=SettingsAnswers(desk=desk, may_change=True))
+    level = "messages.email.wifi_report"
+    change, reset = _setting("set_setting", id=level, value="never"), _setting("reset_setting", id=level)
+    late = _setting("set_setting", id=level, value="always", expected="on_error")
+    fixed = _setting("set_setting", id="repair.enabled", value="true")
+    read = _setting("settings")
+    told = {
+        "set-setting.jsonl": change + site.answer(change),
+        "settings.jsonl": read + site.answer(read),
+        "changed.jsonl": late + site.answer(late),
+        "reset-setting.jsonl": reset + site.answer(reset),
+        "not-changeable.jsonl": fixed + site.answer(fixed),
+    }
+    state.unlink()
+    return {**told, "not-stored.jsonl": change + site.answer(change)}
+
+
 def examples() -> dict[str, bytes]:
     """Each file's name and its two lines."""
     site = answers()
@@ -41,7 +75,10 @@ def examples() -> dict[str, bytes]:
     locked = StoredSamples(samples().speakers, refuses=WifiStoreError("locked", fault=StoreFault.BUSY))
     unknown = b'{"version": 1, "command": "reboot"}\n'
     future = b'{"version": 2, "command": "status"}\n'
+    with TemporaryDirectory() as directory:
+        settings = _settings_examples(Path(directory))
     return {
+        **settings,
         "status.jsonl": _STATUS + site.answer(_STATUS),
         "status-newer.jsonl": _STATUS + _newer(site.answer(_STATUS)),
         "not-ready.jsonl": _STATUS + answers(board=failing).answer(_STATUS),

@@ -1,0 +1,2 @@
+{"version": 1, "command": "set_setting", "id": "messages.email.wifi_report", "value": "always", "expected": "on_error"}
+{"version":1,"ok":false,"answered_at":1796400017,"error":{"code":"changed","message":"the setting has another value by now","field":"expected","versions":[1],"failing":null}}

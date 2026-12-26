@@ -1,7 +1,8 @@
 """Answers a request of the status socket from what the watchdog holds.
 
 Nothing here reaches a speaker, the state file or a lock of the loop: the status is the snapshot the
-loop last put on its board, and the Wi-Fi data is read through a connection of its own.
+loop last put on its board, and the Wi-Fi data is read through a connection of its own. The settings
+that may be changed are kept in a file of their own, which the loop reads at its next pass.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from ...application.wifi_view import LinkNow, WifiView
     from ...domain.wifi_history import HistoryBucket
     from ...domain.wifi_report import Link, SignalLimits
+    from .settings_answers import SettingsAnswers
 
 __all__ = ["Answers"]
 
@@ -40,12 +42,14 @@ class Answers:
     Attributes:
         view: What the loop last put on its board.
         wifi: The Wi-Fi samples; ``None`` while sampling is off, when nothing may open them.
+        settings: Tells and changes the settings.
         clock: The time.
         version: This program's version.
     """
 
     view: Callable[[], LiveView]
     wifi: WifiView | None
+    settings: SettingsAnswers
     clock: Clock
     version: str
     _broken: dict[Command, str] = field(default_factory=dict[Command, str], init=False, repr=False)
@@ -75,7 +79,7 @@ class Answers:
             _log.warning("Status socket: cannot answer %s: %s", command.value, reason)
         raise RefusedError(ErrorCode.INTERNAL_ERROR, "the watchdog could not answer; its log says why")
 
-    def _data(self, request: wire.Request) -> wire.StatusWire | wire.WifiNowWire | wire.HistoryWire:
+    def _data(self, request: wire.Request) -> wire.Data:
         match request:
             case wire.StatusRequest():
                 return self._status()
@@ -83,6 +87,10 @@ class Answers:
                 return self._wifi_now()
             case wire.WifiHistoryRequest():
                 return self._history(request)
+            case wire.SettingsRequest():
+                return self.settings.all()
+            case wire.SetSettingRequest() | wire.ResetSettingRequest():
+                return self.settings.change(request)
 
     def _status(self) -> wire.StatusWire:
         view = self.view()

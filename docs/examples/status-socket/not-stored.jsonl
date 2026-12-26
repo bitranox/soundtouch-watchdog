@@ -1,0 +1,2 @@
+{"version": 1, "command": "set_setting", "id": "messages.email.wifi_report", "value": "never"}
+{"version":1,"ok":false,"answered_at":1796400017,"error":{"code":"not_stored","message":"the change was not stored; the watchdog's log says why","field":null,"versions":[1],"failing":null}}

@@ -20,7 +20,7 @@ from soundtouch_watchdog.adapters.config.api_settings import ApiSettings
 from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings, WifiSettings
 from soundtouch_watchdog.adapters.memory.access_points import NamedAccessPoints
 from soundtouch_watchdog.adapters.memory.site import FakeClock
-from soundtouch_watchdog.adapters.store.sqlite import WatchdogDb
+from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
 from soundtouch_watchdog.application.live_status import StatusBoard
 from soundtouch_watchdog.composition import StatusHost, status_listener_for
 
@@ -61,14 +61,14 @@ def _ask(path: Path, command: str) -> dict[str, Any]:
 
 def _wifi_now(run: Path, *, names: NamedAccessPoints, **wifi: Any) -> dict[str, Any]:
     """What a socket built from these ``[watchdog.wifi]`` settings answers."""
-    database = run / "samples.db"
+    database = run / DB_FILE_NAME
     with WatchdogDb.open(database) as db:
         db.write_round([stored_sample(NOW - 60)])
         db.record_wifi_set([SET_ENTRY], read_at=NOW)
     listener = status_listener_for(
         WatchdogSettings(service_url="http://192.0.2.10:8000", wifi=WifiSettings(enabled=True, **wifi)),
         board=StatusBoard(),
-        db_path=database,
+        state_path=database.parent / "state.json",
         clock=FakeClock(NOW),
         host=StatusHost(names=names, runtime_directory=str(run)),
     )
@@ -99,7 +99,7 @@ def test_the_group_the_time_and_the_version_reach_the_socket(run: Path, board: S
     listener = status_listener_for(
         WatchdogSettings(service_url="http://192.0.2.10:8000", api=api),
         board=board,
-        db_path=run / "samples.db",
+        state_path=run / "state.json",
         clock=FakeClock(NOW),
         host=StatusHost(names=NamedAccessPoints(), runtime_directory=""),
     )

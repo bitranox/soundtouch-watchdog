@@ -391,6 +391,17 @@ def test_a_change_the_loop_cannot_be_built_with_keeps_the_last_one_and_is_tried_
 
 
 @pytest.mark.os_agnostic
+def test_a_file_moved_aside_is_told_even_when_the_loop_cannot_be_built_then(tmp_path: Path) -> None:
+    def build(_changes: Mapping[str, SettingValue]) -> RunSettings:
+        raise RuntimeError("no")
+
+    damaged = StoredSettings(problem=SettingsProblem.DAMAGED)
+    # The change stored right behind the move is what the loop cannot be built with.
+    feed = SettingsFeed(ScriptedStore([damaged, CHANGED], aside=tmp_path / "settings.json.corrupt"), build)
+    assert feed.refresh() == Refreshed(moved_to=tmp_path / "settings.json.corrupt")
+
+
+@pytest.mark.os_agnostic
 def test_a_repair_nobody_would_hear_of_is_logged_as_paused_and_as_going_on(caplog: pytest.LogCaptureFixture) -> None:
     def build(changes: Mapping[str, SettingValue]) -> RunSettings:
         paused = (FindingKind.WEDGED,) if changes else ()

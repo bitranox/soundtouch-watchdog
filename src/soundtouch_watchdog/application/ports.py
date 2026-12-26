@@ -658,12 +658,12 @@ class StatusListener(Protocol):
 class MakeStatusListener(Protocol):
     """Build what answers other programs, or ``None`` where the settings leave none.
 
-    It shows what ``serve`` puts on ``board`` and reads the Wi-Fi samples at ``db_path``, which it
-    opens only while sampling is on.
+    It shows what ``serve`` puts on ``board``, reads the Wi-Fi samples beside the state file, which it
+    opens only while sampling is on, and keeps changed settings there.
     """
 
     def __call__(
-        self, settings: WatchdogSettings, /, *, board: StatusBoard, db_path: Path, clock: Clock
+        self, settings: WatchdogSettings, /, *, board: StatusBoard, state_path: Path, clock: Clock
     ) -> StatusListener | None: ...
 
 

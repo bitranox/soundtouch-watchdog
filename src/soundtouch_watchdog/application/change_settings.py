@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from ..domain.changeable import CHANGEABLE, checked_value
@@ -13,7 +14,47 @@ if TYPE_CHECKING:
     from ..domain.changeable import ChangeableSetting, SettingValue
     from .settings_store import SettingsStore, StoredSettings
 
-__all__ = ["SettingChangedError", "SettingState", "change_setting", "setting_states"]
+__all__ = [
+    "FixedSetting",
+    "FixedType",
+    "FixedValue",
+    "SettingChangedError",
+    "SettingState",
+    "SettingsDesk",
+    "change_setting",
+    "setting_states",
+]
+
+
+FixedValue = bool | int | str | tuple[str, ...]
+
+
+class FixedType(StrEnum):
+    """What the value of a setting is that only the configuration sets."""
+
+    BOOLEAN = "boolean"
+    INTEGER = "integer"
+    TEXT = "text"
+    FINDING_KINDS = "finding_kinds"
+    #: The value says only whether there is one.
+    HIDDEN = "secret"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FixedSetting:
+    """One setting that is shown and cannot be changed at run time.
+
+    Attributes:
+        setting_id: Its key below ``[watchdog]`` in the configuration.
+        type: What its value is.
+        value: What it is.
+        default: What it is where the configuration says nothing.
+    """
+
+    setting_id: str
+    type: FixedType
+    value: FixedValue
+    default: FixedValue
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -25,6 +66,7 @@ class SettingState:
         setting: Its type and what it accepts.
         value: What holds now.
         configured: What the configuration says, which holds again after a reset.
+        default: What it is where the configuration says nothing.
         changed: ``value`` was set at run time; it stays set though the configuration may say the same.
     """
 
@@ -32,6 +74,7 @@ class SettingState:
     setting: ChangeableSetting
     value: SettingValue
     configured: SettingValue
+    default: SettingValue
     changed: bool
 
 
@@ -48,11 +91,14 @@ class SettingChangedError(Exception):
         self.value = value
 
 
-def setting_states(configured: Mapping[str, SettingValue], stored: StoredSettings) -> tuple[SettingState, ...]:
+def setting_states(
+    configured: Mapping[str, SettingValue], defaults: Mapping[str, SettingValue], stored: StoredSettings
+) -> tuple[SettingState, ...]:
     """Every setting that can be changed, in one order.
 
     Args:
         configured: What the configuration says, by id.
+        defaults: What holds where it says nothing, by id.
         stored: What was changed.
     """
     return tuple(
@@ -61,6 +107,7 @@ def setting_states(configured: Mapping[str, SettingValue], stored: StoredSetting
             setting=setting,
             value=stored.values.get(setting_id, configured[setting_id]),
             configured=configured[setting_id],
+            default=defaults[setting_id],
             changed=setting_id in stored.values,
         )
         for setting_id, setting in CHANGEABLE.items()
@@ -106,3 +153,37 @@ def change_setting(
             raise SettingChangedError(current)
 
     return store.change(setting_id, value, check=as_expected)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SettingsDesk:
+    """Tells and changes the settings of one configuration.
+
+    Attributes:
+        store: Where changes are kept.
+        configured: What the configuration says, by id.
+        defaults: What holds where it says nothing, by id.
+        fixed: The settings that are only shown.
+        time_zone: The zone a time of day is meant in; empty for the host's own.
+    """
+
+    store: SettingsStore
+    configured: Mapping[str, SettingValue]
+    defaults: Mapping[str, SettingValue]
+    fixed: tuple[FixedSetting, ...]
+    time_zone: str
+
+    def states(self, stored: StoredSettings) -> tuple[SettingState, ...]:
+        """Every setting that can be changed, with what is stored applied."""
+        return setting_states(self.configured, self.defaults, stored)
+
+    def change(self, setting_id: str, value: object, *, expected: object = None) -> SettingState:
+        """Change or reset one setting; see :func:`change_setting`, which says what it raises.
+
+        Returns:
+            The setting as it stands afterwards.
+        """
+        stored = change_setting(
+            self.store, configured=self.configured, setting_id=setting_id, value=value, expected=expected
+        )
+        return next(state for state in self.states(stored) if state.setting_id == setting_id)

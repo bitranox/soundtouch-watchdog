@@ -130,7 +130,9 @@ def test_a_repair_that_is_off_does_not_pause() -> None:
 def test_each_setting_says_what_holds_what_is_configured_and_whether_it_was_changed() -> None:
     states = {
         each.setting_id: each
-        for each in setting_states(CONFIGURED, StoredSettings(values={START: "never", "messages.updates": "on_error"}))
+        for each in setting_states(
+            CONFIGURED, CONFIGURED, StoredSettings(values={START: "never", "messages.updates": "on_error"})
+        )
     }
     assert tuple(states) == tuple(CHANGEABLE)
     start, updates, report = states[START], states["messages.updates"], states["wifi.report_at"]

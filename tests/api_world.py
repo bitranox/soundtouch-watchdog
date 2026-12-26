@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from wifi_samples import ATTIC_5, HALL_5, SPEAKER, StoredSamples, lost, reading
 
-from soundtouch_watchdog.adapters.api import Answers
+from soundtouch_watchdog.adapters.api import Answers, SettingsAnswers
+from soundtouch_watchdog.adapters.config.shown_settings import settings_desk
+from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
+from soundtouch_watchdog.adapters.state import SettingsFile
 from soundtouch_watchdog.application.live_status import (
     LiveFinding,
     LiveMessages,
@@ -136,13 +140,21 @@ def samples() -> StoredSamples:
 
 
 def answers(
-    *, board: Board | None = None, stored: OpenSamples | None = None, sampling: bool = True, clock: Clock | None = None
+    *,
+    board: Board | None = None,
+    stored: OpenSamples | None = None,
+    sampling: bool = True,
+    settings: SettingsAnswers | None = None,
+    clock: Clock | None = None,
 ) -> Answers:
-    """The answers of that site."""
+    """The answers of that site; nobody changed a setting there."""
     shown, time = board or Board(), clock or Clock()
     config = WifiViewConfig(interval_s=60, limits=SignalLimits(), access_points={HALL_5.bssid: "hall"})
     wifi = WifiView(config, open_samples=stored or samples(), names=None, clock=time) if sampling else None
-    return Answers(view=lambda: shown.view, wifi=wifi, clock=time, version="1.2.3")
+    if settings is None:
+        nothing_stored = SettingsFile(Path("no-such-directory") / "state.json", clock=time)
+        settings = SettingsAnswers(desk=settings_desk(WatchdogSettings(), store=nothing_stored), may_change=True)
+    return Answers(view=lambda: shown.view, wifi=wifi, settings=settings, clock=time, version="1.2.3")
 
 
 #: The speaker as the set of measured speakers holds it.

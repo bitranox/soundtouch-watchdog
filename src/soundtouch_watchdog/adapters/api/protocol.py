@@ -28,6 +28,7 @@ __all__ = [
     "BucketWire",
     "ChangeWire",
     "Command",
+    "Data",
     "ErrorCode",
     "FailingWire",
     "FindingWire",
@@ -41,13 +42,20 @@ __all__ = [
     "RefusedError",
     "RepairWire",
     "Request",
+    "ResetSettingRequest",
     "ServiceWire",
+    "SetSettingRequest",
+    "SettingAnswerWire",
+    "SettingWire",
+    "SettingsRequest",
+    "SettingsWire",
     "SpeakerWire",
     "StatusRequest",
     "StatusWire",
     "StoppedWire",
     "StretchWire",
     "VersionChangeWire",
+    "WhyFixed",
     "WifiHistoryRequest",
     "WifiNowRequest",
     "WifiNowWire",
@@ -71,6 +79,9 @@ class Command(StrEnum):
     STATUS = "status"
     WIFI_NOW = "wifi_now"
     WIFI_HISTORY = "wifi_history"
+    SETTINGS = "settings"
+    SET_SETTING = "set_setting"
+    RESET_SETTING = "reset_setting"
 
 
 class ErrorCode(StrEnum):
@@ -89,8 +100,25 @@ class ErrorCode(StrEnum):
     SAMPLING_OFF = "sampling_off"
     #: ``versions`` names those spoken.
     UNSUPPORTED_VERSION = "unsupported_version"
+    #: Only the configuration sets this one (``field`` is ``id``), or it lets nobody change any here (``null``).
+    NOT_CHANGEABLE = "not_changeable"
+    #: The setting has another value than ``expected``; nothing was changed.
+    CHANGED = "changed"
+    #: The change could not be stored; the old value holds.
+    NOT_STORED = "not_stored"
     #: The watchdog could not read its own data; its log says why.
     INTERNAL_ERROR = "internal_error"
+
+
+class WhyFixed(StrEnum):
+    """Why a setting cannot be changed over the socket."""
+
+    #: Only the configuration files set it.
+    FILE_ONLY = "file_only"
+    #: ``[watchdog.api] change_settings`` is off.
+    SWITCHED_OFF = "switched_off"
+    #: A newer version of the watchdog wrote the file the changes are kept in.
+    NEWER_VERSION = "newer_version"
 
 
 class _Wire(BaseModel, frozen=True, extra="ignore"):
@@ -145,12 +173,44 @@ class WifiHistoryRequest(_Wire, frozen=True):
     range: HistoryRange
 
 
+class SettingsRequest(_Wire, frozen=True):
+    """Ask for every setting."""
+
+    command: Literal[Command.SETTINGS]
+
+
+#: A word, a time of day, or the words of a list.
+_Asked = StrictStr | tuple[StrictStr, ...]
+
+
+class SetSettingRequest(_Wire, frozen=True):
+    """Change one setting, whatever it is or only while it is ``expected``."""
+
+    command: Literal[Command.SET_SETTING]
+    id: StrictStr
+    value: _Asked
+    expected: _Asked | None = None
+
+
+class ResetSettingRequest(_Wire, frozen=True):
+    """Go back to what the configuration says for one setting."""
+
+    command: Literal[Command.RESET_SETTING]
+    id: StrictStr
+    expected: _Asked | None = None
+
+
 _OBJECT = TypeAdapter(dict[str, object])
-Request = StatusRequest | WifiNowRequest | WifiHistoryRequest
+Request = (
+    StatusRequest | WifiNowRequest | WifiHistoryRequest | SettingsRequest | SetSettingRequest | ResetSettingRequest
+)
 _REQUESTS: dict[Command, type[Request]] = {
     Command.STATUS: StatusRequest,
     Command.WIFI_NOW: WifiNowRequest,
     Command.WIFI_HISTORY: WifiHistoryRequest,
+    Command.SETTINGS: SettingsRequest,
+    Command.SET_SETTING: SetSettingRequest,
+    Command.RESET_SETTING: ResetSettingRequest,
 }
 
 
@@ -413,12 +473,50 @@ class HistoryWire(_Wire, frozen=True):
     access_point: AccessPointWire | None
 
 
+_Value = bool | int | str | tuple[str, ...]
+
+
+class SettingWire(_Wire, frozen=True):
+    """One setting as it stands."""
+
+    id: str
+    type: str
+    allowed: tuple[str, ...] | None
+    value: _Value
+    configured: _Value
+    default: _Value
+    source: Literal["changed", "configuration"]
+    changeable: bool
+    why_fixed: WhyFixed | None
+
+
+class SettingsWire(_Wire, frozen=True):
+    """The answer to ``settings``."""
+
+    changeable: bool
+    why_fixed: WhyFixed | None
+    problem: str | None
+    holds_from: Literal["next_pass"]
+    time_zone: str | None
+    settings: tuple[SettingWire, ...]
+
+
+class SettingAnswerWire(_Wire, frozen=True):
+    """The answer to ``set_setting`` and ``reset_setting``."""
+
+    holds_from: Literal["next_pass"]
+    setting: SettingWire
+
+
+Data = StatusWire | WifiNowWire | HistoryWire | SettingsWire | SettingAnswerWire
+
+
 class _Answer(_Wire, frozen=True):
     version: int
     ok: Literal[True]
     command: Command
     answered_at: int
-    data: StatusWire | WifiNowWire | HistoryWire
+    data: Data
 
 
 class _Error(_Wire, frozen=True):
@@ -436,7 +534,7 @@ class _Refusal(_Wire, frozen=True):
     error: _Error
 
 
-def encoded_answer(command: Command, data: StatusWire | WifiNowWire | HistoryWire, *, now: int) -> bytes:
+def encoded_answer(command: Command, data: Data, *, now: int) -> bytes:
     """An answer as its line.
 
     Args:
