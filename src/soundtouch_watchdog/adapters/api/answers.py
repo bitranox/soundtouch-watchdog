@@ -181,11 +181,16 @@ def _status(status: LiveStatus, *, failing: wire.FailingWire | None, version: st
         messages=wire.MessagesWire(
             silent=status.messages.silent,
             not_sent=tuple(word(kind) for kind in status.messages.not_sent),
+            alerts_off=status.messages.alerts_off,
+            failing_passes_off=status.messages.failing_passes_off,
+            damaged_data_off=status.messages.damaged_data_off,
             failing=tuple(wire.NotifierWire(name=name, failures=count) for name, count in status.messages.failing),
         ),
         repairs_stopped=None if stopped is None else wire.StoppedWire(reason=word(stopped[0]), since_at=stopped[1]),
+        repairs_paused=tuple(word(kind) for kind in status.repairs_paused),
         state_replaced_at=status.state_replaced_at,
         samples_replaced_at=status.samples_replaced_at,
+        settings_replaced_at=status.settings_replaced_at,
     )
 
 

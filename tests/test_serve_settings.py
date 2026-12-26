@@ -27,6 +27,7 @@ from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTime
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, ManualMonotonic
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state import FileStateStore, SettingsFile
+from soundtouch_watchdog.application.live_status import StatusBoard
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
 from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
 from soundtouch_watchdog.application.settings_feed import Refreshed, RunSettings, SettingsFeed
@@ -63,6 +64,7 @@ class Rig:
     store: FileStateStore
     email: SpyNotifier = field(default_factory=lambda: SpyNotifier("email"))
     ntfy: SpyNotifier = field(default_factory=lambda: SpyNotifier("ntfy"))
+    board: StatusBoard = field(default_factory=StatusBoard)
 
     @property
     def file(self) -> SettingsFile:
@@ -82,6 +84,7 @@ class Rig:
             notifiers=(self.email, self.ntfy),
             clock=self.clock,
             settings=self.feed(),
+            board=self.board,
         )
         deadline = ProcessDeadline(timers=RecordingTimers(), exit_process=_no_exit, monotonic=ManualMonotonic())
         loop = ServeLoop(ports, serve_config(self.settings, notifiers=NAMES), seams=ServeSeams(deadline=deadline))
@@ -416,6 +419,32 @@ def test_a_repair_nobody_would_hear_of_is_logged_as_paused_and_as_going_on(caplo
         "repair pauses for wedged: no one notifier carries both its alert and the repair reports",
         "repair goes on for wedged",
     ]
+
+
+@pytest.mark.os_agnostic
+def test_the_status_tells_which_repairs_a_change_pauses(rig: Rig) -> None:
+    repair = {
+        "enabled": True,
+        "dry_run": True,
+        "repair_budget_s": 400,
+        "kinds": ["wedged"],
+        "speaker_service_url": "http://192.0.2.10:8000",
+    }
+    told = rig.settings.model_dump()
+    told["intervals"] |= {"site_pass_s": 3600, "pass_deadline_s": 900}
+    rig.settings = load_watchdog_settings({"watchdog": {**told, "repair": repair}}, resolve=lambda _host: ())
+
+    def paused() -> tuple[FindingKind, ...]:
+        rig.run()
+        assert rig.board.view.status is not None
+        return rig.board.view.status.repairs_paused
+
+    assert paused() == ()
+    for name in NAMES:
+        rig.file.change(f"messages.{name}.repairs", "never")
+    assert paused() == (FindingKind.WEDGED,)
+    rig.file.change("messages.email.repairs", None)
+    assert paused() == ()
 
 
 @pytest.mark.os_agnostic

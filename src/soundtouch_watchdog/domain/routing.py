@@ -234,6 +234,14 @@ class MessageRouting:
         """
         return tuple(name for name, switches in self.by_notifier.items() if not switches.silent)
 
+    def reaches_nobody(self, part: MessagePart) -> bool:
+        """Whether ``part`` can reach no notifier at all; so it is with no notifier configured.
+
+        Args:
+            part: The part of a message.
+        """
+        return not any(switches.delivers(part) for switches in self.by_notifier.values())
+
     def unrouted_kinds(self) -> frozenset[FindingKind]:
         """Alerting kinds no configured notifier carries.
 

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape
 
 import httpx2
+import pytest
 from api_world import SPEAKER_A, SPEAKER_B, STATUS, Board, answers
 from message_levels import every_message
 
@@ -55,8 +56,6 @@ from soundtouch_watchdog.domain.wedge_repair import WedgeRecord, WedgeResult
 if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import AbstractContextManager
-
-    import pytest
 
     from soundtouch_watchdog.application.site import SiteAccess
 
@@ -219,6 +218,30 @@ def test_a_kind_nobody_is_sent_is_named_and_its_fault_still_shows(home_site: Fak
     assert _standing(status, FindingKind.SERVICE_DOWN) is Standing.NOT_SENT
     assert status.messages.not_sent == (FindingKind.SERVICE_DOWN,)
     assert not status.messages.silent
+
+
+@pytest.mark.parametrize(
+    ("part", "off"),
+    [
+        ("alerts", (True, False, False)),
+        ("failing_passes", (False, True, False)),
+        ("corrupt_state", (False, False, True)),
+        ("repairs", (False, False, False)),
+    ],
+)
+def test_what_nobody_is_told_is_said_for_alerts_own_trouble_and_damaged_data_each(
+    home_site: FakeSite, tmp_path: Path, part: str, off: tuple[bool, bool, bool]
+) -> None:
+    nobody = every_message({"email": {part: False}, "ntfy": {part: False}})
+    messages = _rig(home_site, tmp_path, messages=nobody).run(SpyNotifier("email"), SpyNotifier("ntfy")).messages
+    assert (messages.alerts_off, messages.failing_passes_off, messages.damaged_data_off) == off
+
+
+@pytest.mark.parametrize("part", ["alerts", "failing_passes", "corrupt_state"])
+def test_what_one_notifier_is_still_told_is_not_off(home_site: FakeSite, tmp_path: Path, part: str) -> None:
+    one = every_message({"email": {part: False}})
+    messages = _rig(home_site, tmp_path, messages=one).run(SpyNotifier("email"), SpyNotifier("ntfy")).messages
+    assert not (messages.alerts_off or messages.failing_passes_off or messages.damaged_data_off)
 
 
 def test_a_fault_that_went_is_no_longer_shown(home_site: FakeSite, tmp_path: Path) -> None:
@@ -562,7 +585,9 @@ def test_a_failing_notifier_is_counted_and_its_servers_answer_is_kept_out(home_s
 
 
 def test_a_watchdog_without_a_notifier_says_that_nobody_is_told(home_site: FakeSite, tmp_path: Path) -> None:
-    assert _rig(home_site, tmp_path).run().messages.silent
+    messages = _rig(home_site, tmp_path).run().messages
+    assert messages.silent
+    assert (messages.alerts_off, messages.failing_passes_off, messages.damaged_data_off) == (True, True, True)
 
 
 def test_stopped_repairs_and_damaged_data_are_shown(home_site: FakeSite, tmp_path: Path) -> None:
@@ -574,6 +599,7 @@ def test_stopped_repairs_and_damaged_data_are_shown(home_site: FakeSite, tmp_pat
             state,
             corrupt_notice=CorruptNotice(moved_to=tmp_path / "state.bad", found_at=NOW - 30),
             db_corrupt_notice=CorruptNotice(moved_to=tmp_path / "db.bad", found_at=NOW - 20),
+            settings_corrupt_notice=CorruptNotice(moved_to=tmp_path / "settings.bad", found_at=NOW - 10),
             account_repairs=replace(state.account_repairs, latch=latch),
         )
 
@@ -582,6 +608,7 @@ def test_stopped_repairs_and_damaged_data_are_shown(home_site: FakeSite, tmp_pat
     status = rig.shown()
     assert status.repairs_stopped == (LatchReason.SPREAD, NOW - 50)
     assert (status.state_replaced_at, status.samples_replaced_at) == (NOW - 30, NOW - 20)
+    assert status.settings_replaced_at == NOW - 10
 
 
 def test_failed_passes_stand_beside_the_last_completed_one_until_one_completes(

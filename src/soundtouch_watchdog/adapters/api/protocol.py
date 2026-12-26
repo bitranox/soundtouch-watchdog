@@ -357,6 +357,9 @@ class MessagesWire(_Wire, frozen=True):
 
     silent: bool
     not_sent: tuple[str, ...]
+    alerts_off: bool
+    failing_passes_off: bool
+    damaged_data_off: bool
     failing: tuple[NotifierWire, ...]
 
 
@@ -381,8 +384,10 @@ class StatusWire(_Wire, frozen=True):
     service: ServiceWire
     messages: MessagesWire
     repairs_stopped: StoppedWire | None
+    repairs_paused: tuple[str, ...]
     state_replaced_at: int | None
     samples_replaced_at: int | None
+    settings_replaced_at: int | None
 
 
 class LimitsWire(_Wire, frozen=True):

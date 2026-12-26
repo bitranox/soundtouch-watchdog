@@ -17,6 +17,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
 from ..domain.findings import FindingKind, station_subject
+from ..domain.message_part import MessagePart
 from ..domain.readings import ServiceStatus
 from ..domain.text import clip, cut_at_url, without_url_secrets
 from .state import FailingPasses
@@ -205,11 +206,17 @@ class LiveMessages:
     Attributes:
         silent: No notifier is sent anything.
         not_sent: Kinds that would alert and that no notifier is sent, in name order.
+        alerts_off: No notifier is sent an alert of any kind.
+        failing_passes_off: No notifier is told when the watchdog's own passes fail.
+        damaged_data_off: No notifier is told when stored data was damaged.
         failing: Notifiers whose latest deliveries failed, with how many in a row, in name order.
     """
 
     silent: bool
     not_sent: tuple[FindingKind, ...]
+    alerts_off: bool
+    failing_passes_off: bool
+    damaged_data_off: bool
     failing: tuple[tuple[str, int], ...]
 
 
@@ -231,8 +238,11 @@ class LiveStatus:
         messages: Whether the owner is told.
         repairs_stopped: Why the preset and power-press repairs are stopped, and since when; ``None``
             while they are not. The clock repair goes on.
+        repairs_paused: Kinds not repaired because no one notifier is sent both their alert and the
+            repair reports since a setting was changed at run time.
         state_replaced_at: Epoch seconds a damaged state file was found that no message told of yet.
         samples_replaced_at: The same for the Wi-Fi sample database.
+        settings_replaced_at: The same for the settings changed at run time.
     """
 
     site: str
@@ -246,11 +256,20 @@ class LiveStatus:
     service: LiveService
     messages: LiveMessages
     repairs_stopped: tuple[LatchReason, int] | None
+    repairs_paused: tuple[FindingKind, ...]
     state_replaced_at: int | None
     samples_replaced_at: int | None
+    settings_replaced_at: int | None
 
 
-def live_status(outcome: PassOutcome, state: StoredState, *, passes: PassConfig, site_pass_s: int) -> LiveStatus:
+def live_status(
+    outcome: PassOutcome,
+    state: StoredState,
+    *,
+    passes: PassConfig,
+    site_pass_s: int,
+    paused_repairs: tuple[FindingKind, ...] = (),
+) -> LiveStatus:
     """What to show after a pass.
 
     Args:
@@ -259,6 +278,7 @@ def live_status(outcome: PassOutcome, state: StoredState, *, passes: PassConfig,
             ``outcome.state`` is from before.
         passes: What the pass ran on: the site's name and who is sent what.
         site_pass_s: Seconds between two site passes.
+        paused_repairs: The kinds not repaired because nobody would hear of it.
     """
     latch = state.account_repairs.latch
     unrouted = passes.routing.unrouted_kinds()
@@ -285,11 +305,16 @@ def live_status(outcome: PassOutcome, state: StoredState, *, passes: PassConfig,
         messages=LiveMessages(
             silent=passes.routing.sends_nothing,
             not_sent=tuple(sorted(unrouted)),
+            alerts_off=passes.routing.reaches_nobody(MessagePart.ALERTS),
+            failing_passes_off=passes.routing.reaches_nobody(MessagePart.FAILING_PASSES),
+            damaged_data_off=passes.routing.reaches_nobody(MessagePart.CORRUPT_STATE),
             failing=tuple(sorted((name, each.failures) for name, each in state.notifier_health.streaks.items())),
         ),
         repairs_stopped=None if latch is None else (latch.reason, latch.since),
+        repairs_paused=tuple(sorted(paused_repairs)),
         state_replaced_at=_found_at(state.corrupt_notice),
         samples_replaced_at=_found_at(state.db_corrupt_notice),
+        settings_replaced_at=_found_at(state.settings_corrupt_notice),
     )
 
 

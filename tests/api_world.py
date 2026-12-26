@@ -113,10 +113,19 @@ STATUS = LiveStatus(
         changed=VersionChange(old="v0.136.0", new="v0.137.1", at=NOW - 90_000),
         unreadable_entries=0,
     ),
-    messages=LiveMessages(silent=False, not_sent=(FindingKind.UNREACHABLE,), failing=(("ntfy", 2),)),
+    messages=LiveMessages(
+        silent=False,
+        not_sent=(FindingKind.UNREACHABLE,),
+        alerts_off=False,
+        failing_passes_off=False,
+        damaged_data_off=True,
+        failing=(("ntfy", 2),),
+    ),
     repairs_stopped=(LatchReason.DID_NOT_HOLD, NOW - 3700),
+    repairs_paused=(FindingKind.CLOCK_RESET,),
     state_replaced_at=None,
     samples_replaced_at=NOW - 7250,
+    settings_replaced_at=None,
 )
 
 

@@ -791,6 +791,7 @@ class ServeLoop:
             self._delivery_s += ports.wifi_report.budget_s
         # A damaged settings file moved aside that the state does not hold yet.
         self._settings_notice: CorruptNotice | None = None
+        self._paused_repairs: tuple[FindingKind, ...] = ()
         self._schedule = _Schedule(site_pass_s=config.site_pass_s, station_pass_s=config.station_pass_s)
         self._failing = FailingPasses()
         # Each notifier's two hourly floors: loaded at start, then decided here and written whole
@@ -969,6 +970,7 @@ class ServeLoop:
         _require_routed_like_ported(self._ports, changed.config)
         self._config = changed.config
         self._configured = changed.config.passes.routing.heard_from()
+        self._paused_repairs = changed.paused_repairs
         if self._ports.wifi_report is not None:
             self._ports.wifi_report.reschedule(changed.report_time)
         return True
@@ -1229,7 +1231,13 @@ class ServeLoop:
         state = outcome.state if self._recorded is None else self._recorded
         try:
             board.completed(
-                live_status(outcome, state, passes=self._config.passes, site_pass_s=self._config.site_pass_s)
+                live_status(
+                    outcome,
+                    state,
+                    passes=self._config.passes,
+                    site_pass_s=self._config.site_pass_s,
+                    paused_repairs=self._paused_repairs,
+                )
             )
         except Exception as exc:
             logger.error("what the pass left could not be put on the status board: %s", _describe(exc))
