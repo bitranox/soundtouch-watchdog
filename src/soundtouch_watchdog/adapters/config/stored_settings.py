@@ -1,0 +1,142 @@
+"""The configuration with the settings changed at run time applied to it.
+
+A stored change is never a reason to refuse the configuration: it was made on a page or by a
+command, and ``serve`` must start and go on whatever it says. The files alone are what a start is
+refused for.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import TYPE_CHECKING, cast
+
+from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, SettingValue, checked_value
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.message_part import MessageLevel, MessagePart
+
+from .watchdog import message_routing
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Mapping
+
+    from pydantic import BaseModel
+
+    from .watchdog import WatchdogSettings
+
+__all__ = ["LiveSettings", "configured_values", "live_settings", "unheard_repairs", "with_changes"]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LiveSettings:
+    """What ``serve`` runs on.
+
+    Attributes:
+        settings: The configuration with the stored changes, and without the paused repairs.
+        paused_repairs: The kinds the configuration has repaired and nobody would hear of now
+            (:func:`unheard_repairs`); they are not repaired until somebody would.
+    """
+
+    settings: WatchdogSettings
+    paused_repairs: tuple[FindingKind, ...] = ()
+
+
+def configured_values(settings: WatchdogSettings) -> Mapping[str, SettingValue]:
+    """What the settings that can be changed are in ``settings``, by id.
+
+    Examples:
+        >>> from .watchdog import WatchdogSettings
+        >>> configured_values(WatchdogSettings())["wifi.report_at"]
+        '07:00'
+    """
+    return MappingProxyType({setting_id: _value(settings, setting_id) for setting_id in CHANGEABLE})
+
+
+def with_changes(settings: WatchdogSettings, changes: Mapping[str, SettingValue]) -> WatchdogSettings:
+    """``settings`` with each changed value in place of the configured one.
+
+    Nothing is validated again: the values are checked ones, no other setting is checked against
+    any of them, and a second validation would look host names up at every change.
+
+    Args:
+        settings: The settings the files give.
+        changes: Checked values (:func:`~soundtouch_watchdog.domain.changeable.checked_value`) by id.
+
+    Examples:
+        >>> from .watchdog import WatchdogSettings
+        >>> with_changes(WatchdogSettings(), {"wifi.report_at": "06:30"}).wifi.report_at
+        '06:30'
+    """
+    changed: BaseModel = settings
+    for setting_id, value in changes.items():
+        changed = _replaced(changed, setting_id.split("."), _as_configured(setting_id, value))
+    return cast("WatchdogSettings", changed)
+
+
+def live_settings(
+    settings: WatchdogSettings, changes: Mapping[str, SettingValue], *, notifiers: Collection[str]
+) -> LiveSettings:
+    """What ``serve`` runs on, from the files' settings and the stored changes.
+
+    Args:
+        settings: The settings the files give.
+        changes: The stored values by id.
+        notifiers: The names of the configured notifiers.
+    """
+    changed = with_changes(settings, changes)
+    paused = unheard_repairs(changed, notifiers=notifiers)
+    if not paused:
+        return LiveSettings(settings=changed)
+    kinds = tuple(kind for kind in changed.repair.kinds if kind not in paused)
+    repair = changed.repair.model_copy(update={"kinds": kinds})
+    return LiveSettings(settings=changed.model_copy(update={"repair": repair}), paused_repairs=paused)
+
+
+def unheard_repairs(settings: WatchdogSettings, *, notifiers: Collection[str]) -> tuple[FindingKind, ...]:
+    """The kinds repair is on for and no one notifier carries both the alert and the repair reports of.
+
+    Such a repair runs only after its alert went out, and what a repair that failed did is told by
+    its report, so whoever gets the alert must get the reports too. The clock repair needs neither.
+
+    Args:
+        settings: The settings to judge.
+        notifiers: The names of the configured notifiers.
+    """
+    repair = settings.repair
+    switched_on = {
+        FindingKind.ACCOUNT_SHORT: repair.repairs_accounts,
+        FindingKind.SHORT: repair.repairs_shorts,
+        FindingKind.WEDGED: repair.repairs_wedges,
+    }
+    switches = tuple(message_routing(settings, notifiers=notifiers).by_notifier.values())
+    return tuple(
+        kind
+        for kind, on in switched_on.items()
+        if on and not any(each.carries_alert(kind) and each.carries(MessagePart.REPAIRS) for each in switches)
+    )
+
+
+def _value(settings: WatchdogSettings, setting_id: str) -> SettingValue:
+    found: object = settings
+    for key in setting_id.split("."):
+        found = getattr(found, key)
+    listed = list(cast("tuple[object, ...]", found)) if isinstance(found, tuple) else found
+    checked = checked_value(setting_id, listed)
+    # An enum member equals its word but prints and serialises by its own rules.
+    return tuple(str(each) for each in checked) if isinstance(checked, tuple) else str(checked)
+
+
+def _as_configured(setting_id: str, value: SettingValue) -> object:
+    match CHANGEABLE[setting_id].type:
+        case SettingType.LEVEL:
+            return MessageLevel(value)
+        case SettingType.FINDING_KINDS:
+            return tuple(FindingKind(kind) for kind in value)
+        case SettingType.TIME_OF_DAY:
+            return value
+
+
+def _replaced(model: BaseModel, path: list[str], value: object) -> BaseModel:
+    key, *rest = path
+    inner = _replaced(cast("BaseModel", getattr(model, key)), rest, value) if rest else value
+    return model.model_copy(update={key: inner})

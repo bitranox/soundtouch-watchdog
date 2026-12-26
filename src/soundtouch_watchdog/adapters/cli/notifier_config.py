@@ -16,10 +16,9 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from soundtouch_watchdog.adapters.config.watchdog import message_routing
+from soundtouch_watchdog.adapters.config.stored_settings import unheard_repairs
 from soundtouch_watchdog.adapters.email.config import describe_validation_error
 from soundtouch_watchdog.domain.findings import FindingKind
-from soundtouch_watchdog.domain.message_part import MessagePart
 
 from .exit_codes import ExitCode
 from .refusal import refuse
@@ -80,6 +79,12 @@ WEDGED_UNROUTED = (
     "repairs on): no speaker is pressed without an alert, and whoever gets that alert must also be told of a "
     "press that failed, so without both on one notifier a failed POWER press could go unreported"
 )
+
+_UNROUTED = {
+    FindingKind.ACCOUNT_SHORT: ACCOUNT_SHORT_UNROUTED,
+    FindingKind.SHORT: SHORT_UNROUTED,
+    FindingKind.WEDGED: WEDGED_UNROUTED,
+}
 
 
 def notifiers_or_problems(
@@ -145,24 +150,11 @@ def unrouted_repair_problems(cli_ctx: CLIContext, settings: WatchdogSettings) ->
         notifier carries both its alert and the repair reports, :data:`SHORT_UNROUTED` and
         :data:`WEDGED_UNROUTED` likewise for ``short`` and ``wedged``; else none.
     """
-    repair = settings.repair
-    listed = {
-        FindingKind.ACCOUNT_SHORT: (repair.repairs_accounts, ACCOUNT_SHORT_UNROUTED),
-        FindingKind.SHORT: (repair.repairs_shorts, SHORT_UNROUTED),
-        FindingKind.WEDGED: (repair.repairs_wedges, WEDGED_UNROUTED),
-    }
-    if not any(on for on, _ in listed.values()):
-        return ()
     notifiers, problems = notifiers_or_problems(cli_ctx, settings)
     if problems:
         return ()
-    routing = message_routing(settings, notifiers=tuple(notifier.name for notifier in notifiers))
-    switches = tuple(routing.by_notifier.values())
-    return tuple(
-        problem
-        for kind, (on, problem) in listed.items()
-        if on and not any(s.carries_alert(kind) and s.carries(MessagePart.REPAIRS) for s in switches)
-    )
+    unheard = unheard_repairs(settings, notifiers=tuple(notifier.name for notifier in notifiers))
+    return tuple(_UNROUTED[kind] for kind in unheard)
 
 
 def configured_notifiers_or_exit(
