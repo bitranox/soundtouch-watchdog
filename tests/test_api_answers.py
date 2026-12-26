@@ -64,21 +64,24 @@ def test_the_status_carries_the_pass_the_speakers_and_what_stands() -> None:
     assert data["last_pass"] == {"kind": "site", "started_at": NOW - 100, "completed_at": NOW - 88}
     assert data["failing"] is None
     (finding,) = data["findings"]
-    assert (finding["kind"], finding["standing"], finding["since_at"]) == ("fell_off", "not_sent", NOW - 4000)
+    assert (finding["kind"], finding["standing"], finding["since_at"]) == ("unreachable", "not_sent", NOW - 3700)
     first, second = data["speakers"]
-    assert (first["known_by"], first["error"], first["clock_offset_s"]) == ("watchdog_only", None, -3)
+    assert (first["known_by"], first["error"], first["clock_offset_s"]) == ("both", None, -3)
     assert first["presets"] == [{"slot": 1, "name": "Example Radio", "source": "TUNEIN"}]
-    assert first["repairs"] == [{"kind": "clock_reset", "started_at": NOW - 7000, "result": "no_source_answered"}]
-    assert (second["error"], second["source"], second["last_good_at"]) == ("connect timed out", None, None)
+    assert first["repairs"] == [
+        {"kind": "account_short", "started_at": NOW - 7290, "result": "did_not_hold"},
+        {"kind": "clock_reset", "started_at": NOW - 10_890, "result": "no_source_answered"},
+    ]
+    assert (second["error"], second["source"], second["last_good_at"]) == ("ConnectTimeout: timed out", None, None)
     assert data["service"]["changed"] == {"old": "v0.136.0", "new": "v0.137.1", "changed_at": NOW - 90_000}
     assert data["service"]["error"] is None
     assert data["messages"] == {
         "silent": False,
-        "not_sent": ["fell_off"],
+        "not_sent": ["unreachable"],
         "failing": [{"name": "ntfy", "failures": 2}],
     }
-    assert data["repairs_stopped"] == {"reason": "did_not_hold", "since_at": NOW - 5000}
-    assert (data["state_replaced_at"], data["samples_replaced_at"]) == (None, NOW - 6000)
+    assert data["repairs_stopped"] == {"reason": "did_not_hold", "since_at": NOW - 3700}
+    assert (data["state_replaced_at"], data["samples_replaced_at"]) == (None, NOW - 7250)
 
 
 def test_the_status_carries_the_other_value_of_each_field_too() -> None:

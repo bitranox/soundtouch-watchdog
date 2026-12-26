@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape
 
 import httpx2
-from api_world import Board, answers
+from api_world import SPEAKER_A, SPEAKER_B, STATUS, Board, answers
 from message_levels import every_message
 
 from soundtouch_watchdog.adapters.config.watchdog import (
@@ -441,6 +441,26 @@ def test_a_listed_speaker_that_never_answered_is_known_to_the_service_only(home_
     home_site.speakers["192.0.2.12"].reachable = False
     known = {each.device_id: each.known_by for each in _rig(home_site, tmp_path).run(SpyNotifier("ntfy")).speakers}
     assert known == {ONE: WhoKnows.BOTH, TWO: WhoKnows.SERVICE_ONLY}
+
+
+def test_the_example_site_shows_what_the_loop_shows_of_such_a_site(home_site: FakeSite, tmp_path: Path) -> None:
+    home_site.speakers["192.0.2.12"].reachable = False
+    muted = every_message({"email": {"start": False}, "ntfy": {"start": False, "muted_kinds": ["unreachable"]}})
+    status = _rig(home_site, tmp_path, messages=muted).run(SpyNotifier("ntfy"))
+    for shown, example in zip(status.speakers, (SPEAKER_A, SPEAKER_B), strict=True):
+        assert (shown.known_by, shown.reachable, shown.presets_read) == (
+            example.known_by,
+            example.reachable,
+            example.presets_read,
+        )
+        assert (shown.radio_ready, shown.wedged, shown.source) == (example.radio_ready, example.wedged, example.source)
+        assert (shown.last_good_at is None) is (example.last_good_at is None)
+    (told,) = (each for each in status.findings if each.kind.alerts)
+    (example_fault,) = STATUS.findings
+    assert (told.kind, told.standing, told.fix) == (example_fault.kind, example_fault.standing, example_fault.fix)
+    assert told.detail == status.speakers[1].error
+    assert (example_fault.subject, example_fault.detail) == (SPEAKER_B.device_id, SPEAKER_B.error)
+    assert status.messages.not_sent == STATUS.messages.not_sent
 
 
 def test_a_speaker_that_answers_but_was_never_healthy_is_known_to_both(home_site: FakeSite, tmp_path: Path) -> None:

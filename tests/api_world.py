@@ -50,7 +50,7 @@ SPEAKER_A = LiveSpeaker(
     device_id=SPEAKER,
     name="Speaker A",
     ip="192.0.2.21",
-    known_by=WhoKnows.WATCHDOG_ONLY,
+    known_by=WhoKnows.BOTH,
     reachable=True,
     error="",
     read_at=NOW - 95,
@@ -61,15 +61,18 @@ SPEAKER_A = LiveSpeaker(
     presets_read=True,
     clock_offset_s=-3,
     last_good_at=NOW - 100,
-    repairs=(LiveRepair(FindingKind.CLOCK_RESET, NOW - 7000, "no-source-answered"),),
+    repairs=(
+        LiveRepair(FindingKind.ACCOUNT_SHORT, NOW - 7290, "did-not-hold"),
+        LiveRepair(FindingKind.CLOCK_RESET, NOW - 10_890, "no-source-answered"),
+    ),
 )
 SPEAKER_B = LiveSpeaker(
     device_id="F0F000000002",
     name="Speaker B",
     ip="192.0.2.22",
-    known_by=WhoKnows.BOTH,
+    known_by=WhoKnows.SERVICE_ONLY,
     reachable=False,
-    error="connect timed out",
+    error="ConnectTimeout: timed out",
     read_at=NOW - 100,
     radio_ready=None,
     wedged=None,
@@ -88,13 +91,13 @@ STATUS = LiveStatus(
     site_pass_s=3600,
     findings=(
         LiveFinding(
-            kind=FindingKind.FELL_OFF,
+            kind=FindingKind.UNREACHABLE,
             subject="F0F000000002",
             name="Speaker B",
-            detail="connect timed out",
-            since=NOW - 4000,
+            detail="ConnectTimeout: timed out",
+            since=NOW - 3700,
             standing=Standing.NOT_SENT,
-            fix="Check its power and its network.",
+            fix=FindingKind.UNREACHABLE.fix,
         ),
     ),
     finding_count=1,
@@ -106,10 +109,10 @@ STATUS = LiveStatus(
         changed=VersionChange(old="v0.136.0", new="v0.137.1", at=NOW - 90_000),
         unreadable_entries=0,
     ),
-    messages=LiveMessages(silent=False, not_sent=(FindingKind.FELL_OFF,), failing=(("ntfy", 2),)),
-    repairs_stopped=(LatchReason.DID_NOT_HOLD, NOW - 5000),
+    messages=LiveMessages(silent=False, not_sent=(FindingKind.UNREACHABLE,), failing=(("ntfy", 2),)),
+    repairs_stopped=(LatchReason.DID_NOT_HOLD, NOW - 3700),
     state_replaced_at=None,
-    samples_replaced_at=NOW - 6000,
+    samples_replaced_at=NOW - 7250,
 )
 
 
