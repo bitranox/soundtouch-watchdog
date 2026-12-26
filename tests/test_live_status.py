@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from api_world import Board, answers
 from message_levels import every_message
 
 from soundtouch_watchdog.adapters.config.watchdog import (
@@ -24,13 +26,23 @@ from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTime
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FakeSite, FakeStream, ManualMonotonic
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state.store import FileStateStore
-from soundtouch_watchdog.application.live_status import LiveStatus, Standing, StatusBoard, WhoKnows
+from soundtouch_watchdog.application.live_status import (
+    NAME_CHARS,
+    PRESETS_SHOWN,
+    TEXT_CHARS,
+    LiveStatus,
+    LiveView,
+    Standing,
+    StatusBoard,
+    WhoKnows,
+)
 from soundtouch_watchdog.application.pass_guard import ProcessDeadline
 from soundtouch_watchdog.application.serve import ServeLoop, ServePorts, ServeSeams
 from soundtouch_watchdog.application.state import CorruptNotice, FailingPasses, StoredState
 from soundtouch_watchdog.application.watch_pass import PassKind
 from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, LatchReason, RepairLatch, RepairResult
 from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
+from soundtouch_watchdog.domain.digest import VersionChange
 from soundtouch_watchdog.domain.findings import FindingKind, station_subject
 from soundtouch_watchdog.domain.readings import ServiceStatus
 from soundtouch_watchdog.domain.text import cut_at_url
@@ -286,6 +298,36 @@ def test_a_device_entry_that_is_a_url_shows_no_more_than_its_host(home_site: Fak
     (unreadable,) = [each for each in status.findings if each.kind is FindingKind.DEVICE_ENTRY_UNREADABLE]
     assert unreadable.detail == "device list entry 'http://radio.example/..."
     assert "SECRET" not in repr(status)
+
+
+def test_no_text_of_a_peer_is_shown_past_its_bound(home_site: FakeSite, tmp_path: Path) -> None:
+    speaker = home_site.speakers["192.0.2.11"]
+    long = b"&quot;" * 5000
+    buttons = b"".join(
+        b'<preset id="%d"><ContentItem source="%s" location="/a"><itemName>%s</itemName></ContentItem></preset>'
+        % (slot, long[:12000], long[:3000])
+        for slot in range(1, 15)
+    )
+    speaker.presets = b"<presets>" + buttons + b"</presets>"
+    home_site.list_devices(
+        {
+            "192.0.2.11": {"info": {"device_id": ONE, "name": '"' * 100_000}},
+            "192.0.2.12": {"info": {"device_id": TWO, "name": "Speaker 2"}},
+        }
+    )
+    rig = _rig(home_site, tmp_path)
+    rig.save(lambda state: replace(state, version_change=VersionChange("1" * 5000, "2" * 5000, NOW)))
+    status = rig.run(SpyNotifier("ntfy"))
+    shown = next(each for each in status.speakers if each.device_id == ONE)
+    assert len(shown.name) == NAME_CHARS
+    assert len(shown.presets) == PRESETS_SHOWN
+    assert {(len(each.name), len(each.source)) for each in shown.presets} == {(NAME_CHARS, NAME_CHARS)}
+    changed = status.service.changed
+    assert changed is not None
+    assert (len(changed.old), len(changed.new)) == (NAME_CHARS, NAME_CHARS)
+    assert max(len(each.detail) for each in status.findings) <= TEXT_CHARS
+    line = answers(board=Board(LiveView(status))).answer(b'{"version":1,"command":"status"}\n')
+    assert json.loads(line)["ok"] is True
 
 
 def test_a_stations_subject_is_cut_though_its_stream_holds_a_blank_and_a_quote() -> None:

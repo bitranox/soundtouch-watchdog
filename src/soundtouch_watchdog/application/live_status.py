@@ -13,10 +13,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from ..domain.findings import FindingKind
-from ..domain.text import cut_at_url, without_url_secrets
+from ..domain.text import clip, cut_at_url, without_url_secrets
 from .state import FailingPasses
 
 if TYPE_CHECKING:
@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     from .watch_pass import PassConfig, PassKind, PassOutcome
 
 __all__ = [
+    "NAME_CHARS",
+    "PRESETS_SHOWN",
+    "TEXT_CHARS",
     "LiveFinding",
     "LiveMessages",
     "LivePreset",
@@ -41,7 +44,15 @@ __all__ = [
     "StatusBoard",
     "WhoKnows",
     "live_status",
+    "shown_name",
 ]
+
+#: The most characters shown of a name, an id, an address, a source or a version, and of a text.
+#: A peer chooses how much it sends, and one of them must not fill the answer for the whole site.
+NAME_CHARS: Final = 100
+TEXT_CHARS: Final = 300
+#: The most buttons shown of one speaker. It has six.
+PRESETS_SHOWN: Final = 12
 
 
 class Standing(StrEnum):
@@ -264,6 +275,24 @@ def live_status(outcome: PassOutcome, state: StoredState, *, passes: PassConfig,
     )
 
 
+def shown_name(text: str) -> str:
+    """A name, an id, an address, a source or a version a peer gave, as a page without a login may show it.
+
+    Args:
+        text: What the peer gave.
+
+    Returns:
+        ``text`` up to the host of the first URL in it, and at most :data:`NAME_CHARS` characters.
+
+    Examples:
+        >>> shown_name("Speaker 1"), shown_name("http://radio.example/a?key=1")
+        ('Speaker 1', 'http://radio.example/...')
+        >>> len(shown_name("x" * 5000))
+        100
+    """
+    return clip(cut_at_url(text), NAME_CHARS)
+
+
 def _found_at(notice: CorruptNotice | None) -> int | None:
     return None if notice is None else notice.found_at
 
@@ -275,12 +304,12 @@ def _findings(state: StoredState, unrouted: frozenset[FindingKind]) -> Iterator[
         if held.streak:
             yield LiveFinding(
                 kind=key.kind,
-                subject=cut_at_url(key.subject),
+                subject=shown_name(key.subject),
                 # A station no button holds is named by its URL.
-                name=cut_at_url(held.subject_name),
+                name=shown_name(held.subject_name),
                 # A mail server's or a push service's answer can quote an address or a topic. The rest
                 # may hold a name or an entry somebody gave, whose URL has no end to be found by.
-                detail="" if key.kind is FindingKind.NOTIFIER_FAILING else cut_at_url(held.detail),
+                detail="" if key.kind is FindingKind.NOTIFIER_FAILING else clip(cut_at_url(held.detail), TEXT_CHARS),
                 since=held.first_seen_at,
                 standing=_standing(key.kind, held, unrouted),
                 fix=key.kind.fix,
@@ -300,11 +329,12 @@ def _standing(kind: FindingKind, held: KeyState, unrouted: frozenset[FindingKind
 
 
 def _service(site: SiteReading, state: StoredState) -> LiveService:
+    version, changed = site.service.version or state.service_version, state.version_change
     return LiveService(
         status=site.service.status,
-        version=site.service.version or state.service_version,
-        error=without_url_secrets(site.service.error),
-        changed=state.version_change,
+        version=None if version is None else shown_name(version),
+        error=clip(without_url_secrets(site.service.error), TEXT_CHARS),
+        changed=None if changed is None else replace(changed, old=shown_name(changed.old), new=shown_name(changed.new)),
         unreadable_entries=len(site.unreadable_device_entries),
     )
 
@@ -319,17 +349,17 @@ def _speaker(reading: SpeakerReading, site: SiteReading, state: StoredState, *, 
         else reading.clock_epoch - reading.clock_read_at
     )
     return LiveSpeaker(
-        device_id=device.device_id,
-        name=cut_at_url(device.name),
-        ip=device.ip,
+        device_id=shown_name(device.device_id),
+        name=shown_name(device.name),
+        ip=shown_name(device.ip),
         known_by=_known_by(reading, site, seen_healthy=good is not None),
         reachable=reading.reachable,
-        error=without_url_secrets(reading.error),
+        error=clip(without_url_secrets(reading.error), TEXT_CHARS),
         read_at=now if reading.clock_read_at is None else reading.clock_read_at,
         radio_ready=reading.radio_ready,
         wedged=reading.wedged,
-        source=None if reading.playing is None else reading.playing.source,
-        presets=tuple(_preset(each) for each in held),
+        source=None if reading.playing is None else shown_name(reading.playing.source),
+        presets=tuple(_preset(each) for each in held[:PRESETS_SHOWN]),
         presets_read=reading.reachable,
         clock_offset_s=offset,
         last_good_at=None if good is None else good.taken_at,
@@ -338,7 +368,7 @@ def _speaker(reading: SpeakerReading, site: SiteReading, state: StoredState, *, 
 
 
 def _preset(preset: Preset) -> LivePreset:
-    return LivePreset(preset.slot, cut_at_url(preset.name), preset.source)
+    return LivePreset(preset.slot, shown_name(preset.name), shown_name(preset.source))
 
 
 def _known_by(reading: SpeakerReading, site: SiteReading, *, seen_healthy: bool) -> WhoKnows:

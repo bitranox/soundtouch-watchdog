@@ -15,7 +15,7 @@ from status_socket_examples import FOLDER, examples
 from soundtouch_watchdog.adapters.api import protocol
 from soundtouch_watchdog.adapters.api.protocol import ANSWER_LIMIT, REQUEST_LIMIT, Command, ErrorCode, word
 from soundtouch_watchdog.adapters.config.api_settings import SOCKET_NAME, ApiSettings
-from soundtouch_watchdog.application.live_status import Standing, WhoKnows
+from soundtouch_watchdog.application.live_status import NAME_CHARS, PRESETS_SHOWN, TEXT_CHARS, Standing, WhoKnows
 from soundtouch_watchdog.application.watch_pass import PassKind
 from soundtouch_watchdog.domain.account_repair import LatchReason, RepairResult
 from soundtouch_watchdog.domain.clock_repair import ClockRepairResult
@@ -74,6 +74,8 @@ def test_the_commands_the_ranges_and_the_bounds_are_those_of_the_program() -> No
         f"`request_timeout_s` ({settings.request_timeout_s} s)",
         f"`max_connections` ({settings.max_connections})",
         f"at most {MOST_BUCKETS} buckets",
+        f"at most {TEXT_CHARS} characters, every other text of theirs to at most {NAME_CHARS} characters",
+        f"at most {PRESETS_SHOWN} of its buttons",
         f"newest {STRETCHES_KEPT} times",
         f"newest {CHANGES_KEPT} moves",
         f"/run/soundtouch-watchdog/{SOCKET_NAME}",

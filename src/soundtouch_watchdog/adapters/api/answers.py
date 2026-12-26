@@ -10,9 +10,10 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from ...application.live_status import shown_name
 from ...application.wifi_view import HistoryBusyError, UnknownSpeakerError
 from ...domain.errors import StoreFault, WifiStoreError
-from ...domain.text import cut_at_url, describe_exception, without_url_secrets
+from ...domain.text import describe_exception, without_url_secrets
 from . import protocol as wire
 from .protocol import Command, ErrorCode, RefusedError, word
 
@@ -234,7 +235,7 @@ def _limits(limits: SignalLimits) -> wire.LimitsWire:
 def _link(link: LinkNow, names: Mapping[str, str]) -> wire.LinkWire:
     return wire.LinkWire(
         device_id=link.device_id,
-        name=cut_at_url(link.name) or None,
+        name=shown_name(link.name) or None,
         sampled_at=link.sampled_at,
         state=word(link.state),
         signal_dbm=link.signal_dbm,

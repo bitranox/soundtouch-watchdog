@@ -80,6 +80,10 @@ request's field that is wrong or is `null`, `versions` lists the versions this w
   words come without a new version. A word is never used again with another meaning.
 - **Decide on the words, never on the texts.** `name`, `detail`, `error`, `fix` and `message` are
   for a person and may change. A name or a text can hold any character: escape it.
+- What a speaker or the service sent is cut, with `...` at the end: a `detail` and an `error` to
+  at most 300 characters, every other text of theirs to at most 100 characters. A speaker shows at
+  most 12 of its buttons. About a hundred speakers fit an answer; a site with more to show than the
+  answer holds is told `too_large`.
 - **`null` means nobody knows.** It never stands as `0` or an empty text.
 - Times are whole epoch seconds (UTC) in fields that end in `_at`; lengths of time are seconds in
   fields that end in `_s`. Signals are dBm, so nearer to 0 is better.
