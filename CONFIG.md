@@ -954,6 +954,9 @@ Changing the setting drops the `unreachable` streaks kept under the other scope,
 a lasting outage starts a new streak under the new scope and alerts again once it reaches the
 threshold. `check` is not affected: it reports every unreachable speaker on its own.
 
+A speaker whose `wifi-link` alert stands raises no `unreachable` alert of its own, and the site's
+one does not name it: see "The Wi-Fi link alert".
+
 ---
 
 ## The service's BMX registry: three findings, and what none of them sees
@@ -1530,6 +1533,7 @@ created nor read.
 | `fair_dbm`               | integer         | `-70`     | The weakest that is still fair, below `good_dbm`                           |
 | `weak_dbm`               | integer         | `-76`     | The weakest that is weak; anything below is very weak                      |
 | `report_unknown_minutes` | integer         | `120`     | Unknown minutes from which a day does not count as `OK`: 15..720           |
+| `link_back_minutes`      | integer         | `10`      | Good minutes in a row that end a `wifi-link` alert: 1..59                  |
 | `access_point_dns`       | boolean         | `true`    | Look up access points' names in the name service                           |
 | `access_points`          | table           | `{}`      | Names given by hand, by radio address (BSSID); they win                    |
 
@@ -1604,6 +1608,41 @@ call is a first contact and runs alone, so the speakers are sampled one at a tim
 enabled = true
 exclude = ["Speaker 2"]
 ```
+
+### The Wi-Fi link alert
+
+While `enabled` is true, every pass reads the last hour of each Wi-Fi speaker's samples. A speaker
+that lost more than `[watchdog.thresholds] wifi_link` minutes of it (20 by default, 1..59) is a
+`wifi-link` finding: `27 of 58 Wi-Fi checks failed in the last hour (access point 5f@5300)`. A minute
+is lost when the speaker did not take the connection, or took it and then fell silent. A minute whose
+ssh login was refused, or whose check failed for another reason, tells nothing about the link and
+counts neither way. Both settings are minutes at every `sample_interval_s`: at 300 seconds, five lost
+samples are 25 minutes.
+
+The alert is held for `confirm_hold_s` and repeated after `cooldown_s` like any other. It is over once
+the samples of the last `link_back_minutes` minutes all got in, or once the hour could not have
+lost too many even if every minute without a usable sample was lost, or when the speaker is found on
+its network cable. While the samples cannot be read, or say too little, an open alert stays as it is;
+samples that cannot be read are a warning in the log, once an hour. Switching sampling off, or
+excluding the speaker, drops its alert without a message.
+
+**It holds the same speaker's `unreachable` alert back.** A speaker with a bad link also fails to
+answer passes, and one fault should be one alert, so while the `wifi-link` alert stands, that
+speaker's `unreachable` alert waits. That holds for a speaker that is off or without power too: it
+stays a `wifi-link` alert, repeated after `cooldown_s`, for as long as its checks fail. With
+`unreachable_scope = "site"` the site's alert names only the other speakers, and waits when there
+are none. When the link is good again and the speaker still does not answer, its `unreachable` alert
+goes out at the next pass. It does not wait:
+
+- when it was already owed before the link alert (one that was sent before is only not repeated);
+- when no sample of the last hour says anything about the speaker's link any more;
+- when some notifier is sent `unreachable` alerts but not `wifi-link` ones (`muted_kinds`): it would
+  hear of neither, so nothing is held back for any notifier, and the log says so once.
+
+The status socket shows a waiting one as `watched`.
+
+A state file with a `wifi-link` entry cannot be read by a release that does not know the kind: going back
+to 0.11.1 or older sets that file aside and starts with an empty state.
 
 ### The daily Wi-Fi report
 

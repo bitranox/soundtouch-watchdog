@@ -6,6 +6,23 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+- **A speaker whose Wi-Fi keeps dropping is alerted as `wifi-link`**, with how many of the last hour's checks
+  failed and the access point it was on. It needs Wi-Fi sampling (`[watchdog.wifi] enabled`, off by
+  default). More than `[watchdog.thresholds] wifi_link` lost minutes of the last hour raise it (20), and
+  `[watchdog.wifi] link_back_minutes` good minutes in a row end it (10). Set either key after the update:
+  0.11.1 refuses a configuration with one of them.
+- The status socket's fault kinds have the new word `wifi_link`.
+
+### Changed
+- While a speaker's `wifi-link` alert stands, its `unreachable` alert waits, so one bad link is one alert. It
+  is sent as soon as the link is good and the speaker still does not answer, or its samples stop. It never
+  waits when a notifier mutes `wifi-link` but not `unreachable`.
+
+### Notes
+- Going back to 0.11.1 or older after a `wifi-link` finding: that version cannot read the state file, sets
+  it aside and starts with an empty state.
+
 ## [0.11.1] - 2026-12-27
 
 ### Fixed

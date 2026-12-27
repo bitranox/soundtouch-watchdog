@@ -44,6 +44,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `domain/{wifi_report,wifi_fold,wifi_report_due,wifi_report_window}.py`         | The daily Wi-Fi report: its records, the fold of samples into them, when it is owed, which days  |
 | `domain/wifi_pace.py`                                                          | How long each stored sample stands for, read off the gaps; how far around the days to read       |
 | `domain/wifi_history.py`                                                       | One pass over the samples of a day, week or month into the buckets a page draws                  |
+| `domain/wifi_link.py`                                                          | When a speaker's last hour of samples makes a bad Wi-Fi link, and which open ones still count    |
 | `domain/{wifi_report_text,wifi_report_message}.py`, `domain/access_point.py`   | The report as text and as a message; which neighbour owns a radio                                |
 | `domain/{errors,enums,text,shell,repair_types,repair_message}`                 | Shared values: typed errors, enums, cleaning of reported text, how a command ended               |
 | `application/{ports,install_ports}.py`                                         | The ports every use case acts through, as `Protocol` classes                                     |
@@ -55,6 +56,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `application/{wifi_report,wifi_preview}.py`                                    | Build the Wi-Fi report from the store and the network; the made-up ones `mail-preview` shows     |
 | `application/wifi_report_retry.py`                                             | Which notifier may be sent the Wi-Fi report now, after a send or a build that failed             |
 | `application/{sampler,wifi_set}.py`                                            | The Wi-Fi sampler thread and the set of Wi-Fi speakers each pass records                         |
+| `application/wifi_link.py`                                                     | Reads that hour for each pass; a store that cannot be read is a warning an hour, no failure      |
 | `application/{live_status,wifi_view}.py`                                       | What a page may know: the last pass as a snapshot, and the Wi-Fi links now and over time         |
 | `application/{change_settings,settings_store,settings_feed}.py`                | Tell and change those settings for every way in, the port that keeps them, how `serve` follows   |
 | `application/{self_check,install_service,install_refusals,install_verdict}.py` | `self-check`, and `install-service` with its refusals and its verdict on the started unit        |
@@ -231,6 +233,11 @@ graph LR
   speaker and wall-clock grid minute, written by a sampler thread inside `serve`. **Why:** a
   missing row on the grid is a gap without ambiguity, retention is a delete, and ad-hoc questions
   are plain SQL queries. **Trade-off:** a schema with numbered migrations to maintain.
+- **Decision:** a bad Wi-Fi link is judged from the last hour of stored samples, in minutes, not from a
+  streak of passes, and its alert holds the same speaker's `unreachable` one back. **Why:** a link that drops
+  every few minutes answers some passes and so never makes a streak, and one fault should be one alert.
+  **Trade-off:** the hold needs three ways out (samples that stop, an alert already owed, a notifier that
+  mutes `wifi-link`), or a dead speaker could go untold.
 - **Decision:** other programs ask the running `serve` over a Unix socket, one line of JSON each way,
   and import nothing of the watchdog. **Why:** a caller needs no right to the watchdog's
   files, nor its version or dependencies, and the socket's mode says who may ask. **Trade-off:** a

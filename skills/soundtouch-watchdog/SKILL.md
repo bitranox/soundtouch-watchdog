@@ -340,12 +340,30 @@ A finding alerts only after it lasted its threshold and a five-minute recheck st
 | `disagrees`                                                            | the service's copy and the speaker hold different stations on a button                                           | settle each button in the player: "Keep ours" or "Take the speaker's"                                       |
 | `wedged`                                                               | the speaker answers but is stuck in setup                                                                        | press POWER once, or switch on the wedge repair                                                             |
 | `unreachable`                                                          | the speaker did not answer                                                                                       | check its power and network; retired: "A retired speaker" below                                             |
+| `wifi-link`                                                            | more than 20 minutes of the last hour were lost on its Wi-Fi (needs Wi-Fi sampling)                              | move it or the access point it names, or use the network cable: "A bad Wi-Fi link" below                    |
 | `fell-off`                                                             | it points at Bose again, its radio is not ready, its account changed, or it left the device list                 | re-run the soundtouch-decloud step it names; `accept` an account move; retired: "A retired speaker" below   |
 | `clock-reset`                                                          | the clock is far off (a power cut resets it; HTTPS stations then fail)                                           | switch on the clock repair (route A only, needs ssh to the speaker), or soundtouch-decloud's clock step     |
 | `station-dead`                                                         | a preset's stream is gone or not audio (checked daily)                                                           | find the station's current stream (soundtouch-decloud `validate`)                                           |
 | `service-down`, `no-speakers`, `registry-*`, `device-entry-unreadable` | the AfterTouch service or its configuration                                                                      | look at the AfterTouch container; check `service_url`                                                       |
 | `notifier-failing`                                                     | the watchdog's own alerts cannot be delivered                                                                    | check that notifier's settings and server; `test-alert`                                                     |
 | `unregistered`, `absolute-location`                                    | reported, never alerted                                                                                          | nothing needed                                                                                              |
+
+**A bad Wi-Fi link: `wifi-link`.** Only with `[watchdog.wifi] enabled` on (off by default), since it
+is judged from those samples. "31 of 57 Wi-Fi checks failed in the last hour (access point 1f@5300)"
+means that the speaker kept dropping off the network. A check is one sample, one a minute by
+default; it fails when the speaker does not take the connection or falls silent. Minutes with a
+refused login or no sample say nothing about the link and are left out, hence 57. The brackets hold
+the end of the access point's radio address and its channel in MHz, when known; `wifi report` shows
+the signal and the dropouts of whole days. The alert ends after 10 good minutes in a row
+(`[watchdog.wifi] link_back_minutes`) and is repeated while it stands. To make it less sensitive,
+raise `[watchdog.thresholds] wifi_link` (more than 20 lost minutes of the last hour raise it; 1 to 59)
+in the configuration file and restart `serve`. While it stands, the same speaker's own
+`unreachable` alert waits: one fault, one alert. So a speaker that is off or without power stays a
+`wifi-link` alert for as long as its checks fail, and no `unreachable` alert comes: check its power
+too. The `unreachable` alert goes out when the link is good again and the speaker still does not
+answer, or when no sample of the last hour says anything about the link, once its own 18 passes are
+over. Muting `wifi-link` in a notifier's `muted_kinds` that still gets `unreachable` ends the
+waiting for every notifier, so `unreachable` alerts then come as usual.
 
 **A deliberate change: `accept`.** After a button removed on purpose, a speaker moved to
 another account, or a speaker retired, the alert ends with "If a change above was deliberate, run

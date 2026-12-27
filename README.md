@@ -76,8 +76,9 @@ CONFIG.md, "Repair: a wedged speaker (POWER)". Every repair starts as a dry run.
   `[watchdog.messages] language`. The log and the command line are English.
 - With Wi-Fi sampling on (off by default), a daily report shows each speaker's signal, dropouts,
   channels and access points over the last week, as charts in the mail. By default the mail comes
-  only when something was wrong; `wifi_report = "always"` sends it every day. See CONFIG.md, "Wi-Fi
-  sampling".
+  only when something was wrong; `wifi_report = "always"` sends it every day. A speaker that lost
+  more than 20 minutes of the last hour is alerted as `wifi-link`, long before `unreachable` would
+  be. See CONFIG.md, "Wi-Fi sampling".
 - It watches itself: a start message when it was down for more than an hour (saying how long), an
   optional heartbeat ping to a dead-man service such as healthchecks.io, and the `notifier-failing`
   finding when its own alerts cannot be delivered.
