@@ -24,6 +24,8 @@ pytestmark = pytest.mark.os_agnostic
 
 _LETTERS = re.compile(r"[A-Za-z]")
 _WORD = re.compile(r"[A-Za-z]{2,}")
+#: A station nobody named goes by its address.
+_ADDRESS = re.compile(r"https?://\S+")
 _PLACEHOLDER = re.compile(r"\{(\w+)(?::(\w))?\}")
 #: The plain text's row of hours, a letter each, and the name one sample makes too long.
 _HOURS = re.compile(r"[CDFNW]+|x+")
@@ -86,7 +88,8 @@ def test_nothing_but_names_units_and_setting_names_is_left(sample: Any) -> None:
     words = _StrikingWords(language=Language.DE, texts={}, nouns={}, decimal=",")
     document = spoken_document(sample.document, words)
     page = render_html(document, footer=MailFooter(host="pi", version="1.0", notifier="email"))
-    left = {word for text in (render_text(document), _visible(page), document.title) for word in _WORD.findall(text)}
+    told = (_ADDRESS.sub("", text) for text in (render_text(document), _visible(page), document.title))
+    left = {word for text in told for word in _WORD.findall(text)}
     assert {word for word in left if not _HOURS.fullmatch(word)} <= _NOT_WORDS
 
 
