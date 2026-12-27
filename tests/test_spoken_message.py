@@ -197,6 +197,39 @@ def test_the_wifi_report_is_handed_the_language_its_renderers_write_in() -> None
     assert all(report.words is GERMAN for report in reports)
 
 
+@pytest.mark.parametrize(
+    ("note", "german"),
+    [
+        (
+            "the preset repair spread: Kitchen lost a button it held before the write",
+            "Tasten-Reparatur (Tasten verloren): "
+            "Kitchen hat eine Taste verloren, die vor dem Schreiben belegt war",
+        ),
+        (
+            "not repaired (account-diverges): Kitchen does not hold Jazz FM on button 3",
+            "nicht repariert (account-diverges): bei Kitchen liegt Jazz FM nicht auf Taste 3",
+        ),
+        (
+            "repair is latched off: account ...12, preset repair spread: Kitchen lost a button it held before the write",
+            "die Reparatur ist gesperrt: Konto ...12, Tasten-Reparatur (Tasten verloren): "
+            "Kitchen hat eine Taste verloren, die vor dem Schreiben belegt war",
+        ),
+        ("site office did not answer the re-read", "site office hat beim erneuten Lesen nicht geantwortet"),
+    ],
+)
+def test_a_speakers_name_does_not_take_in_the_words_before_it(note: str, german: str) -> None:
+    group = AlertGroup(label="Site", faults=(replace(_fault("Kitchen"), repair_note=note),))
+    [block] = _document(spoken(_message(Alerts((group,))), words_of(Language.DE)).message).blocks
+    assert cast("Alerts", block).groups[0].faults[0].repair_note == german
+
+
+def test_the_line_about_a_latch_is_said_whole() -> None:
+    [worst] = [sample for sample in sample_messages(PREVIEW) if sample.name == "worst-case"]
+    said = render_text(spoken_document(worst.document, words_of(Language.DE)))
+    assert "preset repair spread" in render_text(worst.document)
+    assert "preset repair spread" not in said
+
+
 def test_a_message_of_text_alone_is_said_line_by_line() -> None:
     message = Message(subject="started", body="2 alerts\n\n    started", urgent=False)
     told = spoken(message, GERMAN)

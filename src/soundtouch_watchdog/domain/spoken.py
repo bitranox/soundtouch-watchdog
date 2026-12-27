@@ -127,9 +127,11 @@ def _parted(text: str, separator: str) -> list[str]:
     return parts + held
 
 
+#: The kinds whose value is said as a text of its own.
+_SENTENCES: Final = frozenset({"s", "l", "f"})
 #: What a placeholder can hold: any text, a sentence, sentences listed, another program's words, or a
 #: value that shows its own end.
-_KINDS: Final = frozenset({"", "s", "l", "f", *_BOUNDED})
+_KINDS: Final = frozenset({"", *_SENTENCES, *_BOUNDED})
 
 
 def _end_of_value(text: str, kind: str, following: str, at: int, end: int) -> int:
@@ -158,6 +160,14 @@ class _Template:
     def weight(self) -> int:
         """How much a text must hold to fit: the template's words, and a day where it names one."""
         return self.own_words + _A_DAY * self.kinds.count("t")
+
+    @property
+    def is_frame(self) -> bool:
+        """Does it open with words of its own and hold a sentence, as ``Repair: {note:s}`` does?
+
+        One that holds names alone is no frame: a speaker called "site office" is not the site "office".
+        """
+        return bool(self.fixed[0]) and not _SENTENCES.isdisjoint(self.kinds)
 
     @property
     def shape(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -259,9 +269,13 @@ class Words:
             missing = set(_COUNTING[self.language].forms) - set(forms)
             if missing:
                 raise CatalogueError(f"{noun!r}: no form for {', '.join(sorted(missing))}")
-        # The template with the most words of its own first: it is the one that says the most. Of two
-        # with as many, the one that opens with more of them: "held by {names}" before "{name} button {slot}".
-        templates = sorted((p for p in pairs if p[0].names), key=lambda p: (-p[0].weight, -len(p[0].fixed[0])))
+        # A frame around a sentence first, or a name that opens the sentence would take in the frame's
+        # words. Then the template with the most words of its own: it is the one that says the most. Of two
+        # with as many, the one that opens with more of them.
+        templates = sorted(
+            (p for p in pairs if p[0].names),
+            key=lambda p: (not p[0].is_frame, -p[0].weight, -len(p[0].fixed[0])),
+        )
         object.__setattr__(self, "_known", {pair[0].shape: pair for pair in pairs})
         object.__setattr__(self, "_open", tuple(templates))
         object.__setattr__(self, "_plain", {s.fixed[0]: t.fixed[0] for s, t in pairs if not s.names})
