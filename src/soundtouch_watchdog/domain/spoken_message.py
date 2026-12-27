@@ -31,6 +31,7 @@ from .mail_document import (
 )
 from .mail_text import render_text
 from .spoken import Language
+from .text import Clipped, clip
 from .wifi_report import UNNAMED_SPEAKER
 
 if TYPE_CHECKING:
@@ -114,6 +115,8 @@ class _Teller:
         self.left = 0
 
     def text(self, english: str) -> str:
+        if isinstance(english, Clipped):
+            return clip(self.text(english.uncut), english.limit)
         if not english:
             return english
         said = self.words.recognised(english)
@@ -124,6 +127,8 @@ class _Teller:
 
     def names(self, english: str) -> str:
         """A text of names or another program's words: what is known of it is said, the rest is no gap."""
+        if isinstance(english, Clipped):
+            return clip(self.words.sentence(english.uncut), english.limit)
         return self.words.sentence(english)
 
     def line(self, english: str) -> str:

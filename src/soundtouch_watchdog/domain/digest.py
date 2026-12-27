@@ -34,7 +34,7 @@ from .mail_document import (
 )
 from .mail_text import render_text
 from .message_part import MessagePart
-from .text import clip, plural, strip_control_characters
+from .text import Clipped, plural, strip_control_characters
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -345,11 +345,14 @@ def _label(group: _Group, width: int) -> str:
 def clean_field(text: str) -> str:
     """``text`` made safe to join a line: control characters stripped, bounded to one field's length.
 
+    What had to be cut is a :class:`~.text.Clipped`, which another language is said from in full.
+
     Examples:
         >>> clean_field("Kitchen\\nFAKE: fine"), len(clean_field("x" * 1000))
         ('KitchenFAKE: fine', 300)
     """
-    return clip(strip_control_characters(text), FIELD_LIMIT)
+    cleaned = strip_control_characters(text)
+    return cleaned if len(cleaned) <= FIELD_LIMIT else Clipped(cleaned, FIELD_LIMIT)
 
 
 def shown_at(epoch: int, tz: tzinfo | None) -> str:

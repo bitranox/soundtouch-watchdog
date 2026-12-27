@@ -12,9 +12,11 @@ from __future__ import annotations
 import re
 import traceback
 import unicodedata
+from typing import Self
 from urllib.parse import urlsplit
 
 __all__ = [
+    "Clipped",
     "clip",
     "clip_bytes",
     "cut_at_url",
@@ -108,6 +110,34 @@ def clip(text: str, limit: int) -> str:
         ('Kitchen', 'Living ...')
     """
     return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+class Clipped(str):
+    """A text cut by :func:`clip` that still knows how it went on, so it can be translated and cut then.
+
+    Cut first, a sentence has lost its end and no language knows it any more. It is a plain ``str``
+    to everything else; put into a longer text it is only its cut self.
+
+    Attributes:
+        uncut: The text before the cut, itself bounded to four times ``limit``: a peer chooses how
+            long a text it sends, and a language is searched for in all of it.
+        limit: The most characters shown.
+
+    Examples:
+        >>> cut = Clipped("Living room speaker", 10)
+        >>> cut, cut.uncut, cut == clip("Living room speaker", 10)
+        ('Living ...', 'Living room speaker', True)
+    """
+
+    uncut: str
+    limit: int
+
+    def __new__(cls, text: str, limit: int) -> Self:
+        """``text`` cut to ``limit`` characters."""
+        cut = super().__new__(cls, clip(text, limit))
+        cut.uncut = clip(text, 4 * limit)
+        cut.limit = limit
+        return cut
 
 
 def clip_bytes(text: str, limit: int) -> str:

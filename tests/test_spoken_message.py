@@ -16,7 +16,7 @@ from soundtouch_watchdog.application.alert_trial import AlertTrial, run_alert_tr
 from soundtouch_watchdog.application.delivery import deliver_each
 from soundtouch_watchdog.application.mail_preview import PreviewContext, sample_messages
 from soundtouch_watchdog.domain import spoken_message
-from soundtouch_watchdog.domain.digest import Message
+from soundtouch_watchdog.domain.digest import FIELD_LIMIT, Message, clean_field
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.mail_document import (
     AlertGroup,
@@ -36,6 +36,7 @@ from soundtouch_watchdog.domain.mail_document import (
 from soundtouch_watchdog.domain.mail_text import render_text
 from soundtouch_watchdog.domain.spoken import ENGLISH, Language, Words
 from soundtouch_watchdog.domain.spoken_message import spoken, spoken_document
+from soundtouch_watchdog.domain.text import clip
 from soundtouch_watchdog.domain.wifi_report import WifiReport
 
 if TYPE_CHECKING:
@@ -252,6 +253,25 @@ def test_a_name_with_a_semicolon_is_taken_whole() -> None:
     assert cast("Alerts", block).groups[0].faults[0].detail == (
         "Bath; upstairs hat beim erneuten Lesen nicht geantwortet"
     )
+
+
+@pytest.mark.parametrize("letters", [250, 5000], ids=["cut", "far-too-long"])
+def test_a_text_cut_to_its_field_is_said_before_it_is_cut(letters: int) -> None:
+    station = "x" * letters
+    english = clean_field(f"not repaired (account-diverges): Kitchen does not hold {station} on button 3")
+    assert (len(english), english[-4:]) == (FIELD_LIMIT, "x...")
+    fault = replace(_fault("Kitchen"), detail=english, repair_note=english)
+    message = _message(Alerts((AlertGroup(label="Site", faults=(fault,)),)))
+    assert message.body.count(english) == 2
+    told = spoken(message, words_of(Language.DE))
+    [block] = _document(told.message).blocks
+    said = cast("Alerts", block).groups[0].faults[0]
+    if letters == 250:
+        german = f"nicht repariert (account-diverges): bei Kitchen liegt {station} nicht auf Taste 3"
+        assert (said.detail, said.repair_note) == (clip(german, FIELD_LIMIT),) * 2
+        assert told.left == 0
+    assert (len(said.detail), len(said.repair_note)) == (FIELD_LIMIT, FIELD_LIMIT)
+    assert told.message.body.count(said.detail) == 2
 
 
 def test_the_line_about_a_latch_is_said_whole() -> None:
