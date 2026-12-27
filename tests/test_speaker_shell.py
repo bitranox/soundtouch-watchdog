@@ -98,6 +98,15 @@ def test_a_refused_login_is_exit_255_with_the_end_of_stderr_and_no_fix(tmp_path:
         ("root@192.0.2.11: Permission denied (publickey).", SshRefusal.LOGIN),
         ("root@192.0.2.11: Permission denied (publickey,password).\r", SshRefusal.LOGIN),
         ("Warning: something first\nroot@192.0.2.11: Permission denied (publickey).", SshRefusal.LOGIN),
+        # ssh gave up on this host, before it called the speaker.
+        ("No user exists for uid 10001", SshRefusal.THIS_HOST),
+        ("No user exists for uid 10001\r", SshRefusal.THIS_HOST),
+        ("Bad owner or permissions on /opt/watch/.ssh/config", SshRefusal.THIS_HOST),
+        (
+            "/etc/ssh/ssh_config: line 1: Bad configuration option: bogus\n"
+            "/etc/ssh/ssh_config: terminating, 1 bad configuration options",
+            SshRefusal.THIS_HOST,
+        ),
         # The link's own failures: no refusal.
         ("ssh: connect to host 192.0.2.11 port 22: Connection timed out", None),
         ("ssh: connect to host 192.0.2.11 port 22: No route to host", None),
@@ -107,9 +116,11 @@ def test_a_refused_login_is_exit_255_with_the_end_of_stderr_and_no_fix(tmp_path:
         ("iw: Connection refused", None),
         ("note: ssh: connect to host 192.0.2.11 port 22: Connection refused", None),
         ("root@192.0.2.11: Permission denied (publickey). retrying", None),
+        ("sh: No user exists for uid 10001", None),
+        ("iw: Bad owner or permissions on /tmp/x", None),
     ],
 )
-def test_only_ssh_s_own_whole_line_reads_as_a_refused_connection_or_login(
+def test_only_ssh_s_own_whole_line_says_why_it_did_not_get_in(
     tmp_path: Path, stderr: str, refusal: SshRefusal | None
 ) -> None:
     (tmp_path / "stderr.txt").write_text(f"{stderr}\n", encoding="utf-8")

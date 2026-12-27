@@ -88,6 +88,15 @@ _LOGIN_REFUSED = re.compile(
     r"|[^\s@]+@\S+: Permission denied \([^()\s]*\)\.)\r?$",
     re.MULTILINE | re.ASCII,
 )
+# The lines this host's ssh client prints when it gives up before it calls the speaker (OpenSSH 10.2
+# measured): the account serve runs as has no passwd entry, or ssh refuses its own configuration.
+# It exits 255 for these too, the number of a speaker that does not answer.
+_GAVE_UP_HERE = re.compile(
+    r"^(?:No user exists for uid [0-9]+"
+    r"|Bad owner or permissions on /[^\r\n]*"
+    r"|/[^\r\n]*: terminating, [0-9]+ bad configuration options)\r?$",
+    re.MULTILINE | re.ASCII,
+)
 _DETAIL_LIMIT = 200
 #: What ssh reads in a double-quoted option value as something other than the path (OpenSSH 10.2
 #: measured): a quote ends the value, ``%`` starts a token, ``${`` an environment variable, and a
@@ -144,6 +153,8 @@ class ShellResult:
         host_key: Set when ssh refused because the speaker's host key changed; ``None`` otherwise.
         login_refused: True when stderr holds ssh's own line saying the speaker refused the
             connection (``Connection refused``) or the login (``Permission denied``).
+        gave_up_here: True when stderr holds ssh's own line saying it gave up on this host before
+            it called the speaker.
         waited_for_first_contact: True when the call waited for another call's first contact
             before ssh started, so ssh had less than the call's timeout (or none: ``NOT_STARTED``).
             False for a call that took the first-contact lock at once and for every call to an
@@ -157,6 +168,7 @@ class ShellResult:
     detail: str = ""
     host_key: HostKeyChanged | None = None
     login_refused: bool = False
+    gave_up_here: bool = False
     waited_for_first_contact: bool = False
 
     @property
@@ -171,10 +183,12 @@ class ShellResult:
 
     @property
     def refusal(self) -> SshRefusal | None:
-        """What ssh's own words say the speaker refused; ``None`` when they say neither."""
+        """Why ssh's own words say it did not get in; ``None`` when they say none of it."""
         if self.host_key is not None:
             return SshRefusal.HOST_KEY
-        return SshRefusal.LOGIN if self.login_refused else None
+        if self.login_refused:
+            return SshRefusal.LOGIN
+        return SshRefusal.THIS_HOST if self.gave_up_here else None
 
 
 class SpeakerShell:
@@ -310,6 +324,7 @@ class SpeakerShell:
             stderr_tail=_tail(result.stderr),
             detail=_tail(result.stderr or result.stdout),
             login_refused=_LOGIN_REFUSED.search(result.stderr) is not None,
+            gave_up_here=_GAVE_UP_HERE.search(result.stderr) is not None,
         )
 
 

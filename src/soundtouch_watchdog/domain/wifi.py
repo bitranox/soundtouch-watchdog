@@ -17,12 +17,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
 
 from .shell import SSH_FAILED, RunEnd, SpeakerAddress, SshRefusal
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Mapping
 
 __all__ = [
     "ERROR_CHARS",
@@ -157,6 +158,12 @@ def got_in(stdout: str) -> bool:
     return any(_is_marker(line) for line in _lines(stdout))
 
 
+#: What ssh's own 255 means when it says why; without a reason the speaker did not answer.
+_SSH_FAILED_AS: Final[Mapping[SshRefusal, SshOutcome]] = MappingProxyType(
+    {SshRefusal.LOGIN: SshOutcome.REFUSED, SshRefusal.THIS_HOST: SshOutcome.UNUSABLE}
+)
+
+
 def classify(
     end: RunEnd,
     returncode: int,
@@ -185,6 +192,7 @@ def classify(
     other     yes      EXITED 0                                         ok
     other     yes      anything else                                    unusable
     LOGIN     no       EXITED 255                                       refused
+    THIS_HOST no       EXITED 255                                       unusable
     none      no       EXITED 255                                       lost
     other     no       TIMED_OUT without a wait for another speaker's   lost
                        first contact
@@ -197,7 +205,7 @@ def classify(
         end: How the runner saw the call end.
         returncode: The call's exit status.
         got_in: Whether stdout holds the marker line (:func:`got_in`).
-        refusal: What ssh's own words say the speaker refused; ``None`` when they say neither.
+        refusal: Why ssh's own words say it did not get in; ``None`` when they say none of it.
         waited_for_first_contact: Whether the call waited for another speaker's first ssh contact
             before its ssh started, so ssh had less than the call's timeout.
 
@@ -223,13 +231,15 @@ def classify(
         <SshOutcome.HOSTKEY: 'hostkey'>
         >>> classify(RunEnd.EXITED, 255, got_in=False, refusal=SshRefusal.LOGIN)
         <SshOutcome.REFUSED: 'refused'>
+        >>> classify(RunEnd.EXITED, 255, got_in=False, refusal=SshRefusal.THIS_HOST)
+        <SshOutcome.UNUSABLE: 'unusable'>
     """
     if refusal is SshRefusal.HOST_KEY:
         return SshOutcome.HOSTKEY
     if got_in:
         return SshOutcome.OK if end is RunEnd.EXITED and returncode == 0 else SshOutcome.UNUSABLE
     if end is RunEnd.EXITED and returncode == SSH_FAILED:
-        return SshOutcome.REFUSED if refusal is SshRefusal.LOGIN else SshOutcome.LOST
+        return SshOutcome.LOST if refusal is None else _SSH_FAILED_AS[refusal]
     if end is RunEnd.TIMED_OUT and not waited_for_first_contact:
         return SshOutcome.LOST
     return SshOutcome.UNUSABLE

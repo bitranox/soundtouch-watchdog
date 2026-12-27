@@ -715,7 +715,7 @@ and no `ip`, and its UID 10001 has no passwd entry, without which ssh refuses to
 repair or Wi-Fi sampling under Compose reports `ssh-missing` in `self-check` because the image has
 no ssh; `self-check` only looks the program up, so an image that adds ssh but no passwd entry passes
 it, and every attempt then ends with ssh's exit 255 ("No user exists for uid 10001"), which Wi-Fi
-sampling counts as a dropout of the speaker. `compose.yaml`'s header carries a recipe for a derived
+sampling counts as a failed check, not as a dropout of the speaker. `compose.yaml`'s header carries a recipe for a derived
 image that adds all three.
 
 There is no status socket in the container until `[watchdog.api] socket_path` names a place UID

@@ -158,6 +158,23 @@ def test_a_refused_connection_or_login_is_refused_only_as_ssh_s_own_255(
     assert outcome is expected
 
 
+@pytest.mark.parametrize(
+    ("end", "returncode", "was_in", "expected"),
+    [
+        # ssh gave up on this host: that says nothing about the speaker's link.
+        (RunEnd.EXITED, 255, False, SshOutcome.UNUSABLE),
+        # In, the line came from the remote command: what got in decides.
+        (RunEnd.EXITED, 0, True, SshOutcome.OK),
+        (RunEnd.EXITED, 255, True, SshOutcome.UNUSABLE),
+        (RunEnd.TIMED_OUT, 124, False, SshOutcome.LOST),
+    ],
+)
+def test_an_ssh_that_gave_up_on_this_host_is_no_dropout(
+    end: RunEnd, returncode: int, was_in: bool, expected: SshOutcome
+) -> None:
+    assert classify(end, returncode, got_in=was_in, refusal=SshRefusal.THIS_HOST) is expected
+
+
 # ------------------------------------------------------------------------------------------------ got_in
 
 

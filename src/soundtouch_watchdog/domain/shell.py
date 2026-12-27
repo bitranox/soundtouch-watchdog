@@ -46,15 +46,18 @@ class RunEnd(StrEnum):
 
 
 class SshRefusal(StrEnum):
-    """Why the speaker would not let ssh in, as ssh's own words say; the speaker shell reads them.
+    """Why ssh did not get in, as its own words say; the speaker shell reads them.
 
     Attributes:
         HOST_KEY: the speaker's host key is not the one ssh learnt.
         LOGIN: the speaker refused the connection (no ssh server listening) or the login.
+        THIS_HOST: ssh gave up on this host before it called the speaker, so nothing is known of
+            the speaker or its link.
     """
 
     HOST_KEY = "host_key"
     LOGIN = "login"
+    THIS_HOST = "this_host"
 
 
 @dataclass(frozen=True, slots=True)
