@@ -36,7 +36,7 @@ files in the state directory, so the service then exits 78. On the systemd route
 `sudo -u soundtouch-watchdog soundtouch-watchdog self-check`; the state directory there is
 `/var/lib/soundtouch-watchdog` (`/var/lib/<unit name without .service>`), and every file in it
 belongs to the run user. Only `install-service` runs as root. `test-alert`, `check` and
-`mail-preview` touch no state and run as any user who can read the configuration: on route A
+`mail-preview` change no state and run as any user who can read the configuration: on route A
 that is the run user too, since your own login cannot read the `0640` `config.toml`.
 
 To give root-owned files back on route A, end the `serve` started by hand first, then:
@@ -203,12 +203,14 @@ smtp_password = "replace-with-your-smtp-password"
 - **Mail and ntfy messages can be in another language:** `[watchdog.messages] language` is `"en"` (the
   default), `"de"`, `"es"`, `"fr"`, `"it"` or `"ru"`; any other word is exit 78. It is one setting for
   both, there is none per notifier or per recipient. The log, the command line and the status socket
-  stay English, and so do names, commands and other programs' errors inside a message. A sentence with
-  no translation is sent in English and the log says so: nothing to repair, worth an issue in the
-  project's GitHub repository. To look at a language first, as a user who can read the
+  stay English, and so do names, commands and other programs' errors inside a message. A text or a
+  label with no translation is sent in English and the log says how many there were: nothing to
+  repair, worth an issue in the project's GitHub repository. To look at a language first, as a user who can read the
   configuration: `soundtouch-watchdog mail-preview --out DIR --language fr` writes one HTML page per
   kind of message and sends nothing. It creates `DIR`, which must be where that user may write.
-  `test-alert` sends its message in the language that is set in the files.
+  `test-alert`, and `mail-preview` without `--language`, use the language that is set now, also
+  when it was changed with `settings set`. A user who cannot read the state directory gets the
+  language of the configuration files instead, and a line on stderr that says so.
 
 - Each notifier gets at most one message an hour (`[watchdog.alerts] min_interval_s`); what the
   floor holds back is sent later, not lost. The start message has an hourly floor of its own, so a
