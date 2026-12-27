@@ -332,9 +332,7 @@ def test_a_report_no_notifier_carries_is_not_built_and_no_day_is_kept(home_site:
 def test_on_error_a_day_with_nothing_wrong_is_settled_unsent_after_one_read(
     home_site: FakeSite, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    quiet = every_message({"email": {"wifi_report": "on_error"}})
-    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 6), messages=quiet)
-    rig.samples.speakers = {SPEAKER: _all_day()}
+    rig = _quiet_rig(home_site, tmp_path, at=_utc(TODAY, 6))
     with caplog.at_level(logging.INFO):
         rig.run(passes=5)
     assert rig.reports == []
@@ -389,8 +387,7 @@ def test_a_quiet_day_ends_the_wait_the_failed_tries_before_it_began(home_site: F
 
 
 def test_on_error_a_day_with_a_dropout_is_sent(home_site: FakeSite, tmp_path: Path) -> None:
-    quiet = every_message({"email": {"wifi_report": "on_error"}})
-    rig = _rig(home_site, tmp_path, at=_utc(TODAY, 6), messages=quiet)
+    rig = _quiet_rig(home_site, tmp_path, at=_utc(TODAY, 6))
     rig.samples.speakers = {SPEAKER: _all_day(lost(_utc(YESTERDAY, 9)))}
     rig.run(passes=5)
     assert rig.hours == ["28 07"]
