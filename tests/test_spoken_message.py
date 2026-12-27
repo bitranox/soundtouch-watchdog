@@ -202,15 +202,15 @@ def test_the_wifi_report_is_handed_the_language_its_renderers_write_in() -> None
     [
         (
             "the preset repair spread: Kitchen lost a button it held before the write",
-            "Tasten-Reparatur (Tasten verloren): "
-            "Kitchen hat eine Taste verloren, die vor dem Schreiben belegt war",
+            "Tasten-Reparatur (Tasten verloren): Kitchen hat eine Taste verloren, die vor dem Schreiben belegt war",
         ),
         (
             "not repaired (account-diverges): Kitchen does not hold Jazz FM on button 3",
             "nicht repariert (account-diverges): bei Kitchen liegt Jazz FM nicht auf Taste 3",
         ),
         (
-            "repair is latched off: account ...12, preset repair spread: Kitchen lost a button it held before the write",
+            "repair is latched off: account ...12, preset repair spread: "
+            "Kitchen lost a button it held before the write",
             "die Reparatur ist gesperrt: Konto ...12, Tasten-Reparatur (Tasten verloren): "
             "Kitchen hat eine Taste verloren, die vor dem Schreiben belegt war",
         ),
@@ -221,6 +221,27 @@ def test_a_speakers_name_does_not_take_in_the_words_before_it(note: str, german:
     group = AlertGroup(label="Site", faults=(replace(_fault("Kitchen"), repair_note=note),))
     [block] = _document(spoken(_message(Alerts((group,))), words_of(Language.DE)).message).blocks
     assert cast("Alerts", block).groups[0].faults[0].repair_note == german
+
+
+def test_a_name_with_a_comma_does_not_take_in_the_sentence_before_it() -> None:
+    detail = "dead (HTTP 404); held by Bath, upstairs button 3"
+    fault = replace(_fault("Jazz FM", FindingKind.STATION_DEAD, subject="station:x"), detail=detail)
+    told = spoken(_message(Alerts((AlertGroup(label="Site", faults=(fault,)),))), words_of(Language.DE))
+    [block] = _document(told.message).blocks
+    assert cast("Alerts", block).groups[0].faults[0].detail == (
+        "keine Antwort vom Sender (HTTP 404); belegt auf: Bath, upstairs, Taste 3"
+    )
+    # "Bath" alone could be anything, so the text counts as not known whole.
+    assert told.left == 1
+
+
+def test_a_name_with_a_semicolon_is_taken_whole() -> None:
+    fault = replace(_fault("Bath"), detail="Bath; upstairs did not answer the re-read")
+    told = spoken(_message(Alerts((AlertGroup(label="Site", faults=(fault,)),))), words_of(Language.DE))
+    [block] = _document(told.message).blocks
+    assert cast("Alerts", block).groups[0].faults[0].detail == (
+        "Bath; upstairs hat beim erneuten Lesen nicht geantwortet"
+    )
 
 
 def test_the_line_about_a_latch_is_said_whole() -> None:

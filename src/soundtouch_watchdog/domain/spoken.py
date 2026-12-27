@@ -7,6 +7,10 @@ recognised by the English template it was written from, and its values are put i
 translation. What no template fits stays English: a sentence nobody translated must never keep an
 alert from its owner.
 
+What counts as known is a judgement by the watchdog's own words only. A name can hold anything, so a
+sentence nobody translated whose end fits a template that opens with a name ("... button 3") is read
+as that template with a long name: it is said in part and not counted as a gap.
+
 A template is a text with named placeholders, ``{name} does not answer: {why:s}``. The kind after the
 colon says what may stand there: nothing for any text, taken as it is; ``s`` for a sentence, said in
 the language itself; ``l`` for sentences listed with commas, a comma in brackets being no end of one;
@@ -371,12 +375,19 @@ class Words:
             return text, True
         for source, target in self._open:
             values = source.values(text)
-            if values is not None:
+            if values is not None and not self._opens_with_a_sentence(source, values, depth):
                 said = {
                     n: self._valued(values[n], k, depth + 1) for n, k in zip(source.names, source.kinds, strict=True)
                 }
                 return target.filled({n: words for n, (words, _) in said.items()}), all(ok for _, ok in said.values())
         return None
+
+    def _opens_with_a_sentence(self, source: _Template, values: Mapping[str, str], depth: int) -> bool:
+        # "dead (HTTP 404); held by Bath, upstairs" is no name: what stands before the semicolon is known.
+        if source.fixed[0] or source.kinds[0] or _JOINED not in (name := values[source.names[0]]):
+            return False
+        before = _parted(name, _JOINED)[:-1]
+        return any((said := self._as_one(part, depth + 1)) is not None and said[1] for part in before)
 
     def _valued(self, value: str, kind: str, depth: int) -> tuple[str, bool]:
         if kind == "s":
