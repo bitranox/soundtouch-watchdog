@@ -11,6 +11,7 @@ import pytest
 
 from soundtouch_watchdog.adapters.languages import words_of
 from soundtouch_watchdog.adapters.memory.serve import SpyNotifier
+from soundtouch_watchdog.adapters.notifiers.email import html_renderer
 from soundtouch_watchdog.application.alert_trial import AlertTrial, run_alert_trial
 from soundtouch_watchdog.application.delivery import deliver_each
 from soundtouch_watchdog.application.mail_preview import PreviewContext, sample_messages
@@ -156,6 +157,13 @@ def test_a_list_of_buttons_keeps_every_station() -> None:
 def test_what_stands_in_place_of_a_list_of_buttons_is_said(english: str, german: str) -> None:
     told = _after_a_repair(english, english)
     assert (told.before, told.after) == (german, german)
+
+
+def test_a_name_that_is_a_word_of_the_watchdog_too_stays_a_name_in_the_mail() -> None:
+    fault = replace(_fault("Speaker"), repair_note="not read this pass: Speaker")
+    told = spoken(_message(Alerts((AlertGroup(label="Site", faults=(fault,)),))), words_of(Language.DE)).message
+    for body in (told.body, html_renderer(host="pi")(_document(told))):
+        assert "Reparatur: in diesem Durchgang nicht gelesen: Speaker" in body
 
 
 def test_what_a_repair_did_for_a_fault_is_said() -> None:

@@ -288,8 +288,9 @@ class Words:
         """The text of a template the caller names, with its values in it.
 
         Args:
-            template: The English template; its placeholders need no kinds, the language's texts have them.
-            **values: Each placeholder's value.
+            template: The English template; its placeholders need no kinds.
+            **values: Each placeholder's value as it is to stand there: a name, a figure, or a text in the
+                language already. Only a decimal number still gets the language's sign.
 
         Returns:
             The text; in English where the language has no translation of it.
@@ -297,9 +298,11 @@ class Words:
         asked = _parsed(template)
         pair = self._known.get(asked.shape)
         source = asked if pair is None else pair[0]
-        plain = {name: str(value) for name, value in values.items()}
-        said = {n: self._valued(plain[n], kind, 0)[0] for n, kind in zip(source.names, source.kinds, strict=True)}
-        return (source if pair is None else pair[1]).filled(said)
+        shown = {
+            name: self._figure(str(values[name])) if kind == "d" else str(values[name])
+            for name, kind in zip(source.names, source.kinds, strict=True)
+        }
+        return (source if pair is None else pair[1]).filled(shown)
 
     def sentence(self, text: str) -> str:
         """A finished English text in the language.
@@ -398,7 +401,10 @@ class Words:
         if kind == "l":
             parts = [self._said(part, depth) for part in _parted(value, _LISTED)]
             return _LISTED.join(words for words, _ in parts), all(known for _, known in parts)
-        return (value.replace(".", self.decimal) if kind == "d" else value), True
+        return (self._figure(value) if kind == "d" else value), True
+
+    def _figure(self, number: str) -> str:
+        return number.replace(".", self.decimal)
 
     def _counted(self, text: str) -> str | None:
         number, _, noun = text.partition(" ")

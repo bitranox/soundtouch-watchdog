@@ -234,7 +234,7 @@ def _summary_items(summary: Summary, words: Words) -> list[tuple[str, str, str]]
     if summary.alerts:
         items.append(("!", words.count(summary.alerts, "alert"), _CRITICAL))
     if summary.recoveries:
-        items.append((_CHECK, words.say("{count:n} recovered", count=summary.recoveries), _GOOD))
+        items.append((_CHECK, words.say("{count} recovered", count=summary.recoveries), _GOOD))
     if summary.watching is not None:
         watching = words.say("watching {speakers}", speakers=words.count(summary.watching, "speaker"))
         items.append((_DOT, watching, _NEUTRAL))
@@ -373,7 +373,7 @@ def _card_frame(*, title: str, label: str, status: _Status, body: str, words: Wo
 def _fault_entry(fault: Fault, *, named: bool, words: Words) -> str:
     what = f"{fault.name}: {fault.detail}" if named else fault.detail
     if fault.streak > 1:
-        stood = words.say("for {passes:n} passes since {since}", passes=fault.streak, since=fault.since)
+        stood = words.say("for {passes} passes since {since}", passes=fault.streak, since=fault.since)
     else:
         stood = words.say("since {since}", since=fault.since)
     note = f"{escape(words.say('Repair: {note}', note=fault.repair_note))}<br>" if fault.repair_note else ""

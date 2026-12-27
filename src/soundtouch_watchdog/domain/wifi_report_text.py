@@ -163,7 +163,7 @@ def _links(day: DayRow, say: Callable[..., str]) -> str:
         return say("none")
     told = [f"{_link(share.link, say)}:{share.samples}" for share in day.links[:_LINKS_TOLD]]
     more = len(day.links) - len(told)
-    return " ".join([*told, *([say("+{more:n} more", more=more)] if more else [])])
+    return " ".join([*told, *([say("+{more} more", more=more)] if more else [])])
 
 
 def _event_lines(day: DayRow, words: Words) -> list[str]:
@@ -177,7 +177,7 @@ def _event_lines(day: DayRow, words: Words) -> list[str]:
     events += [(change.ts, f"{change.at} {told}") for change, told in links]
     if day.off_wifi:
         minutes = whole_minutes(day.time.off_wifi)
-        off = say("answered while on no Wi-Fi, {minutes:n} minutes in all", minutes=minutes)
+        off = say("answered while on no Wi-Fi, {minutes} minutes in all", minutes=minutes)
         events.append((day.off_wifi_ts, f"{day.off_wifi_at} {off}"))
     for failed in day.failures:
         what = "no ssh login" if failed.state is HourState.NO_LOGIN else "the check failed"
@@ -189,7 +189,7 @@ def _event_lines(day: DayRow, words: Words) -> list[str]:
     # Each list holds the day's first few, so the first few of all are among them.
     told = [f"    {event}" for _, event in sorted(events)[:_EVENTS_TOLD]]
     more = total - len(told)
-    rest = [f"    {say('+{more:n} more events', more=more)}"] if more else []
+    rest = [f"    {say('+{more} more events', more=more)}"] if more else []
     return [f"  {say('events')} {day.window.day}:", *told, *rest]
 
 
@@ -199,13 +199,13 @@ def _when(span: Span) -> str:
 
 def _dropout(span: Span, say: Callable[..., str]) -> str:
     lost = whole_minutes(span.time.lost)
-    told = say("dropout, {lost:n} of {minutes:n} minutes lost", lost=lost, minutes=span.minutes)
+    told = say("dropout, {lost} of {minutes} minutes lost", lost=lost, minutes=span.minutes)
     return f"{_when(span)} {told}"
 
 
 def _silence(span: Span, say: Callable[..., str]) -> str:
     silent = whole_minutes(span.time.silent)
-    template = "not reachable, {silent:n} of {minutes:n} minutes without an answer"
+    template = "not reachable, {silent} of {minutes} minutes without an answer"
     return f"{_when(span)} {say(template, silent=silent, minutes=span.minutes)}"
 
 

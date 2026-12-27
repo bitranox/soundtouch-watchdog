@@ -106,7 +106,8 @@ def test_a_list_is_said_part_by_part_and_a_signed_number_keeps_its_sign() -> Non
 
 
 def test_a_template_the_caller_knows_takes_its_values() -> None:
-    assert GERMAN.say("{name} does not answer: {why:s}", name="Bath", why="since") == "Bath antwortet nicht: seit"
+    # The caller's values are said already: one that looks English is a name.
+    assert GERMAN.say("{name} does not answer: {why}", name="Bath", why="since") == "Bath antwortet nicht: since"
     assert GERMAN.say("{count:n} of {all:n} buttons are empty", count=1, all=6) == "von 6 Tasten sind 1 leer"
     assert GERMAN.say("took {seconds:d} s", seconds=2.5) == "hat 2,5 s gedauert"
 
@@ -289,4 +290,4 @@ def test_of_two_templates_with_as_many_words_the_one_that_opens_the_text_is_take
 
 
 def test_a_named_template_is_found_whatever_kinds_the_caller_leaves_out() -> None:
-    assert GERMAN.say("{name} does not answer: {why}", name="Bath", why="since") == "Bath antwortet nicht: seit"
+    assert GERMAN.say("{name} does not answer: {why}", name="Bath", why="seit") == "Bath antwortet nicht: seit"

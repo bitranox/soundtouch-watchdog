@@ -232,13 +232,13 @@ def _summary_row(speaker: SpeakerReport, report: WifiReport) -> str:
             f"<tr><td>{_mark(HourState.NO_SAMPLES)}&nbsp; <strong>{escape(speaker.name)}</strong></td>"
             f"<td align=right>{since}</td></tr>"
         )
-    told = [("", day.time.lost, "{minutes:n} min lost")]
-    told.append((_mark(HourState.SILENT) + " ", day.time.silent, "{minutes:n} min no answer"))
-    told.append((_mark(HourState.OFF_WIFI) + " ", day.time.off_wifi, "{minutes:n} min not on Wi-Fi"))
+    told = [("", day.time.lost, "{minutes} min lost")]
+    told.append((_mark(HourState.SILENT) + " ", day.time.silent, "{minutes} min no answer"))
+    told.append((_mark(HourState.OFF_WIFI) + " ", day.time.off_wifi, "{minutes} min not on Wi-Fi"))
     if day.samples and day.unknown_for_long:
-        told.append(("", day.time.no_login, "{minutes:n} min no login"))
-        told.append(("", day.time.check_failed, "{minutes:n} min check failed"))
-        told.append(("", day.time.missing, "{minutes:n} min no samples"))
+        told.append(("", day.time.no_login, "{minutes} min no login"))
+        told.append(("", day.time.check_failed, "{minutes} min check failed"))
+        told.append(("", day.time.missing, "{minutes} min no samples"))
     figures = "".join(
         f", {mark}<strong>{say(what, minutes=whole_minutes(seconds))}</strong>"
         for mark, seconds, what in told
@@ -372,7 +372,7 @@ def _day_figures(speaker: SpeakerReport, report: WifiReport) -> str:
 def _day_and_window(day_s: int, window_s: int, report: WifiReport) -> str:
     # The day by name: a report sent after midnight but before its time of day is not about yesterday.
     return report.words.say(
-        "{minutes:n} min on {day}, {all:n} min in {days}.",
+        "{minutes} min on {day}, {all} min in {days}.",
         minutes=whole_minutes(day_s),
         day=_short_day(report.day, report.words),
         all=whole_minutes(window_s),
@@ -475,14 +475,14 @@ def _share(seconds: int, report: WifiReport) -> str:
     percent = round(_WHOLE * seconds / total)
     if percent == _WHOLE and seconds < total:
         return report.words.say("over 99%")
-    return report.words.say("{percent:n}%", percent=percent) if percent else report.words.say("under 1%")
+    return report.words.say("{percent}%", percent=percent) if percent else report.words.say("under 1%")
 
 
 def _too_short(share: str, link: Link, speaker: SpeakerReport, report: WifiReport) -> str:
     # A radio that never led for a whole step of the lanes has no colour in them: its days say where.
     days = sum(any(share.link == link for share in day.links) for day in speaker.days)
     return report.words.say(
-        "{share}, on {some:n} of {days}, each time too short to draw",
+        "{share}, on {some} of {days}, each time too short to draw",
         share=share,
         some=days,
         days=report.words.count(len(speaker.days), "day"),
@@ -547,7 +547,7 @@ def _blind_before(speaker: SpeakerReport, words: Words) -> str:
         return ""
     named = ", ".join(
         words.say(
-            "{minutes:n} min on {day}",
+            "{minutes} min on {day}",
             minutes=whole_minutes(day.time.unknown),
             day=_short_day(day.window.day, words),
         )
@@ -564,7 +564,7 @@ def _day_events(day: DayRow, lines: Sequence[str], *, told: int, words: Words) -
     more = count - min(told, len(lines))
     counted = ""
     if more:
-        counted = f"<br>{_muted(words.say('+{more:n} more', more=more))}" if told else f": {words.count(more, 'event')}"
+        counted = f"<br>{_muted(words.say('+{more} more', more=more))}" if told else f": {words.count(more, 'event')}"
     return (
         f'<div style="margin:6px 0 0;font-size:14px;"><strong>{_long_day(day.window.day, words)}</strong>'
         f"{''.join(f'<br>{line}' for line in lines[:told])}{counted}</div>"
@@ -578,7 +578,7 @@ def _day_lines(day: DayRow, report: WifiReport, *, above: Mapping[HourState, str
     else:
         lines += [(change.ts, _change(change, report)) for change in day.changes]
     if day.off_wifi:
-        told = "answered, but not on Wi-Fi, {minutes:n} min in all"
+        told = "answered, but not on Wi-Fi, {minutes} min in all"
         what = report.words.say(told, minutes=whole_minutes(day.time.off_wifi))
         lines.append((day.off_wifi_ts, f"{_mark(HourState.OFF_WIFI)} {day.off_wifi_at}: {what}"))
     lines += [(failed.ts, _failure_line(failed, above=above, words=report.words)) for failed in day.failures]
@@ -601,8 +601,8 @@ def _spell(spell: Span, words: Words) -> str:
     say = words.say
     until = "" if spell.start == spell.end else f"{say(' to ')}{spell.end}"
     lost, silent = whole_minutes(spell.time.lost), whole_minutes(spell.time.silent)
-    what = [say("no Wi-Fi for {minutes:n} min", minutes=lost)] if spell.lost else []
-    what += [say("on Wi-Fi but no answer for {minutes:n} min", minutes=silent)] if spell.silent else []
+    what = [say("no Wi-Fi for {minutes} min", minutes=lost)] if spell.lost else []
+    what += [say("on Wi-Fi but no answer for {minutes} min", minutes=silent)] if spell.silent else []
     return f"{_mark(HourState.LOST if spell.lost else HourState.SILENT)} {spell.start}{until}: {', '.join(what)}"
 
 
@@ -624,7 +624,7 @@ def _many_changes(day: DayRow, report: WifiReport) -> str:
     say = report.words.say
     named = [_radio(share.link, report) for share in day.links[:_RADIOS_NAMED]]
     more = len(day.links) - len(named)
-    among = say(" and ").join([*named, *([say("{more:n} more", more=more)] if more else [])])
+    among = say(" and ").join([*named, *([say("{more} more", more=more)] if more else [])])
     when = f"{day.changes[0].at}{say(' to ')}{day.last_change_at}"
     told = say("{changes}, between {radios}", changes=report.words.count(day.change_count, "change"), radios=among)
     return f"{_mark(HourState.CHANGED)} {when}: {told}"

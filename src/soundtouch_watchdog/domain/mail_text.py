@@ -91,7 +91,7 @@ def _group_lines(group: AlertGroup, words: Words) -> list[str]:
 
 def _fault_line(fault: Fault, words: Words) -> str:
     if fault.streak > 1:
-        stood = words.say("{passes:n} passes since {since}", passes=fault.streak, since=fault.since)
+        stood = words.say("{passes} passes since {since}", passes=fault.streak, since=fault.since)
     else:
         stood = words.say("since {since}", since=fault.since)
     return f"{fault.name}: {fault.detail} ({stood})"
