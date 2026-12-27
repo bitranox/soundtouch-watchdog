@@ -954,8 +954,8 @@ Changing the setting drops the `unreachable` streaks kept under the other scope,
 a lasting outage starts a new streak under the new scope and alerts again once it reaches the
 threshold. `check` is not affected: it reports every unreachable speaker on its own.
 
-A speaker whose `wifi-link` alert stands raises no `unreachable` alert of its own, and the site's
-one does not name it: see "The Wi-Fi link alert".
+While a speaker's `wifi-link` alert stands and its link is still bad, its `unreachable` alert waits,
+and it does not count towards the site's one: see "The Wi-Fi link alert".
 
 ---
 
@@ -1613,11 +1613,14 @@ exclude = ["Speaker 2"]
 
 While `enabled` is true, every pass reads the last hour of each Wi-Fi speaker's samples. A speaker
 that lost more than `[watchdog.thresholds] wifi_link` minutes of it (20 by default, 1..59) is a
-`wifi-link` finding: `27 of 58 Wi-Fi checks failed in the last hour (access point 5f@5300)`. A minute
-is lost when the speaker did not take the connection, or took it and then fell silent. A minute whose
-ssh login was refused, or whose check failed for another reason, tells nothing about the link and
-counts neither way. Both settings are minutes at every `sample_interval_s`: at 300 seconds, five lost
-samples are 25 minutes.
+`wifi-link` finding: `27 of 58 Wi-Fi checks failed in the last hour (access point 5f@5300)`. A
+minute is lost when ssh could not get in: the speaker did not take the connection, or took it and
+then fell silent before the login. Its answers on port 8090 do not count here. A minute whose ssh
+login was refused, or whose check failed for another reason, tells nothing about the link and counts
+neither way. Both settings are minutes at every `sample_interval_s`: at 300 seconds, five lost
+samples are 25 minutes. One lost sample alone is never enough, so at `sample_interval_s = 1800` both
+samples of the hour must be lost, and at `3600`, with one sample an hour, this alert never comes.
+`check` does not judge it either; `wifi report` shows the dropouts.
 
 The alert is held for `confirm_hold_s` and repeated after `cooldown_s` like any other. It is over once
 the samples of the last `link_back_minutes` minutes all got in, or once the hour could not have
@@ -1627,15 +1630,23 @@ samples that cannot be read are a warning in the log, once an hour. Switching sa
 excluding the speaker, drops its alert without a message.
 
 **It holds the same speaker's `unreachable` alert back.** A speaker with a bad link also fails to
-answer passes, and one fault should be one alert, so while the `wifi-link` alert stands, that
-speaker's `unreachable` alert waits. That holds for a speaker that is off or without power too: it
-stays a `wifi-link` alert, repeated after `cooldown_s`, for as long as its checks fail. With
-`unreachable_scope = "site"` the site's alert names only the other speakers, and waits when there
-are none. When the link is good again and the speaker still does not answer, its `unreachable` alert
-goes out at the next pass. It does not wait:
+answer passes, and one fault should be one alert. So while the `wifi-link` alert stands and each pass
+still finds the link bad, that speaker's `unreachable` alert waits. That holds for a speaker that is off
+or without power too: it stays a `wifi-link` alert, repeated after `cooldown_s`, for as long as its
+checks fail. Once the link is good again and the speaker still does not answer, its `unreachable` alert
+goes out at the next pass, if it has reached `thresholds.unreachable` by then and is not inside its
+`cooldown_s`.
+
+With `unreachable_scope = "site"` such a speaker does not count towards the site's one alert at all: the
+alert counts its passes from, and names, only the other speakers. When the link is good again, a speaker
+that still does not answer starts to count then. A site alert that was sent, or was owed, before the
+link alert stays open until every speaker answers.
+
+The `unreachable` alert does not wait:
 
 - when it was already owed before the link alert (one that was sent before is only not repeated);
-- when no sample of the last hour says anything about the speaker's link any more;
+- when the pass cannot say that the link is bad: the samples cannot be read, or too few of the last hour
+  are there. The `wifi-link` alert then stays open as well;
 - when some notifier is sent `unreachable` alerts but not `wifi-link` ones (`muted_kinds`): it would
   hear of neither, so nothing is held back for any notifier, and the log says so once.
 

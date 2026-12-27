@@ -85,7 +85,7 @@ CONFIG.md, "Repair: a wedged speaker (POWER)". Every repair starts as a dry run.
 
 ### What it checks
 
-There are 17 kinds of finding. Two of them are reported but never alert.
+There are 18 kinds of finding. Two of them are reported but never alert.
 
 | Finding                   | What it means                                                                                      | Alerts | What you do                                                                 |
 |---------------------------|----------------------------------------------------------------------------------------------------|--------|-----------------------------------------------------------------------------|
@@ -94,6 +94,7 @@ There are 17 kinds of finding. Two of them are reported but never alert.
 | `disagrees`               | the service's copy and the speaker hold different stations on a button                             | yes    | settle each button in the player: "Keep ours" or "Take the speaker's"       |
 | `wedged`                  | the speaker answers but will not play (stuck in setup)                                             | yes    | press POWER on the speaker once, or switch on the wedge repair              |
 | `unreachable`             | the speaker did not answer, or its radio source is not ready (alerts after 18 passes, three hours) | yes    | check its power and network                                                 |
+| `wifi-link`               | more than 20 minutes of the last hour were lost on the speaker's Wi-Fi (needs Wi-Fi sampling)      | yes    | check its power, its access point and the distance, or use the cable        |
 | `fell-off`                | a speaker points at Bose again, its account is lost or changed, or the service no longer lists it  | yes    | re-run the soundtouch-decloud migration step the alert names                |
 | `clock-reset`             | the speaker's clock is far off (it resets to 2015 after a power cut; HTTPS stations then fail)     | yes    | switch on the clock repair, or set it with soundtouch-decloud's clock step  |
 | `station-dead`            | a preset's stream is gone, returns a web page, or is not audio (checked daily)                     | yes    | find the station's current stream (soundtouch-decloud `validate`)           |

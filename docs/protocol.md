@@ -334,7 +334,7 @@ decide it again. Both answer with what holds then:
 | `unregistered`            | the speaker reports no account; expected on some models                                                 |
 | `wedged`                  | the speaker answers and will not play                                                                   |
 | `unreachable`             | the speaker does not answer, or its radio source is not ready                                           |
-| `wifi_link`               | too much of the speaker's last hour was without Wi-Fi; only with Wi-Fi sampling on                      |
+| `wifi_link`               | too much of the speaker's last hour was lost on its Wi-Fi; only with Wi-Fi sampling                     |
 | `fell_off`                | the speaker points at Bose again, its account is lost or another one, or the service no longer lists it |
 | `clock_reset`             | the speaker's clock is far off                                                                          |
 | `station_dead`            | a station's stream is gone or is not audio                                                              |
@@ -349,18 +349,20 @@ decide it again. Both answer with what holds then:
 
 `unreachable` is one fault for each speaker. With `[watchdog.alerts] unreachable_scope = "site"` it is
 one fault for all of them, as soon as one speaker is affected: its `subject` is `site`, and its
-`detail` begins with the names of those speakers.
+`detail` begins with the names of those speakers. A speaker whose `wifi_link` alert puts its
+`unreachable` one off is not counted there. A fault that was reported or owed before stays, with the
+names it had.
 
 ### Alerts
 
-| Word          | Meaning                                                                                         |
-|---------------|-------------------------------------------------------------------------------------------------|
-| `reported`    | the owner was told                                                                              |
-| `owed`        | the owner is to be told, and no notifier has taken it yet                                       |
-| `confirming`  | a second look comes first                                                                       |
-| `watched`     | not seen often enough yet, too soon after its last alert, or put off for a reported `wifi_link` |
-| `not_sent`    | no notifier is sent this kind: the owner is not told                                            |
-| `information` | worth showing; it never alerts                                                                  |
+| Word          | Meaning                                                                                     |
+|---------------|---------------------------------------------------------------------------------------------|
+| `reported`    | the owner was told                                                                          |
+| `owed`        | the owner is to be told, and no notifier has taken it yet                                   |
+| `confirming`  | a second look comes first                                                                   |
+| `watched`     | not seen often enough yet, too soon after its last alert, or put off by a `wifi_link` alert |
+| `not_sent`    | no notifier is sent this kind: the owner is not told                                        |
+| `information` | worth showing; it never alerts                                                              |
 
 ### Speakers
 

@@ -109,6 +109,7 @@ graph LR
     LOOP --> SMP["Wi-Fi sampler thread"]
     SSH -->|iw link and station dump| SMP
     DB --> SMP
+    DB -->|last hour| PASS
     SMP --> DB
     LOOP -->|a snapshot after each pass| API["status socket"]
     DB --> API
@@ -236,8 +237,8 @@ graph LR
 - **Decision:** a bad Wi-Fi link is judged from the last hour of stored samples, in minutes, not from a
   streak of passes, and its alert holds the same speaker's `unreachable` one back. **Why:** a link that drops
   every few minutes answers some passes and so never makes a streak, and one fault should be one alert.
-  **Trade-off:** the hold needs three ways out (samples that stop, an alert already owed, a notifier that
-  mutes `wifi-link`), or a dead speaker could go untold.
+  **Trade-off:** the hold needs three ways out (a pass that cannot find the link bad, an alert already owed,
+  a notifier that mutes `wifi-link`), or a dead speaker could go untold.
 - **Decision:** other programs ask the running `serve` over a Unix socket, one line of JSON each way,
   and import nothing of the watchdog. **Why:** a caller needs no right to the watchdog's
   files, nor its version or dependencies, and the socket's mode says who may ask. **Trade-off:** a
