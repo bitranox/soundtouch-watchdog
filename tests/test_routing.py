@@ -51,6 +51,8 @@ _MESSAGE = Message(subject="s", body="b", urgent=True)
 ALL_ON = NotifierSwitches()
 NO_ALERTS = NotifierSwitches(parts=frozenset(MessagePart) - {MessagePart.ALERTS})
 NO_RECOVERIES = NotifierSwitches(parts=frozenset(MessagePart) - {MessagePart.RECOVERIES})
+NO_REPAIRS = NotifierSwitches(parts=frozenset(MessagePart) - {MessagePart.REPAIRS})
+SHORT_MUTED = NotifierSwitches(muted_kinds=frozenset({FindingKind.SHORT}))
 UNREACHABLE_MUTED = NotifierSwitches(muted_kinds=frozenset({FindingKind.UNREACHABLE}))
 
 
@@ -118,6 +120,23 @@ def test_a_kind_no_notifier_carries_is_unrouted() -> None:
 def test_a_kind_one_notifier_carries_is_routed() -> None:
     routing = MessageRouting(by_notifier={"email": UNREACHABLE_MUTED, "ntfy": ALL_ON})
     assert routing.unrouted_kinds() == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("by_notifier", "unheard"),
+    [
+        ({"email": ALL_ON}, ()),
+        ({"email": NO_ALERTS, "ntfy": NO_REPAIRS}, (K.WEDGED, K.SHORT)),
+        ({"email": SHORT_MUTED}, (K.SHORT,)),
+        ({"email": SHORT_MUTED, "ntfy": ALL_ON}, ()),
+        ({}, (K.WEDGED, K.SHORT)),
+    ],
+    ids=["heard", "alert-and-report-apart", "one-kind-muted", "muted-for-one-notifier", "no-notifier"],
+)
+def test_a_repair_is_heard_of_where_one_notifier_carries_its_alert_and_its_report(
+    by_notifier: dict[str, NotifierSwitches], unheard: tuple[FindingKind, ...]
+) -> None:
+    assert MessageRouting(by_notifier=by_notifier).unheard_repairs((K.WEDGED, K.SHORT)) == unheard
 
 
 def test_an_empty_routing_routes_nothing_away() -> None:
@@ -372,7 +391,6 @@ _ACCOUNT_REPORTS = owed_account_reports(
 )
 _REPORTS = RepairReports(clock=_CLOCK_REPORTS, account=_ACCOUNT_REPORTS)
 _ACCOUNT_REPAIR = AccountRepairKey(ACCOUNT_A, T0)
-NO_REPAIRS = NotifierSwitches(parts=frozenset(MessagePart) - {MessagePart.REPAIRS})
 
 
 def test_a_notifier_that_carries_repairs_is_sent_each_report_after_its_digest() -> None:

@@ -12,12 +12,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ...application.live_status import shown_name
+from ...application.wifi_set import HourlyCap
 from ...application.wifi_view import HistoryBusyError, UnknownSpeakerError
 from ...domain.errors import StoreFault, WifiStoreError
 from ...domain.text import describe_exception, without_url_secrets
 from ..wifi_words import WIFI_STATE_WORDS
 from . import protocol as wire
-from .protocol import Command, ErrorCode, RefusedError, word
+from .protocol import ErrorCode, RefusedError, word
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -52,7 +53,7 @@ class Answers:
     settings: SettingsAnswers
     clock: Clock
     version: str
-    _broken: dict[Command, str] = field(default_factory=dict[Command, str], init=False, repr=False)
+    _warned: HourlyCap = field(default_factory=HourlyCap, init=False, repr=False)
 
     def answer(self, line: bytes) -> bytes:
         """The answer to one line; an error is one too, and nothing raises."""
@@ -64,18 +65,17 @@ class Answers:
     def _answered(self, request: wire.Request) -> bytes:
         command = request.command
         try:
-            answer = wire.encoded_answer(command, self._data(request), now=self.clock.now())
+            return wire.encoded_answer(command, self._data(request), now=self.clock.now())
         except RefusedError:
             raise
         except Exception as error:
+            if isinstance(error, WifiStoreError) and error.fault is StoreFault.BUSY:
+                raise RefusedError(ErrorCode.BUSY, "the sample database is locked") from error
             # A caller must get an answer whatever broke.
             reason = without_url_secrets(describe_exception(error))
-        else:
-            self._broken.pop(command, None)
-            return answer
-        # A page asks every few seconds: the log says it once, until it changes or is over.
-        if self._broken.get(command) != reason:
-            self._broken[command] = reason
+        # A page asks every few seconds, for a sound speaker and a damaged one in turn: an answer that
+        # works must not make the log say the other's fault again.
+        if self._warned.first_this_hour(f"{command.value}: {reason}", self.clock.now()):
             _log.warning("Status socket: cannot answer %s: %s", command.value, reason)
         raise RefusedError(ErrorCode.INTERNAL_ERROR, "the watchdog could not answer; its log says why")
 
@@ -102,11 +102,7 @@ class Answers:
     def _wifi_now(self) -> wire.WifiNowWire:
         if self.wifi is None:
             return wire.WifiNowWire(sampling=False, interval_s=None, limits_dbm=None, speakers=())
-        try:
-            now = self.wifi.now()
-        except WifiStoreError as error:
-            raise _busy_or(error) from error
-        config = self.wifi.config
+        now, config = self.wifi.now(), self.wifi.config
         return wire.WifiNowWire(
             sampling=True,
             interval_s=config.interval_s,
@@ -123,8 +119,6 @@ class Answers:
             raise RefusedError(ErrorCode.BAD_VALUE, "no samples of this speaker", field="device_id") from None
         except HistoryBusyError as error:
             raise RefusedError(ErrorCode.BUSY, "another history is being read") from error
-        except WifiStoreError as error:
-            raise _busy_or(error) from error
         history, limits, names = told.history, self.wifi.config.limits, told.access_points
         return wire.HistoryWire(
             device_id=told.device_id,
@@ -152,10 +146,6 @@ class Answers:
             first_access_point=_access_point_or_none(history.first_link, names),
             access_point=_access_point_or_none(history.link, names),
         )
-
-
-def _busy_or(error: WifiStoreError) -> Exception:
-    return RefusedError(ErrorCode.BUSY, "the sample database is locked") if error.fault is StoreFault.BUSY else error
 
 
 def _failing(failing: FailingPasses) -> wire.FailingWire | None:

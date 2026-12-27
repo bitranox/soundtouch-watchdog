@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from api_world import NOW, SPEAKER_B, STATUS, Board, answers, samples
+from api_world import NOW, SPEAKER_B, STATUS, Board, Clock, answers, samples
 from wifi_samples import ATTIC_5, HALL_2, HALL_5, SPEAKER, StoredSamples, lost, reading
 
 from soundtouch_watchdog.adapters.api.protocol import ANSWER_LIMIT, REQUEST_LIMIT, word
@@ -314,7 +314,35 @@ def test_a_locked_database_is_busy_and_a_damaged_one_an_internal_error(caplog: p
         assert _ask(world, {"command": "wifi_now"})["ok"] is True
         damaged.refuses = WifiStoreError("malformed disk image", fault=StoreFault.DAMAGED)
         assert _code(world, {"command": "wifi_now"}) == ("internal_error", None)
-        assert len(caplog.messages) == 2  # it was over in between
+        assert len(caplog.messages) == 1  # over in between or not, once an hour is enough
+
+
+def test_a_fault_is_logged_again_in_the_next_hour_and_another_one_at_once(caplog: pytest.LogCaptureFixture) -> None:
+    clock = Clock()
+    damaged = StoredSamples(refuses=WifiStoreError("malformed disk image", fault=StoreFault.DAMAGED))
+    world = answers(stored=damaged, clock=clock)
+    _ask(world, {"command": "wifi_now"})
+    damaged.refuses = OSError("the disk is gone")
+    _ask(world, {"command": "wifi_now"})
+    assert ["malformed" in each for each in caplog.messages] == [True, False]
+    clock.at += 3600
+    _ask(world, {"command": "wifi_now"})
+    assert len(caplog.messages) == 3
+
+
+def test_asking_for_a_damaged_and_a_sound_speaker_in_turn_logs_the_damage_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A page draws every speaker, so the answer that works must not make the log forget the one that does not."""
+    stored = samples()
+    world = answers(stored=stored)
+    refusal = WifiStoreError("a stored sample holds no valid ts", fault=StoreFault.DAMAGED)
+    for _ in range(20):
+        stored.refuses = refusal
+        assert _code(world, HISTORY) == ("internal_error", None)
+        stored.refuses = None
+        assert _ask(world, HISTORY)["ok"] is True
+    assert len(caplog.messages) == 1
 
 
 def test_a_url_in_the_logged_reason_is_cut_to_its_host(caplog: pytest.LogCaptureFixture) -> None:

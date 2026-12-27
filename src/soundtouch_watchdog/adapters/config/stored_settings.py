@@ -15,7 +15,7 @@ from soundtouch_watchdog.application.settings_feed import RunSettings
 from soundtouch_watchdog.domain.account_repair import latch_words
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, SettingValue, checked_value
 from soundtouch_watchdog.domain.findings import FindingKind
-from soundtouch_watchdog.domain.message_part import MessageLevel, MessagePart
+from soundtouch_watchdog.domain.message_part import MessageLevel
 from soundtouch_watchdog.domain.spoken import Language
 
 from .watchdog import message_routing, serve_config, wifi_report_config
@@ -34,6 +34,7 @@ __all__ = [
     "pausing_changes",
     "run_settings",
     "unheard_repairs",
+    "value_at",
     "with_changes",
 ]
 
@@ -117,13 +118,17 @@ def _paused(settings: WatchdogSettings, *, notifiers: Collection[str]) -> tuple[
     return tuple(sorted(paused))
 
 
-def run_settings(live: LiveSettings, *, notifiers: Collection[str]) -> RunSettings:
-    """What ``serve``'s loop takes from ``live``.
+def run_settings(
+    settings: WatchdogSettings, changes: Mapping[str, SettingValue], *, notifiers: Collection[str]
+) -> RunSettings:
+    """What ``serve``'s loop takes from the files' settings and the stored changes.
 
     Args:
-        live: The configuration with the stored changes.
+        settings: The settings the files give.
+        changes: The stored values by id.
         notifiers: The names of the configured notifiers.
     """
+    live = live_settings(settings, changes, notifiers=notifiers)
     config = serve_config(live.settings, notifiers=notifiers)
     # From live.settings alone the latch would not name a repair it holds while that repair is paused.
     passes = replace(config.passes, latch_words=latch_words(live.configured_repairs))
@@ -135,10 +140,9 @@ def run_settings(live: LiveSettings, *, notifiers: Collection[str]) -> RunSettin
 
 
 def unheard_repairs(settings: WatchdogSettings, *, notifiers: Collection[str]) -> tuple[FindingKind, ...]:
-    """The kinds repair is on for and no one notifier carries both the alert and the repair reports of.
+    """The kinds repair is on for that nobody would hear of (:meth:`~.routing.MessageRouting.unheard_repairs`).
 
-    Such a repair runs only after its alert went out, and what a repair that failed did is told by
-    its report, so whoever gets the alert must get the reports too. The clock repair needs neither.
+    The clock repair is never one of them: it waits for no alert.
 
     Args:
         settings: The settings to judge.
@@ -150,12 +154,8 @@ def unheard_repairs(settings: WatchdogSettings, *, notifiers: Collection[str]) -
         FindingKind.SHORT: repair.repairs_shorts,
         FindingKind.WEDGED: repair.repairs_wedges,
     }
-    switches = tuple(message_routing(settings, notifiers=notifiers).by_notifier.values())
-    return tuple(
-        kind
-        for kind, on in switched_on.items()
-        if on and not any(each.carries_alert(kind) and each.carries(MessagePart.REPAIRS) for each in switches)
-    )
+    routing = message_routing(settings, notifiers=notifiers)
+    return routing.unheard_repairs(kind for kind, on in switched_on.items() if on)
 
 
 def pausing_changes(
@@ -189,11 +189,22 @@ def pausing_changes(
     return tuple(sorted(behind))
 
 
-def _value(settings: WatchdogSettings, setting_id: str) -> SettingValue:
+def value_at(settings: WatchdogSettings, setting_id: str) -> object:
+    """What ``settings`` holds at a dotted id.
+
+    Examples:
+        >>> from .watchdog import WatchdogSettings
+        >>> value_at(WatchdogSettings(), "wifi.report_at")
+        '07:00'
+    """
     found: object = settings
     for key in setting_id.split("."):
         found = getattr(found, key)
-    checked = checked_value(setting_id, found)
+    return found
+
+
+def _value(settings: WatchdogSettings, setting_id: str) -> SettingValue:
+    checked = checked_value(setting_id, value_at(settings, setting_id))
     # An enum member equals its word but prints and serialises by its own rules.
     return checked if isinstance(checked, tuple) else str(checked)
 

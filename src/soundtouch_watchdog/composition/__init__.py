@@ -29,7 +29,7 @@ from ..adapters.config.display import display_config
 # Configuration services
 from ..adapters.config.loader import get_config, get_default_config_path
 from ..adapters.config.shown_settings import settings_desk
-from ..adapters.config.stored_settings import live_settings, run_settings
+from ..adapters.config.stored_settings import run_settings
 from ..adapters.config.watchdog import (
     NameLookupUnavailableError,
     load_watchdog_settings,
@@ -515,9 +515,7 @@ def status_listener_for(
             access_points=wifi.access_points,
         )
         looked_up = host.names if wifi.access_point_dns else None
-        view = WifiView(
-            config, open_samples=lambda: WatchdogDb.open(db_path, read_only=True), names=looked_up, clock=clock
-        )
+        view = WifiView(config, open_samples=_sample_opener(db_path), names=looked_up, clock=clock)
     answers = Answers(
         view=lambda: served.board.view,
         wifi=view,
@@ -648,7 +646,7 @@ def serve_loop_builder(
         listener = made.status_listener(settings, served=served, clock=clock)
         feed = SettingsFeed(
             SettingsFile(store.path, clock=clock),
-            lambda changes: run_settings(live_settings(settings, changes, notifiers=names), notifiers=names),
+            lambda changes: run_settings(settings, changes, notifiers=names),
         )
         ports = ServePorts(
             open_site=lambda: open_site(settings),

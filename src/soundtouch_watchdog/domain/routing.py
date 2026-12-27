@@ -254,6 +254,18 @@ class MessageRouting:
         switches = self.by_notifier.values()
         return frozenset(k for k in FindingKind if k.alerts and not any(s.carries_alert(k) for s in switches))
 
+    def unheard_repairs(self, kinds: Iterable[FindingKind]) -> tuple[FindingKind, ...]:
+        """Those of ``kinds`` no one notifier carries both the alert and the repair reports of.
+
+        Such a repair runs only after its alert went out, and what a repair that failed did is told
+        by its report, so whoever gets the alert must get the reports too.
+
+        Args:
+            kinds: The kinds that are repaired after an alert.
+        """
+        heard = tuple(each for each in self.by_notifier.values() if each.carries(MessagePart.REPAIRS))
+        return tuple(kind for kind in kinds if not any(each.carries_alert(kind) for each in heard))
+
     def deaf_to_links(self) -> tuple[str, ...]:
         """The notifiers that carry ``unreachable`` alerts but no ``wifi-link`` ones, in configuration order.
 

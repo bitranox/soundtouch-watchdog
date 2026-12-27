@@ -12,7 +12,7 @@ from pydantic import SecretStr
 
 from soundtouch_watchdog.application.change_settings import FixedSetting, FixedType, SettingsDesk
 
-from .stored_settings import configured_values
+from .stored_settings import configured_values, value_at
 from .watchdog import WatchdogSettings
 
 if TYPE_CHECKING:
@@ -82,9 +82,7 @@ def settings_desk(settings: WatchdogSettings, *, store: SettingsStore) -> Settin
 
 
 def _shown(settings: WatchdogSettings, setting_id: str) -> FixedValue:
-    found: object = settings
-    for key in setting_id.split("."):
-        found = getattr(found, key)
+    found = value_at(settings, setting_id)
     if isinstance(found, SecretStr):
         return bool(found.get_secret_value())
     if isinstance(found, tuple):
