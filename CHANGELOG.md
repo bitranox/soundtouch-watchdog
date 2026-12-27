@@ -6,6 +6,33 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fixed
+- **An ssh that fails on the watchdog's own host is no longer counted as a Wi-Fi dropout.** Without a passwd entry
+  for the service's user, or with an ssh configuration ssh refuses, every check read as a dropout and could
+  raise `wifi-link` alerts for healthy speakers. It is a failed check now.
+- `settings list`, `settings set` and `settings reset` work while the resolver cannot answer for the name in
+  `repair.speaker_service_url`. They ended with exit code 75, although they never contact that host.
+- A speaker you removed and accepted no longer raises a new `wifi-link` alert while AfterTouch is down.
+- A speaker that AfterTouch lists only by its address and that does not answer is one `unreachable` alert instead
+  of two, and its `wifi-link` alert holds that one back.
+- A status socket that could not be opened at the start is tried again after every pass, so it opens without a
+  restart once nothing is in its way. The log warns once for each reason in a row and says when it opened.
+- While another process holds the state lock, a pass that takes up a changed setting waits for it once instead of
+  twice before it is reported as failed, and a stop ends that wait. What the setting alters in the state is
+  recorded by a later pass instead of never.
+- The status socket logs the same fault of a command at most once an hour. A page that asked for a damaged and a
+  sound speaker in turn wrote a warning at every round.
+- A damaged text in the samples database is reported as damage with the column's name, without printing the text.
+  A damaged radio address is not shown as an access point.
+- When the look-up of access point names could not start, the next question tries again instead of showing the
+  radio address for up to an hour.
+
+### Changed
+- The foot of a mail also says that `soundtouch-watchdog settings list` shows levels changed without a file, and
+  that they win over the file.
+- The manuals and the skill say that Wi-Fi sampling needs ssh, which the Docker Compose image does not have, and
+  name the limits and exit codes of `wifi report`.
+
 ## [0.12.0] - 2026-12-27
 
 ### Added
