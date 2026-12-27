@@ -1,7 +1,7 @@
 """One finished message in the owner's language: its subject, every sentence in it, and its plain text.
 
-What the watchdog wrote is said in the language; what names a thing is not: a speaker, the site, an
-account's ending, a device id. A name that equals one of the watchdog's own words ("Site", "started")
+What the watchdog wrote is said in the language; what names a thing is not: a speaker, a station, the
+site, an account's ending, a device id. A name that equals one of the watchdog's own words ("Site", "started")
 would otherwise be changed, so each field is listed here as one or the other, never looked for.
 """
 
@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from .account_report import PRESET_ANSWERS
+from .findings import FindingKind
 from .mail_document import (
     AlertGroup,
     Alerts,
@@ -163,9 +165,10 @@ class _Teller:
         )
 
     def _name(self, record: Fault | Recovery) -> str:
-        # What is no speaker is named by the watchdog itself, such as the service or a notifier, or it
-        # is a station's own name or address.
-        return record.name if record.names_a_speaker else self.names(record.name)
+        # A speaker and a station have names of their own; what else there is, such as the service or a
+        # notifier, the watchdog named itself.
+        given = record.names_a_speaker or record.kind is FindingKind.STATION_DEAD
+        return record.name if given else self.names(record.name)
 
     def _fault(self, fault: Fault) -> Fault:
         return replace(
@@ -201,4 +204,8 @@ class _Teller:
         )
 
     def _presets(self, speaker: SpeakerPresets) -> SpeakerPresets:
-        return replace(speaker, before=self.names(speaker.before), after=self.names(speaker.after))
+        return replace(speaker, before=self._buttons(speaker.before), after=self._buttons(speaker.after))
+
+    def _buttons(self, english: str) -> str:
+        # A list of buttons names stations; only what stands in its place is the watchdog's.
+        return self.text(english) if english in PRESET_ANSWERS else english

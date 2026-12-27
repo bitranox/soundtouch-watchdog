@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from .repair_types import Refusal
 
 __all__ = [
+    "PRESET_ANSWERS",
     "SPREAD_BY_HAND",
     "STANDING_REFUSALS",
     "AccountRepairKey",
@@ -81,6 +82,15 @@ _MOVED = "A speaker moved to another account or reset within the hour after the 
 #: What a person reads beside a spread, in the report and in ``self-check``: their own preset edit in
 #: the window reads as a spread too.
 SPREAD_BY_HAND = f"If you changed a preset yourself in the window, reset with {_RESET}."
+
+# What stands where a speaker's buttons would be listed. Only an interrupted repair keeps no presets
+# from before: the record of how it ended, which holds them, was never written.
+_NOT_KEPT: Final = "not kept, the repair was interrupted"
+_NOT_JUDGED: Final = "not judged"
+_UNCHANGED: Final = "unchanged"
+_NO_BUTTONS: Final = "no buttons"
+#: The answers a report gives in place of a list of buttons: the watchdog's words, not stations.
+PRESET_ANSWERS: Final = frozenset({_NOT_KEPT, _NOT_JUDGED, _UNCHANGED, _NO_BUTTONS})
 
 
 def spread_hint(latch: RepairLatch) -> str | None:
@@ -406,22 +416,20 @@ def _hint(record: AccountRepairRecord) -> str | None:
 def _before(record: AccountRepairRecord, device_id: str) -> str:
     presets = record.before.get(device_id)
     if presets is None:
-        # Only an interrupted repair names a speaker it kept no presets for: the record of how it
-        # ended, which holds them, was never written.
-        return "not kept, the repair was interrupted"
+        return _NOT_KEPT
     return _buttons(presets)
 
 
 def _after(record: AccountRepairRecord, device_id: str) -> str:
     presets = record.after.get(device_id)
     if presets is None:
-        return "not judged"
+        return _NOT_JUDGED
     if presets == record.before.get(device_id):
-        return "unchanged"
+        return _UNCHANGED
     return _buttons(presets)
 
 
 def _buttons(presets: tuple[Preset, ...]) -> str:
     if not presets:
-        return "no buttons"
+        return _NO_BUTTONS
     return clean_field(", ".join(f"{p.slot} {p.name}" for p in sorted(presets, key=lambda p: p.slot)))

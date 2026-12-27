@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from soundtouch_watchdog.adapters.languages import words_of
 from soundtouch_watchdog.adapters.memory.serve import SpyNotifier
 from soundtouch_watchdog.application.alert_trial import AlertTrial, run_alert_trial
 from soundtouch_watchdog.application.delivery import deliver_each
@@ -22,9 +23,12 @@ from soundtouch_watchdog.domain.mail_document import (
     Document,
     Fault,
     Note,
+    PresetRepair,
+    PresetRepairs,
     Recovery,
     Repair,
     Repairs,
+    SpeakerPresets,
     Summary,
     WatchdogNote,
 )
@@ -106,6 +110,54 @@ def test_what_is_no_speaker_is_named_in_the_language() -> None:
     assert cast("Alerts", block).groups[0].faults[0].name == "Meldeweg email"
 
 
+@pytest.mark.parametrize("station", ["Monday Night Jazz", "Channel 4", "Song of the day", "Site", "Rock and on Air"])
+def test_a_station_keeps_its_name(station: str) -> None:
+    fault = _fault(station, FindingKind.STATION_DEAD, subject="station:http://radio.example/live")
+    back = Recovery(subject=fault.subject, name=station, kind=fault.kind, at=None)
+    group = AlertGroup(label="Site", faults=(fault,), recoveries=(back,))
+    [block] = _document(spoken(_message(Alerts((group,))), words_of(Language.DE)).message).blocks
+    [told] = cast("Alerts", block).groups
+    assert (told.faults[0].name, told.recoveries[0].name) == (station, station)
+
+
+def _after_a_repair(before: str, after: str) -> SpeakerPresets:
+    report = PresetRepair(
+        account="...12",
+        result="held",
+        alerting=False,
+        dry_run=False,
+        sharing="",
+        written="nothing",
+        outcome="nothing was written",
+        speakers=(SpeakerPresets(name="Kitchen", before=before, after=after),),
+        hint=None,
+        next_repair="on the next pass",
+        latch="",
+    )
+    [block] = _document(spoken(_message(PresetRepairs((report,))), words_of(Language.DE)).message).blocks
+    return cast("PresetRepairs", block).reports[0].speakers[0]
+
+
+def test_a_list_of_buttons_keeps_every_station() -> None:
+    buttons = "1 Song of the day, 2 News: unknown, 3 Channel 4"
+    told = _after_a_repair(buttons, "1 unchanged; 2 alerts")
+    assert (told.before, told.after) == (buttons, "1 unchanged; 2 alerts")
+
+
+@pytest.mark.parametrize(
+    ("english", "german"),
+    [
+        ("no buttons", "keine Tasten"),
+        ("unchanged", "unverändert"),
+        ("not judged", "nicht beurteilt"),
+        ("not kept, the repair was interrupted", "nicht festgehalten, die Reparatur wurde unterbrochen"),
+    ],
+)
+def test_what_stands_in_place_of_a_list_of_buttons_is_said(english: str, german: str) -> None:
+    told = _after_a_repair(english, english)
+    assert (told.before, told.after) == (german, german)
+
+
 def test_what_a_repair_did_for_a_fault_is_said() -> None:
     fault = replace(_fault("Bath"), repair_note="started")
     [block] = _document(spoken(_message(Alerts((AlertGroup(label="Site", faults=(fault,)),))), GERMAN).message).blocks
@@ -160,7 +212,7 @@ def test_what_has_no_translation_stays_english_and_is_counted() -> None:
 
 #: Texts that name a thing, or that a renderer words; every other text of a document must be said.
 NAMES = {
-    "site", "subject", "name", "speaker", "account", "since", "at", "missing", "kind",
+    "site", "subject", "name", "speaker", "account", "since", "at", "missing", "kind", "before", "after",
 }  # fmt: skip
 
 

@@ -29,7 +29,7 @@ _PLACEHOLDER = re.compile(r"\{(\w+)(?::(\w))?\}")
 _HOURS = re.compile(r"[CDFNW]+|x+")
 #: The parts a footer names as the configuration spells them.
 _SETTING_NAMES = {name for part in MessagePart for name in part.value.split("_")}
-#: What the samples call their speakers, rooms and access points.
+#: What the samples call their speakers, stations, rooms and access points.
 _SAMPLE_NAMES = {
     "pi",
     "home",
@@ -37,10 +37,12 @@ _SAMPLE_NAMES = {
     "Bedroom",
     "Garage",
     "Hall",
+    "Jazz",
     "Kitchen",
     "Living",
     "Office",
     "Old",
+    "Radio",
     "room",
 } | {"big", "window", "by", "the", "second", "floor", "on", "hall", "ap", "speaker", "adapter"}
 _NOT_WORDS = _SETTING_NAMES | _SAMPLE_NAMES | {"watchdog", "messages", "email", "UTC", "dBm", "GHz"}
