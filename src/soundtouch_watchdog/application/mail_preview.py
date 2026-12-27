@@ -10,7 +10,8 @@ clock repairs (a dry run among them), preset repairs (one held, one spread and l
 watchdog's own notes, the first-pass summary, the note
 of what the floor held back and a Wi-Fi report. The site-wide unreachable alert (``unreachable_scope = "site"``) has a
 page of its own, since a site keeps it instead of one per speaker. The Wi-Fi report has three: a
-usual week, the worst week eight speakers can have, and one riding on alerts. Every sample
+usual week, the worst week eight speakers can have, and one riding on alerts. A preset repair that
+held with nothing latched, the ordinary one, has a page of its own too. Every sample
 carries a document, so every one becomes a page; one that does not is an error, never a page
 quietly left out. Nothing is read from or written to the state, and nothing is sent here.
 """
@@ -215,7 +216,8 @@ def sample_messages(context: PreviewContext) -> tuple[Sample, ...]:
         "corrupt-state": with_self_notes(None, notes=SelfNotes(corrupt=corrupt), site=site, tz=tz),
         "repairs": with_clock_reports(None, _repairs(now), site=site, tz=tz),
         "dry-run-repair": with_clock_reports(None, _dry_run_repairs(now), site=site, tz=tz),
-        "preset-repairs": with_account_reports(None, _preset_repairs(context), site=site, tz=tz),
+        "preset-repair": with_account_reports(None, _preset_repairs(context, latched=False), site=site, tz=tz),
+        "preset-repairs": with_account_reports(None, _preset_repairs(context, latched=True), site=site, tz=tz),
         "power-presses": with_wedge_reports(None, _power_presses(now), site=site, tz=tz),
         "site-unreachable": compose_digest(_site_unreachable(now), _context(context)),
         "held-back": with_held_note(None, _held_floor(now, site=site), site=site, interval_s=_FLOOR_INTERVAL_S, tz=tz),
@@ -272,7 +274,7 @@ def worst_case(context: PreviewContext) -> Message:
         digest, notes=SelfNotes(corrupt=corrupt, recovered=True, failed_in_a_row=4), site=context.site, tz=tz
     )
     repaired = with_clock_reports(noted, (*_repairs(now), *_dry_run_repairs(now)), site=context.site, tz=tz)
-    repaired = with_account_reports(repaired, _preset_repairs(context), site=context.site, tz=tz)
+    repaired = with_account_reports(repaired, _preset_repairs(context, latched=True), site=context.site, tz=tz)
     repaired = with_wedge_reports(repaired, _power_presses(now), site=context.site, tz=tz)
     repaired = with_wifi_report(repaired, _worst_wifi(context))
     message = with_held_note(
@@ -430,8 +432,8 @@ def _power_presses(now: int) -> tuple[WedgeReport, ...]:
     return owed_wedge_reports(repairs, names={device_id: name for device_id, name, _ in _SPEAKERS}, words=every)
 
 
-def _preset_repairs(context: PreviewContext) -> tuple[AccountReport, ...]:
-    # Account A's repair held; account B's spread to a speaker and latched preset repair off.
+def _preset_repairs(context: PreviewContext, *, latched: bool) -> tuple[AccountReport, ...]:
+    # Account A's repair held; with latched, account B's spread to a speaker and latched preset repair off.
     now = context.now
     slot = WrittenSlot(slot=1, station=StationKey.of_preset(_PRESET))
     lost = replace(_PRESET, slot=2, name="Jazz")
@@ -458,6 +460,9 @@ def _preset_repairs(context: PreviewContext) -> tuple[AccountReport, ...]:
         detail=f"{b_speakers[1]} no longer holds what it held before the write",
     )
     width = _ending_width(context)
+    if not latched:
+        repairs = AccountRepairs(records={_ACCOUNT_A: held}, views={}, latch=None)
+        return owed_account_reports(repairs, names=names, window_s=21_600, ending_chars=width)
     # The latch the judging pass sets for the spread, worded and shortened by the pass's own code.
     latch = judged_latch(_ACCOUNT_B, spread, names, now=now, ending_width=width)
     repairs = AccountRepairs(records={_ACCOUNT_A: held, _ACCOUNT_B: spread}, views={}, latch=latch)

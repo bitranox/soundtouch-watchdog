@@ -59,6 +59,7 @@ KINDS = [
     "corrupt-state",
     "repairs",
     "dry-run-repair",
+    "preset-repair",
     "preset-repairs",
     "power-presses",
     "site-unreachable",
