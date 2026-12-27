@@ -29,7 +29,7 @@ speaker = { one = "altavoz", other = "altavoces" }
 "unreachable" = "No responde (unreachable)"
 "fell-off" = "Fuera de la lista (fell-off)"
 "clock-reset" = "Reloj incorrecto (clock-reset)"
-"station-dead" = "La emisora no responde (station-dead)"
+"station-dead" = "La emisora no emite (station-dead)"
 "service-down" = "Servicio caído (service-down)"
 "device-entry-unreadable" = "Entrada de dispositivo ilegible (device-entry-unreadable)"
 "notifier-failing" = "Fallo en los avisos (notifier-failing)"
@@ -93,7 +93,7 @@ speaker = { one = "altavoz", other = "altavoces" }
 "playlist (HTTP {status})" = "solo una lista de reproducción (HTTP {status})"
 "hls (HTTP {status})" = "solo en HLS (HTTP {status})"
 "not-audio (HTTP {status})" = "no es audio (HTTP {status})"
-"dead (HTTP {status})" = "la emisora no responde (HTTP {status})"
+"dead (HTTP {status})" = "la emisora no emite (HTTP {status})"
 "held by {holders:l}" = "asignada en: {holders}"
 "{failures:n} deliveries in a row failed; last: {reason:f}" = "envíos fallidos seguidos: {failures}; el último: {reason}"
 "no longer in the service's device list" = "ya no está en la lista de dispositivos del servicio"
@@ -397,6 +397,8 @@ speaker = { one = "altavoz", other = "altavoces" }
 "{hours:n} h" = "{hours} h"
 "{minutes:n} min" = "{minutes} min"
 "{seconds:n} s" = "{seconds} s"
+
+# Attempts, and what a repair or a press found.
 "epoch {epoch} (not a date)" = "tiempo Unix {epoch} (no es una fecha)"
 "the last attempt {when:s}" = "el último intento {when}"
 "the {result:s} attempt is not reported yet" = "el último intento ({result}) aún no se ha comunicado"
@@ -450,7 +452,7 @@ speaker = { one = "altavoz", other = "altavoces" }
 "a regular pass {seconds:n} s after the press read the speaker {said:s}" = "en una ronda normal, {seconds} s después de la pulsación, el altavoz {said}"
 "the speaker answers with its radio source ready and not wedged" = "el altavoz responde, su fuente de radio está lista y ya no está colgado"
 "the speaker was not read well enough to judge within {seconds:n} s" = "en {seconds} s el altavoz no se pudo leer lo bastante bien para valorarlo"
-"the step needs {needed} s of the repair budget, {left} s are left" = "el paso necesita {needed} s del límite de tiempo, quedan {left} s"
+"the step needs {needed:d} s of the repair budget, {left:d} s are left" = "el paso necesita {needed} s del límite de tiempo, quedan {left} s"
 "read {number:n} before the press did not read wedged" = "la lectura {number} antes de la pulsación no lo mostró colgado"
 "both reads were wedged" = "las dos lecturas lo mostraron colgado"
 "a dry run sends no key" = "una simulación no envía ninguna pulsación"
@@ -542,6 +544,8 @@ speaker = { one = "altavoz", other = "altavoces" }
 # What an ntfy message that was too long ends with.
 "{lines:n} more line(s) not shown (ntfy size limit)" = "líneas no mostradas: {lines} (límite de tamaño de ntfy)"
 "cut to fit (ntfy size limit)" = "mensaje recortado (límite de tamaño de ntfy)"
+
+# What the Wi-Fi report says of one speaker's day.
 "link {before} -> {after}" = "conexión {before}, luego {after}"
 "answered while on no Wi-Fi, {minutes:n} minutes in all" = "respondió, pero fuera de la wifi, {minutes} minutos en total"
 "dropout, {lost:n} of {minutes:n} minutes lost" = "corte, {lost} de {minutes} minutos perdidos"
@@ -599,6 +603,7 @@ speaker = { one = "altavoz", other = "altavoces" }
 "{minutes:n} min on {day:t}, {all:n} min in {days}." = "{minutes} min el {day}, {all} min en {days}."
 "other channels" = "otros canales"
 "Other channels" = "Otros canales"
+"{band:d} GHz" = "{band} GHz"
 "channel {channel} ({band}, {name})" = "canal {channel} ({band}, {name})"
 "Channel {channel}" = "Canal {channel}"
 "access point {name}" = "punto de acceso {name}"

@@ -347,3 +347,11 @@ def test_of_two_templates_with_as_many_words_the_one_that_opens_the_text_is_take
 
 def test_a_named_template_is_found_whatever_kinds_the_caller_leaves_out() -> None:
     assert GERMAN.say("{name} does not answer: {why}", name="Bath", why="seit") == "Bath antwortet nicht: seit"
+
+
+def test_a_text_of_the_program_s_own_that_is_not_known_is_counted() -> None:
+    words = _german(**{"it is off": "es ist aus"}).for_one_message()
+
+    assert (words.own_text("it is off"), words.unsaid) == ("es ist aus", frozenset())
+    assert words.own_text("look at the plug") == "look at the plug"
+    assert words.unsaid == {"look at the plug"}

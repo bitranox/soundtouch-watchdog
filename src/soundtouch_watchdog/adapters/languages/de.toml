@@ -14,7 +14,7 @@ event = { one = "Vorfall", other = "Vorfälle" }
 message = { one = "Nachricht", other = "Nachrichten" }
 "more day" = { one = "weiterer Tag", other = "weitere Tage" }
 "more speaker" = { one = "weiterer Lautsprecher", other = "weitere Lautsprecher" }
-preset = { one = "Senderplatz", other = "Senderplätze" }
+preset = { one = "Taste", other = "Tasten" }
 repair = { one = "Reparatur", other = "Reparaturen" }
 speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 
@@ -29,7 +29,7 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "unreachable" = "Nicht erreichbar (unreachable)"
 "fell-off" = "Aus der Liste gefallen (fell-off)"
 "clock-reset" = "Uhr falsch (clock-reset)"
-"station-dead" = "Sender antwortet nicht (station-dead)"
+"station-dead" = "Sender ohne Ton (station-dead)"
 "service-down" = "Dienst ausgefallen (service-down)"
 "device-entry-unreadable" = "Geräteeintrag unlesbar (device-entry-unreadable)"
 "notifier-failing" = "Benachrichtigung gestört (notifier-failing)"
@@ -93,7 +93,7 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "playlist (HTTP {status})" = "nur eine Senderliste (HTTP {status})"
 "hls (HTTP {status})" = "nur als HLS (HTTP {status})"
 "not-audio (HTTP {status})" = "kein Ton (HTTP {status})"
-"dead (HTTP {status})" = "keine Antwort vom Sender (HTTP {status})"
+"dead (HTTP {status})" = "kein Ton vom Sender (HTTP {status})"
 "held by {holders:l}" = "belegt auf: {holders}"
 "{failures:n} deliveries in a row failed; last: {reason:f}" = "{failures} Zustellungen in Folge gescheitert; zuletzt: {reason}"
 "no longer in the service's device list" = "nicht mehr in der Geräteliste des Dienstes"
@@ -397,6 +397,8 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "{hours:n} h" = "{hours} h"
 "{minutes:n} min" = "{minutes} min"
 "{seconds:n} s" = "{seconds} s"
+
+# Attempts, and what a repair or a press found.
 "epoch {epoch} (not a date)" = "Epoche {epoch} (kein Datum)"
 "the last attempt {when:s}" = "der letzte Versuch {when}"
 "the {result:s} attempt is not reported yet" = "der Versuch ({result}) ist noch nicht gemeldet"
@@ -450,7 +452,7 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "a regular pass {seconds:n} s after the press read the speaker {said:s}" = "ein normaler Durchgang {seconds} s nach dem Druck ergab: der Lautsprecher {said}"
 "the speaker answers with its radio source ready and not wedged" = "der Lautsprecher antwortet, seine Radioquelle ist bereit, und er hängt nicht mehr fest"
 "the speaker was not read well enough to judge within {seconds:n} s" = "der Lautsprecher war binnen {seconds} s nicht gut genug lesbar für ein Urteil"
-"the step needs {needed} s of the repair budget, {left} s are left" = "der Schritt braucht {needed} s der Zeitgrenze, {left} s sind übrig"
+"the step needs {needed:d} s of the repair budget, {left:d} s are left" = "der Schritt braucht {needed} s der Zeitgrenze, {left} s sind übrig"
 "read {number:n} before the press did not read wedged" = "Messung {number} vor dem Druck zeigte kein Festhängen"
 "both reads were wedged" = "beide Messungen zeigten das Festhängen"
 "a dry run sends no key" = "ein Probelauf sendet keine Taste"
@@ -516,7 +518,7 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "no longer among the Wi-Fi speakers the watchdog measures" = "nicht mehr unter den WLAN-Lautsprechern, die der Watchdog misst"
 "No sample was recorded in these days: is Wi-Fi sampling running?" = "In diesen Tagen wurde nichts gemessen: Läuft die WLAN-Messung?"
 "Wi-Fi per speaker and day on {site}, {first} to {last}." = "WLAN je Lautsprecher und Tag in {site}, {first} bis {last}."
-"Signal: median and weakest reading of a day in dBm, closer to 0 is stronger:" = "Signal: mittlerer und schwächster Wert eines Tages in dBm, näher an 0 ist stärker:"
+"Signal: median and weakest reading of a day in dBm, closer to 0 is stronger:" = "Signal: Median und schwächster Wert eines Tages in dBm, näher an 0 ist stärker:"
 "Table:  samples = checks made of those expected, one every {intervals:s} seconds" = "Zahlen: Prüfungen = erfolgte von erwarteten, eine alle {intervals} Sekunden"
 "Access points: {names}" = "Zugangspunkte: {names}"
 "not measured since {day:t}: {why:s}" = "nicht mehr gemessen seit {day}: {why}"
@@ -524,11 +526,11 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "lost" = "Ausfall"
 "slow" = "stumm"
 "links" = "Verbindung"
-"events" = "Vorfall"
+"events" = "Vorfälle"
 "day" = "Tag"
 "speaker" = "Lautsprecher"
 "samples" = "Prüfungen"
-"median" = "Mittelwert"
+"median" = "Median"
 "weakest" = "schwächster"
 "nologin" = "keine ssh"
 "offwifi" = "ohne Netz"
@@ -542,6 +544,8 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 # What an ntfy message that was too long ends with.
 "{lines:n} more line(s) not shown (ntfy size limit)" = "nicht gezeigte Zeilen: {lines} (Größengrenze von ntfy)"
 "cut to fit (ntfy size limit)" = "gekürzt (Größengrenze von ntfy)"
+
+# What the Wi-Fi report says of one speaker's day.
 "link {before} -> {after}" = "Verbindung {before}, dann {after}"
 "answered while on no Wi-Fi, {minutes:n} minutes in all" = "geantwortet, aber nicht im WLAN, zusammen {minutes} Minuten"
 "dropout, {lost:n} of {minutes:n} minutes lost" = "Ausfall, {lost} von {minutes} Minuten verloren"
@@ -599,6 +603,7 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "{minutes:n} min on {day:t}, {all:n} min in {days}." = "{minutes} min am {day}, {all} min insgesamt ({days})."
 "other channels" = "andere Kanäle"
 "Other channels" = "Andere Kanäle"
+"{band:d} GHz" = "{band} GHz"
 "channel {channel} ({band}, {name})" = "Kanal {channel} ({band}, {name})"
 "Channel {channel}" = "Kanal {channel}"
 "access point {name}" = "Zugangspunkt {name}"

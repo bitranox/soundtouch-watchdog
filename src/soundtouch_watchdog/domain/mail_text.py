@@ -79,7 +79,7 @@ def _group_lines(group: AlertGroup, words: Words) -> list[str]:
             lines.append(f"    {_fault_line(fault, words)}")
             if fault.repair_note:
                 lines.append(f"      {words.say('Repair: {note}', note=fault.repair_note)}")
-        lines.append(f"    {words.say('Fix: {fix}', fix=words.sentence(kind.fix))}")
+        lines.append(f"    {words.say('Fix: {fix}', fix=words.own_text(kind.fix))}")
     if group.recoveries:
         lines.append(f"  {words.say('Recovered')}")
         again = [

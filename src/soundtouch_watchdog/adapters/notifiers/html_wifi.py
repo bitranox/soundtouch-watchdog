@@ -386,11 +386,11 @@ def _heading(words: str) -> str:
 
 def _long_day(day: date, words: Words) -> str:
     # Composed in English and then said: a subject names its day by the same texts.
-    return words.sentence(f"{DAY_NAMES[day.weekday()]} {_day_of_month(day)}")
+    return words.own_text(f"{DAY_NAMES[day.weekday()]} {_day_of_month(day)}")
 
 
 def _short_day(day: date, words: Words) -> str:
-    return words.sentence(_day_of_month(day))
+    return words.own_text(_day_of_month(day))
 
 
 def _day_of_month(day: date) -> str:
@@ -401,7 +401,8 @@ def _radio(link: Link, report: WifiReport) -> str:
     if link == OTHER_LINKS:
         return report.words.say("other channels")
     name = escape(report.access_point(link))
-    return report.words.say("channel {channel} ({band}, {name})", channel=link.channel, band=link.band, name=name)
+    band = report.words.own_text(link.band)
+    return report.words.say("channel {channel} ({band}, {name})", channel=link.channel, band=band, name=name)
 
 
 def _lanes(speaker: SpeakerReport, runs: Sequence[LinkRun], report: WifiReport, paints: Mapping[Link, Paint]) -> str:
@@ -495,7 +496,8 @@ def _lane_words(link: Link, share: str, report: WifiReport) -> str:
         name, where = say("Other channels"), ""
     else:
         name = say("Channel {channel}", channel=link.channel)
-        where = f"{link.band}, {say('access point {name}', name=escape(report.access_point(link)))}, "
+        access_point = say("access point {name}", name=escape(report.access_point(link)))
+        where = f"{report.words.own_text(link.band)}, {access_point}, "
     return f'<div style="font-size:13px;margin:6px 0 2px;"><strong>{name}</strong> {_muted(f"{where}{share}")}</div>'
 
 

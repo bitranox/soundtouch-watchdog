@@ -68,6 +68,9 @@ class _StrikingWords(Words):
     def sentence(self, text: str) -> str:
         return _struck(text)
 
+    def own_text(self, text: str) -> str:
+        return _struck(text)
+
     def recognised(self, text: str) -> str | None:
         return _struck(text)
 

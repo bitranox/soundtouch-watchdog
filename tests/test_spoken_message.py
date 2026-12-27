@@ -258,7 +258,7 @@ def test_a_name_with_a_comma_does_not_take_in_the_sentence_before_it() -> None:
     told = spoken(_message(Alerts((AlertGroup(label="Site", faults=(fault,)),))), words_of(Language.DE))
     [block] = _document(told.message).blocks
     assert cast("Alerts", block).groups[0].faults[0].detail == (
-        "keine Antwort vom Sender (HTTP 404); belegt auf: Bath, upstairs, Taste 3"
+        "kein Ton vom Sender (HTTP 404); belegt auf: Bath, upstairs, Taste 3"
     )
     # "Bath" alone could be anything, so the text counts as not known whole.
     assert told.left == 1

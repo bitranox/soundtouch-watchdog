@@ -172,9 +172,10 @@ class _Template:
     def is_frame(self) -> bool:
         """Does it open with words of its own and hold a sentence, as ``Repair: {note:s}`` does?
 
-        One that holds names alone is no frame: a speaker called "site office" is not the site "office".
+        One without any name counts too, or a shorter frame would take its text. One that holds names
+        alone is no frame: a speaker called "site office" is not the site "office".
         """
-        return bool(self.fixed[0]) and not _SENTENCES.isdisjoint(self.kinds)
+        return bool(self.fixed[0]) and ("" not in self.kinds or not _SENTENCES.isdisjoint(self.kinds))
 
     @property
     def shape(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -367,6 +368,20 @@ class Words:
             The text in the language; each sentence that is not known stays as it is.
         """
         return self._said(text, 0)[0]
+
+    def own_text(self, text: str) -> str:
+        """As :meth:`sentence`, for a text the program itself wrote: one not known counts as :attr:`unsaid`.
+
+        Args:
+            text: The text.
+
+        Returns:
+            The text in the language; each sentence that is not known stays as it is.
+        """
+        said, whole = self._said(text, 0)
+        if not whole:
+            self._miss(text)
+        return said
 
     def recognised(self, text: str) -> str | None:
         """As :meth:`sentence`, but ``None`` unless every sentence in the text is known.

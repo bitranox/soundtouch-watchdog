@@ -101,7 +101,7 @@ def _indented(line: str, say: Callable[[str], str]) -> str:
 def _figures_legend(report: WifiReport) -> list[str]:
     say = report.words.say
     intervals = say(" or ").join(str(seconds) for seconds in report.intervals_s)
-    levels = ", ".join(f"{say(level.value)} {report.words.sentence(dbm)}" for level, dbm in report.limits.ranges())
+    levels = ", ".join(f"{say(level.value)} {report.words.own_text(dbm)}" for level, dbm in report.limits.ranges())
     return [
         say("Signal: median and weakest reading of a day in dBm, closer to 0 is stronger:"),
         f"        {levels}",
@@ -139,7 +139,7 @@ def _speaker_lines(speaker: SpeakerReport, report: WifiReport) -> list[str]:
         letters = "".join(_LETTERS[cell.state] for cell in day.cells)
         letters = f"{' ' * _hours_before(day)}{letters}".ljust(_USUAL_HOURS)
         # The counts before it are of checks, as the legend says; the remarks are in minutes.
-        told = ", ".join(report.words.sentence(remark) for remark in day.remarks())
+        told = ", ".join(report.words.own_text(remark) for remark in day.remarks())
         remarks = f" {say('(in checks)')}  {told}" if told else ""
         lines.append(
             f"  {day.window.day}  {letters}  {say('lost')} {day.lost:<{lost}}  {say('slow')} {day.silent:<{silent}}"

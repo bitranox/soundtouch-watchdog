@@ -93,7 +93,7 @@ speaker = { one = "enceinte", other = "enceintes" }
 "playlist (HTTP {status})" = "seulement une liste de lecture (HTTP {status})"
 "hls (HTTP {status})" = "seulement du HLS (HTTP {status})"
 "not-audio (HTTP {status})" = "pas de son (HTTP {status})"
-"dead (HTTP {status})" = "station sans réponse (HTTP {status})"
+"dead (HTTP {status})" = "station muette (HTTP {status})"
 "held by {holders:l}" = "enregistrée sur : {holders}"
 "{failures:n} deliveries in a row failed; last: {reason:f}" = "envois échoués à la suite : {failures} ; dernier échec : {reason}"
 "no longer in the service's device list" = "n'est plus dans la liste d'appareils du service"
@@ -397,6 +397,8 @@ speaker = { one = "enceinte", other = "enceintes" }
 "{hours:n} h" = "{hours} h"
 "{minutes:n} min" = "{minutes} min"
 "{seconds:n} s" = "{seconds} s"
+
+# Attempts, and what a repair or a press found.
 "epoch {epoch} (not a date)" = "epoch {epoch} (pas une date)"
 "the last attempt {when:s}" = "la dernière tentative {when}"
 "the {result:s} attempt is not reported yet" = "la tentative ({result}) n'est pas encore signalée"
@@ -450,7 +452,7 @@ speaker = { one = "enceinte", other = "enceintes" }
 "a regular pass {seconds:n} s after the press read the speaker {said:s}" = "lors d'un cycle normal {seconds} s après l'appui, l'enceinte {said}"
 "the speaker answers with its radio source ready and not wedged" = "l'enceinte répond, sa source radio est prête et elle n'est plus figée"
 "the speaker was not read well enough to judge within {seconds:n} s" = "l'enceinte n'a pas pu être lue assez bien pour être évaluée dans les {seconds} s"
-"the step needs {needed} s of the repair budget, {left} s are left" = "l'étape demande {needed} s de la limite de temps, il reste {left} s"
+"the step needs {needed:d} s of the repair budget, {left:d} s are left" = "l'étape demande {needed} s de la limite de temps, il reste {left} s"
 "read {number:n} before the press did not read wedged" = "la lecture {number} avant l'appui n'a pas montré l'enceinte figée"
 "both reads were wedged" = "les deux lectures l'ont montrée figée"
 "a dry run sends no key" = "un essai à blanc n'envoie aucun appui"
@@ -542,6 +544,8 @@ speaker = { one = "enceinte", other = "enceintes" }
 # What an ntfy message that was too long ends with.
 "{lines:n} more line(s) not shown (ntfy size limit)" = "lignes non affichées : {lines} (limite de taille de ntfy)"
 "cut to fit (ntfy size limit)" = "message raccourci (limite de taille de ntfy)"
+
+# What the Wi-Fi report says of one speaker's day.
 "link {before} -> {after}" = "liaison {before}, puis {after}"
 "answered while on no Wi-Fi, {minutes:n} minutes in all" = "a répondu sans être sur le Wi-Fi, {minutes} minutes en tout"
 "dropout, {lost:n} of {minutes:n} minutes lost" = "coupure, {lost} minutes perdues sur {minutes}"
@@ -599,6 +603,7 @@ speaker = { one = "enceinte", other = "enceintes" }
 "{minutes:n} min on {day:t}, {all:n} min in {days}." = "{minutes} min le {day}, {all} min sur {days}."
 "other channels" = "autres canaux"
 "Other channels" = "Autres canaux"
+"{band:d} GHz" = "{band} GHz"
 "channel {channel} ({band}, {name})" = "canal {channel} ({band}, {name})"
 "Channel {channel}" = "Canal {channel}"
 "access point {name}" = "point d'accès {name}"
@@ -653,6 +658,8 @@ speaker = { one = "enceinte", other = "enceintes" }
 "1 October" = "1er octobre"
 "1 November" = "1er novembre"
 "1 December" = "1er décembre"
+
+# A day with its weekday.
 "Monday {day:s}" = "Lundi {day}"
 "Tuesday {day:s}" = "Mardi {day}"
 "Wednesday {day:s}" = "Mercredi {day}"

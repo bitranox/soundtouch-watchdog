@@ -381,7 +381,7 @@ def _fault_entry(fault: Fault, *, named: bool, words: Words) -> str:
         f'<div style="margin:8px 0 0 0;"><strong>{escape(what)}</strong><br>'
         f'<span class="st-muted" style="color:{_MUTED};font-size:13px;">'
         f"{escape(words.say(fault.kind.value))} - {escape(stood)}</span><br>"
-        f"{note}{escape(words.say('Fix: {fix}', fix=words.sentence(fault.fix)))}</div>"
+        f"{note}{escape(words.say('Fix: {fix}', fix=words.own_text(fault.fix)))}</div>"
     )
 
 

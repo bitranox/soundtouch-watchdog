@@ -14,7 +14,7 @@ event = { one = "evento", other = "eventi" }
 message = { one = "messaggio", other = "messaggi" }
 "more day" = { one = "altro giorno", other = "altri giorni" }
 "more speaker" = { one = "altro diffusore", other = "altri diffusori" }
-preset = { one = "stazione memorizzata", other = "stazioni memorizzate" }
+preset = { one = "tasto", other = "tasti" }
 repair = { one = "riparazione", other = "riparazioni" }
 speaker = { one = "diffusore", other = "diffusori" }
 
@@ -29,7 +29,7 @@ speaker = { one = "diffusore", other = "diffusori" }
 "unreachable" = "Non raggiungibile (unreachable)"
 "fell-off" = "Scollegato dal servizio (fell-off)"
 "clock-reset" = "Orologio sbagliato (clock-reset)"
-"station-dead" = "Stazione senza risposta (station-dead)"
+"station-dead" = "La stazione non trasmette (station-dead)"
 "service-down" = "Servizio non attivo (service-down)"
 "device-entry-unreadable" = "Voce dell'elenco dispositivi non valida (device-entry-unreadable)"
 "notifier-failing" = "Notifiche non consegnate (notifier-failing)"
@@ -93,7 +93,7 @@ speaker = { one = "diffusore", other = "diffusori" }
 "playlist (HTTP {status})" = "solo una playlist (HTTP {status})"
 "hls (HTTP {status})" = "solo in formato HLS (HTTP {status})"
 "not-audio (HTTP {status})" = "nessun audio (HTTP {status})"
-"dead (HTTP {status})" = "la stazione non risponde (HTTP {status})"
+"dead (HTTP {status})" = "la stazione non trasmette (HTTP {status})"
 "held by {holders:l}" = "memorizzata su: {holders}"
 "{failures:n} deliveries in a row failed; last: {reason:f}" = "consegne fallite di fila: {failures}; l'ultima: {reason}"
 "no longer in the service's device list" = "non è più nell'elenco dei dispositivi del servizio"
@@ -397,6 +397,8 @@ speaker = { one = "diffusore", other = "diffusori" }
 "{hours:n} h" = "{hours} h"
 "{minutes:n} min" = "{minutes} min"
 "{seconds:n} s" = "{seconds} s"
+
+# Attempts, and what a repair or a press found.
 "epoch {epoch} (not a date)" = "epoca {epoch} (non è una data)"
 "the last attempt {when:s}" = "l'ultimo tentativo {when}"
 "the {result:s} attempt is not reported yet" = "la riparazione dell'orologio ({result}) non è ancora stata comunicata"
@@ -450,7 +452,7 @@ speaker = { one = "diffusore", other = "diffusori" }
 "a regular pass {seconds:n} s after the press read the speaker {said:s}" = "in un normale ciclo di controllo, {seconds} s dopo la pressione, il diffusore {said}"
 "the speaker answers with its radio source ready and not wedged" = "il diffusore risponde, la sua sorgente radio è pronta e non è più bloccato"
 "the speaker was not read well enough to judge within {seconds:n} s" = "entro {seconds} s il diffusore non è stato letto abbastanza bene per un giudizio"
-"the step needs {needed} s of the repair budget, {left} s are left" = "il passo richiede {needed} s del tempo massimo per la riparazione, ne restano {left}"
+"the step needs {needed:d} s of the repair budget, {left:d} s are left" = "il passo richiede {needed} s del tempo massimo per la riparazione, ne restano {left}"
 "read {number:n} before the press did not read wedged" = "la lettura {number} prima della pressione non lo dava bloccato"
 "both reads were wedged" = "entrambe le letture lo davano bloccato"
 "a dry run sends no key" = "una simulazione non invia comandi"
@@ -504,7 +506,7 @@ speaker = { one = "diffusore", other = "diffusori" }
 "{dbm:d} or worse" = "{dbm} o peggio"
 "Legend: D dropout (Wi-Fi link gone)  N not reachable (port 8090 silent)" = "Legenda: D interruzione (collegamento Wi-Fi assente)  N non raggiungibile (porta 8090 muta)"
 "C link change (access point or channel)  ? no ssh login" = "C cambio (access point o canale)  ? nessun accesso ssh"
-". ok  - no samples" = ". ok  - nessuna misurazione"
+". ok  - no samples" = ". OK  - nessuna misurazione"
 "W not on Wi-Fi (it answered, and its radio is on no network)" = "W fuori dal Wi-Fi (ha risposto, ma la sua radio non è in nessuna rete)"
 "offwifi = answered while on no Wi-Fi" = "fuori = ha risposto, ma fuori dal Wi-Fi"
 "F check failed (it brought no usable answer, for another reason than a login)" = "F controllo fallito (nessuna risposta utile, ma non per l'accesso ssh)"
@@ -542,6 +544,8 @@ speaker = { one = "diffusore", other = "diffusori" }
 # What an ntfy message that was too long ends with.
 "{lines:n} more line(s) not shown (ntfy size limit)" = "righe non mostrate: {lines} (limite di dimensione di ntfy)"
 "cut to fit (ntfy size limit)" = "messaggio accorciato (limite di dimensione di ntfy)"
+
+# What the Wi-Fi report says of one speaker's day.
 "link {before} -> {after}" = "collegamento {before}, poi {after}"
 "answered while on no Wi-Fi, {minutes:n} minutes in all" = "ha risposto, ma fuori dal Wi-Fi, in tutto {minutes} min"
 "dropout, {lost:n} of {minutes:n} minutes lost" = "interruzione, minuti persi: {lost} su {minutes}"
@@ -599,6 +603,7 @@ speaker = { one = "diffusore", other = "diffusori" }
 "{minutes:n} min on {day:t}, {all:n} min in {days}." = "{minutes} min ({day}), in tutto {all} min ({days})."
 "other channels" = "altri canali"
 "Other channels" = "Altri canali"
+"{band:d} GHz" = "{band} GHz"
 "channel {channel} ({band}, {name})" = "canale {channel} ({band}, {name})"
 "Channel {channel}" = "Canale {channel}"
 "access point {name}" = "access point {name}"
