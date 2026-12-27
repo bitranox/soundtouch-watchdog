@@ -23,6 +23,11 @@ Thanks for helping improve **soundtouch_watchdog**. The sections below summarise
 - Free functions and modules use `snake_case`; classes are `PascalCase`.
 - Keep runtime dependencies minimal. Use the standard library where practical.
 
+### Translated messages
+
+- The texts of the mails and ntfy messages are written in English in the code; their translations are in `src/soundtouch_watchdog/adapters/languages/`, one TOML file per language. To correct one, change the text on the right of its `=`.
+- A new or reworded English text needs its entry in all of these files. The tests name the entries that are missing or no longer used.
+
 ## 4. Tests & Tooling
 
 - `make test` runs Ruff (format + lint), bandit, import-linter, pip-audit, Pyright, and Pytest with coverage (all tests except those marked `integration`; CI runs all except `local_only`). See [DEVELOPMENT.md](DEVELOPMENT.md).

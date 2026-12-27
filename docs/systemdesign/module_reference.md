@@ -14,8 +14,8 @@ speaker over HTTP, fetches the start of every preset's stream, and reaches the s
 for the clock repair and the Wi-Fi sampler. It keeps its memory in a JSON state file, the settings
 changed at run time in a second one and its Wi-Fi samples in an SQLite file, and it reaches the
 owner by email, by ntfy push and through a dead-man heartbeat ping. Other programs on the host ask
-it for its status over a Unix socket and may change there which messages it sends and when the Wi-Fi
-report is due. It reads its settings through lib_layered_config (packaged defaults, app, host and
+it for its status over a Unix socket and may change there which messages it sends, in which language,
+and when the Wi-Fi report is due. It reads its settings through lib_layered_config (packaged defaults, app, host and
 user files, `.env`, the environment, `--set`). Out of the box it only reads; the preset, clock and
 POWER-press repairs are opt-in.
 
@@ -33,6 +33,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `domain/{watch,baseline,policy,accept}`                                        | Memory between passes: last-known-good, a streak per alert key, the fold, what `accept` takes    |
 | `domain/{digest,mail_document,mail_text,self_report}`                          | Compose each message as a markup-free document and render the plain text every notifier sends    |
 | `domain/{routing,floor,notify,message_part}`                                   | Which notifier carries which part, the hourly floor per notifier, and each notifier's health     |
+| `domain/{spoken,spoken_message}.py`                                            | Recognise a finished English sentence by its template and say it in the language that is set     |
 | `domain/changeable.py`                                                         | The closed list of settings that can be changed at run time, and what each accepts               |
 | `domain/{repair,short_repair,repair_choice}`                                   | Plan the preset repair of one account, or say why there is none, and choose the one to make      |
 | `domain/{account_view,presence,account_repair,account_report}`                 | What preset repairs remember between passes (quiet period, windows, latch) and their report      |
@@ -67,6 +68,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `adapters/access_points.py`                                                    | Name access points from the host's neighbour table and the name service                          |
 | `adapters/wifi_words.py`                                                       | The word each Wi-Fi state has in JSON, for the report and the status socket                      |
 | `adapters/api/`                                                                | The status socket: its protocol (docs/protocol.md), the answers and the Unix socket server       |
+| `adapters/languages/`                                                          | The translations, one file per language: English template to translated text                     |
 | `adapters/notifiers/`                                                          | The email notifier (plain text and HTML) and the ntfy notifier, behind the `Notifier` port       |
 | `adapters/email/`                                                              | SMTP sending through btx_lib_mail and the `[email]` section as its configuration                 |
 | `adapters/heartbeat.py`                                                        | The dead-man ping to a monitoring service, its URL treated as a secret                           |
@@ -97,7 +99,8 @@ graph LR
     REP -->|POWER key, store a preset| SPK
     REP -->|set the clock| SSH["Speakers (ssh)"]
     FOLD --> MSG["compose, route, hourly floor"]
-    MSG --> NOT["notifiers: email, ntfy"]
+    MSG --> SAY["translate into the language that is set"]
+    SAY --> NOT["notifiers: email, ntfy"]
     NOT --> OWNER["Owner"]
     LOOP -->|after a delivered pass| HB["heartbeat ping"]
     PASS -->|Wi-Fi set| DB[("SQLite: Wi-Fi samples and set")]
@@ -247,6 +250,11 @@ graph LR
   every URL in an error is cut to its host. **Why:** a message may go to a public ntfy topic, and
   a name can forge a line or rewrite a terminal. **Trade-off:** a message never quotes a raw URL
   or a full account id.
+- **Decision:** a message is composed, stored and logged in English, and translated in one place just
+  before it is sent, by recognising each finished sentence. **Why:** state files, the log and the
+  status socket stay in one language whatever is set, and a rolled back version can still read them.
+  **Trade-off:** a reworded English sentence needs its entry in every language file, and one without
+  an entry is sent in English.
 - **Decision:** the in-memory adapters live in `src/`, not in the test tree. **Why:** tests and
   consumers import the same doubles through the same package paths, under the same layer rules.
   **Trade-off:** the installed package carries test-support code.

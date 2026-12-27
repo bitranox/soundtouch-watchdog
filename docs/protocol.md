@@ -2,8 +2,8 @@
 
 `soundtouch-watchdog serve` answers other programs on its host over a Unix socket: how the site
 stands, how each speaker's Wi-Fi is now, and how it was over the last day, week or month. They can
-also read the watchdog's settings and change some of them: which messages it sends, and when. A page
-that shows the speakers is written against this contract, version 1.
+also read the watchdog's settings and change some of them: which messages it sends, when, and in which
+language. A page that shows the speakers is written against this contract, version 1.
 
 No request reaches a speaker, and no answer holds a password, a mail address or an ntfy topic. A URL
 inside a name or a text ends at its host. Nobody logs in here: whoever may open the socket may change

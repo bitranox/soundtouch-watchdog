@@ -95,8 +95,8 @@ def cli_settings_set(ctx: click.Context, setting_id: str, value: str, as_json: b
     """Change one setting; it wins over the configuration files until it is reset.
 
     SETTING is an id `settings list` prints. VALUE is always, on_error or never for a mail's
-    level, a comma-separated list of finding kinds for muted_kinds (empty quotes for none), and
-    HH:MM for a time of day. Run it as the user serve runs as.
+    level, a comma-separated list of finding kinds for muted_kinds (empty quotes for none), en, de,
+    es, fr, it or ru for the language, and HH:MM for a time of day. Run it as the user serve runs as.
 
     Exit codes: 0 changed, or it had that value already, 2 not changed (a value the setting does
     not accept, changes a newer version stored, a full disk, another change being stored, or the

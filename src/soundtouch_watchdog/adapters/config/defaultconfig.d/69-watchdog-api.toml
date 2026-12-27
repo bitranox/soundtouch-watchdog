@@ -7,9 +7,10 @@
 #
 # serve answers one JSON line per question on a Unix socket: the state of the speakers and the
 # open alerts, the Wi-Fi links now and over the last day, week or month. A page such as
-# soundtouch-zonemaster's shows them. It may also change which messages are sent, which alerts are
-# muted and when the Wi-Fi report is due (change_settings below), and nothing else: nothing asked
-# there reaches a speaker, and no password, mail address or ntfy topic is in an answer.
+# soundtouch-zonemaster's shows them. It may also change which messages are sent and in which
+# language, which alerts are muted and when the Wi-Fi report is due (change_settings below), and
+# nothing else: nothing asked there reaches a speaker, and no password, mail address or ntfy topic
+# is in an answer.
 #
 [watchdog.api]
 # Purpose: Answer other programs on this host. A socket that cannot be opened is a warning in the
@@ -38,9 +39,9 @@ max_connections = 8
 # Type: integer, 1..60
 request_timeout_s = 5
 
-# Purpose: Let a caller change the settings a page may change: the level of each message, the muted
-#          kinds of alerts and the time of the Wi-Fi report. A change is kept beside the state file,
-#          holds from the next pass and wins over these files until it is reset. With false a caller
-#          only sees them; "soundtouch-watchdog settings" changes them either way
+# Purpose: Let a caller change the settings a page may change: the level of each message, their
+#          language, the muted kinds of alerts and the time of the Wi-Fi report. A change is kept
+#          beside the state file, holds from the next pass and wins over these files until it is
+#          reset. With false a caller only sees them; "soundtouch-watchdog settings" changes them either way
 # Type: boolean
 change_settings = true
