@@ -838,6 +838,8 @@ class ServeLoop:
             self._delivery_s += ports.wifi_report.budget_s
         # A damaged settings file moved aside that the state does not hold yet.
         self._settings_replaced: ReplacedFile | None = None
+        # What was taken up while running still has to alter the state.
+        self._settings_to_record = False
         self._paused_repairs: tuple[FindingKind, ...] = ()
         self._schedule = _Schedule(site_pass_s=config.site_pass_s, station_pass_s=config.station_pass_s)
         self._failing = FailingPasses()
@@ -1047,11 +1049,16 @@ class ServeLoop:
             self._ports.settings.recorded(replaced)
 
     def _record_settings(self, guard: PassGuard) -> None:
-        unrecorded = self._update(self._with_settings_taken_up, guard)
-        if unrecorded is None:
-            self._settings_notice_recorded()
+        try:
+            self._change(self._with_settings_taken_up, guard)
+        except StateLockBusyError, StateLockWaitStoppedError:
+            # The pass would wait for the same lock as long again: it ends here, and the next one records.
+            raise
+        except Exception as exc:
+            logger.warning("what the changed settings alter in the state was not recorded: %s", _describe(exc))
             return
-        logger.warning("what the changed settings alter in the state was not recorded: %s", unrecorded)
+        self._settings_to_record = False
+        self._settings_notice_recorded()
 
     def _start(self) -> None:
         guard, close = self._guard(self._config.budget.base_s)
@@ -1271,11 +1278,12 @@ class ServeLoop:
         guard.working()
 
     def _tick(self, kind: PassKind, *, started: int) -> None:
-        settings_changed = self._take_up_settings()
+        if self._take_up_settings():
+            self._settings_to_record = True
         guard, close = self._guard(self._config.budget.base_s)
         self._recorded = None
         try:
-            if settings_changed or self._settings_replaced is not None:
+            if self._settings_to_record or self._settings_replaced is not None:
                 self._record_settings(guard)
             outcome = self._pass(kind, guard)
             self._deliver(outcome, guard)
@@ -1706,17 +1714,21 @@ class ServeLoop:
             logger.warning("%s: %s", unsaved, unrecorded)
 
     def _update(self, change: Callable[[StoredState], StoredState], guard: PassGuard) -> str | None:
-        # One change under the lock, over the state as it loads then; None once saved, else why not.
-        store = self._ports.store
+        # None once the change is saved, else why not.
         try:
-            with guard.hold():
-                loaded = store.load()
-                changed = change(loaded)
-                if changed != loaded:
-                    store.save(changed)
+            self._change(change, guard)
         except Exception as exc:
             return _describe(exc)
         return None
+
+    def _change(self, change: Callable[[StoredState], StoredState], guard: PassGuard) -> None:
+        # One change under the lock, over the state as it loads then.
+        store = self._ports.store
+        with guard.hold():
+            loaded = store.load()
+            changed = change(loaded)
+            if changed != loaded:
+                store.save(changed)
 
     def _save_failing(self, guard: PassGuard) -> str | None:
         # Memory, written whole: nothing in the state's copy is merged into it, since the copy can

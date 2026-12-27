@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import logging
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -37,13 +38,13 @@ from soundtouch_watchdog.application.settings_store import ReplacedFile, Setting
 from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.account_repair import LatchReason, RepairLatch
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, checked_value
-from soundtouch_watchdog.domain.errors import SettingsNotStoredError
+from soundtouch_watchdog.domain.errors import SettingsNotStoredError, StateLockTimeoutError
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Generator, Mapping
     from pathlib import Path
 
     from soundtouch_watchdog.application.state import StoredState
@@ -705,3 +706,84 @@ def test_a_changed_report_time_moves_the_next_report_and_repeats_none() -> None:
         assert nine.report_time.due(today, now=now).day is None
     # Not sent yet, moved forward to seven: owed at once.
     assert seven.due(day_before, now=at_eight).day == today
+
+
+class _HeldElsewhere(FileStateStore):
+    """The real store, whose lock another process holds from :attr:`held` on; each refused wait is added up."""
+
+    held = False
+    waited_s = 0.0
+    on_wait: Callable[[], None] = staticmethod(lambda: None)
+
+    @contextmanager
+    def lock(self, *, timeout_s: float | None = None, on_wait: Callable[[Path], None] | None = None) -> Generator[None]:
+        if self.held:
+            self.waited_s += timeout_s or 0
+            self.on_wait()
+            raise StateLockTimeoutError(self.lock_path, timeout_s=timeout_s or 0)
+        with super().lock(timeout_s=timeout_s, on_wait=on_wait):
+            yield
+
+
+def _held_once_a_change_is_seen(rig: Rig) -> _HeldElsewhere:
+    # The looks: at the start, before the first pass, before the second one.
+    store = _HeldElsewhere(rig.store.path, clock=rig.clock, create=True)
+    looks: list[int] = []
+
+    def change_at_the_third_look() -> None:
+        looks.append(len(looks))
+        if len(looks) == 3:
+            rig.file.change("messages.email.start", "never")
+            store.held = True
+
+    rig.store = store
+    rig.during_a_look = change_at_the_third_look
+    return store
+
+
+@pytest.mark.os_agnostic
+def test_a_changed_setting_costs_no_second_wait_for_a_lock_that_stays_held(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = _held_once_a_change_is_seen(rig)
+    rig.run(waits=1)
+    assert store.waited_s == 300 + 30 + 15, "one wait: the pass deadline, its margin, a second wave of streams"
+    (failed,) = [r.getMessage() for r in caplog.records if "pass failed" in r.getMessage()]
+    assert "StateLockBusyError" in failed
+
+
+@pytest.mark.os_agnostic
+def test_a_stop_during_the_wait_to_record_a_changed_setting_ends_serve_without_a_word(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = _held_once_a_change_is_seen(rig)
+    stop = ClockedStop(rig.clock, waits=1)
+    store.on_wait = stop.set
+    services = build_testing(site=rig.site, now=NOW, doubles=ServeDoubles())
+    built = services.serve_loop(rig.settings, notifiers=(rig.email, rig.ntfy))
+    ports = replace(built.ports, clock=rig.clock, store=store, settings=rig.feed())
+    ServeLoop(ports, serve_config(rig.settings, notifiers=NAMES)).run(stop)
+    assert store.waited_s == 1, "one slice of the wait"
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+@pytest.mark.os_agnostic
+def test_what_a_change_alters_in_the_state_is_recorded_once_the_lock_is_free_again(rig: Rig) -> None:
+    store = _HeldElsewhere(rig.store.path, clock=rig.clock, create=True)
+    streaks = {name: NotifierStreak(failures=9, last_reason="refused") for name in NAMES}
+    looks: list[int] = []
+
+    def silence_email_then_let_go() -> None:
+        looks.append(len(looks))
+        if len(looks) == 3:
+            rig.save(lambda state: replace(state, notifier_health=NotifierHealth(streaks=streaks)))
+            for setting_id, setting in CHANGEABLE.items():
+                if setting_id.startswith("messages.email.") and setting.type is SettingType.LEVEL:
+                    rig.file.change(setting_id, "never")
+        store.held = len(looks) == 3
+
+    rig.store = store
+    rig.during_a_look = silence_email_then_let_go
+    rig.run(waits=3)
+    assert len(looks) > 3
+    assert "email" not in rig.state().notifier_health.streaks
