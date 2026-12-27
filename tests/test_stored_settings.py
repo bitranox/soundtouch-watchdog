@@ -108,7 +108,7 @@ def test_the_short_repair_pauses_with_the_account_repair_it_needs() -> None:
     live = live_settings(settings, {"messages.email.muted_kinds": ("account-short",)}, notifiers=("email",))
     assert live.paused_repairs == (FindingKind.ACCOUNT_SHORT, FindingKind.SHORT)
     assert live.settings.repair.kinds == (FindingKind.CLOCK_RESET, FindingKind.WEDGED)
-    told = run_settings(live, notifiers=("email",))
+    told = run_settings(settings, {"messages.email.muted_kinds": ("account-short",)}, notifiers=("email",))
     assert told.paused_repairs == live.paused_repairs
     assert [kind for kind, _mode in live.settings.repair.repair_modes] == [FindingKind.CLOCK_RESET, FindingKind.WEDGED]
 

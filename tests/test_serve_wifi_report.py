@@ -21,7 +21,7 @@ import pytest
 from message_levels import every_message
 from wifi_samples import SPEAKER, StoredSamples, filled, lost, reading
 
-from soundtouch_watchdog.adapters.config.stored_settings import live_settings, run_settings
+from soundtouch_watchdog.adapters.config.stored_settings import run_settings
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
     Intervals,
@@ -131,7 +131,7 @@ class Rig:
         names = [n.name for n in told]
         feed = SettingsFeed(
             self.changes,
-            lambda values: run_settings(live_settings(self.settings, values, notifiers=names), notifiers=names),
+            lambda values: run_settings(self.settings, values, notifiers=names),
         )
         serve_ports = dataclasses.replace(serve_ports, settings=feed)
         deadline = ProcessDeadline(timers=self.timers, exit_process=_no_exit, monotonic=self.monotonic)

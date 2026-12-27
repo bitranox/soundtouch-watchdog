@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from message_levels import every_message
 
-from soundtouch_watchdog.adapters.config.stored_settings import live_settings, run_settings, with_changes
+from soundtouch_watchdog.adapters.config.stored_settings import run_settings, with_changes
 from soundtouch_watchdog.adapters.config.watchdog import (
     AlertSettings,
     Intervals,
@@ -92,7 +92,7 @@ class Rig:
     def feed(self) -> SettingsFeed:
         return SettingsFeed(
             WatchedFile(self.store.path, clock=self.clock, during_a_look=self.during_a_look),
-            lambda changes: run_settings(live_settings(self.settings, changes, notifiers=NAMES), notifiers=NAMES),
+            lambda changes: run_settings(self.settings, changes, notifiers=NAMES),
         )
 
     def run(self, *, waits: int = 0) -> None:
@@ -172,11 +172,9 @@ def test_every_change_gives_the_loop_what_the_same_line_in_the_configuration_giv
     }
     for value in samples[setting.type]:
         changes = {setting_id: checked_value(setting_id, value)}
-        changed = run_settings(live_settings(WatchdogSettings(), changes, notifiers=NAMES), notifiers=NAMES)
+        changed = run_settings(WatchdogSettings(), changes, notifiers=NAMES)
         same = load_watchdog_settings(_in_a_file(setting_id, value))
-        assert _comparable(changed) == _comparable(
-            run_settings(live_settings(same, {}, notifiers=NAMES), notifiers=NAMES)
-        )
+        assert _comparable(changed) == _comparable(run_settings(same, {}, notifiers=NAMES))
 
 
 @pytest.mark.os_agnostic
@@ -297,7 +295,7 @@ def test_a_reset_gives_the_configured_value_back_at_the_next_look(rig: Rig) -> N
     rig.file.change("messages.email.start", None)
     back = feed.refresh().settings
     assert back is not None
-    configured = run_settings(live_settings(rig.settings, {}, notifiers=NAMES), notifiers=NAMES)
+    configured = run_settings(rig.settings, {}, notifiers=NAMES)
     assert _comparable(back) == _comparable(configured)
 
 
@@ -505,7 +503,7 @@ class ScriptedStore:
 
 
 def _built(changes: Mapping[str, SettingValue]) -> RunSettings:
-    return _comparable(run_settings(live_settings(WatchdogSettings(), changes, notifiers=NAMES), notifiers=NAMES))
+    return _comparable(run_settings(WatchdogSettings(), changes, notifiers=NAMES))
 
 
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -693,8 +691,8 @@ def test_the_status_tells_which_repairs_a_change_pauses(rig: Rig) -> None:
 @pytest.mark.os_agnostic
 def test_a_changed_report_time_moves_the_next_report_and_repeats_none() -> None:
     settings = WatchdogSettings.model_validate({"alerts": {"timezone": "UTC"}})
-    seven = run_settings(live_settings(settings, {}, notifiers=NAMES), notifiers=NAMES).report_time
-    nine = run_settings(live_settings(settings, {"wifi.report_at": "09:00"}, notifiers=NAMES), notifiers=NAMES)
+    seven = run_settings(settings, {}, notifiers=NAMES).report_time
+    nine = run_settings(settings, {"wifi.report_at": "09:00"}, notifiers=NAMES)
     assert with_changes(settings, {"wifi.report_at": "09:00"}).wifi.report_at == "09:00"
     at_eight = NOW - NOW % 86_400 + 8 * 3600
     day_before = nine.report_time.latest(at_eight)
