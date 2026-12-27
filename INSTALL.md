@@ -709,11 +709,13 @@ non-root `user:` and the named volumes it owns do that job instead, as the compo
 comments explain.
 
 The clock repair is supported on the systemd route in this release: the image has no ssh client
-and no `ip`, and its UID 10001 has no passwd entry, without which ssh refuses to run. A live clock
-repair under Compose reports `ssh-missing` in `self-check` because the image has no ssh; `self-check`
-only looks the program up, so an image that adds ssh but no passwd entry passes it, and every
-attempt then ends with ssh's exit 255 ("No user exists for uid 10001"). `compose.yaml`'s header
-carries a recipe for a derived image that adds all three.
+and no `ip`, and its UID 10001 has no passwd entry, without which ssh refuses to run. Wi-Fi sampling
+(`[watchdog.wifi] enabled`) runs ssh too, so in this image every check of it fails. A live clock
+repair or Wi-Fi sampling under Compose reports `ssh-missing` in `self-check` because the image has
+no ssh; `self-check` only looks the program up, so an image that adds ssh but no passwd entry passes
+it, and every attempt then ends with ssh's exit 255 ("No user exists for uid 10001"), which Wi-Fi
+sampling counts as a dropout of the speaker. `compose.yaml`'s header carries a recipe for a derived
+image that adds all three.
 
 There is no status socket in the container until `[watchdog.api] socket_path` names a place UID
 10001 can write to and another program can reach. The state volume is one: put
