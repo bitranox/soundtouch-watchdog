@@ -213,7 +213,7 @@ def compose_digest(
     if first_pass is not None:
         blocks.append(_first_pass_summary(first_pass, folded, context, width))
     if context.repair_latch:
-        blocks.append(Note((clean_field(context.repair_latch),)))
+        blocks.append(Note((context.repair_latch,)))
     watching = None if first_pass is None else len(context.accounts.keys() | first_pass.keys())
     subject = _subject(context.site, alerts=len(alerts), recoveries=len(recoveries), watching=watching)
     document = Document(

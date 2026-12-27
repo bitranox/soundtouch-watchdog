@@ -54,6 +54,12 @@ def test_a_damaged_file_is_refused_with_its_name(tmp_path: Path, text: str, why:
         read_words(Language.DE, path)
 
 
+def test_a_files_decimal_sign_is_used(tmp_path: Path) -> None:
+    path = tmp_path / "de.toml"
+    path.write_text('decimal = ","\n[nouns]\n[texts]\n"{x:d} h" = "{x} Std."\n', encoding="utf-8")
+    assert read_words(Language.DE, path).sentence("7.5 h") == "7,5 Std."
+
+
 def test_the_files_are_named_in_the_wheel() -> None:
     project = (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
     assert '"src/soundtouch_watchdog/adapters/languages/*.toml"' in project

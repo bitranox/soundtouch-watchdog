@@ -191,7 +191,7 @@ def compose_start(start: Start, *, site: str, tz: tzinfo | None, report_corrupt:
         # Each kind's own dry run decides whether it writes: the owner reads here which ones do.
         lines.append(f"Repair is on: {repair_modes_text(start.repair_modes)}.")
     if start.repair_latch:
-        lines.append(clean_field(start.repair_latch))
+        lines.append(start.repair_latch)
     note = WatchdogNote(lines=tuple(lines), trouble=reported.troubled)
     return _watchdog_message(site, parts=parts, note=note, switches=switches, urgent=note.trouble)
 

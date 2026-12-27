@@ -110,6 +110,10 @@ class _Teller:
         self.left += 1
         return self._words.sentence(english)
 
+    def names(self, english: str) -> str:
+        """A text of names or another program's words: what is known of it is said, the rest is no gap."""
+        return self._words.sentence(english)
+
     def line(self, english: str) -> str:
         # The plain text sets one line under another by its indent, which no template carries.
         words = english.lstrip(" ")
@@ -175,9 +179,9 @@ class _Teller:
             report,
             result=self.text(report.result),
             clock_before=self.text(report.clock_before),
-            tried=self.text(report.tried),
+            tried=self.names(report.tried),
             fix=None if report.fix is None else self.text(report.fix),
-            source=self.text(report.source),
+            source=self.names(report.source),
             clock_after=self.text(report.clock_after),
             next_attempt=self.text(report.next_attempt),
         )
@@ -196,4 +200,4 @@ class _Teller:
         )
 
     def _presets(self, speaker: SpeakerPresets) -> SpeakerPresets:
-        return replace(speaker, before=self.text(speaker.before), after=self.text(speaker.after))
+        return replace(speaker, before=self.names(speaker.before), after=self.names(speaker.after))

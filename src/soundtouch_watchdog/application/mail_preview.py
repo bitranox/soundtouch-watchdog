@@ -55,6 +55,7 @@ from ..domain.wifi_report_message import ReportNotMade, with_wifi_report
 from .wifi_preview import usual_report, worst_report
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from datetime import tzinfo
 
     from ..domain.account_report import AccountReport
@@ -83,6 +84,31 @@ _FLOOR_INTERVAL_S = 3600
 _STREAM = "https://radio.example/streams/a-very-long-path/that-has-no-break/" + "y" * 80 + ".mp3"
 _PRESET = Preset(slot=1, name="Radio", source="LOCAL_INTERNET_RADIO", location="/x", stream=_STREAM)
 #: The subject a site-wide finding names, by kind.
+#: What a check says of each kind, in the words the check uses.
+_DETAILS: Mapping[FindingKind, str] = {
+    FindingKind.SHORT: "button(s) 2, 5 missing on the speaker",
+    FindingKind.ACCOUNT_SHORT: "button(s) 2, 5 missing in the service's copy",
+    FindingKind.DISAGREES: "button(s) 2, 5 differ",
+    FindingKind.UNREGISTERED: "/info reports no account; the service files it under 'default'",
+    FindingKind.WEDGED: "answers, but /now_playing reports SETUP or EVENT_IN_WRONG_STATE",
+    FindingKind.UNREACHABLE: "did not answer",
+    FindingKind.FELL_OFF: "account URL points at the Bose cloud (https://streaming.bose.com)",
+    FindingKind.CLOCK_RESET: "speaker clock is -8.0 h from the watchdog's",
+    FindingKind.STATION_DEAD: "dead (HTTP 404); held by Kitchen button 1",
+    FindingKind.SERVICE_DOWN: "did not answer",
+    FindingKind.DEVICE_ENTRY_UNREADABLE: "device list entry 'not-an-address' is not a valid IP address",
+    FindingKind.NOTIFIER_FAILING: "3 deliveries in a row failed; last: connection refused",
+    FindingKind.REGISTRY_FOREIGN: (
+        "advertises LOCAL_INTERNET_RADIO at 'http://192.0.2.99:8000', "
+        "not 'http://192.0.2.10:8000' or a speaker's margeURL"
+    ),
+    FindingKind.REGISTRY_ENTRY_MISSING: (
+        "has no entry for TUNEIN: a speaker reads where to fetch radio and TuneIn from these"
+    ),
+    FindingKind.REGISTRY_UNREADABLE: "the BMX registry could not be read: HTTP 500",
+    FindingKind.ABSOLUTE_LOCATION: "button(s) 2, 5 hold the absolute Orion form, not the relative /station form",
+    FindingKind.NO_SPEAKERS: "the service is up and lists no speakers, and no last-known-good names one",
+}
 _SITE_SUBJECTS = {
     FindingKind.STATION_DEAD: station_subject(_STREAM),
     FindingKind.SERVICE_DOWN: SERVICE_SUBJECT,
@@ -302,13 +328,13 @@ def _recovered(*, speaker: bool, site: bool) -> list[Finding]:
     back = [Finding(FindingKind.UNREACHABLE, _SPEAKERS[5][0], _SPEAKERS[5][1], "did not answer")] if speaker else []
     if site:
         kind = FindingKind.SERVICE_DOWN
-        back.append(Finding(kind, _SITE_SUBJECTS[kind], _site_name(kind), _site_detail(kind)))
+        back.append(Finding(kind, _SITE_SUBJECTS[kind], _site_name(kind), _DETAILS[kind]))
     return back
 
 
 def _findings(kinds: tuple[FindingKind, ...], *, every_speaker: bool) -> list[Finding]:
     # Site kinds once each; speaker kinds one per speaker in turn, round the eight when asked.
-    site = [Finding(k, _SITE_SUBJECTS[k], _site_name(k), _site_detail(k)) for k in kinds if not k.names_a_speaker]
+    site = [Finding(k, _SITE_SUBJECTS[k], _site_name(k), _DETAILS[k]) for k in kinds if not k.names_a_speaker]
     speaker_kinds = [kind for kind in kinds if kind.names_a_speaker]
     count = max(len(speaker_kinds), len(_SPEAKERS)) if every_speaker and speaker_kinds else len(speaker_kinds)
     return [*site, *(_speaker_finding(speaker_kinds[i % len(speaker_kinds)], i) for i in range(count))]
@@ -317,19 +343,13 @@ def _findings(kinds: tuple[FindingKind, ...], *, every_speaker: bool) -> list[Fi
 def _speaker_finding(kind: FindingKind, index: int) -> Finding:
     device_id, name, _ = _SPEAKERS[index % len(_SPEAKERS)]
     accept = kind in (FindingKind.SHORT, FindingKind.DISAGREES)
-    return Finding(kind, device_id, name, f"{kind.value} on button(s) 2 and 5", accept_may_fix=accept)
-
-
-def _site_detail(kind: FindingKind) -> str:
-    # The station's stream is the one long unbroken token a real message carries.
-    return (
-        f"the stream {_STREAM} did not answer" if kind is FindingKind.STATION_DEAD else f"{kind.value} on the service"
-    )
+    return Finding(kind, device_id, name, _DETAILS[kind], accept_may_fix=accept)
 
 
 def _site_name(kind: FindingKind) -> str:
     if kind is FindingKind.STATION_DEAD:
-        return "Radio"
+        # A station no button names is called by its stream: the one long unbroken token a real message carries.
+        return _STREAM
     if kind is FindingKind.NOTIFIER_FAILING:
         return "ntfy notifier"
     return "AfterTouch service"

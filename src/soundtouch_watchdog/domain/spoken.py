@@ -9,13 +9,16 @@ alert from its owner.
 
 A template is a text with named placeholders, ``{name} does not answer: {why:s}``. The kind after the
 colon says what may stand there: nothing for any text, taken as it is; ``s`` for a sentence, said in
-the language itself; ``n`` for a whole number; ``d`` for a number whose decimal sign follows the
-language. The translation names the same placeholders, without kinds.
+the language itself; ``l`` for sentences listed with commas, a comma in brackets being no end of one;
+``f`` for another program's words, said where they are known and no gap where not; ``n`` for a whole
+number; ``d`` for a number whose decimal sign follows the language; ``t`` for a day or a point in
+time, said as it is. The translation names the same placeholders, without kinds.
 
 A speaker's name can hold anything, a template's own words included, and a text can be long. So a
-text is matched by the template's fixed parts from left to right, never by a regular expression, and
-a value put in is never searched again: the time grows with the text's length, and a name is only
-ever a name.
+text is matched by the template's fixed parts from left to right, never by one expression over the
+whole of it, and a value put in is never searched again: the time grows with the text's length, and a
+name is only ever a name. A number, a day and a time show by themselves where they end; one that ends
+its template is looked for from the text's end, so "2 min not on Wi-Fi on 2026-12-04" reads as meant.
 """
 
 from __future__ import annotations
@@ -52,10 +55,16 @@ class CatalogueError(ValueError):
 
 #: What joins the sentences of a text that says several things.
 _JOINED: Final = "; "
+#: What stands between the parts of a list.
+_LISTED: Final = ", "
 #: How deep a sentence inside a sentence is followed. The texts nest two deep; without a limit a
 #: name that repeats a template's words would be peeled one repetition at a time.
 _DEEPEST: Final = 4
-_NUMBER: Final = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
+_NUMBER: Final = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?")
+#: A day, or a time of a day with its zone, as every message writes them.
+_TIME: Final = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?: [0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?: (?:[A-Z]{3,5}|[+-][0-9]{2,4}))?)?"
+)
 
 
 def _one_or_other(count: int) -> str:
@@ -91,14 +100,46 @@ _COUNTING: Final[Mapping[Language, _Counting]] = MappingProxyType(
 )
 
 
+#: The kinds whose value shows by itself where it ends.
+_BOUNDED: Final = MappingProxyType({"n": re.compile("[0-9]+"), "d": _NUMBER, "t": _TIME})
+#: The fewest characters a point in time takes.
+_A_DAY: Final = len("2026-12-04")
+
+
 def _is_whole_number(text: str) -> bool:
     return text.isascii() and text.isdigit()
 
 
-#: What a value of each kind must look like for a text to fit its template.
-_FITS: Final[Mapping[str, Callable[[str], bool]]] = MappingProxyType(
-    {"": bool, "s": bool, "n": _is_whole_number, "d": lambda text: _NUMBER.fullmatch(text) is not None}
-)
+def _is_time(text: str) -> bool:
+    return _TIME.fullmatch(text) is not None
+
+
+def _parted(text: str, separator: str) -> list[str]:
+    # What stands in brackets belongs to the part before it. A bracket nobody closes (in a name, or in a
+    # subject cut at its limit) holds nothing together: from there on every separator parts.
+    parts, held, inside = list[str](), list[str](), 0
+    for part in text.split(separator):
+        held.append(part)
+        inside += part.count("(") - part.count(")")
+        if inside <= 0:
+            parts.append(separator.join(held))
+            held, inside = [], 0
+    return parts + held
+
+
+#: What a placeholder can hold: any text, a sentence, sentences listed, another program's words, or a
+#: value that shows its own end.
+_KINDS: Final = frozenset({"", "s", "l", "f", *_BOUNDED})
+
+
+def _end_of_value(text: str, kind: str, following: str, at: int, end: int) -> int:
+    # Where the value that starts at ``at`` ends, or -1 where no such value stands there.
+    bounded = _BOUNDED.get(kind)
+    if bounded is None:
+        stop = text.find(following, at, end) if following else end
+        return stop if stop > at else -1
+    found = bounded.match(text, at, end)
+    return found.end() if found is not None and text.startswith(following, found.end(), end) else -1
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,8 +151,18 @@ class _Template:
     kinds: tuple[str, ...]
 
     @property
-    def weight(self) -> int:
+    def own_words(self) -> int:
         return sum(map(len, self.fixed))
+
+    @property
+    def weight(self) -> int:
+        """How much a text must hold to fit: the template's words, and a day where it names one."""
+        return self.own_words + _A_DAY * self.kinds.count("t")
+
+    @property
+    def shape(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """What names the template: its words and placeholders, whatever their kinds."""
+        return self.fixed, self.names
 
     def values(self, text: str) -> dict[str, str] | None:
         """The placeholders' values where ``text`` was written from this template, else ``None``."""
@@ -119,15 +170,22 @@ class _Template:
         end = len(text) - len(last)
         if end < len(first) or not text.startswith(first) or not text.endswith(last):
             return None
-        at, found = len(first), dict[str, str]()
-        for name, kind, following in zip(self.names, self.kinds, self.fixed[1:], strict=True):
-            is_last = len(found) == len(self.names) - 1
-            stop = end if is_last else text.find(following, at, end)
-            value = text[at:stop] if stop >= 0 else ""
-            if not _FITS[kind](value):
+        at, found, names, kinds = len(first), dict[str, str](), self.names, self.kinds
+        if len(names) > 1 and kinds[-1] in _BOUNDED:
+            # Its value cannot hold the words before it, so their last place is the right one.
+            before = text.rfind(self.fixed[-2], at, end)
+            start = before + len(self.fixed[-2])
+            if before < 0 or _end_of_value(text, kinds[-1], "", start, end) != end:
                 return None
-            found[name], at = value, stop + len(following)
-        return found
+            found[names[-1]] = text[start:end]
+            end, names, kinds = before, names[:-1], kinds[:-1]
+        for number, (name, kind) in enumerate(zip(names, kinds, strict=True), start=1):
+            following = "" if number == len(names) else self.fixed[number]
+            stop = _end_of_value(text, kind, following, at, end)
+            if stop < 0:
+                return None
+            found[name], at = text[at:stop], stop + len(following)
+        return found if at == end else None
 
     def filled(self, values: Mapping[str, str]) -> str:
         parts = [self.fixed[0]]
@@ -156,8 +214,8 @@ def _checked(english: str, said: str) -> tuple[_Template, _Template]:
         "the translation is empty": not said,
         "a placeholder stands in it twice": len(set(source.names)) != len(source.names),
         "the translation has other placeholders": set(source.names) != set(target.names),
-        "a placeholder has an unknown kind": not set(source.kinds) <= set(_FITS) or any(target.kinds),
-        "it has no words of its own": not source.weight,
+        "a placeholder has an unknown kind": not set(source.kinds) <= _KINDS or any(target.kinds),
+        "it has no words of its own": not source.own_words,
         "two placeholders stand side by side": not all(source.fixed[1:-1]),
     }
     for what, is_wrong in wrong.items():
@@ -189,20 +247,22 @@ class Words:
     texts: Mapping[str, str]
     nouns: Mapping[str, Mapping[str, str]]
     decimal: str
-    _known: Mapping[str, tuple[_Template, _Template]] = field(init=False, repr=False, compare=False)
+    _known: Mapping[tuple[tuple[str, ...], tuple[str, ...]], tuple[_Template, _Template]] = field(
+        init=False, repr=False, compare=False
+    )
     _open: tuple[tuple[_Template, _Template], ...] = field(init=False, repr=False, compare=False)
     _plain: Mapping[str, str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        known = {english: _checked(english, said) for english, said in self.texts.items()}
+        pairs = [_checked(english, said) for english, said in self.texts.items()]
         for noun, forms in self.nouns.items():
             missing = set(_COUNTING[self.language].forms) - set(forms)
             if missing:
                 raise CatalogueError(f"{noun!r}: no form for {', '.join(sorted(missing))}")
-        pairs = known.values()
-        # The template with the most words of its own first: it is the one that says the most.
-        templates = sorted((p for p in pairs if p[0].names), key=lambda pair: -pair[0].weight)
-        object.__setattr__(self, "_known", known)
+        # The template with the most words of its own first: it is the one that says the most. Of two
+        # with as many, the one that opens with more of them: "held by {names}" before "{name} button {slot}".
+        templates = sorted((p for p in pairs if p[0].names), key=lambda p: (-p[0].weight, -len(p[0].fixed[0])))
+        object.__setattr__(self, "_known", {pair[0].shape: pair for pair in pairs})
         object.__setattr__(self, "_open", tuple(templates))
         object.__setattr__(self, "_plain", {s.fixed[0]: t.fixed[0] for s, t in pairs if not s.names})
 
@@ -210,14 +270,15 @@ class Words:
         """The text of a template the caller names, with its values in it.
 
         Args:
-            template: The English template, as the language's texts hold it.
+            template: The English template; its placeholders need no kinds, the language's texts have them.
             **values: Each placeholder's value.
 
         Returns:
             The text; in English where the language has no translation of it.
         """
-        pair = self._known.get(template)
-        source = _parsed(template) if pair is None else pair[0]
+        asked = _parsed(template)
+        pair = self._known.get(asked.shape)
+        source = asked if pair is None else pair[0]
         plain = {name: str(value) for name, value in values.items()}
         said = {n: self._valued(plain[n], kind, 0)[0] for n, kind in zip(source.names, source.kinds, strict=True)}
         return (source if pair is None else pair[1]).filled(said)
@@ -265,17 +326,25 @@ class Words:
         whole = self._as_one(text, depth)
         if _JOINED not in text or (whole is not None and text in self._plain):
             return (text, False) if whole is None else whole
-        parts = [self._as_one(part, depth) for part in text.split(_JOINED)]
-        # A name at a sentence's end takes in whatever follows it, so the parts win when all are known.
-        if whole is not None and None in parts:
+        raw_parts = _parted(text, _JOINED)
+        if len(raw_parts) == 1:
+            return (text, False) if whole is None else whole
+        parts = [self._as_one(part, depth) for part in raw_parts]
+        # A name at a sentence's end takes in whatever follows it, so the parts win, unless only the whole
+        # is known. Where neither is (a subject cut at its limit), the parts lose the least.
+        if whole is not None and whole[1] and not all(part is not None and part[1] for part in parts):
             return whole
-        said = [(raw, False) if part is None else part for raw, part in zip(text.split(_JOINED), parts, strict=True)]
+        if whole is not None and not any(part is not None and part[1] for part in parts):
+            return whole
+        said = [(raw, False) if part is None else part for raw, part in zip(raw_parts, parts, strict=True)]
         return _JOINED.join(words for words, _ in said), all(known for _, known in said)
 
     def _as_one(self, text: str, depth: int) -> tuple[str, bool] | None:
         plain = self._plain.get(text) or self._counted(text)
         if plain is not None:
             return plain, True
+        if _is_time(text):
+            return text, True
         for source, target in self._open:
             values = source.values(text)
             if values is not None:
@@ -288,6 +357,12 @@ class Words:
     def _valued(self, value: str, kind: str, depth: int) -> tuple[str, bool]:
         if kind == "s":
             return self._said(value, depth)
+        if kind == "f":
+            # Another program's words: what is known of them is said, the rest is no gap in the texts.
+            return self._said(value, depth)[0], True
+        if kind == "l":
+            parts = [self._said(part, depth) for part in _parted(value, _LISTED)]
+            return _LISTED.join(words for words, _ in parts), all(known for _, known in parts)
         return (value.replace(".", self.decimal) if kind == "d" else value), True
 
     def _counted(self, text: str) -> str | None:

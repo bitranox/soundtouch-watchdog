@@ -91,6 +91,19 @@ def test_a_name_with_a_semicolon_keeps_its_sentence() -> None:
 
 
 @pytest.mark.os_agnostic
+def test_a_list_is_said_part_by_part_and_a_signed_number_keeps_its_sign() -> None:
+    texts = {
+        "held by {holders:l}": "belegt auf: {holders}",
+        "{name} button {slot:n}": "{name}, Taste {slot}",
+        "off by {hours:d} h": "um {hours} h falsch",
+    }
+    words = Words(language=Language.DE, texts=texts, nouns={}, decimal=",")
+    assert words.recognised("held by Kitchen button 2, Hall button 3") == "belegt auf: Kitchen, Taste 2, Hall, Taste 3"
+    assert words.sentence("held by Kitchen button 2, nobody") == "belegt auf: Kitchen, Taste 2, nobody"
+    assert words.recognised("held by Kitchen button 2, nobody") is None
+    assert words.sentence("off by +2.5 h") == "um +2,5 h falsch"
+
+
 def test_a_template_the_caller_knows_takes_its_values() -> None:
     assert GERMAN.say("{name} does not answer: {why:s}", name="Bath", why="since") == "Bath antwortet nicht: seit"
     assert GERMAN.say("{count:n} of {all:n} buttons are empty", count=1, all=6) == "von 6 Tasten sind 1 leer"
@@ -153,7 +166,9 @@ def test_a_noun_without_a_form_its_language_needs_is_refused() -> None:
 
 
 @pytest.mark.os_agnostic
-@pytest.mark.parametrize("unit", ["a", "; ", " on ", "since; ", " does not answer: ", "a does not answer: "])
+@pytest.mark.parametrize(
+    "unit", ["a", "; ", " on ", "since; ", ", ", "(", "(, ", " does not answer: ", "a does not answer: "]
+)
 def test_the_time_grows_with_the_length_of_the_text_only(unit: str) -> None:
     def spent(size: int) -> float:
         text = (unit * size)[:size]
@@ -166,3 +181,111 @@ def test_the_time_grows_with_the_length_of_the_text_only(unit: str) -> None:
 
     # 16 times the text: linear stays far below, quadratic would be 256 times.
     assert spent(320_000) < 80 * spent(20_000)
+
+
+def _german(**texts: str) -> Words:
+    return Words(language=Language.DE, texts=texts, nouns={}, decimal=",")
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    ("day", "known"),
+    [
+        ("2026-12-04", True),
+        ("2026-12-04 16:50", True),
+        ("2026-12-04 16:50 CEST", True),
+        ("2026-12-04 16:50:01 UTC", True),
+        ("Friday", False),
+        ("2026-12-4", False),
+    ],
+)
+def test_a_time_shows_where_it_ends(day: str, known: bool) -> None:
+    words = _german(**{"at {when:t} {what} was sent": "um {when} wurde {what} gesendet"})
+    said = f"um {day} wurde no key gesendet"
+    assert words.recognised(f"at {day} no key was sent") == (said if known else None)
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    ("figures", "said"),
+    [("2 min not on Wi-Fi", "2 min nicht im WLAN"), ("on 2026-12-03", "on 2026-12-03")],
+)
+def test_a_last_value_that_shows_its_end_is_read_from_the_end(figures: str, said: str) -> None:
+    words = _german(
+        **{"{figures:s} on {day:t}": "{figures} am {day}", "{n:n} min not on Wi-Fi": "{n} min nicht im WLAN"}
+    )
+    assert words.sentence(f"{figures} on 2026-12-04") == f"{said} am 2026-12-04"
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("Bath (off, on), Hall", "Bath (aus, an), Hall"),
+        ("off (off; on)", "aus (aus; an)"),
+        ("off, on", "aus, an"),
+        ("(off, on", "(off, an"),
+        ("Bath (off, on), Hall (off, on", "Bath (aus, an), Hall (off, an"),
+    ],
+)
+def test_what_stands_in_brackets_is_no_part_of_a_list(text: str, said: str) -> None:
+    texts = {"off": "aus", "on": "an", "{name} ({what:l})": "{name} ({what})", "off ({what:s})": "aus ({what})"}
+    assert _german(**{**texts, "Rooms: {rooms:l}": "Räume: {rooms}"}).sentence(f"Rooms: {text}") == f"Räume: {said}"
+
+
+@pytest.mark.os_agnostic
+def test_another_program_s_words_are_no_gap() -> None:
+    words = _german(**{"failed: {why:f}": "gescheitert: {why}", "refused": "abgelehnt"})
+    assert words.recognised("failed: refused") == "gescheitert: abgelehnt"
+    assert words.recognised("failed: 552 rejected") == "gescheitert: 552 rejected"
+
+
+@pytest.mark.os_agnostic
+def test_a_known_whole_wins_over_a_part_that_is_unknown() -> None:
+    words = _german(
+        **{"held: {what:f}. Reset it.": "gesperrt: {what}. Freigeben.", "held: {what:s}": "gesperrt: {what}"}
+    )
+    assert words.sentence("held: a; b. Reset it.") == "gesperrt: a; b. Freigeben."
+
+
+@pytest.mark.os_agnostic
+def test_the_known_parts_of_a_text_cut_at_its_end_are_said() -> None:
+    words = _german(**{"{n:n} off": "{n} aus", "{name}: {what:s}": "{name}: {what}", "on": "an"})
+    assert words.sentence("3 off; 2 off; Bath: on; Hal...") == "3 aus; 2 aus; Bath: an; Hal..."
+
+
+@pytest.mark.os_agnostic
+def test_a_sentence_with_a_semicolon_of_its_own_is_said_as_one_where_no_part_is_known() -> None:
+    words = _german(**{"{what:s} broke; the rest stays": "{what} ist kaputt; der Rest bleibt"})
+    assert words.sentence("Hall broke; the rest stays") == "Hall ist kaputt; der Rest bleibt"
+
+
+@pytest.mark.os_agnostic
+def test_a_semicolon_in_brackets_does_not_part_a_sentence() -> None:
+    words = _german(**{"{name} ({why:s})": "{name} ({why})", "on": "an", "off": "aus"})
+    assert words.recognised("Bath (on; off); on") == "Bath (an; aus); an"
+
+
+@pytest.mark.os_agnostic
+def test_a_day_in_a_text_counts_for_the_template_that_names_it() -> None:
+    texts = {
+        "Wi-Fi {day:t}: {told:l}": "WLAN {day}: {told}",
+        "{name} lost {n:n} slow {m:n} ({why:l})": "{name} Ausfall {n} stumm {m} ({why})",
+        "no login {n:n} min": "keine Anmeldung {n} min",
+    }
+    said = _german(**texts).sentence(
+        "Wi-Fi 2026-12-04: A lost 1 slow 2 (no login 3 min), B lost 4 slow 5 (no login 6 min)"
+    )
+    assert said == (
+        "WLAN 2026-12-04: A Ausfall 1 stumm 2 (keine Anmeldung 3 min), B Ausfall 4 stumm 5 (keine Anmeldung 6 min)"
+    )
+
+
+@pytest.mark.os_agnostic
+def test_of_two_templates_with_as_many_words_the_one_that_opens_the_text_is_taken() -> None:
+    texts = {"{name} button {slot}": "{name}, Taste {slot}", "held by {names:l}": "belegt auf: {names}"}
+    assert _german(**texts).sentence("held by A button 1, B button 2") == "belegt auf: A, Taste 1, B, Taste 2"
+
+
+def test_a_named_template_is_found_whatever_kinds_the_caller_leaves_out() -> None:
+    assert GERMAN.say("{name} does not answer: {why}", name="Bath", why="since") == "Bath antwortet nicht: seit"

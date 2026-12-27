@@ -23,6 +23,8 @@ from soundtouch_watchdog.domain.mail_document import (
     Fault,
     Note,
     Recovery,
+    Repair,
+    Repairs,
     Summary,
     WatchdogNote,
 )
@@ -53,6 +55,9 @@ PREVIEW = PreviewContext(site="home", host="pi", now=1_796_360_400, tz=UTC, acco
 
 class _MarkingWords(Words):
     def recognised(self, text: str) -> str | None:
+        return f"<{text}>"
+
+    def sentence(self, text: str) -> str:
         return f"<{text}>"
 
 
@@ -99,6 +104,39 @@ def test_what_is_no_speaker_is_named_in_the_language() -> None:
     fault = _fault("notifier email", FindingKind.NOTIFIER_FAILING, subject="notifier:email")
     [block] = _document(spoken(_message(Alerts((AlertGroup(label="Site", faults=(fault,)),))), GERMAN).message).blocks
     assert cast("Alerts", block).groups[0].faults[0].name == "Meldeweg email"
+
+
+def test_what_a_repair_did_for_a_fault_is_said() -> None:
+    fault = replace(_fault("Bath"), repair_note="started")
+    [block] = _document(spoken(_message(Alerts((AlertGroup(label="Site", faults=(fault,)),))), GERMAN).message).blocks
+    assert cast("Alerts", block).groups[0].faults[0].repair_note == "gestartet"
+
+
+def test_another_programs_words_are_no_gap() -> None:
+    report = Repair(
+        subject="A0B000000001",
+        speaker="Bath",
+        result="started",
+        held=True,
+        dry_run=False,
+        clock_before="started",
+        tried="ntpd: no server suitable",
+        fix=None,
+        source="192.0.2.1",
+        clock_after="started",
+        next_attempt="started",
+    )
+    told = spoken(_message(Repairs((report,))), GERMAN)
+    assert told.left == 0
+    [block] = _document(told.message).blocks
+    assert cast("Repairs", block).reports[0].tried == "ntpd: no server suitable"
+
+
+def test_the_wifi_report_is_handed_the_language_its_renderers_write_in() -> None:
+    told = [spoken_document(sample.document, GERMAN) for sample in sample_messages(PREVIEW)]
+    reports = [block for document in told for block in document.blocks if isinstance(block, WifiReport)]
+    assert reports
+    assert all(report.words is GERMAN for report in reports)
 
 
 def test_a_message_of_text_alone_is_said_line_by_line() -> None:
