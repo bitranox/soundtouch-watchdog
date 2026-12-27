@@ -95,6 +95,8 @@ class Observed:
         all_speakers_read: The pass read every expected speaker (at least one), so a pass that
             found none unreachable says every speaker answered: the site-wide ``unreachable`` key
             (``SITE_SUBJECT``) is known. A pass with nothing expected knows nothing about it.
+        good_links: The speakers whose Wi-Fi link is certainly not bad, from the stored samples or
+            because the speaker was read as wired: a ``wifi-link`` key of any other speaker is held.
     """
 
     speakers: Mapping[str, frozenset[FindingKind]]
@@ -104,6 +106,7 @@ class Observed:
     stations: frozenset[str]
     pinned: frozenset[str] | None
     all_speakers_read: bool
+    good_links: frozenset[str] = frozenset()
 
     def covers(self, key: AlertKey) -> bool:
         """Whether the ABSENCE of a finding for ``key`` in this pass clears it.
@@ -115,6 +118,8 @@ class Observed:
             return service
         if key.kind is _K.STATION_DEAD:
             return key.subject in self.stations or (self.pinned is not None and key.subject not in self.pinned)
+        if key.kind is _K.WIFI_LINK:
+            return key.subject in self.good_links
         if key.subject == SITE_SUBJECT:
             return key.kind is _K.UNREACHABLE and self.all_speakers_read
         return key.kind in self.speakers.get(key.subject, _NOTHING)

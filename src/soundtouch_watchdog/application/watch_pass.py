@@ -74,7 +74,7 @@ from ..domain.digest import DigestContext, VersionChange
 from ..domain.findings import FindingKind
 from ..domain.notify import notifier_findings
 from ..domain.observe import last_seen_presets, observe
-from ..domain.policy import confirm, fold, withheld
+from ..domain.policy import confirm, fold, masked, withheld
 from ..domain.presence import observed_presence
 from ..domain.readings import DeviceListing, ServiceStatus
 from ..domain.repair_choice import choose_repair, judged_in_order, refusal_of
@@ -85,6 +85,8 @@ from ..domain.wedge_choice import choose_press
 from ..domain.wedge_notes import wedge_notes
 from ..domain.wedge_repair import WedgePolicy
 from ..domain.wedge_report import owed_wedge_reports
+from ..domain.wifi import NetworkState, judge_network
+from ..domain.wifi_link import NO_LINKS, judged_links, link_findings
 from .account_repair import AccountRepairRun, repair_first_account
 from .clock_repair import ClockRepairRun, repair_clocks
 from .site import read_site
@@ -105,6 +107,7 @@ if TYPE_CHECKING:
     from ..domain.routing import MessageRouting, Routed
     from ..domain.watch import Baseline, KeyState
     from ..domain.wedge_report import WedgeReport
+    from ..domain.wifi_link import LinkPolicy, LinkView
     from .account_repair import AccountRepairPorts, AccountRepairResult
     from .clock_repair import ClockRepairPorts
     from .confirm_clock import ConfirmClock
@@ -112,6 +115,7 @@ if TYPE_CHECKING:
     from .ports import StateStore
     from .site import SiteAccess
     from .state import FirstPassSummary, StoredState
+    from .wifi_link import LinkWatch
     from .wifi_set import WifiSetRecorder
 
 __all__ = [
@@ -205,6 +209,7 @@ class PassConfig:
         latch_words: What the site latch stops, as the configured kinds name it, for every line
             that announces the latch.
         wifi_exclude: Speaker names and device ids the Wi-Fi set never holds.
+        link: When a speaker's Wi-Fi link is bad; ``None`` while sampling is off, which judges none.
     """
 
     policy: AlertPolicy
@@ -221,6 +226,7 @@ class PassConfig:
     tz: tzinfo | None = None
     wedge_repair: WedgePolicy = NO_WEDGE_REPAIR
     wifi_exclude: frozenset[str] = frozenset()
+    link: LinkPolicy | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -273,6 +279,8 @@ class _Pass:
     #: How many last characters of an account id every part of the pass shows: sized once, over
     #: every account it can name, before any step drops one.
     ending_width: int
+    #: What this pass read of the Wi-Fi links; without windows it judges none.
+    links: LinkView = NO_LINKS
 
 
 @dataclass(frozen=True, slots=True)
@@ -309,6 +317,7 @@ class PassPorts:
             run waits its settle too); ``None`` runs every plan as a dry run, waiting with
             ``time.sleep``.
         wifi_set: What writes the set of Wi-Fi speakers; ``None`` while sampling is off.
+        links: What reads each Wi-Fi speaker's last hour of samples; ``None`` while sampling is off.
         confirm_clock: What ``serve`` remembers of each alert's confirm hold from pass to pass, so a
             host clock set in between neither ends nor stretches it; ``None`` takes a hold as stored.
     """
@@ -318,6 +327,7 @@ class PassPorts:
     account_repair: AccountRepairPorts | None = None
     wedge_repair: WedgePorts | None = None
     wifi_set: WifiSetRecorder | None = None
+    links: LinkWatch | None = None
     confirm_clock: ConfirmClock | None = None
 
 
@@ -390,6 +400,7 @@ def run_pass(
         width = pass_ending_width(prior, shortest=config.account_ending_chars, site=site)
         this = _Pass(kind, now, probe_stations, config, width)
         _record_wifi_set(ports.wifi_set, site, this)
+        this = dataclasses.replace(this, links=_links(ports.links, site, prior.watch, this))
         prior = _interrupted(prior, site, this)
         run = _clock_repair_run(access, this, ports=ports.clock_repair, save=_saver(store, prior))
         clocked = _judged(_repaired(site, prior, this=this, run=run), this)
@@ -453,6 +464,15 @@ def _record_wifi_set(recorder: WifiSetRecorder | None, site: SiteReading, this: 
         return
     listed = frozenset(device.device_id for device in site.listed)
     recorder.record(site.speakers, listed=listed, exclude=this.config.wifi_exclude, read_at=this.now)
+
+
+def _links(watch: LinkWatch | None, site: SiteReading, known: WatchState, this: _Pass) -> LinkView:
+    # Read after the set was recorded, on every kind of pass: a recheck confirms a held wifi-link
+    # alert too, and a speaker that just turned out to be wired is no longer read.
+    if watch is None or this.config.link is None:
+        return this.links
+    watch.tell_deaf(this.config.routing.deaf_to_links())
+    return watch.read(_speaker_names(site, known.baselines), policy=this.config.link, now=this.now)
 
 
 def _clock_repair_run(
@@ -861,9 +881,16 @@ def _findings(site: SiteReading, prior: StoredState, this: _Pass) -> tuple[Findi
                     site, watch.baselines, listing=listing, account_ending_chars=this.config.account_ending_chars
                 ),
                 *notifier_findings(prior.notifier_health, policy=this.config.policy),
+                *_link_findings(site, watch, this),
             )
         )
     )
+
+
+def _link_findings(site: SiteReading, watch: WatchState, this: _Pass) -> tuple[Finding, ...]:
+    if this.config.link is None:
+        return ()
+    return link_findings(this.links, _speaker_names(site, watch.baselines), policy=this.config.link)
 
 
 def _judge(repaired: _Repaired, findings: tuple[Finding, ...], this: _Pass) -> _Judged:
@@ -872,10 +899,16 @@ def _judge(repaired: _Repaired, findings: tuple[Finding, ...], this: _Pass) -> _
     expected = _expected(site, watch)
     last_seen = last_seen_presets(watch.last_seen, site)
     observed = observe(site, expected=expected, last_seen=last_seen, stations_probed=this.probe_stations)
+    link, wired = this.config.link, _wired(site)
+    good = frozenset[str]() if link is None else this.links.good(link)
+    observed = dataclasses.replace(observed, good_links=good | wired)
+    names = _speaker_names(site, watch.baselines)
+    keys = judged_links(watch.keys, this.links, names, policy=link, wired=wired)
     step = confirm if this.kind is PassKind.RECHECK else fold
-    folded = step(watch.keys, findings, observed, now=this.now, policy=this.config.policy)
+    folded = step(keys, findings, observed, now=this.now, policy=this.config.policy)
     # A repair that may have written holds its account's alert until a regular pass can judge it.
     folded = withheld(folded, prior.account_repairs.held_keys(), prior=watch.keys)
+    folded = masked(folded, findings, prior=watch.keys, seen=this.links.seen, policy=this.config.policy)
     baselines = promote(watch.baselines, site, findings, now=this.now)
     service_version, version_change = _version(prior, site, now=this.now)
     state = dataclasses.replace(
@@ -906,6 +939,14 @@ def _judge(repaired: _Repaired, findings: tuple[Finding, ...], this: _Pass) -> _
     context = _digest_context(site, state, this=this, notes=notes)
     routed = _routed(state, folded, this=this, context=context, reports=reports)
     return _Judged(findings, folded, state, routed, reports)
+
+
+def _wired(site: SiteReading) -> frozenset[str]:
+    return frozenset(
+        reading.device.device_id
+        for reading in site.speakers
+        if reading.reachable and judge_network(reading.network).state is NetworkState.WIRED
+    )
 
 
 def _summary_carried(state: StoredState) -> int | None:

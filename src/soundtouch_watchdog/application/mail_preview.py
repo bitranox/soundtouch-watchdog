@@ -92,6 +92,7 @@ _DETAILS: Mapping[FindingKind, str] = {
     FindingKind.UNREGISTERED: "/info reports no account; the service files it under 'default'",
     FindingKind.WEDGED: "answers, but /now_playing reports SETUP or EVENT_IN_WRONG_STATE",
     FindingKind.UNREACHABLE: "did not answer",
+    FindingKind.WIFI_LINK: "27 of 58 Wi-Fi checks failed in the last hour (access point 5f@5300)",
     FindingKind.FELL_OFF: "account URL points at the Bose cloud (https://streaming.bose.com)",
     FindingKind.CLOCK_RESET: "speaker clock is -8.0 h from the watchdog's",
     FindingKind.STATION_DEAD: "dead (HTTP 404); held by Kitchen button 1",

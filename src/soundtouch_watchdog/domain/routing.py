@@ -254,6 +254,18 @@ class MessageRouting:
         switches = self.by_notifier.values()
         return frozenset(k for k in FindingKind if k.alerts and not any(s.carries_alert(k) for s in switches))
 
+    def deaf_to_links(self) -> tuple[str, ...]:
+        """The notifiers that carry ``unreachable`` alerts but no ``wifi-link`` ones, in configuration order.
+
+        A ``wifi-link`` alert may hold an ``unreachable`` one back only where there are none: such a
+        notifier would be told of neither.
+        """
+        return tuple(
+            name
+            for name, switches in self.by_notifier.items()
+            if switches.carries_alert(FindingKind.UNREACHABLE) and not switches.carries_alert(FindingKind.WIFI_LINK)
+        )
+
     @property
     def sends_nothing(self) -> bool:
         """No configured notifier carries anything.

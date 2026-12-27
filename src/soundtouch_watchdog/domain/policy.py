@@ -65,6 +65,7 @@ __all__ = [
     "fold",
     "is_confirmed",
     "mark_delivered",
+    "masked",
     "record_delivery",
     "withheld",
 ]
@@ -100,6 +101,8 @@ class AlertPolicy:
         confirm_hold_s: Seconds a due alert is held before a pass may confirm it; 0 sends at once.
         unreachable_scope: Whether ``unreachable`` is keyed per speaker or once for the site.
         unrouted: The alerting kinds no notifier carries: they are counted but never made due.
+        link_masks: Whether a standing ``wifi-link`` alert holds the same speaker's ``unreachable``
+            alert back (:func:`masked`). Off where a notifier would be told of neither.
 
     Raises:
         ValueError: A kind has no threshold, a threshold is below 1, or a duration is negative.
@@ -110,6 +113,7 @@ class AlertPolicy:
     confirm_hold_s: int
     unreachable_scope: UnreachableScope
     unrouted: frozenset[FindingKind] = frozenset()
+    link_masks: bool = True
 
     def __post_init__(self) -> None:
         """Refuse a policy that would leave a kind unalerted or alert on nothing."""
@@ -358,6 +362,86 @@ def withheld(folded: Folded, held: Collection[AlertKey], *, prior: Mapping[Alert
         alerts=tuple(key for key in folded.alerts if key not in put_off),
         pending=tuple(key for key in folded.pending if key not in held),
     )
+
+
+def masked(
+    folded: Folded,
+    findings: Iterable[Finding],
+    *,
+    prior: Mapping[AlertKey, KeyState],
+    seen: Collection[str],
+    policy: AlertPolicy,
+) -> Folded:
+    """``folded`` with the ``unreachable`` alerts put off that a ``wifi-link`` alert already covers.
+
+    A speaker whose Wi-Fi link drops is soon unreachable as well. Its ``wifi-link`` alert says why, so
+    while that alert stands (delivered, or owed) the ``unreachable`` one waits: its streak and its
+    confirm hold go on, so once the link is back and the speaker still does not answer, its alert is due
+    on that same pass. An ``unreachable`` alert owed before this pass stays owed. With one key for the
+    site, the alert names only the speakers no ``wifi-link`` alert covers, and waits when there are none.
+
+    A ``wifi-link`` alert covers a speaker only while the pass sees its link (``seen``): a sampler that
+    stopped, or samples that cannot be read, would otherwise keep a dead speaker quiet for ever.
+
+    Args:
+        folded: This pass's fold (or confirmation).
+        findings: What this pass found.
+        prior: The keys as the previous pass left them.
+        seen: The speakers whose stored samples say anything about their link.
+        policy: The scope of ``unreachable``, and whether the mask is on.
+
+    Returns:
+        The fold without the covered alerts.
+
+    Examples:
+        >>> policy = AlertPolicy(
+        ...     thresholds=dict.fromkeys(FindingKind, 1),
+        ...     cooldown_s=3600,
+        ...     confirm_hold_s=0,
+        ...     unreachable_scope=UnreachableScope.SPEAKER,
+        ... )
+        >>> link = Finding(FindingKind.WIFI_LINK, "F0F000000001", "Speaker 1", "21 of 60 Wi-Fi checks failed")
+        >>> down = Finding(FindingKind.UNREACHABLE, "F0F000000001", "Speaker 1", "no answer")
+        >>> keys = {AlertKey.of(each): replace(KeyState.first(each, now=100), due_at=100) for each in (link, down)}
+        >>> folded = Folded(keys=keys, alerts=tuple(keys), recoveries=(), pending=(), recheck_at=None)
+        >>> left = masked(folded, [link, down], prior={}, seen={"F0F000000001"}, policy=policy)
+        >>> [key.kind.value for key in left.alerts]
+        ['wifi-link']
+    """
+    covered = _covered(folded.keys, seen) if policy.link_masks else frozenset[str]()
+    if not covered:
+        return folded
+    if policy.unreachable_scope is UnreachableScope.SPEAKER:
+        hidden = {AlertKey(FindingKind.UNREACHABLE, subject) for subject in covered}
+        return _put_off(folded, hidden, prior=prior)
+    site = AlertKey(FindingKind.UNREACHABLE, SITE_SUBJECT)
+    down = [finding for finding in findings if finding.kind is FindingKind.UNREACHABLE]
+    shown = [finding for finding in down if finding.subject not in covered]
+    if not shown:
+        return _put_off(folded, {site}, prior=prior)
+    state = folded.keys.get(site)
+    # A recheck leaves a key it does not judge exactly as it was.
+    if state is None or state == prior.get(site) or len(shown) == len(down):
+        return folded
+    named = replace(state, detail=_site_unreachable(shown).detail)
+    return replace(folded, keys={**folded.keys, site: named})
+
+
+def _covered(keys: Mapping[AlertKey, KeyState], seen: Collection[str]) -> frozenset[str]:
+    return frozenset(
+        key.subject
+        for key, state in keys.items()
+        if key.kind is FindingKind.WIFI_LINK
+        and key.subject in seen
+        and state.cleared_at is None
+        and (state.alerted or state.due_at is not None)
+    )
+
+
+def _put_off(folded: Folded, keys: Collection[AlertKey], *, prior: Mapping[AlertKey, KeyState]) -> Folded:
+    # An alert owed before this pass was due before anything covered it, so it still goes out.
+    fresh = {key for key in keys if (before := prior.get(key)) is None or before.due_at is None}
+    return withheld(folded, fresh & set(folded.alerts), prior=prior)
 
 
 def _in_scope(key: AlertKey, scope: UnreachableScope) -> bool:

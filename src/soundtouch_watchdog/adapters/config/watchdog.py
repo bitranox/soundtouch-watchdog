@@ -68,6 +68,7 @@ from soundtouch_watchdog.domain.spoken import Language
 from soundtouch_watchdog.domain.text import exception_text, is_control_character, strip_control_characters
 from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
 from soundtouch_watchdog.domain.wifi import HOUR_S
+from soundtouch_watchdog.domain.wifi_link import LinkPolicy
 from soundtouch_watchdog.domain.wifi_report import LONG_UNKNOWN_MIN, UNKNOWN_TROUBLE_MIN, SignalLimits
 from soundtouch_watchdog.domain.wifi_report_due import ReportTime
 
@@ -284,7 +285,8 @@ class Thresholds(BaseModel, frozen=True, extra="forbid"):
     odd reading does not alert either. ``registry_unreadable`` is 3 like ``service_down``: the
     service restarts nightly, and one unreadable reading after a restart must not alert.
     ``no_speakers`` is 3 like ``service_down``: the service failing at its job, where one empty list
-    after an AfterTouch restart must not alert.
+    after an AfterTouch restart must not alert. ``wifi_link`` counts lost MINUTES of the last hour, not
+    passes, and is judged only while ``[watchdog.wifi] enabled`` is on (:mod:`~..domain.wifi_link`).
     """
 
     short: int = Field(default=1, ge=1, le=1000)
@@ -302,6 +304,7 @@ class Thresholds(BaseModel, frozen=True, extra="forbid"):
     registry_entry_missing: int = Field(default=2, ge=1, le=1000)
     registry_unreadable: int = Field(default=3, ge=1, le=1000)
     no_speakers: int = Field(default=3, ge=1, le=1000)
+    wifi_link: int = Field(default=20, ge=1, le=59)
 
     def by_kind(self) -> dict[FindingKind, int]:
         """Each kind's threshold, keyed by the kind; a kind that never alerts gets a fixed one."""
@@ -654,7 +657,8 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
     weakest reading of each level (a weaker one is "very weak"), refused unless they fall in that
     order. ``report_unknown_minutes`` is how much of a day may be unknown before that is its trouble; it
     starts where the report begins to name those minutes and ends at half a day, past which a day is
-    always in trouble. ``access_points`` names an access point by its radio address (the BSSID, six hex pairs);
+    always in trouble. ``link_back_minutes`` is how many minutes in a row must be good before a
+    ``wifi-link`` finding ends. ``access_points`` names an access point by its radio address (the BSSID, six hex pairs);
     a name written there wins over the one from the name service, which ``access_point_dns`` turns off.
 
     Examples:
@@ -678,6 +682,7 @@ class WifiSettings(BaseModel, frozen=True, extra="forbid"):
     good_dbm: int = Field(default=-65, ge=-110, le=0)
     fair_dbm: int = Field(default=-70, ge=-110, le=0)
     weak_dbm: int = Field(default=-76, ge=-110, le=0)
+    link_back_minutes: int = Field(default=10, ge=1, le=59)
     report_unknown_minutes: int = Field(default=UNKNOWN_TROUBLE_MIN, ge=LONG_UNKNOWN_MIN, le=720)
     access_point_dns: bool = True
     access_points: dict[str, str] = Field(default_factory=dict, max_length=_ACCESS_POINTS_MOST)
@@ -1937,12 +1942,15 @@ def _kept(error: ErrorDetails) -> InitErrorDetails:
     return {"type": PydanticCustomError(kind, "{message}", context), "loc": error["loc"], "input": None}
 
 
-def alert_policy(settings: WatchdogSettings, *, unrouted: frozenset[FindingKind] = frozenset()) -> AlertPolicy:
+def alert_policy(
+    settings: WatchdogSettings, *, unrouted: frozenset[FindingKind] = frozenset(), link_masks: bool = True
+) -> AlertPolicy:
     """The alert policy these settings describe.
 
     Args:
         settings: The watchdog settings.
         unrouted: The alerting kinds no configured notifier carries.
+        link_masks: Whether a ``wifi-link`` alert holds the same speaker's ``unreachable`` one back.
 
     Examples:
         >>> alert_policy(WatchdogSettings()).thresholds[FindingKind.UNREACHABLE]
@@ -1954,6 +1962,27 @@ def alert_policy(settings: WatchdogSettings, *, unrouted: frozenset[FindingKind]
         confirm_hold_s=settings.alerts.confirm_hold_s,
         unreachable_scope=settings.alerts.unreachable_scope,
         unrouted=unrouted,
+        link_masks=link_masks,
+    )
+
+
+def link_policy(settings: WatchdogSettings) -> LinkPolicy | None:
+    """When a speaker's Wi-Fi link is bad; ``None`` while sampling is off, which judges no link.
+
+    Examples:
+        >>> link_policy(WatchdogSettings()) is None
+        True
+        >>> link_policy(WatchdogSettings(wifi=WifiSettings(enabled=True))).lost_minutes
+        20
+    """
+    wifi = settings.wifi
+    if not wifi.enabled:
+        return None
+    return LinkPolicy(
+        lost_minutes=settings.thresholds.wifi_link,
+        back_minutes=wifi.link_back_minutes,
+        interval_s=wifi.sample_interval_s,
+        exclude=frozenset(wifi.exclude),
     )
 
 
@@ -2007,7 +2036,7 @@ def pass_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> Pa
     routing = message_routing(settings, notifiers=notifiers)
     repair = settings.repair
     return PassConfig(
-        policy=alert_policy(settings, unrouted=routing.unrouted_kinds()),
+        policy=alert_policy(settings, unrouted=routing.unrouted_kinds(), link_masks=not routing.deaf_to_links()),
         max_parallel=settings.timeouts.max_parallel,
         clock_tolerance_s=settings.clock_tolerance_s,
         site=settings.alerts.site_name(),
@@ -2037,6 +2066,7 @@ def pass_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> Pa
         wedge_repair=wedge_repair_policy(settings),
         latch_words=latch_words(repair.kinds),
         wifi_exclude=frozenset(settings.wifi.exclude),
+        link=link_policy(settings),
     )
 
 

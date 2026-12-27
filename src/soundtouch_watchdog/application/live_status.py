@@ -72,7 +72,8 @@ class Standing(StrEnum):
     OWED = "owed"
     #: Its alert waits for a second look.
     CONFIRMING = "confirming"
-    #: Seen, and not yet often enough, or too soon after its last alert.
+    #: Seen, and not yet often enough, too soon after its last alert, or put off because the
+    #: speaker's ``wifi-link`` alert already tells of it.
     WATCHED = "watched"
     #: No notifier is sent this kind.
     NOT_SENT = "not-sent"

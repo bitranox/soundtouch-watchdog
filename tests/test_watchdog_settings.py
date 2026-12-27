@@ -98,6 +98,7 @@ def _shipped_groups() -> dict[str, set[str]]:
 #: Plan decision 12: `unreachable` 18 is the guard's measured value, the rest provisional until C2.
 DECISION_12 = {
     K.UNREACHABLE: 18,
+    K.WIFI_LINK: 20,
     K.SHORT: 1,
     K.ACCOUNT_SHORT: 1,
     K.DISAGREES: 2,

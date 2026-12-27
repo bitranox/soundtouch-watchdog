@@ -525,6 +525,7 @@ NAMES_A_SPEAKER = {
     K.UNREGISTERED: True,
     K.WEDGED: True,
     K.UNREACHABLE: True,
+    K.WIFI_LINK: True,
     K.FELL_OFF: True,
     K.CLOCK_RESET: True,
     K.STATION_DEAD: False,

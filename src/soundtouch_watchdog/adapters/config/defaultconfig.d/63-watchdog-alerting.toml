@@ -47,6 +47,10 @@ registry_unreadable = 3
 # it is the service failing at its job, and an AfterTouch restart can leave the list empty for one
 # pass, which must not alert. A stored fact's 1 does not fit a list that refills on its own.
 no_speakers = 3
+# wifi_link counts lost MINUTES of the last hour, not passes, 1..59: more than this many, and the
+# speaker's Wi-Fi link is reported. Judged only while [watchdog.wifi] enabled is on. While that alert
+# stands, the same speaker's unreachable alert is held back: one fault, one alert.
+wifi_link = 20
 
 [watchdog.alerts]
 # Purpose: After an alert, the same fault is not sent again for this long, in seconds, even if it

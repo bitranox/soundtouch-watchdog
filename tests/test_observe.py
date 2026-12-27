@@ -468,6 +468,8 @@ def test_every_kind_is_observed_by_a_complete_station_pass(kind: FindingKind) ->
     observed = observe(
         _station_site(_healthy()), expected=frozenset({ONE.device_id}), last_seen={}, stations_probed=True
     )
+    # The pass itself reads no Wi-Fi sample: what it read of them says which links are good again.
+    observed = replace(observed, good_links=frozenset({ONE.device_id}))
     assert observed.covers(AlertKey(kind, subjects.get(kind, ONE.device_id)))
 
 

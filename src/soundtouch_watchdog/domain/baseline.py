@@ -207,7 +207,8 @@ def promote(
         >>> taken[one.device_id].device.name, taken[one.device_id].taken_at
         ('Kitchen', 100)
     """
-    raised = {finding.subject for finding in findings if finding.kind.alerts}
+    # A weak Wi-Fi link says nothing about what the speaker holds.
+    raised = {f.subject for f in findings if f.kind.alerts and f.kind is not FindingKind.WIFI_LINK}
     promoted = dict(baselines)
     for reading in (r.resolved() for r in site.speakers):
         if reading.device.device_id in raised or incomplete(reading) is not None:

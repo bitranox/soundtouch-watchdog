@@ -40,6 +40,7 @@ _SHOWN: Final = (
     ("wifi.retention_days", FixedType.INTEGER),
     ("wifi.report_days", FixedType.INTEGER),
     ("wifi.report_unknown_minutes", FixedType.INTEGER),
+    ("wifi.link_back_minutes", FixedType.INTEGER),
     ("wifi.good_dbm", FixedType.INTEGER),
     ("wifi.fair_dbm", FixedType.INTEGER),
     ("wifi.weak_dbm", FixedType.INTEGER),

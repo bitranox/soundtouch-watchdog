@@ -27,6 +27,7 @@ speaker = { one = "колонка", few = "колонки", many = "колоно
 "unregistered" = "Не зарегистрирована (unregistered)"
 "wedged" = "Зависла (wedged)"
 "unreachable" = "Нет связи (unreachable)"
+"wifi-link" = "Сбои Wi-Fi (wifi-link)"
 "fell-off" = "Выпала из списка (fell-off)"
 "clock-reset" = "Неверные часы (clock-reset)"
 "station-dead" = "Станция не вещает (station-dead)"
@@ -57,6 +58,7 @@ speaker = { one = "колонка", few = "колонки", many = "колоно
 "Look at the AfterTouch container and its log: it answers, but its BMX registry (where it tells the speakers to fetch radio and TuneIn from) cannot be read, so whether it still names the right host is not known." = "Проверь контейнер AfterTouch и его лог: он отвечает, но его реестр BMX (откуда колонки узнают, где брать радио и TuneIn) не читается. Поэтому неизвестно, верный ли в нём адрес."
 "Nothing is broken: the absolute form still plays. The quick fix on AfterTouch's Health tab rewrites these presets into the relative form it writes now." = "Ничего не сломано: абсолютная форма всё ещё играет. Быстрое исправление на вкладке Health в AfterTouch переводит эти кнопки в относительную форму, которую он использует сейчас."
 "The service lists no speakers: check that service_url names the right AfterTouch instance and that the speakers are redirected to it." = "Сервис не видит колонок: проверь, что service_url указывает на нужный AfterTouch и что колонки перенаправлены на него."
+"Look at the speaker's Wi-Fi: the access point it uses (the daily Wi-Fi report names it), the distance, interference. A speaker that is switched off or unplugged reads the same as a lost link." = "Проверьте Wi-Fi колонки: точку доступа, к которой она подключена (её называет ежедневный отчёт о Wi-Fi), расстояние, помехи. Выключенная или отсоединённая от сети колонка выглядит так же, как потерянное соединение."
 
 # What is watched besides the speakers.
 "AfterTouch service" = "Сервис AfterTouch"
@@ -77,6 +79,8 @@ speaker = { one = "колонка", few = "колонки", many = "колоно
 "timed out" = "время ожидания истекло"
 "connection refused" = "соединение отклонено"
 "did not answer" = "нет ответа"
+"{lost:n} of {checks:n} Wi-Fi checks failed in the last hour" = "неудачных проверок Wi-Fi за последний час: {lost} из {checks}"
+"{lost:n} of {checks:n} Wi-Fi checks failed in the last hour (access point {link})" = "неудачных проверок Wi-Fi за последний час: {lost} из {checks} (точка доступа {link})"
 "account URL points at the Bose cloud ({url})" = "адрес аккаунта указывает на облако Bose ({url})"
 "button(s) {buttons} hold the absolute Orion form, not the relative /station form" = "абсолютная форма Orion вместо относительной /station, кнопки: {buttons}"
 "advertises {advertised:s}, not {url} or a speaker's margeURL" = "указан {advertised} вместо {url} или margeURL одной из колонок"

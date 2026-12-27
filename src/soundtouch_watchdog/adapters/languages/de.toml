@@ -27,6 +27,7 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "unregistered" = "Nicht angemeldet (unregistered)"
 "wedged" = "Hängt fest (wedged)"
 "unreachable" = "Nicht erreichbar (unreachable)"
+"wifi-link" = "WLAN bricht ab (wifi-link)"
 "fell-off" = "Aus der Liste gefallen (fell-off)"
 "clock-reset" = "Uhr falsch (clock-reset)"
 "station-dead" = "Sender ohne Ton (station-dead)"
@@ -57,6 +58,7 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "Look at the AfterTouch container and its log: it answers, but its BMX registry (where it tells the speakers to fetch radio and TuneIn from) cannot be read, so whether it still names the right host is not known." = "Sieh nach dem AfterTouch-Container und seinem Log: Er antwortet, aber sein BMX-Verzeichnis (dort steht, woher die Lautsprecher Radio und TuneIn holen) ist nicht lesbar. Ob es noch den richtigen Rechner nennt, ist deshalb nicht bekannt."
 "Nothing is broken: the absolute form still plays. The quick fix on AfterTouch's Health tab rewrites these presets into the relative form it writes now." = "Es ist nichts kaputt: Die absolute Form spielt weiterhin. Die Schnellkorrektur im Reiter Health von AfterTouch schreibt diese Tasten in die relative Form um, die es heute verwendet."
 "The service lists no speakers: check that service_url names the right AfterTouch instance and that the speakers are redirected to it." = "Der Dienst nennt keine Lautsprecher: Prüfe, ob service_url auf das richtige AfterTouch zeigt und ob die Lautsprecher dorthin umgeleitet sind."
+"Look at the speaker's Wi-Fi: the access point it uses (the daily Wi-Fi report names it), the distance, interference. A speaker that is switched off or unplugged reads the same as a lost link." = "Das WLAN des Lautsprechers prüfen: den Zugangspunkt, den er nutzt (der tägliche WLAN-Bericht nennt ihn), die Entfernung, Störungen. Ein ausgeschalteter oder ausgesteckter Lautsprecher sieht genauso aus wie eine verlorene Verbindung."
 
 # What is watched besides the speakers.
 "AfterTouch service" = "AfterTouch-Dienst"
@@ -77,6 +79,8 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "timed out" = "keine Antwort in der Zeit"
 "connection refused" = "Verbindung abgelehnt"
 "did not answer" = "hat nicht geantwortet"
+"{lost:n} of {checks:n} Wi-Fi checks failed in the last hour" = "{lost} von {checks} WLAN-Prüfungen der letzten Stunde fehlgeschlagen"
+"{lost:n} of {checks:n} Wi-Fi checks failed in the last hour (access point {link})" = "{lost} von {checks} WLAN-Prüfungen der letzten Stunde fehlgeschlagen (Zugangspunkt {link})"
 "account URL points at the Bose cloud ({url})" = "die Konto-Adresse zeigt auf die Bose-Cloud ({url})"
 "button(s) {buttons} hold the absolute Orion form, not the relative /station form" = "Taste(n) {buttons}: absolute Orion-Form statt der relativen Form /station"
 "advertises {advertised:s}, not {url} or a speaker's margeURL" = "nennt {advertised} statt {url} oder der margeURL eines Lautsprechers"

@@ -229,6 +229,7 @@ from .site import speaker_waves
 from .state import CorruptNotice, CorruptNotices, FailingPasses
 from .watch_pass import PassKind, PassPorts, fallback_devices, log_pass, run_pass
 from .wedge_repair import WedgePorts
+from .wifi_link import LinkWatch
 from .wifi_report import WifiOwed
 from .wifi_report_retry import ReportRetry, rest_within
 from .wifi_set import WifiSetRecorder
@@ -259,6 +260,7 @@ if TYPE_CHECKING:
         Heartbeat,
         KeyPresser,
         Notifier,
+        OpenSamples,
         PresetStorer,
         RepairWriter,
         StateStore,
@@ -396,6 +398,8 @@ class ServePorts:
             ``None`` while sampling is off: a site that does not sample never opens or checks the file.
         wifi_set: Where each site and station pass records the set of Wi-Fi speakers
             (:mod:`.wifi_set`); ``None`` while Wi-Fi sampling is off, and then nothing is recorded.
+        open_samples: Opens the stored samples, from which each pass judges the Wi-Fi links
+            (:mod:`.wifi_link`); ``None`` while Wi-Fi sampling is off, and then none is judged.
         sampler: The Wi-Fi sampler the loop runs on its own thread (see the module); ``None`` while
             Wi-Fi sampling is off, and then nothing samples.
         wifi_report: Builds the daily Wi-Fi report between a pass and its delivery; ``None`` while
@@ -422,6 +426,7 @@ class ServePorts:
     preset_storer: PresetStorer | None = None
     check_wifi_db: Callable[[int], Path | None] | None = None
     wifi_set: WifiSetStore | None = None
+    open_samples: OpenSamples | None = None
     sampler: Sampler | None = None
     wifi_report: WifiReporter | None = None
     board: StatusBoard | None = None
@@ -817,6 +822,7 @@ class ServeLoop:
         # One recorder for the whole run: it remembers which store faults it warned about this hour,
         # and which speakers' notes today.
         self._wifi_retry = ReportRetry(interval_s=config.min_interval_s)
+        self._links = None if ports.open_samples is None else LinkWatch(ports.open_samples)
         self._wifi_set = None if ports.wifi_set is None else WifiSetRecorder(ports.wifi_set, tz=config.passes.tz)
 
     @property
@@ -1293,6 +1299,7 @@ class ServeLoop:
                     account_repair=accounts,
                     wedge_repair=presses,
                     wifi_set=self._wifi_set,
+                    links=self._links,
                     confirm_clock=self._confirm_clock,
                 ),
             )

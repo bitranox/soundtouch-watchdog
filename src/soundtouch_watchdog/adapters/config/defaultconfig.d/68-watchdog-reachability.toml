@@ -87,6 +87,11 @@ weak_dbm = -76
 # Type: integer, 15..720
 report_unknown_minutes = 120
 
+# Purpose: Minutes in a row whose samples must all get in before a wifi-link fault counts as over (how
+#          many lost minutes make one: [watchdog.thresholds] wifi_link)
+# Type: integer, 1..59
+link_back_minutes = 10
+
 # Purpose: Look up the access points' names in the name service (DNS). The report finds the access
 #          point among this host's neighbours by its address, asks for the name of that address, and
 #          shows the end of the radio address when it finds none

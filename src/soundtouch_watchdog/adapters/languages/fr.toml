@@ -27,6 +27,7 @@ speaker = { one = "enceinte", other = "enceintes" }
 "unregistered" = "Non enregistrée (unregistered)"
 "wedged" = "Figée (wedged)"
 "unreachable" = "Injoignable (unreachable)"
+"wifi-link" = "Wi-Fi instable (wifi-link)"
 "fell-off" = "Disparue de la liste (fell-off)"
 "clock-reset" = "Horloge fausse (clock-reset)"
 "station-dead" = "Station muette (station-dead)"
@@ -57,6 +58,7 @@ speaker = { one = "enceinte", other = "enceintes" }
 "Look at the AfterTouch container and its log: it answers, but its BMX registry (where it tells the speakers to fetch radio and TuneIn from) cannot be read, so whether it still names the right host is not known." = "Vérifie le conteneur AfterTouch et son journal : il répond, mais son annuaire BMX (qui indique aux enceintes où chercher la radio et TuneIn) est illisible. On ne sait donc pas s'il indique encore la bonne machine."
 "Nothing is broken: the absolute form still plays. The quick fix on AfterTouch's Health tab rewrites these presets into the relative form it writes now." = "Rien n'est cassé : la forme absolue marche toujours. La correction rapide de l'onglet Health d'AfterTouch réécrit ces touches dans la forme relative qu'il utilise maintenant."
 "The service lists no speakers: check that service_url names the right AfterTouch instance and that the speakers are redirected to it." = "Le service n'indique aucune enceinte : vérifie que service_url désigne le bon AfterTouch et que les enceintes sont redirigées vers lui."
+"Look at the speaker's Wi-Fi: the access point it uses (the daily Wi-Fi report names it), the distance, interference. A speaker that is switched off or unplugged reads the same as a lost link." = "Vérifiez le Wi-Fi de l'enceinte : le point d'accès utilisé (le rapport Wi-Fi quotidien l'indique), la distance, les interférences. Une enceinte éteinte ou débranchée se présente comme une connexion perdue."
 
 # What is watched besides the speakers.
 "AfterTouch service" = "Service AfterTouch"
@@ -77,6 +79,8 @@ speaker = { one = "enceinte", other = "enceintes" }
 "timed out" = "pas de réponse à temps"
 "connection refused" = "connexion refusée"
 "did not answer" = "n'a pas répondu"
+"{lost:n} of {checks:n} Wi-Fi checks failed in the last hour" = "{lost} contrôles Wi-Fi en échec sur {checks} pendant la dernière heure"
+"{lost:n} of {checks:n} Wi-Fi checks failed in the last hour (access point {link})" = "{lost} contrôles Wi-Fi en échec sur {checks} pendant la dernière heure (point d'accès {link})"
 "account URL points at the Bose cloud ({url})" = "l'adresse du compte pointe vers le cloud Bose ({url})"
 "button(s) {buttons} hold the absolute Orion form, not the relative /station form" = "touche(s) {buttons} : forme Orion absolue au lieu de la forme relative /station"
 "advertises {advertised:s}, not {url} or a speaker's margeURL" = "indique {advertised} au lieu de {url} ou de la margeURL d'une enceinte"

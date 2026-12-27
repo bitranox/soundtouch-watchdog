@@ -122,6 +122,7 @@ if TYPE_CHECKING:
         MakeWifiReporter,
         Notifier,
         Now,
+        OpenSamples,
         OpenSettings,
         OpenSite,
         OpenStateStore,
@@ -549,9 +550,13 @@ def wifi_report_builder(*, names: AccessPointNames | None = None) -> BuildWifiRe
     return build
 
 
+def _sample_opener(db_path: Path) -> OpenSamples:
+    return lambda: WatchdogDb.open(db_path, read_only=True)
+
+
 def _wifi_report_ports(settings: WatchdogSettings, *, db_path: Path, names: AccessPointNames | None) -> WifiReportPorts:
     looked_up = (names or NetworkNames()) if settings.wifi.access_point_dns else None
-    return WifiReportPorts(open_samples=lambda: WatchdogDb.open(db_path, read_only=True), names=looked_up)
+    return WifiReportPorts(open_samples=_sample_opener(db_path), names=looked_up)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -559,6 +564,7 @@ class _WifiPorts:
     # serve's Wi-Fi ports, all None while sampling is off.
     check_wifi_db: Callable[[int], Path | None] | None = None
     wifi_set: WifiSetStore | None = None
+    open_samples: OpenSamples | None = None
     sampler: Sampler | None = None
     wifi_report: WifiReporter | None = None
 
@@ -574,6 +580,7 @@ def _wifi_ports(
     return _WifiPorts(
         check_wifi_db=lambda now: set_aside_if_damaged(path, now=now),
         wifi_set=PerCallWifiSet(path),
+        open_samples=_sample_opener(path),
         sampler=makers.sampler(settings, speaker_shell=speaker_shell, db_path=path, clock=clock),
         wifi_report=makers.wifi_report(settings, db_path=path),
     )
@@ -657,6 +664,7 @@ def serve_loop_builder(
             preset_storer=made.preset_storer(settings),
             check_wifi_db=wifi.check_wifi_db,
             wifi_set=wifi.wifi_set,
+            open_samples=wifi.open_samples,
             sampler=wifi.sampler,
             wifi_report=wifi.wifi_report,
             board=None if listener is None else board,

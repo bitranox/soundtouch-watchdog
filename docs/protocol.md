@@ -334,6 +334,7 @@ decide it again. Both answer with what holds then:
 | `unregistered`            | the speaker reports no account; expected on some models                                                 |
 | `wedged`                  | the speaker answers and will not play                                                                   |
 | `unreachable`             | the speaker does not answer, or its radio source is not ready                                           |
+| `wifi_link`               | too much of the speaker's last hour was without Wi-Fi; only with Wi-Fi sampling on                      |
 | `fell_off`                | the speaker points at Bose again, its account is lost or another one, or the service no longer lists it |
 | `clock_reset`             | the speaker's clock is far off                                                                          |
 | `station_dead`            | a station's stream is gone or is not audio                                                              |
@@ -352,14 +353,14 @@ one fault for all of them, as soon as one speaker is affected: its `subject` is 
 
 ### Alerts
 
-| Word          | Meaning                                                     |
-|---------------|-------------------------------------------------------------|
-| `reported`    | the owner was told                                          |
-| `owed`        | the owner is to be told, and no notifier has taken it yet   |
-| `confirming`  | a second look comes first                                   |
-| `watched`     | not seen often enough yet, or too soon after its last alert |
-| `not_sent`    | no notifier is sent this kind: the owner is not told        |
-| `information` | worth showing; it never alerts                              |
+| Word          | Meaning                                                                                         |
+|---------------|-------------------------------------------------------------------------------------------------|
+| `reported`    | the owner was told                                                                              |
+| `owed`        | the owner is to be told, and no notifier has taken it yet                                       |
+| `confirming`  | a second look comes first                                                                       |
+| `watched`     | not seen often enough yet, too soon after its last alert, or put off for a reported `wifi_link` |
+| `not_sent`    | no notifier is sent this kind: the owner is not told                                            |
+| `information` | worth showing; it never alerts                                                                  |
 
 ### Speakers
 

@@ -69,6 +69,9 @@ class FindingKind(StrEnum):
     #: whole list raises ``fell-off`` for each known speaker instead, so one fault never runs two
     #: streaks.
     NO_SPEAKERS = "no-speakers"
+    #: Too many Wi-Fi samples of the last hour were lost (:mod:`.wifi_link`). Raised only while Wi-Fi
+    #: sampling is on, by the watched pass, from the stored samples.
+    WIFI_LINK = "wifi-link"
 
     @property
     def fix(self) -> str:
@@ -113,8 +116,11 @@ class FindingKind(StrEnum):
         notifier, and counting passes would turn one failed send into an alert over quiet passes.
         Its finding exists only once the threshold is met, so it is due on the first pass that
         finds it.
+
+        ``wifi-link``'s is a number of lost samples in the last hour, counted where the finding is made
+        (:meth:`~.wifi_link.LinkWindow.bad`), so it is due on the first pass that finds it too.
         """
-        return self is not FindingKind.NOTIFIER_FAILING
+        return self not in _COUNTED_ELSEWHERE
 
     @property
     def names_a_speaker(self) -> bool:
@@ -180,6 +186,10 @@ _FIXES: dict[FindingKind, str] = {
         "The service lists no speakers: check that service_url names the right AfterTouch instance "
         "and that the speakers are redirected to it."
     ),
+    FindingKind.WIFI_LINK: (
+        "Look at the speaker's Wi-Fi: the access point it uses (the daily Wi-Fi report names it), the "
+        "distance, interference. A speaker that is switched off or unplugged reads the same as a lost link."
+    ),
 }
 
 _REPAIRABLE = frozenset({FindingKind.ACCOUNT_SHORT, FindingKind.CLOCK_RESET, FindingKind.SHORT, FindingKind.WEDGED})
@@ -195,6 +205,7 @@ _SITE_KINDS = frozenset(
         FindingKind.NO_SPEAKERS,
     }
 )
+_COUNTED_ELSEWHERE = frozenset({FindingKind.NOTIFIER_FAILING, FindingKind.WIFI_LINK})
 _SILENT = frozenset({FindingKind.UNREGISTERED, FindingKind.ABSOLUTE_LOCATION})
 
 
