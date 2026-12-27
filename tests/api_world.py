@@ -28,10 +28,12 @@ from soundtouch_watchdog.application.live_status import (
 from soundtouch_watchdog.application.watch_pass import PassKind
 from soundtouch_watchdog.application.wifi_view import WifiView, WifiViewConfig
 from soundtouch_watchdog.domain.account_repair import LatchReason
+from soundtouch_watchdog.domain.clock_repair import ClockRepairResult
 from soundtouch_watchdog.domain.digest import VersionChange
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.readings import ServiceStatus
+from soundtouch_watchdog.domain.repair_types import RepairResult
 from soundtouch_watchdog.domain.wifi import Interface, NetworkState, Sample, SpeakerAddress, SshOutcome, WifiSetEntry
 from soundtouch_watchdog.domain.wifi_report import SignalLimits
 
@@ -95,8 +97,8 @@ SPEAKER_A = LiveSpeaker(
     clock_offset_s=-3,
     last_good_at=NOW - 100,
     repairs=(
-        LiveRepair(FindingKind.ACCOUNT_SHORT, NOW - 7290, "did-not-hold"),
-        LiveRepair(FindingKind.CLOCK_RESET, NOW - 10_890, "no-source-answered"),
+        LiveRepair(FindingKind.ACCOUNT_SHORT, NOW - 7290, RepairResult.DID_NOT_HOLD),
+        LiveRepair(FindingKind.CLOCK_RESET, NOW - 10_890, ClockRepairResult.NO_SOURCE_ANSWERED),
     ),
 )
 SPEAKER_B = LiveSpeaker(

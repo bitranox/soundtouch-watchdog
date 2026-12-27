@@ -27,8 +27,11 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ..domain.account_repair import LatchReason
+    from ..domain.clock_repair import ClockRepairResult
     from ..domain.readings import Preset, SiteReading, SpeakerReading
+    from ..domain.repair_types import RepairResult
     from ..domain.watch import AlertKey, KeyState
+    from ..domain.wedge_repair import WedgeResult
     from .state import CorruptNotice, StoredState, VersionChange
     from .watch_pass import PassConfig, PassKind, PassOutcome
 
@@ -138,7 +141,7 @@ class LiveRepair:
 
     kind: FindingKind
     at: int
-    result: str
+    result: RepairResult | ClockRepairResult | WedgeResult
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -469,14 +472,14 @@ def _repairs(device_id: str, state: StoredState) -> tuple[LiveRepair, ...]:
     clock = state.clock_repairs.get(device_id)
     press = state.account_repairs.wedges.get(device_id)
     done = [
-        LiveRepair(each.kind, each.at, each.result.value)
+        LiveRepair(each.kind, each.at, each.result)
         for each in state.account_repairs.records.values()
         if each.target == device_id
     ]
     if clock is not None:
-        done.append(LiveRepair(FindingKind.CLOCK_RESET, clock.at, clock.result.value))
+        done.append(LiveRepair(FindingKind.CLOCK_RESET, clock.at, clock.result))
     if press is not None:
-        done.append(LiveRepair(FindingKind.WEDGED, press.at, press.result.value))
+        done.append(LiveRepair(FindingKind.WEDGED, press.at, press.result))
     return tuple(sorted(done, key=lambda repair: (-repair.at, repair.kind)))
 
 

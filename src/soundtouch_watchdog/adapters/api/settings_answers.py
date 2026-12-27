@@ -9,7 +9,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from ...application.change_settings import FixedType, SettingChangedError
+from ...application.change_settings import SettingChangedError
 from ...application.settings_store import SettingsProblem
 from ...domain.changeable import CHANGEABLE, SettingType, ValueRefusedError, checked_value
 from ...domain.errors import (
@@ -138,14 +138,13 @@ def _told(value: SettingValue) -> str:
 
 def _changeable(state: SettingState, why: WhyFixed | None) -> wire.SettingWire:
     kind = state.setting.type
-    kinds = kind is SettingType.FINDING_KINDS
     return wire.SettingWire(
         id=state.setting_id,
         type=kind.value,
         allowed=None if kind is SettingType.TIME_OF_DAY else _words(state.setting.allowed),
-        value=_words(state.value) if kinds else state.value,
-        configured=_words(state.configured) if kinds else state.configured,
-        default=_words(state.default) if kinds else state.default,
+        value=_spelled(state.value),
+        configured=_spelled(state.configured),
+        default=_spelled(state.default),
         source="changed" if state.changed else "configuration",
         changeable=why is None,
         why_fixed=why,
@@ -153,20 +152,24 @@ def _changeable(state: SettingState, why: WhyFixed | None) -> wire.SettingWire:
 
 
 def _fixed(setting: FixedSetting) -> wire.SettingWire:
-    kinds = setting.type is FixedType.FINDING_KINDS
-    value, default = (_words(each) if kinds else each for each in (setting.value, setting.default))
+    value = _spelled(setting.value)
     return wire.SettingWire(
         id=setting.setting_id,
         type=setting.type.value,
         allowed=None,
         value=value,
         configured=value,
-        default=default,
+        default=_spelled(setting.default),
         source="configuration",
         changeable=False,
         why_fixed=WhyFixed.FILE_ONLY,
     )
 
 
-def _words(value: FixedValue) -> tuple[str, ...]:
-    return tuple(word(each) for each in value) if isinstance(value, tuple) else ()
+def _spelled(value: FixedValue) -> FixedValue:
+    # A tuple holds finding kinds; any other value is the owner's own text, a number or a switch.
+    return _words(value) if isinstance(value, tuple) else value
+
+
+def _words(value: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(word(each) for each in value)
