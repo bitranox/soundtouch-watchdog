@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-27
+
 ### Fixed
 - **An ssh that fails on the watchdog's own host is no longer counted as a Wi-Fi dropout.** Without a passwd entry
   for the service's user, or with an ssh too old for one of the options it is given, every check read as a
