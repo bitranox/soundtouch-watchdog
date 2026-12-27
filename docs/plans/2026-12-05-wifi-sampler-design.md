@@ -5,7 +5,8 @@ site's service container, keeps the samples in its own SQLite file, mails a dail
 with a per-speaker timeline, and raises a `wifi-link` finding through the normal alert path. While
 `wifi-link` is alerted for a speaker, that speaker's later `unreachable` alert is held back.
 
-This document is for the owner's review. Nothing here is built yet. Points the owner decided are
+The design is built, except the one-time import of the old JSONL (section 7.5), which the owner
+dropped on 2026-12-27: the watchdog has no `wifi.import_jsonl` setting. Points the owner decided are
 marked **decided** and quoted verbatim below; everything else is a **proposal** and says so.
 
 ## 0. The owner's decisions this design is bound by
@@ -369,7 +370,12 @@ Once an hour the sampler thread deletes, per device id, the rows older than `ret
 `PRAGMA incremental_vacuum`. Size estimate, not measured: about 120 bytes a row, so 3 speakers times
 14 days is about 60000 rows and under 10 MB.
 
-### 7.5 One-time import of the old JSONL
+### 7.5 One-time import of the old JSONL (not built)
+
+**Dropped by the owner on 2026-12-27.** The report shows seven days and samples are kept for 14, so
+a site's own samples fill the report within a week and an import would help only for those days. The
+`import_done` table is in schema version 1 and stays empty. The rest of this section, the import
+steps of section 14 and the import tests of section 15 describe what was proposed.
 
 - Setting `wifi.import_jsonl` (default empty: no import; the home site sets
   `/var/log/soundtouch-wifi/samples.jsonl`). On the first start with sampling on, before the sampler
@@ -632,7 +638,7 @@ retention_days = 14        # 1..365
 link_back_samples = 10     # 1..60: good minutes in a row that end a wifi-link finding
 report_at = "07:00"        # local time (alerts.timezone) the daily report is owed from
 report_days = 7            # 1..14 complete days in the report, <= retention_days
-import_jsonl = ""          # one-time import of an old sampler log; empty = none
+import_jsonl = ""          # not built (section 7.5)
 
 [watchdog.ssh]
 user = "root"              # moved from [watchdog.repair.clock] ssh_user

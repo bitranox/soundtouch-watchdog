@@ -15,7 +15,8 @@ output (`adapters/speaker/ssh.py`) and gives the ssh login its own table (`[watc
 adds the store (`adapters/store/sqlite.py`), the probe, the sampler thread inside `serve` and the
 `/networkInfo` read. M3 adds the report (pure fold in the domain, three new mail blocks, a
 `wifi report` command). M4 adds `wifi-link` and the mask, as a post-fold step beside `withheld`.
-M5 adds the one-time import, the self-check lines, the docs and the cut-over description.
+M5 adds the self-check lines, the docs and the cut-over description; its one-time import was dropped
+by the owner on 2026-12-27 (design section 7.5).
 
 **Tech Stack:** Python 3.15 (`requires-python = ">=3.15"`), stdlib `sqlite3`, `subprocess` and
 `selectors`, pydantic v2 (settings, `extra="forbid"`), lxml (speaker XML), pyright strict, ruff
