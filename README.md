@@ -146,7 +146,7 @@ for one watchdog command, such as `check` or `accept`, is in its `--help`.
 | 22 | `INVALID_ARGUMENT` | Invalid CLI argument or section not found |
 | 69 | `SMTP_FAILURE` | SMTP delivery failed |
 | 70 | `PAST_DEADLINE` | A pass ran past its deadline (`serve`, or `accept`, `repair`, `repair-reset` or `release-speaker` holding the state lock) |
-| 75 | `TEMPORARY_FAILURE` | `serve`'s start message reached no notifier, or the resolver could not answer for `repair.speaker_service_url` and nothing the command checks before it runs is wrong (the command did not run, so a problem only its run finds waits for the retry); a later start may succeed |
+| 75 | `TEMPORARY_FAILURE` | `serve`'s start message reached no notifier, or the resolver could not answer for `repair.speaker_service_url` and nothing the command checks before it runs is wrong (the command did not run, so a problem only its run finds waits for the retry; the `settings` commands need no lookup and run all the same); a later start may succeed |
 | 77 | `ATTACHMENT_REFUSED` | Attachment refused by btx_lib_mail's security checks (blocked extension or directory, symlink, size, ...) |
 | 78 | `CONFIG_ERROR` | Configuration missing, not loadable or invalid |
 | 110 | `TIMEOUT` | Operation timed out |

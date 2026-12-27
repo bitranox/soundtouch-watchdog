@@ -9,7 +9,8 @@ a host it cannot install on), so those are judged here too, and what it would re
 configuration once it ran (``self-check``'s state, :data:`ReportCheck`), which only an unanswered
 lookup could otherwise hide. The one exception is a configuration whose only problem, at every
 level checked here, the command's own checks included, is a resolver that could not answer now:
-that exits 75, which a service manager restarts, since a later start may find the resolver up.
+that exits 75, which a service manager restarts, since a later start may find the resolver up. A
+command that never uses the looked-up host (:attr:`SettingsChecks.needs_lookup`) runs all the same.
 
 Each problem of a refusal keeps its own kind in the envelope (``error.problems``): ``config`` for a
 value to fix, :data:`~soundtouch_watchdog.application.self_check.LOOKUP_UNANSWERED` for the
@@ -112,10 +113,13 @@ class SettingsChecks:
             would give it). Run only when the lookup did not answer, which would otherwise keep
             the command from running: what they find then makes the exit 78, named beside the
             lookup, not 75.
+        needs_lookup: Whether an unanswered lookup keeps the command from running; False for one
+            that never uses the host the speakers reach, which then runs without a word about it.
     """
 
     refused: Sequence[RunCheck] = (service_url_problems,)
     reported: Sequence[ReportCheck] = ()
+    needs_lookup: bool = True
 
 
 #: The checks of a command that talks to the site and reports nothing as configuration itself.
@@ -140,12 +144,18 @@ def load_settings(cli_ctx: CLIContext, *, checks: SettingsChecks = SITE_CHECKS) 
     except ValidationError as exc:
         return LoadedSettings(None, _rejected(exc))
     except SettingsTryAgainError as exc:
-        # Every value passed; the command's own checks run on them too before a later start is
-        # asked for, so a problem they find is never hidden behind the unanswered lookup.
-        problems = (*_problems(exc.settings, checks=checks.refused), *_reported(exc.settings, checks=checks.reported))
-        return LoadedSettings(None, (*_rejected(exc.refusal), *problems), retry_later=not problems)
+        if checks.needs_lookup:
+            return _unanswered(exc, checks=checks)
+        settings = exc.settings
     problems = _problems(settings, checks=checks.refused)
     return LoadedSettings(None, problems) if problems else LoadedSettings(settings)
+
+
+def _unanswered(exc: SettingsTryAgainError, *, checks: SettingsChecks) -> LoadedSettings:
+    # Every value passed; the command's own checks run on them too before a later start is
+    # asked for, so a problem they find is never hidden behind the unanswered lookup.
+    problems = (*_problems(exc.settings, checks=checks.refused), *_reported(exc.settings, checks=checks.reported))
+    return LoadedSettings(None, (*_rejected(exc.refusal), *problems), retry_later=not problems)
 
 
 def _rejected(exc: ValidationError) -> tuple[RefusalProblem, ...]:

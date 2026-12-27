@@ -64,9 +64,8 @@ def cli_settings_list(ctx: click.Context, as_json: bool) -> None:
 
     Run it as the user serve runs as.
 
-    Exit codes: 0 listed, 2 the command failed, 75 the resolver could not answer for
-    repair.speaker_service_url's name now (try again later), 78 configuration (including no state
-    file, or one another user owns).
+    Exit codes: 0 listed, 2 the command failed, 78 configuration (including no state file, or one
+    another user owns).
     """
     command = "settings list"
 
@@ -100,8 +99,7 @@ def cli_settings_set(ctx: click.Context, setting_id: str, value: str, as_json: b
 
     Exit codes: 0 changed, or it had that value already, 2 not changed (a value the setting does
     not accept, changes a newer version stored, a full disk, another change being stored, or the
-    command itself failed), 75 the resolver could not answer for repair.speaker_service_url's name
-    now (try again later), 78 configuration (including no state file, or one another user owns).
+    command itself failed), 78 configuration (including no state file, or one another user owns).
     """
     sent = _parts(value) if CHANGEABLE[setting_id].type is SettingType.FINDING_KINDS else value
     _change(ctx, setting_id, sent, command="settings set", as_json=as_json)
@@ -117,9 +115,8 @@ def cli_settings_reset(ctx: click.Context, setting_id: str, as_json: bool) -> No
     SETTING is an id `settings list` prints. Run it as the user serve runs as.
 
     Exit codes: 0 reset, or it was not changed, 2 not reset (changes a newer version stored, a full
-    disk, another change being stored, or the command itself failed), 75 the resolver could not answer for
-    repair.speaker_service_url's name now (try again later), 78 configuration (including no state
-    file, or one another user owns).
+    disk, another change being stored, or the command itself failed), 78 configuration (including
+    no state file, or one another user owns).
     """
     _change(ctx, setting_id, None, command="settings reset", as_json=as_json)
 
@@ -141,7 +138,8 @@ def _change(ctx: click.Context, setting_id: str, value: object, *, command: str,
 def _with_desk[T](ctx: click.Context, run: Callable[[SettingsDesk], T], *, command: str, as_json: bool) -> T:
     """What ``run`` gives for this host's settings, or the refusal and its exit code."""
     cli_ctx = get_cli_context(ctx)
-    checks = SettingsChecks(refused=(StateFileCheck(cli_ctx, command=command),))
+    # These commands read and write files of this host alone, so a DNS outage is none of their business.
+    checks = SettingsChecks(refused=(StateFileCheck(cli_ctx, command=command),), needs_lookup=False)
     settings = settings_or_exit(ctx, cli_ctx, command=command, as_json=as_json, checks=checks)
     try:
         with lib_log_rich.runtime.bind(job_id=f"cli-{command.replace(' ', '-')}", extra={"command": command}):

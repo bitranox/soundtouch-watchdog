@@ -240,3 +240,57 @@ def test_a_failure_of_the_command_itself_is_a_crash_with_exit_2(host: Host, args
     result = host.run(*args, "--json", services=lambda: services)
     assert result.exit_code == 2
     assert json.loads(result.stdout)["error"]["kind"] == "internal"
+
+
+def _with_a_named_service(host: Host, addresses: tuple[str, ...] | None) -> Callable[[], AppServices]:
+    """Repair on, its service URL by a name that resolves to ``addresses``; ``None``: the resolver cannot say now."""
+    host.data["watchdog"] |= {
+        "intervals": {"site_pass_s": 3600, "pass_deadline_s": 900},
+        "repair": {
+            "enabled": True,
+            "repair_budget_s": 400,
+            "kinds": ["account-short"],
+            "speaker_service_url": "http://aftertouch.lan:8000",
+        },
+    }
+    config = Config(host.data, {})
+
+    def get_config(**_kwargs: Any) -> Config:
+        return config
+
+    lookups = {"aftertouch.lan": addresses}
+    return lambda: dataclasses.replace(build_testing(now=NOW, host_addresses=lookups), get_config=get_config)
+
+
+@pytest.mark.parametrize(
+    ("args", "stored"),
+    [
+        (("list",), {REPORT_AT: "06:30"}),
+        (("set", START, "never"), {REPORT_AT: "06:30", START: "never"}),
+        (("reset", REPORT_AT), {}),
+    ],
+    ids=["list", "set", "reset"],
+)
+def test_a_lookup_that_could_not_answer_does_not_stop_a_settings_command(
+    host: Host, args: tuple[str, ...], stored: dict[str, str]
+) -> None:
+    """The commands use files of this host alone, so a DNS outage must not keep a mail from being silenced."""
+    file = host.file
+    file.change(REPORT_AT, "06:30")
+    result = host.run(*args, services=_with_a_named_service(host, None))
+    assert (result.exit_code, result.stderr) == (0, "")
+    assert file.read().values == stored
+
+
+def test_a_name_that_does_not_exist_still_stops_a_settings_command(host: Host) -> None:
+    result = host.run("list", services=_with_a_named_service(host, ()))
+    assert result.exit_code == 78
+    assert "aftertouch.lan does not resolve on this host" in result.stderr
+
+
+def test_a_missing_state_file_is_the_one_problem_told_while_a_lookup_could_not_answer(host: Host) -> None:
+    host.store.path.unlink()
+    result = host.run("list", services=_with_a_named_service(host, None))
+    assert result.exit_code == 78
+    assert "state file" in result.stderr
+    assert "aftertouch.lan" not in result.stderr
