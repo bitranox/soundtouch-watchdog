@@ -22,18 +22,21 @@ from soundtouch_watchdog.adapters.config.watchdog import (
     WatchdogSettings,
     WifiSettings,
 )
-from soundtouch_watchdog.adapters.memory.serve import ClockedStop, ServeDoubles, SpyNotifier
-from soundtouch_watchdog.adapters.memory.site import FakeClock
+from soundtouch_watchdog.adapters.memory.serve import ClockedStop, RecordingTimers, ServeDoubles, SpyNotifier
+from soundtouch_watchdog.adapters.memory.site import FakeClock, ManualMonotonic
 from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
-from soundtouch_watchdog.application.serve import ServeLoop
+from soundtouch_watchdog.application.pass_guard import ProcessDeadline
+from soundtouch_watchdog.application.serve import ServeLoop, ServeSeams
 from soundtouch_watchdog.application.state import FailingPasses
 from soundtouch_watchdog.composition import build_testing, serve_config
 from soundtouch_watchdog.domain.errors import StartMessageUndeliveredError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
+    from contextlib import AbstractContextManager
 
     from soundtouch_watchdog.adapters.memory.site import FakeSite
+    from soundtouch_watchdog.application.site import SiteAccess
 
 NOW = 1_790_519_120
 
@@ -144,16 +147,124 @@ def test_a_socket_that_cannot_be_opened_is_one_warning_and_the_watching_goes_on(
     rig: _Rig, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig.path.write_text("mine", encoding="utf-8")
-    loop = rig.loop()
+    clock = FakeClock(NOW)
+    loop = _ticking(rig, clock)
     with caplog.at_level(logging.INFO):
-        loop.run(ClockedStop(FakeClock(NOW), waits=2))
+        loop.run(ClockedStop(clock, waits=6))
     warned = [r.getMessage() for r in caplog.records if "status" in r.getMessage() and r.levelno == logging.WARNING]
     assert len(warned) == 1
     assert str(rig.path) in warned[0]
     assert "not a socket" in warned[0]
     assert loop.failing_passes.consecutive == 0
-    assert any("pass" in r.getMessage() and r.levelno == logging.INFO for r in caplog.records)
+    assert sum("site pass: " in r.getMessage() for r in caplog.records) >= 3
     assert rig.path.read_text(encoding="utf-8") == "mine"
+
+
+def _ticking(rig: _Rig, clock: FakeClock) -> ServeLoop:
+    """The loop on ``clock``, which its stop moves, so that pass after pass comes due."""
+    config = serve_config(WatchdogSettings(service_url="http://192.0.2.10:8000"), notifiers=["ntfy"])
+    return ServeLoop(replace(rig.loop().ports, clock=clock), config)
+
+
+class _ActsAfter(ClockedStop):
+    """Acts once a given wait between two passes is over: ``acts`` by the number of that wait, from 1."""
+
+    def __init__(self, clock: FakeClock, *, waits: int, acts: Mapping[int, Callable[[], object]]) -> None:
+        super().__init__(clock, waits=waits)
+        self._acts = acts
+
+    def wait(self, timeout: float | None = None) -> bool:
+        ended = super().wait(timeout)
+        act = self._acts.get(len(self.waited))
+        if act is not None:
+            act()
+        return ended
+
+
+def _about_the_socket(caplog: pytest.LogCaptureFixture) -> list[tuple[int, str]]:
+    return [(r.levelno, r.getMessage()) for r in caplog.records if "ask for the status" in r.getMessage()]
+
+
+def test_a_socket_whose_place_is_taken_at_the_start_opens_once_the_place_is_free(
+    rig: _Rig, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig.path.write_text("mine", encoding="utf-8")
+    seen: list[dict[str, Any]] = []
+    acts = {2: rig.path.unlink, 5: lambda: seen.append(_ask(rig.path)), 6: lambda: seen.append(_ask(rig.path))}
+    clock = FakeClock(NOW)
+    with caplog.at_level(logging.INFO):
+        _ticking(rig, clock).run(_ActsAfter(clock, waits=6, acts=acts))
+    assert [answer["ok"] for answer in seen] == [True, True]
+    assert [level for level, _said in _about_the_socket(caplog)] == [logging.WARNING, logging.INFO]
+    assert not rig.path.exists()
+
+
+def test_another_reason_for_no_socket_is_a_warning_of_its_own(rig: _Rig, caplog: pytest.LogCaptureFixture) -> None:
+    rig.path.write_text("mine", encoding="utf-8")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as other:
+
+        def taken_by_another_process() -> None:
+            rig.path.unlink()
+            other.bind(str(rig.path))
+            other.listen(8)
+
+        clock = FakeClock(NOW)
+        _ticking(rig, clock).run(_ActsAfter(clock, waits=6, acts={2: taken_by_another_process}))
+    warned = [said for level, said in _about_the_socket(caplog) if level == logging.WARNING]
+    assert len(warned) == 2
+    assert "not a socket" in warned[0]
+    assert "another process answers there" in warned[1]
+
+
+class _Hangs:
+    """A listener whose opening outlasts every timer that runs at that moment."""
+
+    def __init__(self, timers: RecordingTimers) -> None:
+        self._timers = timers
+
+    def open(self) -> None:
+        self._timers.fire_all()
+        raise OSError("gave up")
+
+    def close(self) -> None:
+        """Nothing was opened."""
+
+
+def test_an_opening_that_hangs_ends_at_the_deadline_and_leaves_none_running(rig: _Rig) -> None:
+    exits: list[int] = []
+    timers = RecordingTimers()
+    clock = FakeClock(NOW)
+    config = serve_config(WatchdogSettings(service_url="http://192.0.2.10:8000"), notifiers=["ntfy"])
+    deadline = ProcessDeadline(timers=timers, exit_process=exits.append, monotonic=ManualMonotonic(), dump=lambda: None)
+    ports = replace(rig.loop().ports, clock=clock, listener=_Hangs(timers))
+    ServeLoop(ports, config, seams=ServeSeams(deadline=deadline)).run(ClockedStop(clock, waits=1))
+    assert exits == [70, 70, 70], "at the start and after each of the two passes"
+    assert timers.running == 0
+
+
+def test_a_stop_asked_for_during_a_pass_is_not_kept_waiting_for_the_socket(rig: _Rig) -> None:
+    rig.path.write_text("mine", encoding="utf-8")
+    clock = FakeClock(NOW)
+    stop = ClockedStop(clock, waits=1)
+    loop = _ticking(rig, clock)
+    listener, opened = loop.ports.listener, list[str]()
+    assert listener is not None
+
+    class _Counted:
+        def open(self) -> None:
+            opened.append("tried")
+            listener.open()
+
+        def close(self) -> None:
+            listener.close()
+
+    def stopped_while_it_reads() -> AbstractContextManager[SiteAccess]:
+        stop.set()
+        return loop.ports.open_site()
+
+    config = serve_config(WatchdogSettings(service_url="http://192.0.2.10:8000"), notifiers=["ntfy"])
+    ServeLoop(replace(loop.ports, listener=_Counted(), open_site=stopped_while_it_reads), config).run(stop)
+    assert opened == ["tried"], "at the start alone"
 
 
 class _BrokenAtTheEnd:

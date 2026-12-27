@@ -565,7 +565,8 @@ group = "watchdog-readers"
 
 and restart both programs, since a running one keeps the groups it started with
 (`sudo systemctl restart soundtouch-watchdog.service` for this one). A group that does not exist, or
-one the service's user is not in, is one warning in the log and no socket; the watching goes on.
+one the service's user is not in, is a warning in the log and no socket; the watching goes on.
+`serve` tries again after every pass, but it needs a restart to be in a group its user joined later.
 A `socket_path` of your own belongs in `/run/soundtouch-watchdog`: below `/tmp` or `/var/tmp` the
 service writes into a directory only it sees, so nobody finds the socket.
 `self-check` prints a `status socket` line; it tells what is configured, not whether the socket is

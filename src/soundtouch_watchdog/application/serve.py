@@ -410,7 +410,8 @@ class ServePorts:
             pass; ``None`` for a loop that runs on its first configuration alone.
         listener: Answers other programs on this host from that board, from the start message to
             the end of the loop; ``None`` while the settings leave none. One that cannot open is a
-            warning: the watching does not depend on it.
+            warning, once for each reason in a row, and is tried again after every pass:
+            the watching does not depend on it.
     """
 
     open_site: Callable[[], AbstractContextManager[SiteAccess]]
@@ -759,6 +760,42 @@ class _Opening:
         return Carried(notices=self.notices)
 
 
+class _StatusDoor:
+    # The way in for other programs. What serve does, and the reason it ends for, never depend on it.
+    def __init__(self, listener: StatusListener | None) -> None:
+        self._listener = listener
+        self._open = False
+        self._refused = ""
+
+    @property
+    def wanting(self) -> bool:
+        """There is one to open and it is not open."""
+        return self._listener is not None and not self._open
+
+    def open(self) -> None:
+        if self._listener is None:
+            return
+        try:
+            self._listener.open()
+        except Exception as exc:
+            reason = _describe(exc)
+            # It is tried again after every pass: the same reason each time would fill the log.
+            if reason != self._refused:
+                logger.warning("other programs cannot ask for the status: %s", reason)
+            self._refused = reason
+            return
+        self._open = True
+        logger.info("other programs can ask for the status")
+
+    def close(self) -> None:
+        if self._listener is None:
+            return
+        try:
+            self._listener.close()
+        except Exception as exc:
+            logger.warning("closing the status socket failed: %s", _describe(exc))
+
+
 def _require_routed_like_ported(ports: ServePorts, config: ServeConfig) -> None:
     routed = set(config.passes.routing.by_notifier)
     ported = {notifier.name for notifier in ports.notifiers}
@@ -813,6 +850,7 @@ class ServeLoop:
         # The state as this pass's delivery left it; None while the delivery recorded nothing.
         self._recorded: StoredState | None = None
         self._stop: StopSignal | None = None
+        self._status = _StatusDoor(ports.listener)
         # The guard of the pass (or start) already given the notifiers' budgets: see _for_delivery.
         self._extended_for_delivery: PassGuard | None = None
         # The waves the site took on the latest pass that read it (until then, the speakers the
@@ -912,25 +950,28 @@ class ServeLoop:
             if kind is PassKind.SITE:
                 self._revive_sampler(stop)
             self._tick(kind, started=now)
+            # After the pass, so that a slow answer about the group's name delays no pass that is due.
+            if not stop.is_set():
+                self._open_status()
 
     @contextlib.contextmanager
     def _listening(self) -> Generator[None]:
-        listener = self._ports.listener
-        if listener is None:
-            yield
-            return
-        try:
-            listener.open()
-        except Exception as exc:
-            logger.warning("other programs cannot ask for the status: %s", _describe(exc))
+        self._open_status()
         try:
             yield
         finally:
-            # What serve does after this, and the reason it ends for, never depend on the socket.
-            try:
-                listener.close()
-            except Exception as exc:
-                logger.warning("closing the status socket failed: %s", _describe(exc))
+            self._status.close()
+
+    def _open_status(self) -> None:
+        if not self._status.wanting:
+            return
+        guard, close = self._guard(self._config.budget.base_s)
+        try:
+            # A look-up of the group that hangs would otherwise stop serve for good, with nothing to restart it.
+            guard.working()
+            self._status.open()
+        finally:
+            close()
 
     def _start_sampler(self, stop: StopSignal) -> None:
         sampler = self._ports.sampler

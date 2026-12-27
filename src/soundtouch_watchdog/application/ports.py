@@ -654,7 +654,7 @@ class StatusListener(Protocol):
     """What answers other programs on this host while ``serve`` runs."""
 
     def open(self) -> None:
-        """Answer from now on, on threads of its own; raises when it cannot."""
+        """Answer from now on, on threads of its own; raises when it cannot, and may then be called again."""
         ...
 
     def close(self) -> None:

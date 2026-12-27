@@ -1832,8 +1832,10 @@ log says so.
   program finds it. Anywhere else it cannot be opened, which is a warning in the log.
 - **Who may ask:** root and the service's own user. To let another user ask, name a group in
   `group`, put that user and the service's user into it and restart the service.
-- **A socket that cannot be opened is one warning in the log**, and the watching goes on: another
-  file at the path (left alone), an unknown group, or a group the service's user is not in.
+- **A socket that cannot be opened is a warning in the log**, and the watching goes on: another
+  file at the path (left alone), an unknown group, or a group the service's user is not in. `serve`
+  tries again after every pass, warns again only when the reason is another one, and logs one line
+  when the socket opens.
 - `self-check` shows where the socket is configured to be, or that it is off. It does not look whether it
   is open, and never counts it as a problem.
 - **Who may ask may also change** the settings of the next section, `"never"` for the alerts included. With
