@@ -1,0 +1,9 @@
+# German. A key is the English text as the code holds it; its value says the same in German with the
+# same placeholders. domain/spoken.py explains the placeholders' kinds.
+decimal = ","
+
+[nouns]
+alert = { one = "Alarm", other = "Alarme" }
+
+[texts]
+"since" = "seit"

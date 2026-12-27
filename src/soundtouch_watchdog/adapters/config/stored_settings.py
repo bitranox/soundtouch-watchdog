@@ -16,6 +16,7 @@ from soundtouch_watchdog.domain.account_repair import latch_words
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, SettingValue, checked_value
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.message_part import MessageLevel, MessagePart
+from soundtouch_watchdog.domain.spoken import Language
 
 from .watchdog import message_routing, serve_config, wifi_report_config
 
@@ -205,6 +206,8 @@ def _as_configured(setting_id: str, value: SettingValue) -> object:
             return tuple(FindingKind(kind) for kind in value)
         case SettingType.TIME_OF_DAY:
             return value
+        case SettingType.LANGUAGE:
+            return Language(value)
 
 
 def _replaced(model: BaseModel, path: list[str], value: object) -> BaseModel:

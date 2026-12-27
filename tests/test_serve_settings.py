@@ -168,6 +168,7 @@ def test_every_change_gives_the_loop_what_the_same_line_in_the_configuration_giv
         SettingType.LEVEL: list(setting.allowed),
         SettingType.FINDING_KINDS: [[], [setting.allowed[0]] if setting.allowed else []],
         SettingType.TIME_OF_DAY: ["06:30"],
+        SettingType.LANGUAGE: ["en", "de"],
     }
     for value in samples[setting.type]:
         changes = {setting_id: checked_value(setting_id, value)}

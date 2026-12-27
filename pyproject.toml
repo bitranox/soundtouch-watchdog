@@ -102,6 +102,7 @@ include = [
     "src/soundtouch_watchdog/py.typed",
     "src/soundtouch_watchdog/adapters/config/defaultconfig.toml",
     "src/soundtouch_watchdog/adapters/config/defaultconfig.d/*.toml",
+    "src/soundtouch_watchdog/adapters/languages/*.toml",
 ]
 
 [tool.hatch.build.targets.sdist]

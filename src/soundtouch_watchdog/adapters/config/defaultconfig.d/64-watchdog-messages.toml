@@ -21,6 +21,12 @@
 # .env: WATCHDOG__MESSAGES__EMAIL__RECOVERIES=never
 #
 [watchdog.messages]
+# Purpose: The language of everything the watchdog sends, by email and by ntfy alike. The names of
+#          speakers and settings, the errors of other programs and the watchdog's own commands and
+#          log stay as they are. A sentence without a translation is sent in English.
+# Type: "en" (English), "de" (German), "es" (Spanish), "fr" (French), "it" (Italian) or "ru" (Russian)
+language = "en"
+
 # Purpose: With start at "on_error", the start message is sent when no pass completed for longer
 #          than this many seconds. A gap self-check would not call stale yet (intervals.
 #          stale_after_site_intervals times intervals.site_pass_s) never counts as an outage; a

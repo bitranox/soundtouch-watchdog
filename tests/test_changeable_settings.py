@@ -29,9 +29,10 @@ def test_the_level_of_every_mail_can_be_changed_for_each_notifier() -> None:
     assert _of_type(SettingType.LEVEL) == parts | {"messages.updates"}
 
 
-def test_beside_the_levels_only_the_muted_kinds_and_the_report_time_can_be_changed() -> None:
+def test_beside_the_levels_only_the_muted_kinds_the_report_time_and_the_language_can_be_changed() -> None:
     assert _of_type(SettingType.FINDING_KINDS) == {"messages.email.muted_kinds", "messages.ntfy.muted_kinds"}
     assert _of_type(SettingType.TIME_OF_DAY) == {"wifi.report_at"}
+    assert _of_type(SettingType.LANGUAGE) == {"messages.language"}
 
 
 @pytest.mark.parametrize("setting_id", sorted(CHANGEABLE))

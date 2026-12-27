@@ -39,6 +39,7 @@ from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError
 
 from soundtouch_watchdog import __init__conf__
 from soundtouch_watchdog.adapters.access_points import LOOKUP_BUDGET_S
+from soundtouch_watchdog.adapters.languages import words_of
 from soundtouch_watchdog.adapters.speaker.ssh import known_hosts_problem
 from soundtouch_watchdog.adapters.speaker.ssh_clock import GATEWAY_TIMEOUT_S
 from soundtouch_watchdog.application.account_repair import PRESET_BUTTONS, STORE_GAP_S, RepairWrites, repair_reserve_s
@@ -63,6 +64,7 @@ from soundtouch_watchdog.domain.message_part import MessageLevel, MessagePart
 from soundtouch_watchdog.domain.policy import AlertPolicy, UnreachableScope
 from soundtouch_watchdog.domain.repair_types import RepairMode, RepairPlanSettings, ServiceOrigin
 from soundtouch_watchdog.domain.routing import MessageRouting, NotifierSwitches
+from soundtouch_watchdog.domain.spoken import Language
 from soundtouch_watchdog.domain.text import exception_text, is_control_character, strip_control_characters
 from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
 from soundtouch_watchdog.domain.wifi import HOUR_S
@@ -474,12 +476,13 @@ class NtfyMessageSwitchSettings(MessageSwitchSettings, frozen=True, extra="forbi
 
 
 class MessagesSettings(BaseModel, frozen=True, extra="forbid"):
-    """The message levels, one table per notifier, and what counts as an outage for the start message.
+    """The language of every message, the message levels, one table per notifier, and what counts as an outage.
 
     ``updates`` is for the script that updates the watchdog at a site, if there is one: the watchdog
     sends no such message itself, and ``config`` is how the script reads the level.
     """
 
+    language: Language = Language.EN
     start_outage_s: int = Field(default=3600, ge=60, le=604_800)
     updates: _Level = MessageLevel.ON_ERROR
     email: MessageSwitchSettings = Field(default_factory=MessageSwitchSettings)
@@ -2146,6 +2149,7 @@ def serve_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> S
         repair_modes=settings.repair.repair_modes,
         repair_warnings=repair_warnings(settings),
         wifi_probe_s=settings.wifi.probe_s,
+        words=words_of(settings.messages.language),
     )
 
 

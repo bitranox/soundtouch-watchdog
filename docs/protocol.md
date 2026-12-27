@@ -76,19 +76,19 @@ request's field that is wrong or is `null`, `versions` lists the versions this w
 
 #### Error codes
 
-| Word                  | Meaning                                                                                                                                                                                    |
-|-----------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `unknown_command`     | `command` is missing or not one of those above                                                                                                                                             |
+| Word                  | Meaning                                                                                                                                                                                                                |
+|-----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `unknown_command`     | `command` is missing or not one of those above                                                                                                                                                                         |
 | `bad_value`           | `field` is missing or not allowed, or the `device_id` is of no speaker that is measured or has samples; without a `field` the line is no JSON object, or it holds a field no command takes whose name is no plain word |
-| `too_large`           | the request, or the answer it asks for, is over its limit                                                                                                                                  |
-| `busy`                | too many callers, another history being read, or a locked database: ask again later                                                                                                        |
-| `not_ready`           | no pass has completed since the watchdog started                                                                                                                                           |
-| `sampling_off`        | `wifi_history` while Wi-Fi sampling is switched off in the settings, for any speaker                                                                                                       |
-| `unsupported_version` | the request's `version` is not one of `versions`                                                                                                                                           |
-| `not_changeable`      | with the `field` `id`: only the configuration files set this one; without a `field`: nothing can be changed, and `why_fixed` of `settings` says why                                        |
-| `changed`             | the setting's value is no longer the one `expected` names: read `settings` again                                                                                                           |
-| `not_stored`          | the change could not be stored, for example on a full disk; the old value holds, and the watchdog's log says why                                                                           |
-| `internal_error`      | the watchdog could not read its own data; its log says why                                                                                                                                 |
+| `too_large`           | the request, or the answer it asks for, is over its limit                                                                                                                                                              |
+| `busy`                | too many callers, another history being read, or a locked database: ask again later                                                                                                                                    |
+| `not_ready`           | no pass has completed since the watchdog started                                                                                                                                                                       |
+| `sampling_off`        | `wifi_history` while Wi-Fi sampling is switched off in the settings, for any speaker                                                                                                                                   |
+| `unsupported_version` | the request's `version` is not one of `versions`                                                                                                                                                                       |
+| `not_changeable`      | with the `field` `id`: only the configuration files set this one; without a `field`: nothing can be changed, and `why_fixed` of `settings` says why                                                                    |
+| `changed`             | the setting's value is no longer the one `expected` names: read `settings` again                                                                                                                                       |
+| `not_stored`          | the change could not be stored, for example on a full disk; the old value holds, and the watchdog's log says why                                                                                                       |
+| `internal_error`      | the watchdog could not read its own data; its log says why                                                                                                                                                             |
 
 ## Reading an answer
 
@@ -129,7 +129,7 @@ The site as the last completed pass left it. The answer does not start a pass.
 | `repairs_paused`       | the kinds of fault the watchdog is set to repair and does not, since a changed setting leaves no notifier that is sent both the alert and the reports of repairs; `short` pauses with `account_short` |
 | `state_replaced_at`    | a damaged state file was found and replaced then, and no message told it yet                                                                                                                          |
 | `samples_replaced_at`  | the same for the Wi-Fi samples                                                                                                                                                                        |
-| `settings_replaced_at` | the same for the settings changed at run time; the configuration holds for every setting not changed since                                                                                             |
+| `settings_replaced_at` | the same for the settings changed at run time; the configuration holds for every setting not changed since                                                                                            |
 
 When more than 50 faults stand, the site and each speaker take turns: the first fault of each kind
 that is the site's own, then the first of each speaker, then the second of each, and so on. In
@@ -268,17 +268,17 @@ notifier is set up in the files.
 
 Each of `settings`:
 
-| Field        | Value                                                                                                   |
-|--------------|---------------------------------------------------------------------------------------------------------|
-| `id`         | its key in the configuration below `[watchdog]`, such as `messages.email.start`; it never changes       |
-| `type`       | what its value is, see [Types of settings](#types-of-settings)                                          |
-| `allowed`    | every word it accepts, for a `level` and for `finding_kinds` that may be changed; `null` for the others |
-| `value`      | what it is set to now; a change holds from the next pass                                                |
-| `configured` | what the configuration files say, and what a reset gives back                                           |
-| `default`    | what the watchdog takes when the files say nothing                                                      |
-| `source`     | where `value` comes from: `changed` for a change made at run time, `configuration` for the files        |
-| `changeable` | this one can be changed now                                                                             |
-| `why_fixed`  | why not; `null` when it can                                                                             |
+| Field        | Value                                                                                                             |
+|--------------|-------------------------------------------------------------------------------------------------------------------|
+| `id`         | its key in the configuration below `[watchdog]`, such as `messages.email.start`; it never changes                 |
+| `type`       | what its value is, see [Types of settings](#types-of-settings)                                                    |
+| `allowed`    | every word it accepts, for a `level`, a `language` and `finding_kinds` that may be changed; `null` for the others |
+| `value`      | what it is set to now; a change holds from the next pass                                                          |
+| `configured` | what the configuration files say, and what a reset gives back                                                     |
+| `default`    | what the watchdog takes when the files say nothing                                                                |
+| `source`     | where `value` comes from: `changed` for a change made at run time, `configuration` for the files                  |
+| `changeable` | this one can be changed now                                                                                       |
+| `why_fixed`  | why not; `null` when it can                                                                                       |
 
 A change wins over the configuration, the environment included, until it is reset, across restarts and updates too. The
 files themselves stay as they are.
@@ -298,7 +298,7 @@ decide it again. Both answer with what holds then:
 | `holds_from` | as in `settings`                               |
 | `setting`    | the setting as it stands now, as in `settings` |
 
-- Send a `level` and a `time_of_day` as a text, and `finding_kinds` as a list of the words its
+- Send a `level`, a `language` and a `time_of_day` as a text, and `finding_kinds` as a list of the words its
   `allowed` holds; an empty list mutes none. `unregistered` and `absolute_location` never alert, so they
   are not among them and are refused.
 - Send the `value` you showed as `expected`, and a change somebody else made meanwhile is not
@@ -440,6 +440,7 @@ A move to another access point or channel is no state: a history tells it in `ch
 | `level`         | when a message is sent: `always`, `on_error` (only when something was wrong) or `never` |
 | `finding_kinds` | a list of words from [Faults](#faults); a changeable one takes those in `allowed`       |
 | `time_of_day`   | a text as `HH:MM`, from `00:00` to `23:59`                                              |
+| `language`      | what every message is written in: `en`, `de`, `es`, `fr`, `it` or `ru`                  |
 | `boolean`       | `true` or `false`                                                                       |
 | `integer`       | a whole number, in the unit its `id` ends in                                            |
 | `text`          | a text                                                                                  |

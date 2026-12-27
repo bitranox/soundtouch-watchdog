@@ -214,6 +214,7 @@ from ..domain.routing import (
     with_routed_wifi_report,
 )
 from ..domain.self_report import CorruptReport, SelfNotes, Start, compose_failing
+from ..domain.spoken import ENGLISH, Words
 from ..domain.text import describe_exception, scrubbed_traceback, without_url_secrets
 from ..domain.wedge_report import mark_wedge_reported
 from ..domain.wifi_report_due import ReportDue
@@ -345,6 +346,7 @@ class ServeConfig:
             warning at start.
         wifi_probe_s: One Wi-Fi speaker's worst case, ``tcp_timeout_s + ssh_timeout_s``: what the
             join of the sampler after a stop waits, plus :data:`SAMPLER_JOIN_MARGIN_S`.
+        words: What every message is said with, on its way to the notifiers.
     """
 
     passes: PassConfig
@@ -357,6 +359,7 @@ class ServeConfig:
     repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
     repair_warnings: tuple[str, ...] = ()
     wifi_probe_s: float = 0.0
+    words: Words = ENGLISH
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

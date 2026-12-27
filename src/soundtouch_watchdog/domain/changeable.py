@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Final, cast
 
 from .findings import FindingKind
 from .message_part import MessageLevel, MessagePart
+from .spoken import Language
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -41,6 +42,7 @@ class SettingType(StrEnum):
     LEVEL = "level"
     FINDING_KINDS = "finding_kinds"
     TIME_OF_DAY = "time_of_day"
+    LANGUAGE = "language"
 
 
 class UnknownSettingError(Exception):
@@ -65,6 +67,7 @@ class ChangeableSetting:
 
 
 _LEVEL = ChangeableSetting(SettingType.LEVEL, tuple(level.value for level in MessageLevel))
+_LANGUAGE = ChangeableSetting(SettingType.LANGUAGE, tuple(language.value for language in Language))
 _KINDS = ChangeableSetting(SettingType.FINDING_KINDS, tuple(kind.value for kind in FindingKind if kind.alerts))
 
 
@@ -74,6 +77,7 @@ def _changeable() -> dict[str, ChangeableSetting]:
         found |= {f"messages.{notifier}.{part.value}": _LEVEL for part in MessagePart}
         found[f"messages.{notifier}.muted_kinds"] = _KINDS
     found["messages.updates"] = _LEVEL
+    found["messages.language"] = _LANGUAGE
     found["wifi.report_at"] = ChangeableSetting(SettingType.TIME_OF_DAY)
     return found
 
@@ -114,7 +118,7 @@ def checked_value(setting_id: str, value: object) -> SettingValue:
     if setting is None:
         raise UnknownSettingError
     match setting.type:
-        case SettingType.LEVEL:
+        case SettingType.LEVEL | SettingType.LANGUAGE:
             if isinstance(value, str) and value in setting.allowed:
                 return value
             raise ValueRefusedError(f"must be one of {', '.join(setting.allowed)}")

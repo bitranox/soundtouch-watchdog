@@ -564,7 +564,7 @@ The `defaultconfig.toml` and files in `defaultconfig.d/` (bundled with the packa
 | `61-watchdog-intervals.toml`       | `[watchdog.intervals]`                                                                                                             |
 | `62-watchdog-timeouts.toml`        | `[watchdog.timeouts]`                                                                                                              |
 | `63-watchdog-alerting.toml`        | `[watchdog.thresholds]`, `[watchdog.alerts]`                                                                                       |
-| `64-watchdog-messages.toml`        | `[watchdog.messages]` (`start_outage_s`, `updates`), `[watchdog.messages.email]`, `[watchdog.messages.ntfy]`                       |
+| `64-watchdog-messages.toml`        | `[watchdog.messages]` (`language`, `start_outage_s`, `updates`), `[watchdog.messages.email]`, `[watchdog.messages.ntfy]`           |
 | `65-watchdog-notifiers.toml`       | `[watchdog.ntfy]`, `[watchdog.heartbeat]`                                                                                          |
 | `66-watchdog-repair.toml`          | `[watchdog.repair]`, `[watchdog.repair.clock]`, `[watchdog.repair.account]`, `[watchdog.repair.short]`, `[watchdog.repair.wedged]` |
 | `67-watchdog-service-manager.toml` | `[watchdog.service_manager]`                                                                                                       |
@@ -1778,6 +1778,7 @@ Some settings can be changed while `serve` runs, by a program on the status sock
 | `messages.email.<message>`, `messages.ntfy.<message>`     | the level of that message: `always`, `on_error` or `never`                                                |
 | `messages.email.muted_kinds`, `messages.ntfy.muted_kinds` | alert kinds, separated by commas; `""` for none                                                           |
 | `messages.updates`                                        | the level for your own update script                                                                      |
+| `messages.language`                                       | the language of every message, by email and by ntfy alike: `en`, `de`, `es`, `fr`, `it` or `ru`           |
 | `wifi.report_at`                                          | the time of the daily Wi-Fi report, `HH:MM`, in `[watchdog.alerts] timezone`, else in the host's own zone |
 
 Run the commands as the user `serve` runs as, once `serve` has made its state file (before that they stop
