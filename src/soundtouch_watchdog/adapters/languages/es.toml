@@ -79,7 +79,8 @@ speaker = { one = "altavoz", other = "altavoces" }
 "did not answer" = "no respondió"
 "account URL points at the Bose cloud ({url})" = "la dirección de la cuenta apunta a la nube de Bose ({url})"
 "button(s) {buttons} hold the absolute Orion form, not the relative /station form" = "tecla(s) {buttons} con la forma absoluta de Orion en lugar de la relativa /station"
-"advertises {advertised}, not {url} or a speaker's margeURL" = "anuncia {advertised} en lugar de {url} o de la margeURL de un altavoz"
+"advertises {advertised:s}, not {url} or a speaker's margeURL" = "anuncia {advertised} en lugar de {url} o de la margeURL de un altavoz"
+"{service} at '{url}'" = "{service} en '{url}'"
 "the BMX registry could not be read: {error:f}" = "no se pudo leer el directorio BMX: {error}"
 "has no entry for {services}: a speaker reads where to fetch radio and TuneIn from these" = "no tiene entrada para {services}: ahí lee un altavoz de dónde tomar la radio y TuneIn"
 "speaker clock is {hours:d} h from the watchdog's" = "el reloj del altavoz difiere en {hours} h del reloj del watchdog"
@@ -169,8 +170,8 @@ speaker = { one = "altavoz", other = "altavoces" }
 # Messages held back by the limit.
 "{count:n} message held back" = "{count} mensaje retenido"
 "{count:n} messages held back" = "{count} mensajes retenidos"
-"Held back by the limit of one message every {interval}: {count:n} message, {span:s}." = "Retenido por el límite de un mensaje cada {interval}: {count} mensaje, {span}."
-"Held back by the limit of one message every {interval}: {count:n} messages, {span:s}." = "Retenidos por el límite de un mensaje cada {interval}: {count} mensajes, {span}."
+"Held back by the limit of one message every {interval:s}: {count:n} message, {span:s}." = "Retenido por el límite de un mensaje cada {interval}: {count} mensaje, {span}."
+"Held back by the limit of one message every {interval:s}: {count:n} messages, {span:s}." = "Retenidos por el límite de un mensaje cada {interval}: {count} mensajes, {span}."
 "{first:t} to {last:t}" = "del {first} al {last}"
 "{at:t}  {what:s}" = "{at}  {what}"
 "and {count:n} more" = "y {count} más"
@@ -383,8 +384,20 @@ speaker = { one = "altavoz", other = "altavoces" }
 
 # The clock.
 "{clock}, the same as the watchdog's time" = "{clock}, igual que la hora del watchdog"
-"{clock}, {span} ahead of the watchdog's time" = "{clock}, {span} por delante de la hora del watchdog"
-"{clock}, {span} behind the watchdog's time" = "{clock}, {span} por detrás de la hora del watchdog"
+"{clock}, {span:s} ahead of the watchdog's time" = "{clock}, {span} por delante de la hora del watchdog"
+"{clock}, {span:s} behind the watchdog's time" = "{clock}, {span} por detrás de la hora del watchdog"
+
+# How far off a clock was, in its two largest units.
+"{days:n} d {hours:n} h" = "{days} d {hours} h"
+"{days:n} d {minutes:n} min" = "{days} d {minutes} min"
+"{days:n} d {seconds:n} s" = "{days} d {seconds} s"
+"{hours:n} h {minutes:n} min" = "{hours} h {minutes} min"
+"{hours:n} h {seconds:n} s" = "{hours} h {seconds} s"
+"{minutes:n} min {seconds:n} s" = "{minutes} min {seconds} s"
+"{days:n} d" = "{days} d"
+"{hours:n} h" = "{hours} h"
+"{minutes:n} min" = "{minutes} min"
+"{seconds:n} s" = "{seconds} s"
 "epoch {epoch} (not a date)" = "tiempo Unix {epoch} (no es una fecha)"
 "the last attempt {when:s}" = "el último intento {when}"
 "the {result:s} attempt is not reported yet" = "el último intento ({result}) aún no se ha comunicado"

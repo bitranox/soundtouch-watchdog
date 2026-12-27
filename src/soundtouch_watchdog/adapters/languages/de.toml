@@ -79,7 +79,8 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "did not answer" = "hat nicht geantwortet"
 "account URL points at the Bose cloud ({url})" = "die Konto-Adresse zeigt auf die Bose-Cloud ({url})"
 "button(s) {buttons} hold the absolute Orion form, not the relative /station form" = "Taste(n) {buttons}: absolute Orion-Form statt der relativen Form /station"
-"advertises {advertised}, not {url} or a speaker's margeURL" = "nennt {advertised} statt {url} oder der margeURL eines Lautsprechers"
+"advertises {advertised:s}, not {url} or a speaker's margeURL" = "nennt {advertised} statt {url} oder der margeURL eines Lautsprechers"
+"{service} at '{url}'" = "{service} unter '{url}'"
 "the BMX registry could not be read: {error:f}" = "das BMX-Verzeichnis war nicht lesbar: {error}"
 "has no entry for {services}: a speaker reads where to fetch radio and TuneIn from these" = "hat keinen Eintrag für {services}: Dort liest ein Lautsprecher, woher er Radio und TuneIn holt"
 "speaker clock is {hours:d} h from the watchdog's" = "die Uhr des Lautsprechers weicht um {hours} h von der des Watchdogs ab"
@@ -169,8 +170,8 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 # Messages held back by the limit.
 "{count:n} message held back" = "{count} Nachricht zurückgehalten"
 "{count:n} messages held back" = "{count} Nachrichten zurückgehalten"
-"Held back by the limit of one message every {interval}: {count:n} message, {span:s}." = "Zurückgehalten, weil höchstens alle {interval} eine Nachricht kommt: {count} Nachricht, {span}."
-"Held back by the limit of one message every {interval}: {count:n} messages, {span:s}." = "Zurückgehalten, weil höchstens alle {interval} eine Nachricht kommt: {count} Nachrichten, {span}."
+"Held back by the limit of one message every {interval:s}: {count:n} message, {span:s}." = "Zurückgehalten, weil höchstens alle {interval} eine Nachricht kommt: {count} Nachricht, {span}."
+"Held back by the limit of one message every {interval:s}: {count:n} messages, {span:s}." = "Zurückgehalten, weil höchstens alle {interval} eine Nachricht kommt: {count} Nachrichten, {span}."
 "{first:t} to {last:t}" = "{first} bis {last}"
 "{at:t}  {what:s}" = "{at}  {what}"
 "and {count:n} more" = "und {count} weitere"
@@ -383,8 +384,20 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 
 # The clock.
 "{clock}, the same as the watchdog's time" = "{clock}, gleich wie die Zeit des Watchdogs"
-"{clock}, {span} ahead of the watchdog's time" = "{clock}, {span} vor der Zeit des Watchdogs"
-"{clock}, {span} behind the watchdog's time" = "{clock}, {span} hinter der Zeit des Watchdogs"
+"{clock}, {span:s} ahead of the watchdog's time" = "{clock}, {span} vor der Zeit des Watchdogs"
+"{clock}, {span:s} behind the watchdog's time" = "{clock}, {span} hinter der Zeit des Watchdogs"
+
+# How far off a clock was, in its two largest units.
+"{days:n} d {hours:n} h" = "{days} d {hours} h"
+"{days:n} d {minutes:n} min" = "{days} d {minutes} min"
+"{days:n} d {seconds:n} s" = "{days} d {seconds} s"
+"{hours:n} h {minutes:n} min" = "{hours} h {minutes} min"
+"{hours:n} h {seconds:n} s" = "{hours} h {seconds} s"
+"{minutes:n} min {seconds:n} s" = "{minutes} min {seconds} s"
+"{days:n} d" = "{days} d"
+"{hours:n} h" = "{hours} h"
+"{minutes:n} min" = "{minutes} min"
+"{seconds:n} s" = "{seconds} s"
 "epoch {epoch} (not a date)" = "Epoche {epoch} (kein Datum)"
 "the last attempt {when:s}" = "der letzte Versuch {when}"
 "the {result:s} attempt is not reported yet" = "der Versuch ({result}) ist noch nicht gemeldet"

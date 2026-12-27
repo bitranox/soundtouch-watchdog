@@ -79,7 +79,8 @@ speaker = { one = "колонка", few = "колонки", many = "колоно
 "did not answer" = "нет ответа"
 "account URL points at the Bose cloud ({url})" = "адрес аккаунта указывает на облако Bose ({url})"
 "button(s) {buttons} hold the absolute Orion form, not the relative /station form" = "абсолютная форма Orion вместо относительной /station, кнопки: {buttons}"
-"advertises {advertised}, not {url} or a speaker's margeURL" = "указан {advertised} вместо {url} или margeURL одной из колонок"
+"advertises {advertised:s}, not {url} or a speaker's margeURL" = "указан {advertised} вместо {url} или margeURL одной из колонок"
+"{service} at '{url}'" = "{service} по адресу '{url}'"
 "the BMX registry could not be read: {error:f}" = "реестр BMX не читается: {error}"
 "has no entry for {services}: a speaker reads where to fetch radio and TuneIn from these" = "нет записи для {services}: оттуда колонка узнаёт, где брать радио и TuneIn"
 "speaker clock is {hours:d} h from the watchdog's" = "часы колонки отличаются от часов Watchdog: {hours} ч"
@@ -169,8 +170,8 @@ speaker = { one = "колонка", few = "колонки", many = "колоно
 # Messages held back by the limit.
 "{count:n} message held back" = "задержано сообщений: {count}"
 "{count:n} messages held back" = "задержано сообщений: {count}"
-"Held back by the limit of one message every {interval}: {count:n} message, {span:s}." = "Задержано сообщений: {count} ({span}). Лимит: не чаще одного сообщения за {interval}."
-"Held back by the limit of one message every {interval}: {count:n} messages, {span:s}." = "Задержано сообщений: {count} ({span}). Лимит: не чаще одного сообщения за {interval}."
+"Held back by the limit of one message every {interval:s}: {count:n} message, {span:s}." = "Задержано сообщений: {count} ({span}). Лимит: не чаще одного сообщения за {interval}."
+"Held back by the limit of one message every {interval:s}: {count:n} messages, {span:s}." = "Задержано сообщений: {count} ({span}). Лимит: не чаще одного сообщения за {interval}."
 "{first:t} to {last:t}" = "с {first} по {last}"
 "{at:t}  {what:s}" = "{at}  {what}"
 "and {count:n} more" = "и ещё {count}"
@@ -383,8 +384,20 @@ speaker = { one = "колонка", few = "колонки", many = "колоно
 
 # The clock.
 "{clock}, the same as the watchdog's time" = "{clock}, совпадают со временем Watchdog"
-"{clock}, {span} ahead of the watchdog's time" = "{clock}, спешат относительно Watchdog на {span}"
-"{clock}, {span} behind the watchdog's time" = "{clock}, отстают от Watchdog на {span}"
+"{clock}, {span:s} ahead of the watchdog's time" = "{clock}, спешат относительно Watchdog на {span}"
+"{clock}, {span:s} behind the watchdog's time" = "{clock}, отстают от Watchdog на {span}"
+
+# How far off a clock was, in its two largest units.
+"{days:n} d {hours:n} h" = "{days} д {hours} ч"
+"{days:n} d {minutes:n} min" = "{days} д {minutes} мин"
+"{days:n} d {seconds:n} s" = "{days} д {seconds} с"
+"{hours:n} h {minutes:n} min" = "{hours} ч {minutes} мин"
+"{hours:n} h {seconds:n} s" = "{hours} ч {seconds} с"
+"{minutes:n} min {seconds:n} s" = "{minutes} мин {seconds} с"
+"{days:n} d" = "{days} д"
+"{hours:n} h" = "{hours} ч"
+"{minutes:n} min" = "{minutes} мин"
+"{seconds:n} s" = "{seconds} с"
 "epoch {epoch} (not a date)" = "время Unix {epoch} (не дата)"
 "the last attempt {when:s}" = "последняя попытка {when}"
 "the {result:s} attempt is not reported yet" = "о попытке ({result}) ещё не сообщено"

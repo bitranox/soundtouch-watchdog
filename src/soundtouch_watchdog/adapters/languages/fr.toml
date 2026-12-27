@@ -79,7 +79,8 @@ speaker = { one = "enceinte", other = "enceintes" }
 "did not answer" = "n'a pas répondu"
 "account URL points at the Bose cloud ({url})" = "l'adresse du compte pointe vers le cloud Bose ({url})"
 "button(s) {buttons} hold the absolute Orion form, not the relative /station form" = "touche(s) {buttons} : forme Orion absolue au lieu de la forme relative /station"
-"advertises {advertised}, not {url} or a speaker's margeURL" = "indique {advertised} au lieu de {url} ou de la margeURL d'une enceinte"
+"advertises {advertised:s}, not {url} or a speaker's margeURL" = "indique {advertised} au lieu de {url} ou de la margeURL d'une enceinte"
+"{service} at '{url}'" = "{service} à l'adresse '{url}'"
 "the BMX registry could not be read: {error:f}" = "l'annuaire BMX n'a pas pu être lu : {error}"
 "has no entry for {services}: a speaker reads where to fetch radio and TuneIn from these" = "n'a pas d'entrée pour {services} : c'est là qu'une enceinte lit où chercher la radio et TuneIn"
 "speaker clock is {hours:d} h from the watchdog's" = "l'horloge de l'enceinte a {hours} h d'écart avec celle du watchdog"
@@ -169,8 +170,8 @@ speaker = { one = "enceinte", other = "enceintes" }
 # Messages held back by the limit.
 "{count:n} message held back" = "{count} message retenu"
 "{count:n} messages held back" = "{count} messages retenus"
-"Held back by the limit of one message every {interval}: {count:n} message, {span:s}." = "Retenu par la limite d'un message toutes les {interval} : {count} message, {span}."
-"Held back by the limit of one message every {interval}: {count:n} messages, {span:s}." = "Retenus par la limite d'un message toutes les {interval} : {count} messages, {span}."
+"Held back by the limit of one message every {interval:s}: {count:n} message, {span:s}." = "Retenu par la limite d'un message toutes les {interval} : {count} message, {span}."
+"Held back by the limit of one message every {interval:s}: {count:n} messages, {span:s}." = "Retenus par la limite d'un message toutes les {interval} : {count} messages, {span}."
 "{first:t} to {last:t}" = "du {first} au {last}"
 "{at:t}  {what:s}" = "{at}  {what}"
 "and {count:n} more" = "et {count} de plus"
@@ -383,8 +384,20 @@ speaker = { one = "enceinte", other = "enceintes" }
 
 # The clock.
 "{clock}, the same as the watchdog's time" = "{clock}, comme l'heure du watchdog"
-"{clock}, {span} ahead of the watchdog's time" = "{clock}, en avance de {span} sur le watchdog"
-"{clock}, {span} behind the watchdog's time" = "{clock}, en retard de {span} sur le watchdog"
+"{clock}, {span:s} ahead of the watchdog's time" = "{clock}, en avance de {span} sur le watchdog"
+"{clock}, {span:s} behind the watchdog's time" = "{clock}, en retard de {span} sur le watchdog"
+
+# How far off a clock was, in its two largest units.
+"{days:n} d {hours:n} h" = "{days} j {hours} h"
+"{days:n} d {minutes:n} min" = "{days} j {minutes} min"
+"{days:n} d {seconds:n} s" = "{days} j {seconds} s"
+"{hours:n} h {minutes:n} min" = "{hours} h {minutes} min"
+"{hours:n} h {seconds:n} s" = "{hours} h {seconds} s"
+"{minutes:n} min {seconds:n} s" = "{minutes} min {seconds} s"
+"{days:n} d" = "{days} j"
+"{hours:n} h" = "{hours} h"
+"{minutes:n} min" = "{minutes} min"
+"{seconds:n} s" = "{seconds} s"
 "epoch {epoch} (not a date)" = "epoch {epoch} (pas une date)"
 "the last attempt {when:s}" = "la dernière tentative {when}"
 "the {result:s} attempt is not reported yet" = "la tentative ({result}) n'est pas encore signalée"

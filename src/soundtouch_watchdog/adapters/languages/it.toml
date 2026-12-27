@@ -79,7 +79,8 @@ speaker = { one = "diffusore", other = "diffusori" }
 "did not answer" = "non ha risposto"
 "account URL points at the Bose cloud ({url})" = "l'indirizzo dell'account punta al cloud Bose ({url})"
 "button(s) {buttons} hold the absolute Orion form, not the relative /station form" = "tasti nel formato assoluto Orion invece che in quello relativo /station: {buttons}"
-"advertises {advertised}, not {url} or a speaker's margeURL" = "indica {advertised} invece di {url} o del margeURL di un diffusore"
+"advertises {advertised:s}, not {url} or a speaker's margeURL" = "indica {advertised} invece di {url} o del margeURL di un diffusore"
+"{service} at '{url}'" = "{service} all'indirizzo '{url}'"
 "the BMX registry could not be read: {error:f}" = "il registro BMX non si è potuto leggere: {error}"
 "has no entry for {services}: a speaker reads where to fetch radio and TuneIn from these" = "non ha una voce per {services}: è lì che un diffusore legge da dove prendere radio e TuneIn"
 "speaker clock is {hours:d} h from the watchdog's" = "l'orologio del diffusore differisce di {hours} h da quello del watchdog"
@@ -169,8 +170,8 @@ speaker = { one = "diffusore", other = "diffusori" }
 # Messages held back by the limit.
 "{count:n} message held back" = "{count} messaggio trattenuto"
 "{count:n} messages held back" = "{count} messaggi trattenuti"
-"Held back by the limit of one message every {interval}: {count:n} message, {span:s}." = "Trattenuto perché arriva al massimo un messaggio ogni {interval}: {count} messaggio, {span}."
-"Held back by the limit of one message every {interval}: {count:n} messages, {span:s}." = "Trattenuti perché arriva al massimo un messaggio ogni {interval}: {count} messaggi, {span}."
+"Held back by the limit of one message every {interval:s}: {count:n} message, {span:s}." = "Trattenuto perché arriva al massimo un messaggio ogni {interval}: {count} messaggio, {span}."
+"Held back by the limit of one message every {interval:s}: {count:n} messages, {span:s}." = "Trattenuti perché arriva al massimo un messaggio ogni {interval}: {count} messaggi, {span}."
 "{first:t} to {last:t}" = "dal {first} al {last}"
 "{at:t}  {what:s}" = "{at}  {what}"
 "and {count:n} more" = "e ancora {count}"
@@ -383,8 +384,20 @@ speaker = { one = "diffusore", other = "diffusori" }
 
 # The clock.
 "{clock}, the same as the watchdog's time" = "{clock}, uguale all'ora del watchdog"
-"{clock}, {span} ahead of the watchdog's time" = "{clock}, avanti di {span} rispetto all'ora del watchdog"
-"{clock}, {span} behind the watchdog's time" = "{clock}, indietro di {span} rispetto all'ora del watchdog"
+"{clock}, {span:s} ahead of the watchdog's time" = "{clock}, avanti di {span} rispetto all'ora del watchdog"
+"{clock}, {span:s} behind the watchdog's time" = "{clock}, indietro di {span} rispetto all'ora del watchdog"
+
+# How far off a clock was, in its two largest units.
+"{days:n} d {hours:n} h" = "{days} g {hours} h"
+"{days:n} d {minutes:n} min" = "{days} g {minutes} min"
+"{days:n} d {seconds:n} s" = "{days} g {seconds} s"
+"{hours:n} h {minutes:n} min" = "{hours} h {minutes} min"
+"{hours:n} h {seconds:n} s" = "{hours} h {seconds} s"
+"{minutes:n} min {seconds:n} s" = "{minutes} min {seconds} s"
+"{days:n} d" = "{days} g"
+"{hours:n} h" = "{hours} h"
+"{minutes:n} min" = "{minutes} min"
+"{seconds:n} s" = "{seconds} s"
 "epoch {epoch} (not a date)" = "epoca {epoch} (non è una data)"
 "the last attempt {when:s}" = "l'ultimo tentativo {when}"
 "the {result:s} attempt is not reported yet" = "la riparazione dell'orologio ({result}) non è ancora stata comunicata"
