@@ -44,6 +44,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import os
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -59,7 +60,7 @@ from ...domain.errors import (
     WifiStoreError,
 )
 from ...domain.shell import SpeakerAddress
-from ...domain.text import exception_text
+from ...domain.text import exception_text, strip_control_characters
 from ...domain.wifi import (
     SET_RETIRE_AFTER_PASSES,
     SET_RETIRE_AFTER_S,
@@ -247,12 +248,18 @@ def fault_of(error: sqlite3.Error) -> StoreFault:
     return _FAULTS.get(code & 0xFF, StoreFault.OTHER)
 
 
+#: How ``sqlite3`` starts its refusal of a text it cannot decode. The text itself follows, and the
+#: error carries no result code.
+_UNDECODED = re.compile(r"Could not decode to UTF-8 column '(\w+)'")
+
+
 @contextmanager
 def _translated() -> Generator[None]:
     """Raise every ``sqlite3`` refusal in the block as :class:`WifiStoreError` naming its fault.
 
     Raises:
-        WifiStoreError: SQLite refused; its ``__cause__`` is SQLite's error.
+        WifiStoreError: SQLite refused; its ``__cause__`` is SQLite's error. A stored text that is
+            not UTF-8 is damage, told by its column alone and without that error, which quotes the text.
         sqlite3.ProgrammingError: The connection was misused (closed, another thread): a bug that
             no warning counter should absorb, so it is not translated.
     """
@@ -261,7 +268,11 @@ def _translated() -> Generator[None]:
     except sqlite3.ProgrammingError:
         raise
     except sqlite3.Error as error:
-        raise WifiStoreError(exception_text(error), fault=fault_of(error)) from error
+        said = exception_text(error)
+        if undecoded := _UNDECODED.match(said):
+            detail = f"a stored text is not UTF-8: column {undecoded[1]}"
+            raise WifiStoreError(detail, fault=StoreFault.DAMAGED) from None
+        raise WifiStoreError(strip_control_characters(said), fault=fault_of(error)) from error
 
 
 def set_aside_if_damaged(path: Path, *, now: int, busy_timeout_ms: int = BUSY_TIMEOUT_MS) -> Path | None:

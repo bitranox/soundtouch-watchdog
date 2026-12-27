@@ -10,6 +10,7 @@ Pure: no I/O, no clock.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -205,6 +206,8 @@ class Link:
 
 #: The frequencies a speaker's radio can be on, all three bands with room to spare.
 _FREQUENCIES_MHZ = range(2400, 7200)
+#: A radio address in lower case. For ``fullmatch``: a ``$`` would let a line end through.
+_RADIO_ADDRESS = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}")
 
 
 def radio_link(bssid: str | None, freq_mhz: int | None) -> Link | None:
@@ -215,7 +218,8 @@ def radio_link(bssid: str | None, freq_mhz: int | None) -> Link | None:
         freq_mhz: The frequency, when the speaker gave one.
 
     Returns:
-        The radio; ``None`` when either is missing or the frequency is no Wi-Fi channel's.
+        The radio; ``None`` when either is missing, the address is not six hex pairs, or the
+        frequency is outside the range of the Wi-Fi bands.
 
     Examples:
         >>> radio_link("00:00:5E:00:53:1F", 5300)
@@ -223,9 +227,10 @@ def radio_link(bssid: str | None, freq_mhz: int | None) -> Link | None:
         >>> radio_link("00:00:5E:00:53:1F", 0) is None
         True
     """
-    if not bssid or freq_mhz is None or freq_mhz not in _FREQUENCIES_MHZ:
+    address = (bssid or "").lower()
+    if _RADIO_ADDRESS.fullmatch(address) is None or freq_mhz is None or freq_mhz not in _FREQUENCIES_MHZ:
         return None
-    return Link(bssid.lower(), freq_mhz)
+    return Link(address, freq_mhz)
 
 
 #: Every link past the number the fold tells apart for one speaker.
@@ -337,7 +342,8 @@ class HourCell:
         hour: The local clock hour it starts in, 0 to 23.
         state: The worst thing it held.
         median_dbm: The median signal, the weaker of the two middle readings; ``None`` without one.
-        link: The radio most of its samples were on; ``None`` when none names one.
+        link: The radio named by most of the samples that name one; ``None`` when none does. An
+            hour almost wholly lost can have one.
     """
 
     hour: int

@@ -885,6 +885,31 @@ def test_a_damaged_value_in_any_column_the_report_reads_is_the_stores_error(tmp_
     assert refused.value.detail == f"a stored sample holds no valid {column}"
 
 
+@pytest.mark.parametrize("column", ["name", "ip", "ssh_outcome", "bssid", "error"])
+def test_a_stored_text_that_is_not_utf_8_is_damage_told_without_the_text(tmp_path: Path, column: str) -> None:
+    path = _db_path(tmp_path)
+    with _open(path) as db:
+        db.write_round([_sample()])
+    connection = sqlite3.connect(path, autocommit=True)
+    connection.execute("PRAGMA ignore_check_constraints=1")
+    # An "A", a byte that starts no character, an escape sequence and a line end.
+    connection.execute(f"UPDATE sample SET {column} = CAST(x'41ff1b5b324a0a' AS TEXT)")
+    connection.close()
+    with _open(path, read_only=True) as db, pytest.raises(_REFUSALS) as refused:
+        list(db.readings(SPEAKER_1, since=0, until=NOW * 2))
+    assert isinstance(refused.value, WifiStoreError)
+    assert refused.value.fault is StoreFault.DAMAGED
+    assert refused.value.detail == f"a stored text is not UTF-8: column {column}"
+
+
+@pytest.mark.parametrize("stored", ["zz\x1b[2J\n", "f0:f0:00:00:00:1f\n", "f0:f0:00:00:00", "f0:f0:00:00:00:1f:20"])
+def test_a_stored_radio_address_that_is_none_names_no_radio(tmp_path: Path, stored: str) -> None:
+    with _open(_db_path(tmp_path)) as db:
+        db.write_round([_sample(bssid=stored)])
+        [read] = db.readings(SPEAKER_1, since=0, until=NOW * 2)
+    assert read.link is None
+
+
 def test_every_refusal_the_store_can_raise_is_one_its_readers_expect() -> None:
     known = {
         value
