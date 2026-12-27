@@ -84,7 +84,6 @@ _SPEAKERS: tuple[tuple[str, str, str | None], ...] = (
 _FLOOR_INTERVAL_S = 3600
 _STREAM = "https://radio.example/streams/a-very-long-path/that-has-no-break/" + "y" * 80 + ".mp3"
 _PRESET = Preset(slot=1, name="Radio", source="LOCAL_INTERNET_RADIO", location="/x", stream=_STREAM)
-#: The subject a site-wide finding names, by kind.
 #: What a check says of each kind, in the words the check uses.
 _DETAILS: Mapping[FindingKind, str] = {
     FindingKind.SHORT: "button(s) 2, 5 missing on the speaker",
@@ -110,6 +109,7 @@ _DETAILS: Mapping[FindingKind, str] = {
     FindingKind.ABSOLUTE_LOCATION: "button(s) 2, 5 hold the absolute Orion form, not the relative /station form",
     FindingKind.NO_SPEAKERS: "the service is up and lists no speakers, and no last-known-good names one",
 }
+#: The subject a site-wide finding names, by kind.
 _SITE_SUBJECTS = {
     FindingKind.STATION_DEAD: station_subject(_STREAM),
     FindingKind.SERVICE_DOWN: SERVICE_SUBJECT,

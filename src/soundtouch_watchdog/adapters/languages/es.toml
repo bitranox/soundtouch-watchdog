@@ -90,7 +90,6 @@ speaker = { one = "altavoz", other = "altavoces" }
 "{rows:n} row(s) no button can recall" = "entradas que ninguna tecla puede abrir: {rows}"
 "device list entry {entry} is not a valid IP address" = "la entrada {entry} de la lista de dispositivos no es una dirección IP válida"
 "no preset" = "ninguna tecla"
-"audio (HTTP {status})" = "se puede reproducir (HTTP {status})"
 "playlist (HTTP {status})" = "solo una lista de reproducción (HTTP {status})"
 "hls (HTTP {status})" = "solo en HLS (HTTP {status})"
 "not-audio (HTTP {status})" = "no es audio (HTTP {status})"

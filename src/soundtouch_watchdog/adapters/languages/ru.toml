@@ -90,7 +90,6 @@ speaker = { one = "колонка", few = "колонки", many = "колоно
 "{rows:n} row(s) no button can recall" = "записей, которые не вызвать ни одной кнопкой: {rows}"
 "device list entry {entry} is not a valid IP address" = "запись {entry} в списке устройств: неверный IP-адрес"
 "no preset" = "нет кнопки"
-"audio (HTTP {status})" = "можно слушать (HTTP {status})"
 "playlist (HTTP {status})" = "только плейлист (HTTP {status})"
 "hls (HTTP {status})" = "только HLS (HTTP {status})"
 "not-audio (HTTP {status})" = "это не звук (HTTP {status})"

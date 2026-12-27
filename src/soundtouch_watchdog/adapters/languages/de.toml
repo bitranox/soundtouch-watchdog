@@ -90,7 +90,6 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "{rows:n} row(s) no button can recall" = "{rows} Eintrag/Einträge, die keine Taste abrufen kann"
 "device list entry {entry} is not a valid IP address" = "der Eintrag {entry} der Geräteliste ist keine gültige IP-Adresse"
 "no preset" = "keine Taste"
-"audio (HTTP {status})" = "spielbar (HTTP {status})"
 "playlist (HTTP {status})" = "nur eine Senderliste (HTTP {status})"
 "hls (HTTP {status})" = "nur als HLS (HTTP {status})"
 "not-audio (HTTP {status})" = "kein Ton (HTTP {status})"

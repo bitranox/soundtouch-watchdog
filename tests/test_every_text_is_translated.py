@@ -16,6 +16,8 @@ import pytest
 
 from soundtouch_watchdog.adapters import languages
 from soundtouch_watchdog.adapters.languages import words_of
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.readings import StreamVerdict
 from soundtouch_watchdog.domain.spoken import Language
 
 if TYPE_CHECKING:
@@ -37,6 +39,7 @@ COMPOSERS = (
             "clock_report",
             "digest",
             "findings",
+            "floor",
             "mail_text",
             "notify",
             "registry",
@@ -155,3 +158,73 @@ def f(n):
 def test_every_exception_is_still_in_the_source() -> None:
     found = {words for path in COMPOSERS for words in _words_of_texts(path.read_text(encoding="utf-8"))}
     assert set(NOT_FOR_A_READER) <= found
+
+
+#: The kinds a repair can be set for.
+_REPAIRED = (FindingKind.CLOCK_RESET, FindingKind.ACCOUNT_SHORT, FindingKind.SHORT, FindingKind.WEDGED)
+#: Entries put together from values of one word each, or another program's words, with the reason.
+NOT_IN_THE_SOURCE = {
+    "timed out": "the text of Python's own TimeoutError",
+    **dict.fromkeys(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], "the first letters of a day's name"),
+    **{
+        f"{verdict.value} (HTTP {{status}})": "a verdict and its status"
+        for verdict in StreamVerdict
+        if not verdict.playable
+    },
+    **{f"{kind} {how}": "a repair and how it runs" for kind in _REPAIRED for how in ("live", "dry run")},
+    "{count:n} messages held back": "the noun and what follows it",
+    "{minutes:n} min without samples": "the unit and what follows it",
+}
+
+
+def _plain_words(text: str) -> str:
+    return f" {' '.join(re.sub(r'[^\w-]', ' ', text).lower().split())} "
+
+
+def _source_texts() -> str:
+    # Of the whole package, with the values cut out of each: the renderers have words of their own.
+    found: list[str] = []
+    for path in SOURCE.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docs = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant | ast.JoinedStr) and id(node) not in docs:
+                found += map(_plain_words, (_template(node) or "").split("{}"))
+    return "\n".join(found)
+
+
+def _is_written(entry: str, source: str) -> bool:
+    # A sentence is put together from pieces, so its words are looked for in the longest runs one text of
+    # the source has. Runs of a single word prove nothing: any word is in the source somewhere.
+    for part in _PLACEHOLDER.split(entry):
+        words, runs = _plain_words(part).split(), 0
+        total = len(words)
+        while words:
+            run = next((n for n in range(len(words), 0, -1) if f" {' '.join(words[:n])} " in source), None)
+            if run is None:
+                return False
+            words, runs = words[run:], runs + 1
+        if runs > 1 and total < 2 * runs:
+            return False
+    return True
+
+
+def test_every_entry_is_a_text_the_watchdog_writes() -> None:
+    """An entry no code writes any more is found, so nobody translates it into five languages.
+
+    What it cannot see: an entry whose words all still stand in the source, in a log line or an error's
+    text for one, or in another order of its values; and an entry of one word.
+    """
+    source = _source_texts()
+    entries = words_of(Language.DE)
+    unwritten = {text for text in entries.texts if not _is_written(text, source)}
+    assert unwritten - set(NOT_IN_THE_SOURCE) == set()
+    assert set(NOT_IN_THE_SOURCE) <= entries.texts.keys()
+    assert [noun for noun in entries.nouns if not _is_written(noun, source)] == []
+
+
+@pytest.mark.parametrize(
+    "gone", ["the button plays another station now", "gone away for {days:n} days", "no answer from the router"]
+)
+def test_an_entry_no_code_writes_is_found(gone: str) -> None:
+    assert not _is_written(gone, _source_texts())

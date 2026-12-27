@@ -90,7 +90,6 @@ speaker = { one = "diffusore", other = "diffusori" }
 "{rows:n} row(s) no button can recall" = "voci che nessun tasto può richiamare: {rows}"
 "device list entry {entry} is not a valid IP address" = "la voce {entry} dell'elenco dei dispositivi non è un indirizzo IP valido"
 "no preset" = "nessun tasto"
-"audio (HTTP {status})" = "funziona (HTTP {status})"
 "playlist (HTTP {status})" = "solo una playlist (HTTP {status})"
 "hls (HTTP {status})" = "solo in formato HLS (HTTP {status})"
 "not-audio (HTTP {status})" = "nessun audio (HTTP {status})"

@@ -90,7 +90,6 @@ speaker = { one = "enceinte", other = "enceintes" }
 "{rows:n} row(s) no button can recall" = "entrées qu'aucune touche ne peut rappeler : {rows}"
 "device list entry {entry} is not a valid IP address" = "l'entrée {entry} de la liste d'appareils n'est pas une adresse IP valide"
 "no preset" = "aucune touche"
-"audio (HTTP {status})" = "son reçu (HTTP {status})"
 "playlist (HTTP {status})" = "seulement une liste de lecture (HTTP {status})"
 "hls (HTTP {status})" = "seulement du HLS (HTTP {status})"
 "not-audio (HTTP {status})" = "pas de son (HTTP {status})"

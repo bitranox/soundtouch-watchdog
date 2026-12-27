@@ -400,21 +400,16 @@ class Words:
         # The text said, and whether all of it was known.
         if not text or depth > _DEEPEST:
             return text, False
-        whole = self._as_one(text, depth)
-        if _JOINED not in text or (whole is not None and text in self._plain):
-            return (text, False) if whole is None else whole
-        raw_parts = self._sentences(text)
-        if len(raw_parts) == 1:
-            return (text, False) if whole is None else whole
-        parts = [self._as_one(part, depth) for part in raw_parts]
+        whole, parts = self._as_one(text, depth), self._sentences(text)
+        if len(parts) == 1 or text in self._plain:
+            return whole or (text, False)
+        said = [self._as_one(part, depth) or (part, False) for part in parts]
+        known = [is_known for _, is_known in said]
         # A name at a sentence's end takes in whatever follows it, so the parts win, unless only the whole
         # is known. Where neither is (a subject cut at its limit), the parts lose the least.
-        if whole is not None and whole[1] and not all(part is not None and part[1] for part in parts):
+        if whole is not None and ((whole[1] and not all(known)) or not any(known)):
             return whole
-        if whole is not None and not any(part is not None and part[1] for part in parts):
-            return whole
-        said = [(raw, False) if part is None else part for raw, part in zip(raw_parts, parts, strict=True)]
-        return _JOINED.join(words for words, _ in said), all(known for _, known in said)
+        return _JOINED.join(words for words, _ in said), all(known)
 
     def _sentences(self, text: str) -> list[str]:
         # The parts of the text; two that are one fixed sentence with a semicolon of its own stay together.
