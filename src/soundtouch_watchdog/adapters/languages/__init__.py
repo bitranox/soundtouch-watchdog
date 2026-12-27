@@ -6,6 +6,7 @@ first read, and the tests read every one, so a damaged file never reaches a rele
 
 from __future__ import annotations
 
+import logging
 import tomllib
 from functools import lru_cache
 from pathlib import Path
@@ -13,8 +14,11 @@ from pathlib import Path
 from pydantic import BaseModel, ValidationError
 
 from soundtouch_watchdog.domain.spoken import ENGLISH, CatalogueError, Language, Words
+from soundtouch_watchdog.domain.text import exception_text
 
-__all__ = ["read_words", "words_of"]
+__all__ = ["read_words", "words_of", "words_or_english"]
+
+logger = logging.getLogger(__name__)
 
 
 class _Catalogue(BaseModel, frozen=True, extra="forbid", strict=True):
@@ -46,6 +50,29 @@ def words_of(language: Language) -> Words:
     return read_words(language, Path(__file__).parent / f"{language.value}.toml")
 
 
+def words_or_english(language: Language) -> Words:
+    """As :func:`words_of`, but English when the language's file cannot be used.
+
+    A broken file in the package must stop neither the loop nor the alerts it sends.
+
+    Args:
+        language: The language.
+
+    Returns:
+        Its texts, or English after one logged error.
+    """
+    try:
+        return words_of(language)
+    except (CatalogueError, OSError) as exc:
+        logger.error(
+            "the texts of the language %s cannot be used (%s); every message is sent in English",
+            language.value,
+            type(exc).__name__,
+            extra={"language": language.value},
+        )
+        return ENGLISH
+
+
 def read_words(language: Language, path: Path) -> Words:
     """A language's texts from one file.
 
@@ -67,4 +94,4 @@ def read_words(language: Language, path: Path) -> Words:
         wrong = "; ".join(f"{'.'.join(map(str, error['loc']))}: {error['msg']}" for error in exc.errors())
         raise CatalogueError(f"{path.name}: {wrong}") from exc
     except ValueError as exc:  # tomllib's TOMLDecodeError, a text that is not UTF-8, a damaged entry
-        raise CatalogueError(f"{path.name}: {exc}") from exc
+        raise CatalogueError(f"{path.name}: {exception_text(exc)}") from exc

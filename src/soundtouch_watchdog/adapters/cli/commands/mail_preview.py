@@ -14,9 +14,13 @@ import lib_log_rich.runtime
 import rich_click as click
 from click.exceptions import Exit
 
+from soundtouch_watchdog.adapters.languages import words_of
 from soundtouch_watchdog.adapters.notifiers.email import html_renderer
 from soundtouch_watchdog.application.check import CheckVerdict
+from soundtouch_watchdog.application.delivery import in_language
 from soundtouch_watchdog.application.mail_preview import PreviewContext, sample_messages, worst_case
+from soundtouch_watchdog.domain.spoken import Language
+from soundtouch_watchdog.domain.spoken_message import spoken_document
 
 from .. import safe_console
 from ..constants import CLICK_CONTEXT_SETTINGS
@@ -32,6 +36,7 @@ if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
     from soundtouch_watchdog.application.ports import Notifier
     from soundtouch_watchdog.domain.notify import SendOutcome
+    from soundtouch_watchdog.domain.spoken import Words
 
     from ..context import CLIContext
 
@@ -52,9 +57,16 @@ _NO_EMAIL = "--send: no email notifier is configured (set [email] smtp_hosts, fr
 @click.command(_COMMAND, context_settings=CLICK_CONTEXT_SETTINGS)
 @option("--out", "out", type=click.Path(path_type=Path), default=None, help="Write the pages here.")
 @option("--send", "send", is_flag=True, default=False, help="Mail the worst case through the email notifier.")
+@option(
+    "--language",
+    "language",
+    type=click.Choice([language.value for language in Language]),
+    default=None,
+    help="Write or mail them in this language instead of [watchdog.messages] language.",
+)
 @option("--json", "as_json", is_flag=True, default=False, help="Print one JSON envelope instead of the lines.")
 @click.pass_context
-def cli_mail_preview(ctx: click.Context, out: Path | None, send: bool, as_json: bool) -> None:
+def cli_mail_preview(ctx: click.Context, out: Path | None, send: bool, language: str | None, as_json: bool) -> None:
     """Write one HTML page per kind of message from sample data, or mail the worst case to the configured recipients.
 
     The samples are composed by the same code serve uses, from made-up speakers and faults: alerts,
@@ -65,6 +77,7 @@ def cli_mail_preview(ctx: click.Context, out: Path | None, send: bool, as_json: 
     speakers. With --out each becomes <name>.html in that directory
     (created if missing), to open in a browser. With --send the worst case goes to the configured
     email recipients instead, to open in a real mail app; its subject starts with "[PREVIEW] ".
+    Both are in the language [watchdog.messages] language names, or in the one --language names.
     Nothing is read from or written to the state file.
 
     Exit codes: 0 the pages were written or the mail was taken, 1 the email notifier failed to
@@ -82,7 +95,15 @@ def cli_mail_preview(ctx: click.Context, out: Path | None, send: bool, as_json: 
     settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks)
     try:
         with lib_log_rich.runtime.bind(job_id="cli-mail-preview", extra={"command": _COMMAND}):
-            files, sent = _preview(ctx, cli_ctx, settings, out=out, as_json=as_json)
+            words = words_of(settings.messages.language if language is None else Language(language))
+            preview = _context(cli_ctx, settings)
+            files: list[str] = []
+            sent: SendOutcome | None = None
+            if out is not None:
+                files = _write_pages(ctx, preview, words, out=out, as_json=as_json)
+            else:
+                configured = configured_notifiers_or_exit(ctx, cli_ctx, settings, command=_COMMAND, as_json=as_json)
+                sent = _send_worst_case(preview, words, _email(configured))
     except Exit:
         raise
     except Exception as exc:
@@ -102,21 +123,14 @@ def _send_problems(cli_ctx: CLIContext, settings: WatchdogSettings, *, send: boo
     return () if any(notifier.name == _EMAIL for notifier in configured) else (_NO_EMAIL,)
 
 
-def _preview(
-    ctx: click.Context, cli_ctx: CLIContext, settings: WatchdogSettings, *, out: Path | None, as_json: bool
-) -> tuple[list[str], SendOutcome | None]:
-    """Write the pages (``out`` given) or mail the worst case: the files written and what the send said."""
-    preview = PreviewContext(
+def _context(cli_ctx: CLIContext, settings: WatchdogSettings) -> PreviewContext:
+    return PreviewContext(
         site=settings.alerts.site_name(),
         host=socket.gethostname(),
         now=cli_ctx.services.now(),
         tz=settings.alerts.zone(),
         account_ending_chars=settings.alerts.account_ending_chars,
     )
-    if out is not None:
-        return _write_pages(ctx, preview, out=out, as_json=as_json), None
-    configured = configured_notifiers_or_exit(ctx, cli_ctx, settings, command=_COMMAND, as_json=as_json)
-    return [], _send_worst_case(preview, _email(configured))
 
 
 def _email(configured: tuple[Notifier, ...]) -> Notifier:
@@ -125,7 +139,7 @@ def _email(configured: tuple[Notifier, ...]) -> Notifier:
     return email
 
 
-def _write_pages(ctx: click.Context, preview: PreviewContext, *, out: Path, as_json: bool) -> list[str]:
+def _write_pages(ctx: click.Context, preview: PreviewContext, words: Words, *, out: Path, as_json: bool) -> list[str]:
     render = html_renderer(host=preview.host)
     written: list[str] = []
     try:
@@ -133,7 +147,7 @@ def _write_pages(ctx: click.Context, preview: PreviewContext, *, out: Path, as_j
         for sample in sample_messages(preview):
             # A sample without a document raises SampleWithoutDocumentError: a crash, never a page left out.
             path = out / f"{sample.name}.html"
-            path.write_text(render(sample.document), encoding="utf-8")
+            path.write_text(render(spoken_document(sample.document, words)), encoding="utf-8")
             written.append(str(path))
     except OSError as exc:
         problem = f"--out: could not write the pages to {out}: {exc.strerror or type(exc).__name__}"
@@ -141,8 +155,8 @@ def _write_pages(ctx: click.Context, preview: PreviewContext, *, out: Path, as_j
     return written
 
 
-def _send_worst_case(preview: PreviewContext, email: Notifier) -> SendOutcome:
-    message = worst_case(preview)
+def _send_worst_case(preview: PreviewContext, words: Words, email: Notifier) -> SendOutcome:
+    message = in_language(worst_case(preview), words, notifier=email.name)
     return email.send(dataclasses.replace(message, subject=_PREVIEW_LABEL + message.subject))
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -10,7 +11,7 @@ import pytest
 
 from soundtouch_watchdog.adapters import languages
 from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings, serve_config
-from soundtouch_watchdog.adapters.languages import read_words, words_of
+from soundtouch_watchdog.adapters.languages import read_words, words_of, words_or_english
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, ValueRefusedError, checked_value
 from soundtouch_watchdog.domain.spoken import ENGLISH, CatalogueError, Language
 
@@ -88,3 +89,16 @@ def test_the_language_can_be_changed_while_the_watchdog_runs() -> None:
     setting = CHANGEABLE["messages.language"]
     assert (setting.type, setting.allowed) == (SettingType.LANGUAGE, tuple(language.value for language in Language))
     assert checked_value("messages.language", "de") == "de"
+
+
+@pytest.mark.parametrize("damage", [CatalogueError("damaged"), FileNotFoundError("gone")], ids=["damaged", "missing"])
+def test_a_language_whose_file_cannot_be_used_is_english_and_logged(
+    damage: Exception, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_language: Language) -> None:
+        raise damage
+
+    monkeypatch.setattr(languages, "words_of", broken)
+    with caplog.at_level(logging.ERROR):
+        assert words_or_english(Language.DE) is ENGLISH
+    assert "every message is sent in English" in caplog.text

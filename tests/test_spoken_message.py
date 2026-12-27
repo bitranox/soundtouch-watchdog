@@ -1,0 +1,179 @@
+"""A finished message is put into the owner's language, its names left alone."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import fields, is_dataclass, replace
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, cast
+
+import pytest
+
+from soundtouch_watchdog.adapters.memory.serve import SpyNotifier
+from soundtouch_watchdog.application.alert_trial import AlertTrial, run_alert_trial
+from soundtouch_watchdog.application.delivery import deliver_each
+from soundtouch_watchdog.application.mail_preview import PreviewContext, sample_messages
+from soundtouch_watchdog.domain import spoken_message
+from soundtouch_watchdog.domain.digest import Message
+from soundtouch_watchdog.domain.findings import FindingKind
+from soundtouch_watchdog.domain.mail_document import (
+    AlertGroup,
+    Alerts,
+    Document,
+    Fault,
+    Note,
+    Recovery,
+    Summary,
+    WatchdogNote,
+)
+from soundtouch_watchdog.domain.mail_text import render_text
+from soundtouch_watchdog.domain.spoken import ENGLISH, Language, Words
+from soundtouch_watchdog.domain.spoken_message import spoken, spoken_document
+from soundtouch_watchdog.domain.wifi_report import WifiReport
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+pytestmark = pytest.mark.os_agnostic
+
+GERMAN = Words(
+    language=Language.DE,
+    texts={
+        "[{site}] soundtouch-watchdog: {what:s}": "[{site}] soundtouch-watchdog: {what}",
+        "Site": "Standort",
+        "started": "gestartet",
+        "no answer from {where}": "keine Antwort von {where}",
+        "notifier {name}": "Meldeweg {name}",
+    },
+    nouns={"alert": {"one": "Alarm", "other": "Alarme"}},
+    decimal=",",
+)
+PREVIEW = PreviewContext(site="home", host="pi", now=1_796_360_400, tz=UTC, account_ending_chars=4)
+
+
+class _MarkingWords(Words):
+    def recognised(self, text: str) -> str | None:
+        return f"<{text}>"
+
+
+def _message(*blocks: Any, title: str = "[Site] soundtouch-watchdog: started") -> Message:
+    document = Document(title=title, summary=Summary(site="Site", notes=("started",)), blocks=blocks)
+    return Message(subject=title, body=render_text(document), urgent=True, document=document)
+
+
+def _fault(name: str, kind: FindingKind = FindingKind.UNREACHABLE, *, subject: str = "A0B000000001") -> Fault:
+    return Fault(subject=subject, name=name, kind=kind, detail="no answer from Site", since="now", streak=1)
+
+
+def _document(message: Message) -> Document:
+    assert message.document is not None
+    return message.document
+
+
+def test_english_is_the_same_message() -> None:
+    message = _message(Note(("started",)))
+    assert spoken(message, ENGLISH).message is message
+    assert spoken_document(_document(message), ENGLISH) is message.document
+
+
+def test_the_subject_the_blocks_and_the_text_are_said_and_the_site_keeps_its_name() -> None:
+    told = spoken(_message(WatchdogNote(lines=("  started",), trouble=True)), GERMAN).message
+    assert told.subject == "[Site] soundtouch-watchdog: gestartet"
+    assert told.body == "  gestartet"
+    assert told.urgent
+    document = _document(told)
+    assert (document.title, document.words, document.summary.site) == (told.subject, GERMAN, "Site")
+    assert document.summary.notes == ("gestartet",)
+
+
+def test_a_speaker_named_like_a_word_of_the_watchdog_keeps_its_name() -> None:
+    back = Recovery(subject="A0B000000001", name="Site", kind=FindingKind.UNREACHABLE, at=None)
+    group = AlertGroup(label="Site", faults=(_fault("Site"),), recoveries=(back,))
+    [block] = _document(spoken(_message(Alerts((group,))), GERMAN).message).blocks
+    [told] = cast("Alerts", block).groups
+    assert (told.label, told.faults[0].name, told.recoveries[0].name) == ("Standort", "Site", "Site")
+    assert told.faults[0].detail == "keine Antwort von Site"
+
+
+def test_what_is_no_speaker_is_named_in_the_language() -> None:
+    fault = _fault("notifier email", FindingKind.NOTIFIER_FAILING, subject="notifier:email")
+    [block] = _document(spoken(_message(Alerts((AlertGroup(label="Site", faults=(fault,)),))), GERMAN).message).blocks
+    assert cast("Alerts", block).groups[0].faults[0].name == "Meldeweg email"
+
+
+def test_a_message_of_text_alone_is_said_line_by_line() -> None:
+    message = Message(subject="started", body="2 alerts\n\n    started", urgent=False)
+    told = spoken(message, GERMAN)
+    assert told.message == Message(subject="gestartet", body="2 Alarme\n\n    gestartet", urgent=False)
+    assert told.left == 0
+
+
+def test_what_has_no_translation_stays_english_and_is_counted() -> None:
+    told = spoken(_message(Note(("started", "nobody translated this"))), GERMAN)
+    assert told.message.body == "gestartet\nnobody translated this"
+    assert told.left == 1
+
+
+#: Texts that name a thing, or that a renderer words; every other text of a document must be said.
+NAMES = {
+    "site", "subject", "name", "speaker", "account", "since", "at", "missing", "kind",
+}  # fmt: skip
+
+
+def _texts(value: Any, path: str = "") -> Iterator[tuple[str, str]]:
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, tuple):
+        for each in cast("tuple[Any, ...]", value):
+            yield from _texts(each, path)
+    elif is_dataclass(value) and not isinstance(value, (WifiReport, Words)):
+        for field in fields(value):
+            yield from _texts(getattr(value, field.name), field.name)
+
+
+@pytest.mark.parametrize("sample", sample_messages(PREVIEW), ids=lambda sample: sample.name)
+def test_no_text_of_any_sample_is_passed_over(sample: Any) -> None:
+    # Words that know any text: whatever comes out unmarked was never handed to them.
+    marking = _MarkingWords(language=Language.DE, texts={}, nouns={}, decimal=",")
+    document = spoken_document(sample.document, marking)
+    passed = {(path, text) for path, text in _texts(document) if text and "<" not in text}
+    assert {path for path, _ in passed} <= NAMES
+
+
+def test_a_notifier_is_sent_the_message_in_the_language() -> None:
+    email = SpyNotifier("email")
+    delivery = deliver_each({"email": _message(Note(("started",)))}, (email,), words=GERMAN)
+    assert delivery.delivered
+    assert [message.body for message in email.sent] == ["gestartet"]
+
+
+def test_how_many_texts_went_out_in_english_is_logged_without_them(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    deliver_each({"email": _message(Note(("SENTINEL",)))}, (SpyNotifier("email"),), words=GERMAN)
+    assert "1 text(s) of the message to email have no translation into de" in caplog.text
+    assert "SENTINEL" not in caplog.text
+
+
+def test_a_translation_that_breaks_sends_the_english_message(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object) -> object:
+        raise RuntimeError("SECRET")
+
+    monkeypatch.setattr("soundtouch_watchdog.application.delivery.spoken", broken)
+    email, message = SpyNotifier("email"), _message(Note(("started",)))
+    assert deliver_each({"email": message}, (email,), words=GERMAN).delivered
+    assert email.sent == [message]
+    assert "RuntimeError" in caplog.text
+    assert spoken_message.spoken is not broken
+
+
+def test_the_test_message_is_sent_in_the_language() -> None:
+    email = SpyNotifier("email")
+    subject = "[{site}] soundtouch-watchdog: "
+    words = replace(GERMAN, texts={subject + "{what}": subject + "PROBE {what}"})
+    trial = AlertTrial(site="home", host="pi", tz=UTC)
+    now = datetime(2026, 12, 4, tzinfo=UTC)
+    outcome = run_alert_trial((email,), trial=trial, now=lambda: int(now.timestamp()), heartbeat=None, words=words)
+    assert outcome.all_delivered
+    assert email.sent[0].subject.startswith("[home] soundtouch-watchdog: PROBE ")

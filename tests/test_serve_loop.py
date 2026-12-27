@@ -9,6 +9,7 @@ one log line each (``pass_kind``, ``pass_at``).
 from __future__ import annotations
 
 import errno
+import inspect
 import logging
 import socket
 import threading
@@ -61,6 +62,7 @@ from soundtouch_watchdog.adapters.notifiers import EmailNotifier, NtfyNotifier
 from soundtouch_watchdog.adapters.notifiers.email import SendTiming
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state.store import FileStateStore
+from soundtouch_watchdog.application import serve as serve_module
 from soundtouch_watchdog.application.pass_guard import LockWait, PassGuard, ProcessDeadline
 from soundtouch_watchdog.application.serve import (
     DELIVERY_NOT_RECORDED,
@@ -79,6 +81,7 @@ from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.floor import MessageFloor
 from soundtouch_watchdog.domain.notify import NotifierHealth, NotifierStreak, SendOutcome
 from soundtouch_watchdog.domain.repair_types import RepairResult
+from soundtouch_watchdog.domain.spoken import Language
 from soundtouch_watchdog.domain.watch import AlertKey
 from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgeRecord, WedgeResult
 
@@ -2984,6 +2987,18 @@ def test_a_serve_restarted_every_minute_for_an_hour_mails_one_start(home_site: F
     assert email.sent[0].subject == "[home] soundtouch-watchdog: started"
     held = rig.state().start_floors["email"]
     assert (held.last_sent_at, held.held_count) == (NOW, HOUR_S // 60 - 1)
+
+
+def test_the_loop_sends_in_the_language_that_is_set_and_keeps_its_own_words_english(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    german = _messages(_WITH_START).model_copy(update={"language": Language.DE})
+    rig = _rig(home_site, tmp_path, floor_s=None, messages=german)
+    email = SpyNotifier("email")
+    rig.loop(email).run(ClockedStop(rig.clock, waits=0))
+    assert email.sent[0].subject == "[home] soundtouch-watchdog: gestartet"
+    # The loop has one way out: a second call of deliver_each could leave the language behind.
+    assert inspect.getsource(serve_module).count("deliver_each(") == 1
 
 
 def _corrupt(rig: Rig) -> CorruptNotice:

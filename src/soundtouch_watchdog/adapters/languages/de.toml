@@ -7,3 +7,5 @@ alert = { one = "Alarm", other = "Alarme" }
 
 [texts]
 "since" = "seit"
+"[{site}] soundtouch-watchdog: {what:s}" = "[{site}] soundtouch-watchdog: {what}"
+"started" = "gestartet"

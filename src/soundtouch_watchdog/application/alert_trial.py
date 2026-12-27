@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING
 
 from ..domain.notify import SendOutcome
 from ..domain.self_report import compose_test_alert
+from ..domain.spoken import ENGLISH, Words
+from .delivery import in_language
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -85,7 +87,12 @@ class AlertTrialOutcome:
 
 
 def run_alert_trial(
-    notifiers: Sequence[Notifier], *, trial: AlertTrial, now: Now, heartbeat: Heartbeat | None
+    notifiers: Sequence[Notifier],
+    *,
+    trial: AlertTrial,
+    now: Now,
+    heartbeat: Heartbeat | None,
+    words: Words = ENGLISH,
 ) -> AlertTrialOutcome:
     """Send a test message through each notifier, then ping the heartbeat if one is given; log one line.
 
@@ -94,6 +101,7 @@ def run_alert_trial(
         trial: What each message says about where it came from.
         now: Stamps each message with the moment it was composed.
         heartbeat: The heartbeat to ping once; ``None`` pings nothing.
+        words: What each message is said with.
 
     Returns:
         Each notifier's outcome and the ping's.
@@ -101,7 +109,11 @@ def run_alert_trial(
     outcomes = {
         notifier.name: _sent(
             notifier.send,
-            compose_test_alert(site=trial.site, host=trial.host, notifier=notifier.name, at=now(), tz=trial.tz),
+            in_language(
+                compose_test_alert(site=trial.site, host=trial.host, notifier=notifier.name, at=now(), tz=trial.tz),
+                words,
+                notifier=notifier.name,
+            ),
         )
         for notifier in notifiers
     }

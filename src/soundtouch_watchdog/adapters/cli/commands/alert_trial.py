@@ -12,6 +12,7 @@ import lib_log_rich.runtime
 import rich_click as click
 from click.exceptions import Exit
 
+from soundtouch_watchdog.adapters.languages import words_or_english
 from soundtouch_watchdog.application.alert_trial import AlertTrial, run_alert_trial
 from soundtouch_watchdog.application.check import CheckVerdict
 
@@ -72,7 +73,13 @@ def cli_test_alert(ctx: click.Context, notifier: str | None, heartbeat: bool, as
     trial = AlertTrial(site=settings.alerts.site_name(), host=socket.gethostname(), tz=settings.alerts.zone())
     try:
         with lib_log_rich.runtime.bind(job_id="cli-test-alert", extra={"command": _COMMAND}):
-            outcome = run_alert_trial(notifiers, trial=trial, now=cli_ctx.services.now, heartbeat=pinged)
+            outcome = run_alert_trial(
+                notifiers,
+                trial=trial,
+                now=cli_ctx.services.now,
+                heartbeat=pinged,
+                words=words_or_english(settings.messages.language),
+            )
     except Exit:
         raise
     except Exception as exc:

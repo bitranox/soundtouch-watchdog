@@ -16,9 +16,10 @@ and the watchdog's own notes, or the clock repair reports after it) joins their 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .spoken import ENGLISH, Words
 from .watch import AlertKey
 
 if TYPE_CHECKING:
@@ -370,12 +371,15 @@ class Document:
         blocks: Its blocks, in the order the plain text tells them; never empty.
         parts: The message switches whose parts it holds (``[watchdog.messages.<notifier>]``);
             empty for a message no switch governs (the test message).
+        words: What the renderers say their own words with. The texts in the document are in the
+            same language already (:mod:`.spoken_message`).
     """
 
     title: str
     summary: Summary
     blocks: tuple[Block, ...]
     parts: frozenset[MessagePart] = frozenset()
+    words: Words = field(default=ENGLISH, repr=False, hash=False)
 
     def followed_by(self, other: Document, *, title: str) -> Document:
         """This document with ``other``'s blocks after its own, under ``title``.
@@ -398,4 +402,5 @@ class Document:
             summary=self.summary.plus(other.summary),
             blocks=(*self.blocks, *other.blocks),
             parts=self.parts | other.parts,
+            words=self.words,
         )

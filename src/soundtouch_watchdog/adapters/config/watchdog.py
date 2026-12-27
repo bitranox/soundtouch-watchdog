@@ -39,7 +39,7 @@ from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError
 
 from soundtouch_watchdog import __init__conf__
 from soundtouch_watchdog.adapters.access_points import LOOKUP_BUDGET_S
-from soundtouch_watchdog.adapters.languages import words_of
+from soundtouch_watchdog.adapters.languages import words_or_english
 from soundtouch_watchdog.adapters.speaker.ssh import known_hosts_problem
 from soundtouch_watchdog.adapters.speaker.ssh_clock import GATEWAY_TIMEOUT_S
 from soundtouch_watchdog.application.account_repair import PRESET_BUTTONS, STORE_GAP_S, RepairWrites, repair_reserve_s
@@ -2149,7 +2149,7 @@ def serve_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> S
         repair_modes=settings.repair.repair_modes,
         repair_warnings=repair_warnings(settings),
         wifi_probe_s=settings.wifi.probe_s,
-        words=words_of(settings.messages.language),
+        words=words_or_english(settings.messages.language),
     )
 
 

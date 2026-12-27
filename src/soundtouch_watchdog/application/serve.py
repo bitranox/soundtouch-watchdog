@@ -196,6 +196,7 @@ import dataclasses
 import logging
 import time
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol
 
 from ..domain.account_report import latch_line, mark_account_reported
@@ -1192,8 +1193,20 @@ class ServeLoop:
             unrecorded,
         )
 
+    def _hand_over(
+        self, messages: Mapping[str, Message], *, within_s: Mapping[str, float] = MappingProxyType({})
+    ) -> Delivery:
+        # The loop's one way out to the notifiers, so no message can leave in another language than the one set.
+        return deliver_each(
+            messages,
+            self._ports.notifiers,
+            within_s=within_s,
+            monotonic=self._deadline.monotonic,
+            words=self._config.words,
+        )
+
     def _delivered_or_end(self, messages: Mapping[str, Message]) -> Delivery:
-        delivery = deliver_each(messages, self._ports.notifiers)
+        delivery = self._hand_over(messages)
         if not delivery.delivered:
             logger.error("serve start: the start message was delivered by no notifier; serve ends")
             raise StartMessageUndeliveredError(
@@ -1326,7 +1339,7 @@ class ServeLoop:
             return _Sending(gated=gated)
         # Every notifier may take its whole budget: the deadline grows by their sum first.
         self._for_delivery(guard)
-        delivery = deliver_each(messages, self._ports.notifiers, monotonic=self._deadline.monotonic)
+        delivery = self._hand_over(messages)
         return _Sending(gated=gated, delivery=delivery)
 
     def _send_the_rest(self, plain: Mapping[str, Routed], first: _Sending) -> _Sending:
@@ -1338,9 +1351,7 @@ class ServeLoop:
         rest = self._gate({name: plain[name] for name in within_s}, kind=FloorKind.MESSAGE, past_floor=True)
         if not rest.messages:
             return first
-        again = deliver_each(
-            rest.messages, self._ports.notifiers, within_s=within_s, monotonic=self._deadline.monotonic
-        )
+        again = self._hand_over(rest.messages, within_s=within_s)
         return _Sending(gated=first.gated.then(rest), delivery=first.delivery.then(again))
 
     def _wifi_owed(self, outcome: PassOutcome, guard: PassGuard) -> WifiOwed:
@@ -1618,7 +1629,7 @@ class ServeLoop:
         if gated.messages:
             try:
                 self._for_delivery(guard)
-                delivery = deliver_each(gated.messages, self._ports.notifiers)
+                delivery = self._hand_over(gated.messages)
             except Exception as report_exc:
                 # The report must not end the loop: the pass is already counted as failing.
                 logger.error("the failing-pass report could not be sent: %s", _describe(report_exc))

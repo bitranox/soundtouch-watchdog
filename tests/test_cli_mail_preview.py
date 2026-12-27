@@ -19,6 +19,7 @@ from conftest import runs_as_root
 from lib_layered_config import Config
 
 from soundtouch_watchdog.adapters import cli as cli_mod
+from soundtouch_watchdog.adapters.cli.commands import mail_preview as mail_preview_command
 from soundtouch_watchdog.adapters.memory.serve import SpyNotifier
 from soundtouch_watchdog.adapters.notifiers.email import html_renderer
 from soundtouch_watchdog.adapters.notifiers.html_mail import PAGE_BYTES
@@ -32,6 +33,7 @@ from soundtouch_watchdog.application.mail_preview import (
 from soundtouch_watchdog.application.wifi_preview import worst_report
 from soundtouch_watchdog.composition import AppServices, build_testing
 from soundtouch_watchdog.domain.digest import Message
+from soundtouch_watchdog.domain.spoken import ENGLISH, Language, Words
 from soundtouch_watchdog.domain.wifi_report import HourState
 
 if TYPE_CHECKING:
@@ -114,6 +116,33 @@ def test_out_writes_one_page_per_kind_and_the_worst_case(cli_runner: CliRunner, 
         assert page.endswith("</html>")
         assert "[home] soundtouch-watchdog" in page
     assert not (tmp_path / "state").exists()
+
+
+@pytest.mark.parametrize("asked", [(), ("--language", "de")], ids=["set", "asked"])
+def test_the_pages_and_the_mail_are_in_the_language_set_or_asked_for(
+    asked: tuple[str, ...], cli_runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    german = Words(
+        language=Language.DE,
+        texts={"[{site}] soundtouch-watchdog: {what}": "[{site}] soundtouch-watchdog: PROBE {what}"},
+        nouns={},
+        decimal=",",
+    )
+
+    def words_of(language: Language) -> Words:
+        return german if language is Language.DE else ENGLISH
+
+    monkeypatch.setattr(mail_preview_command, "words_of", words_of)
+    data = _data(tmp_path)
+    if not asked:
+        data["watchdog"].setdefault("messages", {})["language"] = "de"
+    email = SpyNotifier("email")
+    built = _factory(data, notifiers=(email,))
+    written = cli_runner.invoke(cli_mod.cli, ["mail-preview", "--out", str(tmp_path / "out"), *asked], obj=built)
+    mailed = cli_runner.invoke(cli_mod.cli, ["mail-preview", "--send", *asked], obj=built)
+    assert (written.exit_code, mailed.exit_code) == (0, 0), written.output + mailed.output
+    assert "[home] soundtouch-watchdog: PROBE" in (tmp_path / "out" / "alerts.html").read_text(encoding="utf-8")
+    assert email.sent[0].subject.startswith("[PREVIEW] [home] soundtouch-watchdog: PROBE ")
 
 
 def test_the_worst_case_holds_eight_speakers_every_alerting_kind_and_the_long_names() -> None:
