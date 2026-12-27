@@ -774,6 +774,18 @@ file is `64-watchdog-messages.toml`. A level or a muted kind that was
 | `wifi_report` | level | The daily Wi-Fi report, or why it could not be made, while `[watchdog.wifi] enabled` is on (see "Wi-Fi sampling") | only when a speaker's badge is not `OK` for the day it is about, or for an earlier day of the report no notifier was told of (it refused that report, or the report could not be made), or when the report could not be made |
 | `muted_kinds` | list | Alert kinds this notifier never sends, nor their recoveries (`"unreachable"`) |  |
 
+`[watchdog.messages] language` is the language every message is written in, by email and by ntfy alike:
+`"en"` (English, the default), `"de"` (German), `"es"` (Spanish), `"fr"` (French), `"it"` (Italian) or `"ru"`
+(Russian). Any other word is a configuration error (exit code 78).
+
+- The names of speakers, stations and settings, the commands to run, a fault's own word (`unreachable`) and the
+  errors of other programs stay as they are. So do the log, the status socket and the command line, which
+  are English.
+- A sentence without a translation is sent in English, and the log says so: a message is never held back for it.
+- A new language changes only how the next message is written. A fault that was already alerted is not alerted again.
+- `mail-preview --out DIR --language de` writes every kind of mail in that language to look at first.
+- A script of your own that mails something, an updater for example, is not translated.
+
 With `start` at `"on_error"`, the start message is sent when no pass completed for more than
 `[watchdog.messages] start_outage_s` seconds (`3600`, `60..604800`), when the state could not be read,
 or when the state file, the Wi-Fi sample database or the file of the changed settings ("Changing

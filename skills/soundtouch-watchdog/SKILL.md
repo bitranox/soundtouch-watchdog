@@ -200,6 +200,16 @@ smtp_password = "replace-with-your-smtp-password"
   wifi_report = "always"
   ```
 
+- **Mail and ntfy messages can be in another language:** `[watchdog.messages] language` is `"en"` (the
+  default), `"de"`, `"es"`, `"fr"`, `"it"` or `"ru"`; any other word is exit 78. It is one setting for
+  both, there is none per notifier or per recipient. The log, the command line and the status socket
+  stay English, and so do names, commands and other programs' errors inside a message. A sentence with
+  no translation is sent in English and the log says so: nothing to repair, worth an issue in the
+  project's GitHub repository. To look at a language first, as a user who can read the
+  configuration: `soundtouch-watchdog mail-preview --out DIR --language fr` writes one HTML page per
+  kind of message and sends nothing. It creates `DIR`, which must be where that user may write.
+  `test-alert` sends its message in the language that is set in the files.
+
 - Each notifier gets at most one message an hour (`[watchdog.alerts] min_interval_s`); what the
   floor holds back is sent later, not lost. The start message has an hourly floor of its own, so a
   restart does not delay an alert, and neither does the daily Wi-Fi report below. A start message
@@ -262,16 +272,17 @@ smtp_password = "replace-with-your-smtp-password"
     mounts the volume `soundtouch-watchdog-state` and asks as root or UID 10001; it can then also
     change the watchdog's state. A group does not help there. The stock image has no
     ssh, so there are no Wi-Fi values.
-- **Mail levels can be changed while `serve` runs, by that program or by hand, without a file and
-  without a restart:** the level of each message (`messages.email.alerts`,
+- **Mail levels and the language can be changed while `serve` runs, by that program or by hand,
+  without a file and without a restart:** the level of each message (`messages.email.alerts`,
   `messages.ntfy.start`), `messages.email.muted_kinds` and `messages.ntfy.muted_kinds`,
-  `messages.updates` and `wifi.report_at`. A change wins over `config.toml`, the environment and
-  `--set` until it is reset, over a restart too, and `serve` takes it up before its next pass. As
+  `messages.updates`, `messages.language` and `wifi.report_at`. A change wins over `config.toml`, the
+  environment and `--set` until it is reset, over a restart too, and `serve` takes it up before its next pass. As
   the run user:
 
   ```bash
   soundtouch-watchdog settings list                               # every one, and what was changed
   soundtouch-watchdog settings set messages.email.start always
+  soundtouch-watchdog settings set messages.language de           # mail and ntfy from the next message on
   soundtouch-watchdog settings reset messages.email.start         # the files decide again
   ```
 

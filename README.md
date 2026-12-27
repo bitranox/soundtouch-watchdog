@@ -72,6 +72,8 @@ CONFIG.md, "Repair: a wedged speaker (POWER)". Every repair starts as a dry run.
 - An open fault is repeated at most every six hours, and you get a recovery message when it clears.
 - Each message has three levels per notifier: always, only when something is wrong (the default), or
   never. See CONFIG.md, "Messages".
+- Every message can be sent in English, German, Spanish, French, Italian or Russian: one setting,
+  `[watchdog.messages] language`. The log and the command line are English.
 - With Wi-Fi sampling on (off by default), a daily report shows each speaker's signal, dropouts,
   channels and access points over the last week, as charts in the mail. By default the mail comes
   only when something was wrong; `wifi_report = "always"` sends it every day. See CONFIG.md, "Wi-Fi
@@ -113,7 +115,7 @@ There are 17 kinds of finding. Two of them are reported but never alert.
 | `accept`                   | after a deliberate change (new presets, a retired speaker): take the current state as the new last-known-good                                                                                                                                                          |
 | `test-alert`               | send one labelled test message through every notifier                                                                                                                                                                                                                  |
 | `wifi`                     | `wifi report`: print the Wi-Fi report of any stored days (`--days N`, `--since DATE`, `--json`)                                                                                                                                                                        |
-| `mail-preview`             | write every kind of mail as an HTML page to look at (`--out DIR`), or mail the worst case to the configured recipients (`--send`)                                                                                                                                      |
+| `mail-preview`             | write every kind of mail as an HTML page to look at (`--out DIR`, in another language with `--language`), or mail the worst case to the configured recipients (`--send`)                                                                                               |
 | `settings`                 | see and change the level of each mail, the muted alert kinds and the time of the Wi-Fi report without editing a file (`settings list`, `set`, `reset`, `--json`)                                                                                                       |
 | `self-check`               | check that this user and configuration can run `serve`, and summarise the state: last pass, open alerts, each repair kind's mode, the preset repair's latch, where the status socket is configured to be                                                               |
 | `repair`                   | repair one speaker's account (presets) now, as a pass would (`--speaker <id or address>`, `--dry-run`)                                                                                                                                                                 |
