@@ -474,9 +474,7 @@ def _links(watch: LinkWatch | None, site: SiteReading, known: WatchState, this: 
     watch.tell_deaf(this.config.routing.deaf_to_links())
     view = watch.read(_speaker_names(site, known.baselines), policy=this.config.link, now=this.now)
     view = view.of((view.windows or {}).keys() - _wired(site))
-    if site.service.status is not ServiceStatus.UP:
-        # Without the device list nobody can say which speaker was retired.
-        return view
+    # With the service down too: a speaker with a last-known-good stays judged, a retired one has none.
     answered = {reading.resolved().device.device_id for reading in site.speakers}
     return view.of(_expected(site, known) | answered)
 
@@ -869,7 +867,10 @@ def _probes_stations(kind: PassKind, keys: Mapping[AlertKey, KeyState]) -> bool:
 
 
 def _expected(site: SiteReading, watch: WatchState) -> frozenset[str]:
-    return frozenset(device.device_id for device in site.listed) | frozenset(watch.baselines)
+    # An entry that names only an address is expected as the speaker read there, once that is known.
+    named = {each.device.ip: each.device.device_id for each in site.speakers if each.device.device_id != each.device.ip}
+    listed = frozenset(named.get(device.device_id, device.device_id) for device in site.listed)
+    return listed | frozenset(watch.baselines)
 
 
 def _findings(site: SiteReading, prior: StoredState, this: _Pass) -> tuple[Finding, ...]:

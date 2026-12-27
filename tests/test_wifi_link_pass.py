@@ -32,8 +32,8 @@ from soundtouch_watchdog.application.watch_pass import PassKind, PassPorts, run_
 from soundtouch_watchdog.application.wifi_link import LinkWatch
 from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
-from soundtouch_watchdog.domain.findings import FindingKind
-from soundtouch_watchdog.domain.policy import record_delivery
+from soundtouch_watchdog.domain.findings import SITE_SUBJECT, FindingKind
+from soundtouch_watchdog.domain.policy import UnreachableScope, record_delivery
 from soundtouch_watchdog.domain.watch import AlertKey
 from soundtouch_watchdog.domain.wifi import SshOutcome
 from soundtouch_watchdog.domain.wifi_link import LinkPolicy
@@ -185,11 +185,59 @@ def test_a_retired_speaker_raises_no_alert_from_the_samples_it_left(world: _Worl
         assert ONE not in {key.subject for key in folded.keys if key.kind is K.WIFI_LINK}
 
 
-def test_without_the_device_list_every_sampled_speaker_is_judged(world: _World) -> None:
+def test_a_retired_speaker_raises_no_alert_while_the_service_is_down_either(world: _World) -> None:
+    del world.site.speakers[FIRST_IP]
     world.forget(ONE)
+    world.site.service_up = False
+    world.hour(NOW + STEP, lost_minutes=60)
+    assert LINK not in world.run(NOW + STEP).folded.keys
+
+
+def test_without_the_device_list_a_known_speaker_is_judged(world: _World) -> None:
     world.site.service_up = False
     world.hour(NOW + STEP, lost_minutes=30)
     assert LINK in world.run(NOW + STEP).folded.keys
+
+
+def _listed_by_address_and_away(world: _World) -> None:
+    world.site.list_devices({FIRST_IP: {}, SECOND_IP: {"info": {"device_id": TWO, "name": "Speaker 2"}}})
+    world.site.speakers[FIRST_IP].reachable = False
+
+
+def test_a_known_speaker_listed_by_its_address_alone_is_told_once_when_it_is_away(world: _World) -> None:
+    _listed_by_address_and_away(world)
+    alerts: list[AlertKey] = []
+    for n in (1, 2):
+        world.hour(NOW + n * STEP, lost_minutes=0)
+        alerts += world.run(NOW + n * STEP).folded.alerts
+    assert alerts == [DOWN]
+
+
+def test_the_link_holds_the_alert_of_a_speaker_listed_by_its_address_alone_back(world: _World) -> None:
+    _listed_by_address_and_away(world)
+    alerts: list[AlertKey] = []
+    for n in range(1, 4):
+        world.hour(NOW + n * STEP, lost_minutes=30)
+        alerts += world.run(NOW + n * STEP).folded.alerts
+    assert alerts == [LINK]
+
+
+def test_a_first_pass_over_speakers_listed_by_address_alone_owes_its_summary(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    home_site.list_devices({FIRST_IP: {}, SECOND_IP: {}})
+    assert _World(home_site, _settings(tmp_path)).run(NOW).first_pass_summary_since == NOW
+
+
+def test_the_sites_count_ends_while_the_only_one_away_is_covered_and_listed_by_its_address(world: _World) -> None:
+    alerts = world.settings.alerts.model_copy(update={"unreachable_scope": UnreachableScope.SITE})
+    world.settings = world.settings.model_copy(update={"alerts": alerts})
+    _listed_by_address_and_away(world)
+    site = AlertKey(K.UNREACHABLE, SITE_SUBJECT)
+    world.hour(NOW + STEP, lost_minutes=0)
+    assert site in world.run(NOW + STEP).folded.keys
+    world.hour(NOW + 2 * STEP, lost_minutes=30)
+    assert site not in world.run(NOW + 2 * STEP).folded.keys
 
 
 def test_a_new_speaker_listed_by_its_address_alone_is_judged(world: _World) -> None:
@@ -269,6 +317,22 @@ def test_the_status_calls_a_put_off_alert_watched_and_not_confirming(home_site: 
         standings.append(world.standing(world.run(NOW + n * STEP), DOWN))
     # Seen once; then its hold runs; then the link alert, told by now, puts it off.
     assert standings == [Standing.WATCHED, Standing.CONFIRMING, Standing.WATCHED, Standing.WATCHED]
+
+
+def test_a_put_off_alert_is_watched_at_the_very_end_of_its_hold(home_site: FakeSite, tmp_path: Path) -> None:
+    home_site.speakers[FIRST_IP].network_info = (FIXTURES / "network_info_wifi.xml").read_bytes()
+    alerts = AlertSettings(site="home", confirm_hold_s=120, timezone="UTC", min_interval_s=0)
+    world = _World(home_site, _settings(tmp_path, alerts=alerts))
+    world.hour(NOW, lost_minutes=0)
+    world.run(NOW)
+    home_site.speakers[FIRST_IP].reachable = False
+    for n in (1, 2):
+        world.hour(NOW + n * STEP, lost_minutes=30)
+        world.run(NOW + n * STEP)
+    # The recheck comes exactly when the hold ends.
+    ends = NOW + 2 * STEP + 120
+    world.hour(ends, lost_minutes=30)
+    assert world.standing(world.run(ends, kind=PassKind.RECHECK), DOWN) == Standing.WATCHED
 
 
 def test_samples_that_cannot_be_read_hold_a_link_alert_as_it_was(world: _World) -> None:
