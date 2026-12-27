@@ -24,12 +24,14 @@ from soundtouch_watchdog.adapters.config.watchdog import (
 from soundtouch_watchdog.adapters.memory.serve import ServeDoubles, SpyNotifier
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FixedClock
 from soundtouch_watchdog.adapters.memory.wifi import SharedStop
+from soundtouch_watchdog.adapters.memory.wifi_set import RecordingWifiSet
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state import state_store_opener
 from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
 from soundtouch_watchdog.application.live_status import Standing, live_status
 from soundtouch_watchdog.application.watch_pass import PassKind, PassPorts, run_pass
 from soundtouch_watchdog.application.wifi_link import LinkWatch
+from soundtouch_watchdog.application.wifi_set import WifiSetRecorder
 from soundtouch_watchdog.composition import build_testing
 from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
 from soundtouch_watchdog.domain.findings import SITE_SUBJECT, FindingKind
@@ -76,6 +78,7 @@ class _World:
         self.samples = StoredSamples(self.hours)
         self.watch = LinkWatch(self.samples)
         self.notifiers: tuple[str, ...] = ("email",)
+        self.wifi_set: WifiSetRecorder | None = None
 
     def hour(self, now: int, *, lost_minutes: int, device: str = ONE) -> None:
         """The hour before ``now`` with its latest minutes lost."""
@@ -87,7 +90,8 @@ class _World:
         opener = site_opener(transport=self.site.transport(), clock=FixedClock(now))
         config = pass_config(self.settings, notifiers=self.notifiers)
         with opener(self.settings) as access:
-            outcome = run_pass(access, store, kind=kind, config=config, ports=PassPorts(links=self.watch))
+            ports = PassPorts(links=self.watch, wifi_set=self.wifi_set)
+            outcome = run_pass(access, store, kind=kind, config=config, ports=ports)
         folded = outcome.folded
         with store.lock():
             state = store.load()
@@ -220,6 +224,17 @@ def test_the_link_holds_the_alert_of_a_speaker_listed_by_its_address_alone_back(
         world.hour(NOW + n * STEP, lost_minutes=30)
         alerts += world.run(NOW + n * STEP).folded.alerts
     assert alerts == [LINK]
+
+
+def test_a_silent_speaker_listed_by_its_address_alone_stays_in_the_wifi_set(world: _World) -> None:
+    stored = RecordingWifiSet()
+    world.wifi_set = WifiSetRecorder(stored, tz=None)
+    world.run(NOW + STEP)
+    _listed_by_address_and_away(world)
+    # Longer than the set keeps a speaker nobody lists.
+    for n in range(2, 12):
+        world.run(NOW + n * STEP)
+    assert ONE in {speaker.device_id for speaker in stored.wifi_speakers().speakers}
 
 
 def test_a_first_pass_over_speakers_listed_by_address_alone_owes_its_summary(

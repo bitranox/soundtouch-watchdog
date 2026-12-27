@@ -8,13 +8,14 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Fixed
 - **An ssh that fails on the watchdog's own host is no longer counted as a Wi-Fi dropout.** Without a passwd entry
-  for the service's user, or with an ssh configuration ssh refuses, every check read as a dropout and could
-  raise `wifi-link` alerts for healthy speakers. It is a failed check now.
+  for the service's user, or with an ssh too old for one of the options it is given, every check read as a
+  dropout and could raise `wifi-link` alerts for healthy speakers. It is a failed check now.
 - `settings list`, `settings set` and `settings reset` work while the resolver cannot answer for the name in
   `repair.speaker_service_url`. They ended with exit code 75, although they never contact that host.
 - A speaker you removed and accepted no longer raises a new `wifi-link` alert while AfterTouch is down.
 - A speaker that AfterTouch lists only by its address and that does not answer is one `unreachable` alert instead
-  of two, and its `wifi-link` alert holds that one back.
+  of two, and its `wifi-link` alert holds that one back. An alert already open under the address
+  stays until the speaker answers.
 - A status socket that could not be opened at the start is tried again after every pass, so it opens without a
   restart once nothing is in its way. The log warns once for each reason in a row and says when it opened.
 - While another process holds the state lock, a pass that takes up a changed setting waits for it once instead of

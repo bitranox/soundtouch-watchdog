@@ -462,8 +462,7 @@ def _record_wifi_set(recorder: WifiSetRecorder | None, site: SiteReading, this: 
     # else (PassKind): the set follows the regular cadence.
     if recorder is None or this.kind is PassKind.RECHECK:
         return
-    listed = frozenset(device.device_id for device in site.listed)
-    recorder.record(site.speakers, listed=listed, exclude=this.config.wifi_exclude, read_at=this.now)
+    recorder.record(site.speakers, listed=_listed(site), exclude=this.config.wifi_exclude, read_at=this.now)
 
 
 def _links(watch: LinkWatch | None, site: SiteReading, known: WatchState, this: _Pass) -> LinkView:
@@ -867,10 +866,13 @@ def _probes_stations(kind: PassKind, keys: Mapping[AlertKey, KeyState]) -> bool:
 
 
 def _expected(site: SiteReading, watch: WatchState) -> frozenset[str]:
-    # An entry that names only an address is expected as the speaker read there, once that is known.
+    return _listed(site) | frozenset(watch.baselines)
+
+
+def _listed(site: SiteReading) -> frozenset[str]:
+    # An entry that names only an address stands for the speaker read there, once that is known.
     named = {each.device.ip: each.device.device_id for each in site.speakers if each.device.device_id != each.device.ip}
-    listed = frozenset(named.get(device.device_id, device.device_id) for device in site.listed)
-    return listed | frozenset(watch.baselines)
+    return frozenset(named.get(device.device_id, device.device_id) for device in site.listed)
 
 
 def _findings(site: SiteReading, prior: StoredState, this: _Pass) -> tuple[Finding, ...]:

@@ -411,7 +411,8 @@ class ServePorts:
         listener: Answers other programs on this host from that board, from the start message to
             the end of the loop; ``None`` while the settings leave none. One that cannot open is a
             warning, once for each reason in a row, and is tried again after every pass:
-            the watching does not depend on it.
+            the watching does not depend on it. Only a look-up of the socket's group that hangs
+            ends the loop, past the pass deadline.
     """
 
     open_site: Callable[[], AbstractContextManager[SiteAccess]]

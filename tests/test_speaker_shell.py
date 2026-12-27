@@ -7,6 +7,7 @@ program in ``tmp_path``, run by the shell's default runner.
 
 from __future__ import annotations
 
+import shutil
 import time
 from typing import TYPE_CHECKING
 
@@ -26,6 +27,13 @@ pytestmark = pytest.mark.os_linux
 
 
 SPEAKER = SpeakerAddress("192.0.2.11")
+
+
+@pytest.mark.skipif(shutil.which("ssh") is None, reason="needs the OpenSSH client")
+def test_an_option_the_installed_ssh_does_not_know_is_a_failure_of_this_host(tmp_path: Path) -> None:
+    # What an older ssh does with an option of ours that came later, in the real client's own words.
+    result = _run(tmp_path, f'exec {shutil.which("ssh")} -o NoSuchOption=1 "$@"')
+    assert (result.returncode, result.refusal) == (255, SshRefusal.THIS_HOST)
 
 
 def _stand_in(tmp_path: Path, body: str) -> SshSettings:
@@ -101,12 +109,8 @@ def test_a_refused_login_is_exit_255_with_the_end_of_stderr_and_no_fix(tmp_path:
         # ssh gave up on this host, before it called the speaker.
         ("No user exists for uid 10001", SshRefusal.THIS_HOST),
         ("No user exists for uid 10001\r", SshRefusal.THIS_HOST),
-        ("Bad owner or permissions on /opt/watch/.ssh/config", SshRefusal.THIS_HOST),
-        (
-            "/etc/ssh/ssh_config: line 1: Bad configuration option: bogus\n"
-            "/etc/ssh/ssh_config: terminating, 1 bad configuration options",
-            SshRefusal.THIS_HOST,
-        ),
+        ("command-line: line 0: Bad configuration option: bogus", SshRefusal.THIS_HOST),
+        ("command-line line 0: invalid time value.", SshRefusal.THIS_HOST),
         # The link's own failures: no refusal.
         ("ssh: connect to host 192.0.2.11 port 22: Connection timed out", None),
         ("ssh: connect to host 192.0.2.11 port 22: No route to host", None),
@@ -117,7 +121,7 @@ def test_a_refused_login_is_exit_255_with_the_end_of_stderr_and_no_fix(tmp_path:
         ("note: ssh: connect to host 192.0.2.11 port 22: Connection refused", None),
         ("root@192.0.2.11: Permission denied (publickey). retrying", None),
         ("sh: No user exists for uid 10001", None),
-        ("iw: Bad owner or permissions on /tmp/x", None),
+        ("sh: command-line: line 0: Bad configuration option: bogus", None),
     ],
 )
 def test_only_ssh_s_own_whole_line_says_why_it_did_not_get_in(

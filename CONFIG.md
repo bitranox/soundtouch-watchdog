@@ -1843,7 +1843,8 @@ log says so.
 - **A socket that cannot be opened is a warning in the log**, and the watching goes on: another
   file at the path (left alone), an unknown group, or a group the service's user is not in. `serve`
   tries again after every pass, warns again only when the reason is another one, and logs one line
-  when the socket opens.
+  when the socket opens. Only a look-up of `group` that never answers, from a directory service that
+  hangs, stops `serve` with exit code 70.
 - `self-check` shows where the socket is configured to be, or that it is off. It does not look whether it
   is open, and never counts it as a problem.
 - **Who may ask may also change** the settings of the next section, `"never"` for the alerts included. With

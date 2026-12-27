@@ -89,12 +89,12 @@ _LOGIN_REFUSED = re.compile(
     re.MULTILINE | re.ASCII,
 )
 # The lines this host's ssh client prints when it gives up before it calls the speaker (OpenSSH 10.2
-# measured): the account serve runs as has no passwd entry, or ssh refuses its own configuration.
-# It exits 255 for these too, the number of a speaker that does not answer.
+# measured): the account serve runs as has no passwd entry, or it does not know an option of the
+# command line, as an ssh older than the option does. It exits 255 for these too, the number of a
+# speaker that does not answer. ``-F /dev/null`` keeps every configuration file out of it.
 _GAVE_UP_HERE = re.compile(
     r"^(?:No user exists for uid [0-9]+"
-    r"|Bad owner or permissions on /[^\r\n]*"
-    r"|/[^\r\n]*: terminating, [0-9]+ bad configuration options)\r?$",
+    r"|command-line:? line [0-9]+: [^\r\n]+)\r?$",
     re.MULTILINE | re.ASCII,
 )
 _DETAIL_LIMIT = 200
