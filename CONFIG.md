@@ -786,6 +786,9 @@ file is `64-watchdog-messages.toml`. A level or a muted kind that was
   one ("... button 3") is taken for a long name.
 - A new language changes only how the next message is written. A fault that was already alerted is not alerted again.
 - `mail-preview --out DIR --language de` writes every kind of mail in that language to look at first.
+- `test-alert`, and `mail-preview` without `--language`, use the language that is set, also when it was changed
+  while `serve` runs (see "Changing settings without a file"). A user who cannot read those changes gets
+  the configured language and a line on stderr that says so.
 - A script of your own that mails something, an updater for example, is not translated.
 
 With `start` at `"on_error"`, the start message is sent when no pass completed for more than

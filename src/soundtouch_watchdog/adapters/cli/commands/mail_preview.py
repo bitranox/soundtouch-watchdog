@@ -27,6 +27,7 @@ from ..constants import CLICK_CONTEXT_SETTINGS
 from ..context import get_cli_context
 from ..exit_codes import ExitCode
 from ..json_output import terminal_json
+from ..language_now import language_now
 from ..notifier_config import configured_notifiers_or_exit, notifiers_or_problems
 from ..refusal import ERROR_KIND_INTERNAL, refuse
 from ..typed_click import option
@@ -63,7 +64,7 @@ _NO_EMAIL = "--send: no email notifier is configured (set [email] smtp_hosts, fr
     "language",
     type=click.Choice([language.value for language in Language]),
     default=None,
-    help="Write or mail them in this language instead of [watchdog.messages] language.",
+    help="Write or mail them in this language instead of the one that is set.",
 )
 @option("--json", "as_json", is_flag=True, default=False, help="Print one JSON envelope instead of the lines.")
 @click.pass_context
@@ -78,8 +79,9 @@ def cli_mail_preview(ctx: click.Context, out: Path | None, send: bool, language:
     speakers. With --out each becomes <name>.html in that directory
     (created if missing), to open in a browser. With --send the worst case goes to the configured
     email recipients instead, to open in a real mail app; its subject starts with "[PREVIEW] ".
-    Both are in the language [watchdog.messages] language names, or in the one --language names.
-    Nothing is read from or written to the state file.
+    Both are in the language --language names, else in the one of [watchdog.messages] language or the
+    one that was changed to while serve ran; a user who cannot read those changes gets the configured
+    one and a line on stderr. The state file is neither read nor written.
 
     Exit codes: 0 the pages were written or the mail was taken, 1 the email notifier failed to
     send, 2 the pages could not be written, the options were wrong (neither or both of --out and
@@ -96,7 +98,7 @@ def cli_mail_preview(ctx: click.Context, out: Path | None, send: bool, language:
     settings = settings_or_exit(ctx, cli_ctx, command=_COMMAND, as_json=as_json, checks=checks)
     try:
         with lib_log_rich.runtime.bind(job_id="cli-mail-preview", extra={"command": _COMMAND}):
-            words = words_of(settings.messages.language if language is None else Language(language))
+            words = words_of(language_now(cli_ctx, settings) if language is None else Language(language))
             preview = _context(cli_ctx, settings)
             files: list[str] = []
             sent: SendOutcome | None = None

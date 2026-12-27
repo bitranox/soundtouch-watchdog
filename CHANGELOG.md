@@ -14,8 +14,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   status socket and prints on the command line stays English. A text without a translation is sent in
   English, and the log says how many there were. The Spanish, French, Italian and Russian texts were written and
   checked by a language model; no native speaker has read them yet, so corrections are welcome.
-- `mail-preview --language` writes the sample mails in a language without setting it; without the option it uses
-  the one that is set.
+- `mail-preview --language` writes the sample mails in a language without setting it. Without the option it uses
+  the one that is set, and so does `test-alert`: the configured one, or the one it was changed to while `serve` runs.
 - The status socket's `settings` answer has a value of the new type `language`.
 
 ### Fixed

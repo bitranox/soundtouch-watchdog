@@ -24,6 +24,7 @@ from soundtouch_watchdog.adapters.heartbeat import HttpHeartbeat
 from soundtouch_watchdog.adapters.memory.serve import ServeDoubles, SpyHeartbeat, SpyNotifier
 from soundtouch_watchdog.adapters.memory.site import FixedClock
 from soundtouch_watchdog.adapters.state import FileStateStore
+from soundtouch_watchdog.adapters.state.settings_file import SettingsFile
 from soundtouch_watchdog.composition import AppServices, build_testing, configured_notifiers
 
 if TYPE_CHECKING:
@@ -82,6 +83,12 @@ def _factory(
     return build
 
 
+def _changes(data: dict[str, Any]) -> SettingsFile:
+    """The settings changed at run time, beside a state file as serve leaves it."""
+    _with_a_state_file(data)
+    return SettingsFile(state_file(load_watchdog_settings(data).state), clock=FixedClock(NOW))
+
+
 def _with_a_state_file(data: dict[str, Any]) -> dict[str, tuple[int, int]]:
     """A state file as serve leaves it; returns the directory's listing to compare against."""
     path = state_file(load_watchdog_settings(data).state)
@@ -126,6 +133,44 @@ def test_each_notifier_gets_its_own_labelled_test_message_and_it_exits_0(cli_run
     ]
     # Runs as any user: it does not even look for the state.
     assert not (tmp_path / "state").exists()
+
+
+@pytest.mark.parametrize(
+    ("in_the_files", "changed", "subject"),
+    [
+        ("de", None, "TESTNACHRICHT über ntfy"),
+        ("de", "it", "Messaggio di PROVA tramite ntfy"),
+        ("de", "en", "TEST message via ntfy"),
+    ],
+    ids=["files", "changed", "changed-to-english"],
+)
+def test_the_test_message_is_in_the_language_serve_writes_in(
+    cli_runner: CliRunner, tmp_path: Path, in_the_files: str, changed: str | None, subject: str
+) -> None:
+    data = _data(tmp_path, messages={"language": in_the_files})
+    if changed is not None:
+        _changes(data).change("messages.language", changed)
+    ntfy = SpyNotifier("ntfy")
+    result = cli_runner.invoke(cli_mod.cli, ["test-alert"], obj=_factory(data, notifiers=(ntfy,)))
+    assert result.exit_code == 0, result.output
+    assert [message.subject for message in ntfy.sent] == [f"[home] soundtouch-watchdog: {subject}"]
+    assert result.stderr == ""
+
+
+def test_changes_this_user_cannot_read_leave_the_language_of_the_files_and_say_so(
+    cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _data(tmp_path, messages={"language": "de"})
+    path = state_file(load_watchdog_settings(data).state)
+    path.with_name("settings.json").mkdir(parents=True)
+    ntfy = SpyNotifier("ntfy")
+    result = cli_runner.invoke(cli_mod.cli, ["test-alert", "--json"], obj=_factory(data, notifiers=(ntfy,)))
+    assert result.exit_code == 0, result.output
+    assert "TESTNACHRICHT" in ntfy.sent[0].subject
+    assert _envelope(result)["ok"] is True
+    [line] = result.stderr.splitlines()
+    assert line.startswith("Warning: the settings changed at run time could not be read")
+    assert "de" in line
 
 
 @pytest.mark.parametrize("as_json", [False, True], ids=["table", "json"])

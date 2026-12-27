@@ -21,6 +21,7 @@ from ..constants import CLICK_CONTEXT_SETTINGS
 from ..context import get_cli_context
 from ..exit_codes import ExitCode
 from ..json_output import terminal_json
+from ..language_now import language_now
 from ..notifier_config import NO_NOTIFIER, configured_notifiers_or_exit, notifiers_or_problems
 from ..refusal import refuse
 from ..typed_click import option
@@ -52,8 +53,10 @@ def cli_test_alert(ctx: click.Context, notifier: str | None, heartbeat: bool, as
     """Send one clearly labelled test message through each configured notifier, and say what each did.
 
     Each notifier gets its own message (site, host, time, notifier), and every one is tried even
-    after one failed. Nothing is read from or written to the state file, so it runs as any user;
-    notifier health is learnt by serve alone. A failure's reason names no token, password or URL.
+    after one failed. It is in the language of [watchdog.messages] language, or in the one that was
+    changed to while serve ran; a user who cannot read those changes gets the configured one and a
+    line on stderr. The state file is neither read nor written, so it runs as any user; notifier
+    health is learnt by serve alone. A failure's reason names no token, password or URL.
 
     Exit codes: 0 every notifier tried (and the heartbeat, with --heartbeat) took it, 1 any
     failed, 2 the command itself failed, 75 the resolver could not answer for
@@ -78,7 +81,7 @@ def cli_test_alert(ctx: click.Context, notifier: str | None, heartbeat: bool, as
                 trial=trial,
                 now=cli_ctx.services.now,
                 heartbeat=pinged,
-                words=words_or_english(settings.messages.language),
+                words=words_or_english(language_now(cli_ctx, settings)),
             )
     except Exit:
         raise

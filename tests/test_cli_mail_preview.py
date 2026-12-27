@@ -20,9 +20,13 @@ from lib_layered_config import Config
 
 from soundtouch_watchdog.adapters import cli as cli_mod
 from soundtouch_watchdog.adapters.cli.commands import mail_preview as mail_preview_command
+from soundtouch_watchdog.adapters.config.watchdog import load_watchdog_settings, state_file
 from soundtouch_watchdog.adapters.memory.serve import SpyNotifier
+from soundtouch_watchdog.adapters.memory.site import FixedClock
 from soundtouch_watchdog.adapters.notifiers.email import html_renderer
 from soundtouch_watchdog.adapters.notifiers.html_mail import PAGE_BYTES
+from soundtouch_watchdog.adapters.state import FileStateStore
+from soundtouch_watchdog.adapters.state.settings_file import SettingsFile
 from soundtouch_watchdog.application.mail_preview import (
     PreviewContext,
     Sample,
@@ -143,6 +147,41 @@ def test_the_pages_and_the_mail_are_in_the_language_set_or_asked_for(
     assert (written.exit_code, mailed.exit_code) == (0, 0), written.output + mailed.output
     assert "[home] soundtouch-watchdog: PROBE" in (tmp_path / "out" / "alerts.html").read_text(encoding="utf-8")
     assert email.sent[0].subject.startswith("[PREVIEW] [home] soundtouch-watchdog: PROBE ")
+
+
+@pytest.mark.parametrize(
+    ("asked", "german"), [((), True), (("--language", "en"), False)], ids=["changed", "asked-for-another"]
+)
+def test_the_samples_are_in_the_changed_language_unless_another_is_asked_for(
+    asked: tuple[str, ...], german: bool, cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _data(tmp_path)
+    path = state_file(load_watchdog_settings(data).state)
+    store = FileStateStore(path, clock=FixedClock(NOW), create=True)
+    with store.lock():
+        store.load()
+    SettingsFile(path, clock=FixedClock(NOW)).change("messages.language", "de")
+    email = SpyNotifier("email")
+    built = _factory(data, notifiers=(email,))
+    written = cli_runner.invoke(cli_mod.cli, ["mail-preview", "--out", str(tmp_path / "out"), *asked], obj=built)
+    mailed = cli_runner.invoke(cli_mod.cli, ["mail-preview", "--send", *asked], obj=built)
+    assert (written.exit_code, mailed.exit_code) == (0, 0), written.output + mailed.output
+    page = (tmp_path / "out" / "test-alert.html").read_text(encoding="utf-8")
+    assert ("TESTNACHRICHT" in page, "TEST message" in page) == (german, not german)
+    assert ("Lautsprecher" in email.sent[0].body) is german
+
+
+@pytest.mark.parametrize(("asked", "told"), [((), 1), (("--language", "it"), 0)], ids=["set", "asked"])
+def test_changes_that_cannot_be_read_are_told_only_where_the_language_depends_on_them(
+    asked: tuple[str, ...], told: int, cli_runner: CliRunner, tmp_path: Path
+) -> None:
+    data = _data(tmp_path)
+    state_file(load_watchdog_settings(data).state).with_name("settings.json").mkdir(parents=True)
+    result = cli_runner.invoke(
+        cli_mod.cli, ["mail-preview", "--out", str(tmp_path / "out"), *asked], obj=_factory(data)
+    )
+    assert result.exit_code == 0, result.output
+    assert result.stderr.count("Warning: the settings changed at run time could not be read") == told
 
 
 def test_the_worst_case_holds_eight_speakers_every_alerting_kind_and_the_long_names() -> None:

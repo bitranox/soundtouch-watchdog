@@ -492,7 +492,7 @@ sudo -u soundtouch-watchdog soundtouch-watchdog self-check
 
 `test-alert` sends one clearly labelled test message through each configured notifier and tries
 every one even after one fails (exit 0 only when all of them, and the heartbeat with
-`--heartbeat`, took it); it touches no state, so it is safe to run any time, as any user who can
+`--heartbeat`, took it); it changes no state, so it is safe to run any time, as any user who can
 read the configuration. `self-check --help`, verbatim:
 
 > Exit codes: 0 all good, 1 problems found (each listed), 2 the state file is corrupt or the
