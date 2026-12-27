@@ -319,9 +319,20 @@ class WifiReporter:
         return self._built
 
     def delivered(self, day: date) -> None:
-        """Remember that ``day``'s report reached a notifier or needs none, and drop it."""
+        """Remember that ``day``'s report reached a notifier, and drop it."""
         self._told = day
         self._built = None
+
+    def nothing_to_tell(self, day: date) -> None:
+        """End ``day`` without a message: its report was built and no notifier wants it.
+
+        The failed tries are forgotten and the day is not judged again, as after a delivered report.
+
+        Args:
+            day: The day the report is for.
+        """
+        self.made()
+        self.delivered(day)
 
     def not_composed(self, day: date, exc: Exception) -> None:
         """Log an error nobody foresaw while ``day``'s built report was put into a message.

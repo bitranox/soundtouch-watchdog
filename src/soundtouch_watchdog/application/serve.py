@@ -1426,16 +1426,18 @@ class ServeLoop:
         report = reporter.report(due.day)
         settled = reporter.settled_before(due.day, recorded=after)
         if report is not None and self._unwanted(report, reporter=reporter, settled=settled):
-            # Nothing was wrong and nobody asked to hear that: the day is over like a sent one.
-            reporter.made()
-            reporter.delivered(due.day)
-            logger.info(
-                "pass: the Wi-Fi report for %s is not sent: nothing was wrong, and wifi_report is on_error",
-                due.day,
-                extra={"wifi_report_quiet_day": due.day.isoformat()},
-            )
-            return WifiOwed(due=ReportDue(settle=due.day), after=after)
+            return self._settled_quietly(due.day, reporter=reporter, after=after)
         return WifiOwed(due=due, report=report, offered_to=offered_to, after=after, settled=settled)
+
+    def _settled_quietly(self, day: date, *, reporter: WifiReporter, after: date | None) -> WifiOwed:
+        # Nothing was wrong and nobody asked to hear that: the day is over like a sent one.
+        reporter.nothing_to_tell(day)
+        logger.info(
+            "pass: the Wi-Fi report for %s is not sent: nothing was wrong, and wifi_report is on_error",
+            day,
+            extra={"wifi_report_quiet_day": day.isoformat()},
+        )
+        return WifiOwed(due=ReportDue(settle=day), after=after)
 
     def _unwanted(self, report: WifiReport, *, reporter: WifiReporter, settled: date | None) -> bool:
         # Nothing was wrong and no notifier asked to hear that. The alerts of this pass wait behind
