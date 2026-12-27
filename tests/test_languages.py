@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import UTC
+from datetime import UTC, date
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -41,8 +41,19 @@ def test_every_language_that_can_be_set_has_its_file() -> None:
 @pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)
 def test_every_file_says_the_same_texts(path: Path) -> None:
     german, words = words_of(Language.DE), words_of(Language(path.stem))
-    assert words.texts.keys() == german.texts.keys()
+    # One value of a template may have words of its own in one language ("1 December" in French): the
+    # others say it by the template.
+    own = {text for text in words.texts.keys() - german.texts.keys() if german.recognised(text) is not None}
+    assert words.texts.keys() - own == german.texts.keys()
     assert words.nouns.keys() == german.nouns.keys()
+
+
+def test_the_first_day_of_a_month_is_an_ordinal_in_french() -> None:
+    french = words_of(Language.FR)
+    firsts = [f"{date(2026, month, 1):%A} 1 {date(2026, month, 1):%B}" for month in range(1, 13)]
+    assert all(" 1er " in french.sentence(day) for day in firsts)
+    assert french.sentence("Tuesday 1 December").casefold() == f"mardi 1er d{chr(0xE9)}cembre"
+    assert french.sentence("11 December") == f"11 d{chr(0xE9)}cembre"
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)

@@ -59,6 +59,7 @@ class CatalogueError(ValueError):
     """A language's texts are damaged; the message names the entry and what is wrong with it."""
 
 
+_DECIMAL_SIGNS: Final = (".", ",")
 #: What joins the sentences of a text that says several things.
 _JOINED: Final = "; "
 #: What stands between the parts of a list.
@@ -67,9 +68,9 @@ _LISTED: Final = ", "
 #: name that repeats a template's words would be peeled one repetition at a time.
 _DEEPEST: Final = 4
 _NUMBER: Final = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?")
-#: A day, or a time of a day with its zone, as every message writes them.
+#: A day, or a time of a day with its zone, as every message writes them. One zone has a small letter: ChST.
 _TIME: Final = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?: [0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?: (?:[A-Z]{3,5}|[+-][0-9]{2,4}))?)?"
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?: [0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?: (?:[A-Z][A-Za-z]?[A-Z]{1,3}|[+-][0-9]{2,4}))?)?"
 )
 
 
@@ -242,6 +243,17 @@ def _checked(english: str, said: str) -> tuple[_Template, _Template]:
     return source, target
 
 
+def _check_forms(noun: str, forms: Mapping[str, str], *, needed: tuple[str, ...]) -> None:
+    wrong = {
+        "no form for": set(needed) - set(forms),
+        "no language form is called": set(forms) - set(needed),
+        "nothing stands for": {form for form, words in forms.items() if not words.strip()},
+    }
+    for what, names in wrong.items():
+        if names:
+            raise CatalogueError(f"{noun!r}: {what} {', '.join(sorted(names))}")
+
+
 @dataclass(slots=True)
 class _OneMessage:
     """What the words of one message remember, for as long as that message is held."""
@@ -284,10 +296,15 @@ class Words:
 
     def __post_init__(self) -> None:
         pairs = [_checked(english, said) for english, said in self.texts.items()]
+        known = dict[tuple[tuple[str, ...], tuple[str, ...]], tuple[_Template, _Template]]()
+        for english, pair in zip(self.texts, pairs, strict=True):
+            if known.setdefault(pair[0].shape, pair) is not pair:
+                # Which of the two is taken would depend on how the text is asked for.
+                raise CatalogueError(f"{english!r}: another entry differs from it in its kinds only")
+        if self.decimal not in _DECIMAL_SIGNS:
+            raise CatalogueError(f"the decimal sign is {self.decimal!r}, not one of {' '.join(_DECIMAL_SIGNS)}")
         for noun, forms in self.nouns.items():
-            missing = set(_COUNTING[self.language].forms) - set(forms)
-            if missing:
-                raise CatalogueError(f"{noun!r}: no form for {', '.join(sorted(missing))}")
+            _check_forms(noun, forms, needed=_COUNTING[self.language].forms)
         # A frame around a sentence first, or a name that opens the sentence would take in the frame's
         # words. Then the template with the most words of its own: it is the one that says the most. Of two
         # with as many, the one that opens with more of them.
@@ -295,7 +312,7 @@ class Words:
             (p for p in pairs if p[0].names),
             key=lambda p: (not p[0].is_frame, -p[0].weight, -len(p[0].fixed[0])),
         )
-        object.__setattr__(self, "_known", {pair[0].shape: pair for pair in pairs})
+        object.__setattr__(self, "_known", known)
         object.__setattr__(self, "_open", tuple(templates))
         object.__setattr__(self, "_plain", {s.fixed[0]: t.fixed[0] for s, t in pairs if not s.names})
 

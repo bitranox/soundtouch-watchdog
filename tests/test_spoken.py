@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 
 import pytest
@@ -154,6 +155,7 @@ def test_each_language_counts_by_its_own_rule(words: Words, said: dict[int, str]
         ({"{a} and {a}": "{a} und {a}"}, "twice"),
         ({"{a is off": "{a} ist aus"}, "braces"),
         ({"is off": ""}, "empty"),
+        ({"{x:n} h": "{x} Std.", "{x:d} h": "{x} h"}, r"'\{x:d\} h': another entry differs from it in its kinds only"),
     ],
 )
 def test_a_damaged_entry_is_refused(texts: dict[str, str], why: str) -> None:
@@ -162,9 +164,24 @@ def test_a_damaged_entry_is_refused(texts: dict[str, str], why: str) -> None:
 
 
 @pytest.mark.os_agnostic
-def test_a_noun_without_a_form_its_language_needs_is_refused() -> None:
-    with pytest.raises(CatalogueError, match="many"):
-        Words(language=Language.RU, texts={}, nouns={"alert": {"one": "a", "few": "b"}}, decimal=",")
+@pytest.mark.parametrize(
+    ("forms", "why"),
+    [
+        ({"one": "a", "few": "b"}, "'alert': no form for many"),
+        ({"one": "a", "few": "b", "many": "c", "other": "d"}, "'alert': no language form is called other"),
+        ({"one": "a", "few": " ", "many": ""}, "'alert': nothing stands for few, many"),
+    ],
+)
+def test_a_noun_whose_forms_are_not_those_of_its_language_is_refused(forms: dict[str, str], why: str) -> None:
+    with pytest.raises(CatalogueError, match=re.escape(why)):
+        Words(language=Language.RU, texts={}, nouns={"alert": forms}, decimal=",")
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize("sign", ["", "7", ", ", "..", chr(0x66B)])
+def test_a_decimal_sign_that_is_neither_a_point_nor_a_comma_is_refused(sign: str) -> None:
+    with pytest.raises(CatalogueError, match="decimal sign"):
+        Words(language=Language.DE, texts={}, nouns={}, decimal=sign)
 
 
 @pytest.mark.os_agnostic
@@ -197,6 +214,7 @@ def _german(**texts: str) -> Words:
         ("2026-12-04 16:50", True),
         ("2026-12-04 16:50 CEST", True),
         ("2026-12-04 16:50:01 UTC", True),
+        ("2026-12-04 16:50 ChST", True),
         ("Friday", False),
         ("2026-12-4", False),
     ],
