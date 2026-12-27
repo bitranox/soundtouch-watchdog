@@ -110,6 +110,9 @@ graph LR
     SSH -->|iw link and station dump| SMP
     DB --> SMP
     DB -->|last hour| PASS
+    DB -->|daily Wi-Fi report| MSG
+    NET["This host's neighbour table and the name service"] -->|access point names| MSG
+    NET -->|access point names| API
     SMP --> DB
     LOOP -->|a snapshot after each pass| API["status socket"]
     DB --> API

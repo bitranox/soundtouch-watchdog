@@ -154,7 +154,7 @@ New and changed parts (proposal for the file layout):
 - `adapters/speaker/reader.py`: a sixth GET, `/networkInfo`, only while sampling is on.
 - `adapters/store/sqlite.py`: the database (open, migrations, writes, the bounded reads).
 - `application/sampler.py`: the sampler thread (grid, pool, retention, import at start).
-- `application/wifi_report.py`: builds the report document from the store, one day at a time.
+- `application/wifi_report.py`: builds the report document from the store, one speaker at a time.
 - `domain/wifi.py`: pure rules: lost/slow classification, the `LinkWindow` summary, the `wifi-link`
   finding, its coverage, the timeline cells.
 - `domain/findings.py`: `FindingKind.WIFI_LINK = "wifi-link"`.
@@ -613,10 +613,10 @@ long names, 20 events on one day to show the cap) and a report riding an alert d
 ### 9.4 `soundtouch-watchdog wifi report`
 
 `wifi report [--since DATE] [--days N] [--json]`: prints the plain text above, from a read-only
-connection, one day at a time. Default: the seven complete local days before today. `--since` takes
-an ISO date or local date and time and ends at today's midnight. Exit codes: 0 printed with samples,
-1 no samples in the window, 2 an error (no database, unreadable, a newer schema, a bad `--since`),
-78 a config error. `--json` prints the envelope `{ok, command, data, skipped}` with the day rows,
+connection. It builds the whole report first and prints it once. Default: the `report_days` complete
+local days before today. `--since` takes an ISO date or local date and time and ends at today's
+midnight. Exit codes: 0 printed with samples, 1 no samples in the window, 2 an error (no database,
+unreadable, a newer schema, a bad `--since`), 78 a config error. `--json` prints the envelope `{ok, command, data, skipped}` with the day rows,
 cells and events; on failure an `ok:false` envelope. A count of samples says so in its key
 (`lost_samples`), and `minutes` is a time. The radios a speaker used past the twelfth are one link with
 `others` true and neither address nor channel. It must run as the service user (the
@@ -624,7 +624,8 @@ database is in the 0700 state directory, and a WAL file needs its `-shm` writabl
 
 ## 10. Configuration (proposal)
 
-New shipped file `defaultconfig.d/68-watchdog-reachability.toml`, commented like its siblings:
+New shipped file `defaultconfig.d/68-watchdog-reachability.toml`, commented like its siblings. This
+is the proposal; that file and `CONFIG.md` hold the keys and defaults that were built:
 
 ```toml
 [watchdog.wifi]
@@ -637,7 +638,7 @@ max_parallel = 8           # 1..64 speakers probed at once
 retention_days = 14        # 1..365
 link_back_samples = 10     # 1..60: good minutes in a row that end a wifi-link finding
 report_at = "07:00"        # local time (alerts.timezone) the daily report is owed from
-report_days = 7            # 1..14 complete days in the report, <= retention_days
+report_days = 7            # 1..14 complete days in the report, < retention_days
 import_jsonl = ""          # not built (section 7.5)
 
 [watchdog.ssh]
@@ -668,14 +669,13 @@ held per item and what grows:
   (The old `load_records` reads whole files into a list; that is not ported.)
 - **Site pass:** per Wi-Fi speaker one `LinkWindow` (a few counts plus `link_back_samples` outcomes).
   Grows with the number of Wi-Fi speakers.
-- **Report:** one day at a time, one streaming query per day ordered by device and time
-  (`ts >= day start minus one interval`, for the first counter difference). The fold holds per
-  speaker the previous sample, one `DayRow`, at most 25 cells and at most 9 event lines. The
-  document holds at most S x D x 35 entries (section 9.3). Grows with speakers and `report_days`,
-  never with retention or events.
-- **`wifi report` command:** as the report; a long `--since` adds days, each read and printed before
-  the next is read (the text form streams; `--json` holds the document, bounded as above by its
-  days times speakers, and at most `retention_days` days exist).
+- **Report:** one speaker at a time, one streaming query per speaker over all days, ordered by time
+  (from 12 hours before the first day to 3 hours after the last, which tell the interval the samples
+  were taken at). The fold holds per speaker the previous sample, one `DayRow`, at most 25 cells and
+  at most 9 event lines. The document holds at most S x D x 35 entries (section 9.3). Grows with
+  speakers and `report_days`, never with retention or events.
+- **`wifi report` command:** as the report; the text and `--json` both hold the whole document,
+  bounded as above by its days times speakers. A long `--since` adds days, at most 365.
 - **Proof (test):** `tracemalloc` peak of building the report over a database holding 1 day and one
   holding 14 days of 8 speakers must agree within a small fixed margin.
 
