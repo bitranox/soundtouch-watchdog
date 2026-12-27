@@ -69,6 +69,14 @@ class _MarkingWords(Words):
         return f"<{text}>"
 
 
+class _SameWords(Words):
+    def recognised(self, text: str) -> str | None:
+        return text
+
+    def sentence(self, text: str) -> str:
+        return text
+
+
 def _message(*blocks: Any, title: str = "[Site] soundtouch-watchdog: started") -> Message:
     document = Document(title=title, summary=Summary(site="Site", notes=("started",)), blocks=blocks)
     return Message(subject=title, body=render_text(document), urgent=True, document=document)
@@ -87,6 +95,16 @@ def test_english_is_the_same_message() -> None:
     message = _message(Note(("started",)))
     assert spoken(message, ENGLISH).message is message
     assert spoken_document(_document(message), ENGLISH) is message.document
+
+
+@pytest.mark.parametrize("sample", sample_messages(PREVIEW), ids=lambda sample: sample.name)
+def test_words_that_change_nothing_leave_a_document_as_it_was(sample: Any) -> None:
+    # A field the translation forgot, emptied or named anew shows here.
+    same = _SameWords(language=Language.DE, texts={}, nouns={}, decimal=",")
+    document = sample.document
+    told = spoken_document(document, same)
+    blocks = tuple(replace(block, words=ENGLISH) if isinstance(block, WifiReport) else block for block in told.blocks)
+    assert replace(told, words=ENGLISH, blocks=blocks) == document
 
 
 def test_the_subject_the_blocks_and_the_text_are_said_and_the_site_keeps_its_name() -> None:
@@ -325,6 +343,13 @@ def test_a_notifier_is_sent_the_message_in_the_language() -> None:
     delivery = deliver_each({"email": _message(Note(("started",)))}, (email,), words=GERMAN)
     assert delivery.delivered
     assert [message.body for message in email.sent] == ["gestartet"]
+
+
+@pytest.mark.parametrize("language", Language)
+def test_a_page_names_its_language(language: Language) -> None:
+    # A screen reader chooses its voice by it, and a browser what to offer a translation for.
+    document = spoken_document(_document(_message(Note(("started",)))), words_of(language))
+    assert f'<html lang="{language.value}">' in html_renderer(host="pi")(document)
 
 
 def test_how_many_texts_went_out_in_english_is_logged_without_them(caplog: pytest.LogCaptureFixture) -> None:

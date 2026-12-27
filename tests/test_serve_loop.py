@@ -8,6 +8,7 @@ one log line each (``pass_kind``, ``pass_at``).
 
 from __future__ import annotations
 
+import ast
 import errno
 import inspect
 import logging
@@ -2997,8 +2998,23 @@ def test_the_loop_sends_in_the_language_that_is_set_and_keeps_its_own_words_engl
     email = SpyNotifier("email")
     rig.loop(email).run(ClockedStop(rig.clock, waits=0))
     assert email.sent[0].subject == "[home] soundtouch-watchdog: gestartet"
-    # The loop has one way out: a second call of deliver_each could leave the language behind.
-    assert inspect.getsource(serve_module).count("deliver_each(") == 1
+
+
+def test_a_failing_report_and_its_recovery_leave_in_the_language_too(home_site: FakeSite, tmp_path: Path) -> None:
+    rig = _rig(home_site, tmp_path, messages=_messages(_WITH_START).model_copy(update={"language": Language.DE}))
+    ntfy = SpyNotifier("ntfy")
+    rig.loop(ntfy, open_site=_failing_first(rig, 3, error="disk full")).run(ClockedStop(rig.clock, waits=3))
+    assert [m.subject for m in ntfy.sent] == [
+        "[home] soundtouch-watchdog: 3 Durchgänge in Folge gescheitert",
+        "[home] soundtouch-watchdog: überwacht: 2 Lautsprecher; die Durchgänge laufen wieder",
+    ]
+
+
+def test_the_loop_has_one_way_out() -> None:
+    # A second one could leave the language behind.
+    calls = [node.func for node in ast.walk(ast.parse(inspect.getsource(serve_module))) if isinstance(node, ast.Call)]
+    names = [call.attr if isinstance(call, ast.Attribute) else getattr(call, "id", "") for call in calls]
+    assert (names.count("deliver_each"), names.count("send")) == (1, 0)
 
 
 def _corrupt(rig: Rig) -> CorruptNotice:

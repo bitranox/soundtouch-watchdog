@@ -106,6 +106,31 @@ def test_a_list_is_said_part_by_part_and_a_signed_number_keeps_its_sign() -> Non
     assert words.sentence("off by +2.5 h") == "um +2,5 h falsch"
 
 
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("took 3 s", "dauerte 3"),
+        ("took 3.5 s", "dauerte 3,5"),
+        ("took 3 s longer than ever", None),
+        ("offset 3", "Abweichung 3"),
+        ("offset 3 at first", None),
+        ("offset 192.0.2.1", None),
+        ("Kitchen waited 3", "Kitchen wartete 3"),
+        ("Kitchen waited 3 times", None),
+        ("no answer from 192.0.2.1", "keine Antwort von 192.0.2.1"),
+    ],
+)
+def test_a_number_ends_where_it_ends_and_an_address_is_no_number(text: str, said: str | None) -> None:
+    texts = {
+        "took {seconds:d} s": "dauerte {seconds}",
+        "offset {hours:d}": "Abweichung {hours}",
+        "{name} waited {seconds:d}": "{name} wartete {seconds}",
+        "no answer from {where}": "keine Antwort von {where}",
+    }
+    assert _german(**texts).recognised(text) == said
+
+
 def test_a_template_the_caller_knows_takes_its_values() -> None:
     # The caller's values are said already: one that looks English is a name.
     assert GERMAN.say("{name} does not answer: {why}", name="Bath", why="since") == "Bath antwortet nicht: since"
@@ -134,7 +159,20 @@ def test_english_says_everything_as_it_was_written() -> None:
         (FRENCH, {0: "alerte", 1: "alerte", 2: "alertes"}),
         (
             RUSSIAN,
-            {0: "A5", 1: "A1", 2: "A2", 4: "A2", 5: "A5", 11: "A5", 12: "A5", 14: "A5", 21: "A1", 22: "A2", 111: "A5"},
+            {
+                0: "A5",
+                1: "A1",
+                2: "A2",
+                3: "A2",
+                4: "A2",
+                5: "A5",
+                11: "A5",
+                12: "A5",
+                14: "A5",
+                21: "A1",
+                22: "A2",
+                111: "A5",
+            },
         ),
     ],
 )
