@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
 ### Added
 - **Every message can be sent in German, Spanish, French, Italian or Russian:** `[watchdog.messages] language`
   (`"en"` by default, `"de"`, `"es"`, `"fr"`, `"it"`, `"ru"`), one setting for email and ntfy. Another word is
