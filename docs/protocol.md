@@ -350,8 +350,8 @@ decide it again. Both answer with what holds then:
 `unreachable` is one fault for each speaker. With `[watchdog.alerts] unreachable_scope = "site"` it is
 one fault for all of them, as soon as one speaker is affected: its `subject` is `site`, and its
 `detail` begins with the names of those speakers. A speaker whose `wifi_link` alert puts its
-`unreachable` one off is not counted there. A fault that was reported or owed before stays, with the
-names it had.
+`unreachable` one off is not named there. A fault that was reported or owed before stays; it keeps the
+names it had until another speaker stops answering.
 
 ### Alerts
 

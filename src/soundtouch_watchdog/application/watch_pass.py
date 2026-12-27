@@ -468,11 +468,12 @@ def _record_wifi_set(recorder: WifiSetRecorder | None, site: SiteReading, this: 
 
 def _links(watch: LinkWatch | None, site: SiteReading, known: WatchState, this: _Pass) -> LinkView:
     # Read after the set was recorded, on every kind of pass: a recheck confirms a held wifi-link
-    # alert too, and a speaker that just turned out to be wired is no longer read.
+    # alert too. It records no set, so a speaker this pass found on a cable is left out here.
     if watch is None or this.config.link is None:
         return this.links
     watch.tell_deaf(this.config.routing.deaf_to_links())
     view = watch.read(_speaker_names(site, known.baselines), policy=this.config.link, now=this.now)
+    view = view.of((view.windows or {}).keys() - _wired(site))
     if site.service.status is not ServiceStatus.UP:
         # Without the device list nobody can say which speaker was retired.
         return view

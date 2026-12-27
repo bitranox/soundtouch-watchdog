@@ -149,9 +149,11 @@ class LinkView:
     Attributes:
         windows: Each sampled speaker's last hour, by device id. ``None`` when the samples could
             not be read, which says nothing about any link.
+        left_out: The speakers whose samples were read but are not judged in this pass (:meth:`of`).
     """
 
     windows: Mapping[str, LinkWindow] | None
+    left_out: frozenset[str] = frozenset()
 
     def good(self, policy: LinkPolicy) -> frozenset[str]:
         """The speakers whose link is certainly not bad."""
@@ -163,14 +165,15 @@ class LinkView:
         return frozenset(device_id for device_id, window in (self.windows or {}).items() if window.bad(policy))
 
     def of(self, expected: Collection[str]) -> LinkView:
-        """This view of the ``expected`` speakers alone.
+        """This view of the ``expected`` speakers alone; the others are named in :attr:`left_out`.
 
         The Wi-Fi set keeps a speaker for about an hour after it was retired, and its samples are all
         lost by then: judged, it would raise an alert for a speaker nobody expects any more.
         """
         if self.windows is None:
             return self
-        return LinkView(windows={each: window for each, window in self.windows.items() if each in expected})
+        judged = {each: window for each, window in self.windows.items() if each in expected}
+        return LinkView(windows=judged, left_out=self.left_out | (self.windows.keys() - judged.keys()))
 
 
 #: The view of a pass that read no samples: it says nothing about any link.
@@ -234,7 +237,9 @@ def judged_links(
     alert back with it: sampling is off, the speaker is excluded, it is no longer in the Wi-Fi set, or
     nobody expects it any more. The first two drop the key whatever it still owes. In the other two a
     wired speaker's key stays, since the fold ends it with its recovery, and so does one whose recovery
-    is still owed.
+    is still owed. A speaker still in the Wi-Fi set that this pass does not expect keeps an alert that
+    was delivered: the service's list can be empty for one pass, and an alert dropped then would be sent
+    again, without its cooldown, by the next one. It ends when the set drops the speaker.
 
     Args:
         keys: The keys as the previous pass left them.
@@ -250,7 +255,8 @@ def judged_links(
         if policy is None or not sampled([key.subject], names, exclude=policy.exclude):
             return False
         gone = view.windows is not None and key.subject not in view.windows
-        return not gone or key.subject in wired or state.cleared_at is not None
+        waits = state.alerted and key.subject in view.left_out
+        return not gone or waits or key.subject in wired or state.cleared_at is not None
 
     return {key: state for key, state in keys.items() if judged(key, state)}
 

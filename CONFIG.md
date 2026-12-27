@@ -1627,7 +1627,8 @@ the samples of the last `link_back_minutes` minutes all got in, or once the hour
 lost too many even if every minute without a usable sample was lost, or when the speaker is found on
 its network cable. While the samples cannot be read, or say too little, an open alert stays as it is;
 samples that cannot be read are a warning in the log, once an hour. Switching sampling off, or
-excluding the speaker, drops its alert without a message.
+excluding the speaker, drops its alert without a message. So does taking the speaker out of the service
+and accepting that: its alert ends about an hour later.
 
 **It holds the same speaker's `unreachable` alert back.** A speaker with a bad link also fails to
 answer passes, and one fault should be one alert. So while the `wifi-link` alert stands and each pass
@@ -1637,10 +1638,12 @@ checks fail. Once the link is good again and the speaker still does not answer, 
 goes out at the next pass, if it has reached `thresholds.unreachable` by then and is not inside its
 `cooldown_s`.
 
-With `unreachable_scope = "site"` such a speaker does not count towards the site's one alert at all: the
-alert counts its passes from, and names, only the other speakers. When the link is good again, a speaker
-that still does not answer starts to count then. A site alert that was sent, or was owed, before the
-link alert stays open until every speaker answers.
+With `unreachable_scope = "site"` a pass in which only such speakers do not answer does not count
+towards the site's one alert, and the alert does not name them. When the link is good again, a speaker
+that still does not answer starts to count then. The count is the site's, not a speaker's: passes
+counted before the link alert stay counted, so the alert can come at another speaker's first missed
+pass. A site alert that was sent, or was owed, before the link alert stays open until every speaker
+answers.
 
 The `unreachable` alert does not wait:
 

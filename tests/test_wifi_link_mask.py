@@ -183,6 +183,13 @@ def test_a_site_alert_told_before_stands_while_only_covered_speakers_are_away() 
     assert folded.recoveries == ()
 
 
+def test_an_owed_site_recovery_is_taken_back_while_a_covered_speaker_is_away() -> None:
+    cleared = _standing(_down(TWO), streak=0, cleared_at=NOW - 300)
+    folded = _step([_link(ONE), _down(ONE)], {SITE_KEY: cleared, **TOLD_LINK}, policy=SITE)
+    assert (folded.alerts, folded.recoveries) == ((), ())
+    assert (folded.keys[SITE_KEY].alerted, folded.keys[SITE_KEY].cleared_at) == (True, None)
+
+
 def test_a_site_alert_owed_from_before_keeps_the_name_it_is_owed_for() -> None:
     owed = _standing(_down(TWO), alerted=False, last_alert_at=None, due_at=NOW - 600, detail="Bath (no answer)")
     folded = _step([_link(ONE), _down(ONE)], {SITE_KEY: owed, **TOLD_LINK}, policy=SITE)

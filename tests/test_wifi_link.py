@@ -205,6 +205,12 @@ def test_a_speaker_no_longer_in_the_set_loses_its_key() -> None:
     assert _judged(LinkView(windows={TWO: FINE})) == {DOWN}
 
 
+@pytest.mark.parametrize(("alerted", "kept"), [(True, {LINK}), (False, set[AlertKey]())])
+def test_a_speaker_missing_from_one_list_keeps_only_an_alert_that_was_sent(alerted: bool, kept: set[AlertKey]) -> None:
+    view = LinkView(windows={ONE: BAD, TWO: FINE}).of({TWO})
+    assert _judged(view, keys={LINK: replace(LINK_STATE, alerted=alerted)}) == kept
+
+
 def test_samples_that_could_not_be_read_drop_no_key() -> None:
     assert _judged(NO_LINKS) == {LINK, DOWN}
 

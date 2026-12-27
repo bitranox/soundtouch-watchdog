@@ -48,8 +48,10 @@ otherwise keep a dead speaker quiet for ever. An ``unreachable`` alert owed befo
 
 * With a key per speaker, the key counts on while its alert waits, so a speaker that still does not
   answer once its link is good is told of on that same pass.
-* With one key for the site, a covered speaker does not count towards it at all. The key is shared, so
-  its streak and its confirm hold would otherwise be used up for another speaker's first missed pass.
+* With one key for the site, a pass in which only covered speakers are away does not count, and the
+  alert does not name them. The count is the site's, not a speaker's: passes counted before the cover,
+  and a key that was told or owed before it, stand, so another speaker can be told of on its first
+  missed pass, as it can without any cover.
 """
 
 from __future__ import annotations
@@ -112,7 +114,7 @@ class AlertPolicy:
         unreachable_scope: Whether ``unreachable`` is keyed per speaker or once for the site.
         unrouted: The alerting kinds no notifier carries: they are counted but never made due.
         link_masks: Whether a standing ``wifi-link`` alert holds the same speaker's ``unreachable``
-            alert back (:func:`masked`). Off where a notifier would be told of neither.
+            alert back. Off where a notifier would be told of neither.
 
     Raises:
         ValueError: A kind has no threshold, a threshold is below 1, or a duration is negative.
@@ -409,6 +411,9 @@ def _uncovered(folded: Folded, findings: list[Finding], this: _Pass, start: _Sta
         # Nobody but covered speakers is away. A streak nobody was told of ends here; an alert told or
         # owed stands, since the speaker it named may be one of these.
         told = site is not None and (site.alerted or site.due_at is not None)
+        if site is not None and site.cleared_at is not None:
+            # Its recovery is still owed, and would say that everybody answers: the key opens again.
+            return _put_off(folded, {AlertKey(FindingKind.UNREACHABLE, SITE_SUBJECT)}, prior=start.keys)
         known = this.observed.all_speakers_read and not told
         return _folded(start, left, replace(this, observed=replace(this.observed, all_speakers_read=known)))
     # An alert owed from before anything was covered goes out with every speaker that is away.

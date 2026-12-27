@@ -199,6 +199,35 @@ def test_a_new_speaker_listed_by_its_address_alone_is_judged(world: _World) -> N
     assert LINK in world.run(NOW + STEP).folded.keys
 
 
+def test_a_pass_whose_device_list_is_empty_neither_ends_nor_repeats_an_alert(world: _World) -> None:
+    # The service answers with an empty list for a moment after it was restarted.
+    world.forget(ONE)
+    world.hour(NOW + STEP, lost_minutes=30)
+    assert world.run(NOW + STEP).folded.alerts == (LINK,)
+    world.forget(ONE)
+    listed = world.site.speakers.pop(FIRST_IP)
+    world.hour(NOW + 2 * STEP, lost_minutes=30)
+    assert LINK in world.run(NOW + 2 * STEP).folded.keys
+    world.site.speakers[FIRST_IP] = listed
+    world.hour(NOW + 3 * STEP, lost_minutes=30)
+    assert LINK not in world.run(NOW + 3 * STEP).folded.alerts
+
+
+def test_an_alert_of_a_retired_speaker_ends_once_the_wi_fi_set_drops_it(world: _World) -> None:
+    world.hour(NOW + STEP, lost_minutes=30)
+    world.run(NOW + STEP)
+    del world.site.speakers[FIRST_IP]
+    world.forget(ONE)
+    world.samples.in_set = (TWO,)
+    assert LINK not in world.run(NOW + 2 * STEP).folded.keys
+
+
+def test_a_known_speaker_the_list_no_longer_names_is_judged(world: _World) -> None:
+    del world.site.speakers[FIRST_IP]
+    world.hour(NOW + STEP, lost_minutes=30)
+    assert LINK in world.run(NOW + STEP).folded.keys
+
+
 def test_an_alert_calls_the_speaker_by_its_name(world: _World) -> None:
     world.hour(NOW + STEP, lost_minutes=30)
     outcome = world.run(NOW + STEP)
@@ -300,6 +329,20 @@ def test_a_held_link_alert_is_confirmed_by_a_recheck(home_site: FakeSite, tmp_pa
     assert world.run(NOW).folded.alerts == ()
     world.hour(NOW + 120, lost_minutes=32)
     assert world.run(NOW + 120, kind=PassKind.RECHECK).folded.alerts == (LINK,)
+
+
+def test_a_recheck_that_finds_the_speaker_on_a_cable_confirms_no_link_alert(
+    home_site: FakeSite, tmp_path: Path
+) -> None:
+    # A recheck does not record the Wi-Fi set, so the samples of the speaker are still read.
+    home_site.speakers[FIRST_IP].network_info = (FIXTURES / "network_info_wifi.xml").read_bytes()
+    alerts = AlertSettings(site="home", confirm_hold_s=120, timezone="UTC", min_interval_s=0)
+    world = _World(home_site, _settings(tmp_path, alerts=alerts))
+    world.hour(NOW, lost_minutes=30)
+    assert LINK in world.run(NOW).folded.pending
+    home_site.speakers[FIRST_IP].network_info = (FIXTURES / "network_info_wired.xml").read_bytes()
+    world.hour(NOW + 120, lost_minutes=32)
+    assert world.run(NOW + 120, kind=PassKind.RECHECK).folded.alerts == ()
 
 
 @pytest.mark.parametrize(("lost_minutes", "told"), [(20, False), (21, True)])
