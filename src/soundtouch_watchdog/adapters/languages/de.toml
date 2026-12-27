@@ -490,7 +490,7 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "{dbm:d} or worse" = "{dbm} oder schlechter"
 "Legend: D dropout (Wi-Fi link gone)  N not reachable (port 8090 silent)" = "Kürzel: D Ausfall (WLAN-Verbindung weg)  N nicht erreichbar (Port 8090 stumm)"
 "C link change (access point or channel)  ? no ssh login" = "C Wechsel (Zugangspunkt oder Kanal)  ? keine ssh-Anmeldung"
-". ok  - no samples" = ". gut  - keine Messung"
+". ok  - no samples" = ". OK  - keine Messung"
 "W not on Wi-Fi (it answered, and its radio is on no network)" = "W nicht im WLAN (er antwortet, sein Funk ist in keinem Netz)"
 "offwifi = answered while on no Wi-Fi" = "ohne Netz = geantwortet, aber nicht im WLAN"
 "F check failed (it brought no usable answer, for another reason than a login)" = "F Prüfung gescheitert (keine brauchbare Antwort, aber nicht wegen der Anmeldung)"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import UTC
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -12,8 +13,10 @@ import pytest
 from soundtouch_watchdog.adapters import languages
 from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings, serve_config
 from soundtouch_watchdog.adapters.languages import read_words, words_of, words_or_english
+from soundtouch_watchdog.application.mail_preview import PreviewContext, Sample, sample_messages
 from soundtouch_watchdog.domain.changeable import CHANGEABLE, SettingType, ValueRefusedError, checked_value
 from soundtouch_watchdog.domain.spoken import ENGLISH, CatalogueError, Language
+from soundtouch_watchdog.domain.spoken_message import spoken
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -21,6 +24,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.os_agnostic
 
 FILES = sorted(Path(languages.__file__).parent.glob("*.toml"))
+_CONTEXT = PreviewContext(site="home", host="pi", now=1_796_360_400, tz=UTC, account_ending_chars=4)
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)
@@ -28,6 +32,30 @@ def test_each_shipped_file_is_a_language_and_can_be_read(path: Path) -> None:
     words = words_of(Language(path.stem))
     assert words.language is Language(path.stem)
     assert words.texts
+
+
+def test_every_language_that_can_be_set_has_its_file() -> None:
+    assert {path.stem for path in FILES} == {language.value for language in Language} - {Language.EN.value}
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)
+def test_every_file_says_the_same_texts(path: Path) -> None:
+    german, words = words_of(Language.DE), words_of(Language(path.stem))
+    assert words.texts.keys() == german.texts.keys()
+    assert words.nouns.keys() == german.nouns.keys()
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)
+@pytest.mark.parametrize("sample", sample_messages(_CONTEXT), ids=lambda sample: sample.name)
+def test_every_sentence_of_the_sample_mails_is_said(path: Path, sample: Sample) -> None:
+    assert spoken(sample.message, words_of(Language(path.stem))).left == 0
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)
+@pytest.mark.parametrize("label", ["events", "channel", "strong", "weak"])
+def test_a_label_fits_the_narrow_column_of_the_charts(path: Path, label: str) -> None:
+    # The column is 44 px wide on a phone.
+    assert len(words_of(Language(path.stem)).sentence(label)) <= 8
 
 
 def test_english_needs_no_file() -> None:
