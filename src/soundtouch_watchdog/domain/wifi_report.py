@@ -11,13 +11,14 @@ Pure: no I/O, no clock.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 from itertools import dropwhile, islice
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from .spoken import ENGLISH, Words
 from .wifi import HOUR_S, SshOutcome, link_key
 
 if TYPE_CHECKING:
@@ -29,6 +30,7 @@ __all__ = [
     "LONG_UNKNOWN_MIN",
     "OTHER_LINKS",
     "UNKNOWN_TROUBLE_MIN",
+    "UNNAMED_SPEAKER",
     "DayRow",
     "DayWindow",
     "Failure",
@@ -228,6 +230,8 @@ def radio_link(bssid: str | None, freq_mhz: int | None) -> Link | None:
 
 #: Every link past the number the fold tells apart for one speaker.
 OTHER_LINKS = Link("", 0)
+#: Shown for a speaker whose name and device id are both nothing a reader could see.
+UNNAMED_SPEAKER = "unnamed speaker"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -705,6 +709,7 @@ class WifiReport:
         speakers: The speakers, the one that needs attention first (:func:`.wifi_fold.ranked`).
         access_points: A name per radio address; a radio without one is shown by its last byte.
         windows: The days covered, oldest first.
+        words: What its renderers say it with.
     """
 
     site: str
@@ -713,6 +718,7 @@ class WifiReport:
     windows: tuple[DayWindow, ...]
     speakers: tuple[SpeakerReport, ...] = ()
     access_points: Mapping[str, str] = MappingProxyType({})
+    words: Words = field(default=ENGLISH, repr=False, hash=False)
 
     def __post_init__(self) -> None:
         """Freeze the names."""

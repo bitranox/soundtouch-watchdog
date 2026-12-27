@@ -19,7 +19,8 @@ never carries the meaning alone.
 
 Every value from a record goes through :func:`html.escape`: the records are cleaned and bounded
 text (control characters stripped, each field cut to its bound), but a name may still hold ``<``, ``&``
-or quotes. The source is ASCII only; every non-ASCII glyph is written as a character reference.
+or quotes. The renderer's own words are said through the document's ``words`` before that, so a page is
+in one language. The source is ASCII only; every non-ASCII glyph is written as a character reference.
 """
 
 from __future__ import annotations
@@ -38,8 +39,8 @@ from soundtouch_watchdog.domain.mail_document import (
     Repairs,
     WatchdogNote,
 )
+from soundtouch_watchdog.domain.mail_text import BEFORE_AND_AFTER
 from soundtouch_watchdog.domain.message_part import MessagePart
-from soundtouch_watchdog.domain.text import plural
 from soundtouch_watchdog.domain.wifi_report import WifiReport
 
 from .html_wifi import wifi_sections
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
         Repair,
         Summary,
     )
+    from soundtouch_watchdog.domain.spoken import Language, Words
 
 __all__ = ["PAGE_BYTES", "MailFooter", "render_html"]
 
@@ -104,7 +106,7 @@ class _Status(Enum):
 
     @property
     def word(self) -> str:
-        """The word on the badge."""
+        """The word on the badge, in English."""
         return self.value[0]
 
     @property
@@ -172,16 +174,18 @@ def render_html(document: Document, *, footer: MailFooter) -> str:
         >>> "a &lt; b" in page, page.startswith("<!DOCTYPE html>")
         (True, True)
     """
-    sections = [_summary_line(document.summary), *(_card(card) for card in _cards(document))]
+    words = document.words
+    sections = [_summary_line(document.summary, words), *(_card(card, words) for card in _cards(document))]
     sections += [_remark(line) for block in document.blocks if isinstance(block, Note) for line in block.lines]
-    sections += [_first_pass_card(b) for b in document.blocks if isinstance(b, FirstPassSummary)]
+    sections += [_first_pass_card(b, words) for b in document.blocks if isinstance(b, FirstPassSummary)]
     rows = [_row(section) for section in [*sections, _footer(document, footer)]]
     rows[-1:-1] = _wifi_rows(document, taken=len(_whole_page(document, rows).encode()))
     return _whole_page(document, rows)
 
 
 def _whole_page(document: Document, rows: Sequence[str]) -> str:
-    return _page(document.title, _preview(document.summary), "".join(rows))
+    preview = _preview(document.summary, document.words)
+    return _page(document.title, preview, "".join(rows), language=document.words.language)
 
 
 def _wifi_rows(document: Document, *, taken: int) -> list[str]:
@@ -195,9 +199,9 @@ def _wifi_rows(document: Document, *, taken: int) -> list[str]:
     ]
 
 
-def _page(title: str, preview: str, rows: str) -> str:
+def _page(title: str, preview: str, rows: str, *, language: Language) -> str:
     return (
-        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        f'<!DOCTYPE html><html lang="{language.value}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">'
         f"<title>{escape(title)}</title><style>{_STYLE}</style></head>"
@@ -224,31 +228,33 @@ def _text_style(size: int = 15) -> str:
     return f"font-family:{_FONT};font-size:{size}px;line-height:1.45;color:{_INK};{_WRAP}"
 
 
-def _summary_items(summary: Summary) -> list[tuple[str, str, str]]:
+def _summary_items(summary: Summary, words: Words) -> list[tuple[str, str, str]]:
     # (icon markup, words, colour); the words alone are the preview text.
     items: list[tuple[str, str, str]] = []
     if summary.alerts:
-        items.append(("!", plural(summary.alerts, "alert"), _CRITICAL))
+        items.append(("!", words.count(summary.alerts, "alert"), _CRITICAL))
     if summary.recoveries:
-        items.append((_CHECK, f"{summary.recoveries} recovered", _GOOD))
+        items.append((_CHECK, words.say("{count:n} recovered", count=summary.recoveries), _GOOD))
     if summary.watching is not None:
-        items.append((_DOT, f"watching {plural(summary.watching, 'speaker')}", _NEUTRAL))
+        watching = words.say("watching {speakers}", speakers=words.count(summary.watching, "speaker"))
+        items.append((_DOT, watching, _NEUTRAL))
     if summary.repairs:
-        items.append((_REPEAT, plural(summary.repairs, "repair"), _NEUTRAL))
+        items.append((_REPEAT, words.count(summary.repairs, "repair"), _NEUTRAL))
     items += [("i", note, _NEUTRAL) for note in summary.notes]
     return items
 
 
-def _preview(summary: Summary) -> str:
-    return " - ".join([*(words for _, words, _ in _summary_items(summary)), f"site {summary.site}"])
+def _preview(summary: Summary, words: Words) -> str:
+    items = [item for _, item, _ in _summary_items(summary, words)]
+    return " - ".join([*items, words.say("site {site}", site=summary.site)])
 
 
-def _summary_line(summary: Summary) -> str:
+def _summary_line(summary: Summary, words: Words) -> str:
     items = [
-        f'<span{_dark(colour)} style="color:{colour};font-weight:bold;">{icon}</span> {escape(words)}'
-        for icon, words, colour in _summary_items(summary)
+        f'<span{_dark(colour)} style="color:{colour};font-weight:bold;">{icon}</span> {escape(item)}'
+        for icon, item, colour in _summary_items(summary, words)
     ]
-    items.append(f"site {escape(summary.site)}")
+    items.append(escape(words.say("site {site}", site=summary.site)))
     return (
         f'<div class="st-body st-ink" style="{_text_style(16)}font-weight:bold;padding:0 4px;">'
         f"{' - '.join(items)}</div>"
@@ -263,60 +269,63 @@ def _dark(colour: str) -> str:
 def _cards(document: Document) -> list[tuple[_Card, _Status]]:
     # The watchdog's own notes and the floor's held-back note, in the order the text tells them.
     watchdog = [block for block in document.blocks if isinstance(block, (WatchdogNote, HeldNote))]
+    words = document.words
     cards: list[tuple[_Card, _Status]] = []
     if watchdog:
-        note = _Card(title="Watchdog", entries=[_paragraph(line) for b in watchdog for line in b.lines])
+        note = _Card(title=words.say("Watchdog"), entries=[_paragraph(line) for b in watchdog for line in b.lines])
         trouble = any(isinstance(b, WatchdogNote) and b.trouble for b in watchdog)
         cards.append((note, _Status.ALERT if trouble else _Status.OK))
-    site = _Card(title="Site")
+    site = _Card(title=words.say("Site"))
     speakers: dict[str, _Card] = {}
     for block in document.blocks:
         if isinstance(block, Alerts):
-            _add_alerts(block, site=site, speakers=speakers)
+            _add_alerts(block, site=site, speakers=speakers, words=words)
     for block in document.blocks:
         if isinstance(block, Repairs):
-            _add_repairs(block, speakers=speakers)
+            _add_repairs(block, speakers=speakers, words=words)
     owned = [site] if site.entries else []
     owned += speakers.values()
-    owned += [_preset_repair_card(r) for b in document.blocks if isinstance(b, PresetRepairs) for r in b.reports]
+    presets = [report for b in document.blocks if isinstance(b, PresetRepairs) for report in b.reports]
+    owned += [_preset_repair_card(report, words) for report in presets]
     return cards + [(card, card.status) for card in owned]
 
 
-def _preset_repair_card(report: PresetRepair) -> _Card:
+def _preset_repair_card(report: PresetRepair, words: Words) -> _Card:
     # One card per account: a preset repair writes the account's copy, which every speaker of the
     # account shares, so it belongs to no single speaker's card.
-    values = [
-        ("Written", report.written),
-        ("Outcome", report.outcome),
-        *((s.name, f"before {s.before}; after {s.after}") for s in report.speakers),
-        ("Next repair of this account", report.next_repair),
-        ("Preset repair", report.latch),
+    say = words.say
+    told = [
+        say("Written: {written}", written=report.written),
+        say("Outcome: {outcome}", outcome=report.outcome),
+        *(f"{s.name}: {say(BEFORE_AND_AFTER, before=s.before, after=s.after)}" for s in report.speakers),
+        say("Next repair of this account: {when}", when=report.next_repair),
+        say("Preset repair: {what}", what=report.latch),
     ]
-    # The labels are this renderer's own words; only the values are the record's.
-    lines = "".join(f"<br>{escape(label)}: {escape(value)}" for label, value in values)
+    lines = "".join(f"<br>{escape(line)}" for line in told)
     hint = "" if report.hint is None else f"<br>{escape(report.hint)}"
+    result = escape(say("Preset repair: {what}", what=report.result))
     entry = (
-        f'<div style="margin:8px 0 0 0;"><strong>Preset repair: {escape(report.result)}</strong><br>'
+        f'<div style="margin:8px 0 0 0;"><strong>{result}</strong><br>'
         f"{escape(report.sharing)}"
         f'<span class="st-muted" style="color:{_MUTED};font-size:13px;">{lines}</span>{hint}</div>'
     )
     return _Card(
-        title=f"Account {report.account}",
+        title=say("Account {account}", account=report.account),
         entries=[entry],
         alerting=report.alerting,
         dry_run=report.dry_run,
     )
 
 
-def _add_alerts(block: Alerts, *, site: _Card, speakers: dict[str, _Card]) -> None:
+def _add_alerts(block: Alerts, *, site: _Card, speakers: dict[str, _Card], words: Words) -> None:
     for group in block.groups:
         for fault in group.faults:
             card = _owner(fault, group.label, site=site, speakers=speakers)
-            card.entries.append(_fault_entry(fault, named=card is site))
+            card.entries.append(_fault_entry(fault, named=card is site, words=words))
             card.alerting = True
         for back in group.recoveries:
             card = _owner(back, group.label, site=site, speakers=speakers)
-            card.entries.append(_recovery_entry(back, named=card is site))
+            card.entries.append(_recovery_entry(back, named=card is site, words=words))
 
 
 def _owner(record: Fault | Recovery, label: str, *, site: _Card, speakers: dict[str, _Card]) -> _Card:
@@ -327,25 +336,26 @@ def _owner(record: Fault | Recovery, label: str, *, site: _Card, speakers: dict[
     return speakers.setdefault(record.subject, _Card(title=record.name, label=label))
 
 
-def _add_repairs(block: Repairs, *, speakers: dict[str, _Card]) -> None:
+def _add_repairs(block: Repairs, *, speakers: dict[str, _Card], words: Words) -> None:
     for report in block.reports:
         card = speakers.setdefault(report.subject, _Card(title=report.speaker))
-        card.entries.append(_repair_entry(report))
+        card.entries.append(_repair_entry(report, words))
         card.dry_run = card.dry_run or report.dry_run
         card.alerting = card.alerting or not (report.held or report.dry_run)
 
 
-def _card(entry: tuple[_Card, _Status]) -> str:
+def _card(entry: tuple[_Card, _Status], words: Words) -> str:
     card, status = entry
     label = f'<br><span class="st-muted" style="color:{_MUTED};font-size:13px;">{escape(card.label)}</span>'
-    return _card_frame(title=card.title, label=label if card.label else "", status=status, body="".join(card.entries))
+    head = label if card.label else ""
+    return _card_frame(title=card.title, label=head, status=status, body="".join(card.entries), words=words)
 
 
-def _card_frame(*, title: str, label: str, status: _Status, body: str) -> str:
+def _card_frame(*, title: str, label: str, status: _Status, body: str, words: Words) -> str:
     badge = (
         f'<span class="st-badge" style="display:inline-block;background:{status.colour};color:#ffffff;'
         f"font-family:{_FONT};font-size:12px;font-weight:bold;line-height:1.2;padding:3px 8px;"
-        f'border-radius:4px;white-space:nowrap;">{status.icon} {status.word}</span>'
+        f'border-radius:4px;white-space:nowrap;">{status.icon} {escape(words.say(status.word))}</span>'
     )
     return (
         f'<table role="presentation" class="st-card" width="100%" cellpadding="0" cellspacing="0" '
@@ -360,50 +370,57 @@ def _card_frame(*, title: str, label: str, status: _Status, body: str) -> str:
     )
 
 
-def _fault_entry(fault: Fault, *, named: bool) -> str:
+def _fault_entry(fault: Fault, *, named: bool, words: Words) -> str:
     what = f"{fault.name}: {fault.detail}" if named else fault.detail
-    stood = f"for {fault.streak} passes since" if fault.streak > 1 else "since"
+    if fault.streak > 1:
+        stood = words.say("for {passes:n} passes since {since}", passes=fault.streak, since=fault.since)
+    else:
+        stood = words.say("since {since}", since=fault.since)
+    note = f"{escape(words.say('Repair: {note}', note=fault.repair_note))}<br>" if fault.repair_note else ""
     return (
         f'<div style="margin:8px 0 0 0;"><strong>{escape(what)}</strong><br>'
         f'<span class="st-muted" style="color:{_MUTED};font-size:13px;">'
-        f"{escape(fault.kind.value)} - {stood} {escape(fault.since)}</span><br>"
-        f"{_repair_note(fault)}Fix: {escape(fault.fix)}</div>"
+        f"{escape(words.say(fault.kind.value))} - {escape(stood)}</span><br>"
+        f"{note}{escape(words.say('Fix: {fix}', fix=words.sentence(fault.fix)))}</div>"
     )
 
 
-def _repair_note(fault: Fault) -> str:
-    return f"Repair: {escape(fault.repair_note)}<br>" if fault.repair_note else ""
-
-
-def _recovery_entry(back: Recovery, *, named: bool) -> str:
+def _recovery_entry(back: Recovery, *, named: bool, words: Words) -> str:
     who = f"{back.name}: " if named else ""
-    when = "" if back.at is None else f' <span class="st-muted" style="color:{_MUTED};">at {escape(back.at)}</span>'
+    what = words.say("{kind} fine again", kind=words.say(back.kind.value))
+    when = ""
+    if back.at is not None:
+        at = escape(words.say("at {when}", when=back.at))
+        when = f' <span class="st-muted" style="color:{_MUTED};">{at}</span>'
     return (
         f'<div style="margin:8px 0 0 0;"><span style="color:{_GOOD};font-weight:bold;">{_CHECK}</span> '
-        f"{escape(who)}{escape(back.kind.value)} fine again{when}</div>"
+        f"{escape(who)}{escape(what)}{when}</div>"
     )
 
 
-def _repair_entry(report: Repair) -> str:
-    values = [
-        ("Clock before", report.clock_before),
-        ("Tried", report.tried),
-        ("Source used", report.source),
-        ("Clock after", report.clock_after),
-        ("Next attempt", report.next_attempt),
+def _repair_entry(report: Repair, words: Words) -> str:
+    say = words.say
+    told = [
+        say("Clock before: {clock}", clock=report.clock_before),
+        say("Tried: {tried}", tried=report.tried),
+        say("Source used: {source}", source=report.source),
+        say("Clock after: {clock}", clock=report.clock_after),
+        say("Next attempt: {when}", when=report.next_attempt),
     ]
-    # The labels are this renderer's own words, as the table head is; only the values are the record's.
-    lines = "".join(f"<br>{label}: {escape(value)}" for label, value in values)
-    fix = "" if report.fix is None else f"<br>Fix: {escape(report.fix)}"
+    lines = "".join(f"<br>{escape(line)}" for line in told)
+    fix = "" if report.fix is None else f"<br>{escape(say('Fix: {fix}', fix=report.fix))}"
     return (
-        f'<div style="margin:8px 0 0 0;"><strong>Repair: {escape(report.result)}</strong>'
+        f'<div style="margin:8px 0 0 0;"><strong>{escape(say("Repair: {note}", note=report.result))}</strong>'
         f'<span class="st-muted" style="color:{_MUTED};font-size:13px;">{lines}</span>{fix}</div>'
     )
 
 
-def _first_pass_card(summary: FirstPassSummary) -> str:
+def _first_pass_card(summary: FirstPassSummary, words: Words) -> str:
     cell = f"padding:4px 6px 4px 0;text-align:left;vertical-align:top;{_WRAP}"
-    head = "".join(f'<th class="st-muted" style="{cell}color:{_MUTED};font-size:13px;">{h}</th>' for h in _HEADER)
+    head = "".join(
+        f'<th class="st-muted" style="{cell}color:{_MUTED};font-size:13px;">{escape(words.say(h))}</th>'
+        for h in _HEADER
+    )
     rows = "".join(
         f'<tr><td style="{cell}">{escape(group.label)}</td><td style="{cell}">{escape(taken.name)}</td>'
         f'<td style="{cell}">{taken.presets}</td></tr>'
@@ -415,14 +432,12 @@ def _first_pass_card(summary: FirstPassSummary) -> str:
         f'style="width:100%;table-layout:fixed;border-collapse:collapse;margin:8px 0 0 0;">'
         f"<tr>{head}</tr>{rows}</table>"
         if rows
-        else '<div style="margin:8px 0 0 0;">None taken yet.</div>'
+        else _paragraph(words.say("None taken yet."))
     )
-    missing = (
-        f'<div style="margin:8px 0 0 0;">Not yet taken: {escape(", ".join(summary.missing))}</div>'
-        if summary.missing
-        else ""
-    )
-    return _card_frame(title="Last-known-good", label="", status=_Status.WATCHING, body=table + missing)
+    held = words.say("Not yet taken: {names}", names=", ".join(summary.missing))
+    body = table + (_paragraph(held) if summary.missing else "")
+    title = words.say("Last-known-good")
+    return _card_frame(title=title, label="", status=_Status.WATCHING, body=body, words=words)
 
 
 def _paragraph(line: str) -> str:
@@ -437,19 +452,22 @@ def _remark(line: str) -> str:
 
 
 def _footer(document: Document, footer: MailFooter) -> str:
+    say = document.words.say
     table = f"[watchdog.messages.{footer.notifier}]"
     if document.parts:
         keys = ", ".join(part.value for part in MessagePart if part in document.parts)
-        switches = f"To stop these parts reaching {footer.notifier}, set them to never in {table}: {keys}."
+        stop = "To stop these parts reaching {notifier}, set them to never in {table}: {keys}."
+        switches = say(stop, notifier=footer.notifier, table=table, keys=keys)
     elif any(isinstance(block, HeldNote) for block in document.blocks):
         # A held-back note alone: no switch governs it, the limit it reports does.
-        switches = (
-            f"This note is sent whatever {table} switches off; [watchdog.alerts] min_interval_s sets the limit "
-            "it reports, 0 sends every message at once."
+        switches = say(
+            "This note is sent whatever {table} switches off; [watchdog.alerts] min_interval_s sets the limit "
+            "it reports, 0 sends every message at once.",
+            table=table,
         )
     else:
-        switches = f"A test message: it is sent whatever {table} switches off."
-    origin = f"soundtouch-watchdog {footer.version} on {footer.host}."
+        switches = say("A test message: it is sent whatever {table} switches off.", table=table)
+    origin = say("soundtouch-watchdog {version} on {host}.", version=footer.version, host=footer.host)
     return (
         f'<div class="st-muted" style="font-family:{_FONT};font-size:12px;line-height:1.5;color:{_MUTED};'
         f'{_WRAP}padding:4px 4px 0 4px;">{escape(origin)}<br>{escape(switches)}</div>'

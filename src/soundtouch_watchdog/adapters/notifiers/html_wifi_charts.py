@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import date
 
+    from soundtouch_watchdog.domain.spoken import Words
     from soundtouch_watchdog.domain.wifi_report import (
         DayRow,
         HourCell,
@@ -48,6 +49,7 @@ __all__ = [
     "Paint",
     "chip",
     "day_chart",
+    "day_label",
     "lane_table",
     "link_paints",
     "window_grid",
@@ -60,7 +62,7 @@ CARD = "#fbfbfa"
 _TRACK = "#efede8"
 _WHITE = "#fff"
 _BLACK = "#000"
-#: English like every other word of a mail: strftime would follow the host's locale.
+#: In English, as every text is before its report's words say it: strftime would follow the host's locale.
 DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
@@ -213,13 +215,19 @@ def _grid_row(day: DayRow, report: WifiReport) -> str:
     text = "" if row.text == _BLACK else f" style=color:{row.text}"
     median = "&#8211;" if day.median_dbm is None else day.median_dbm
     return (
-        f"<tr height=18 bgcolor={row.fill}{lost}{text}>{_NOTE}>{_short_day(day.window.day)}{cells}"
+        f"<tr height=18 bgcolor={row.fill}{lost}{text}>{_NOTE}>{day_label(day.window.day, report.words)}{cells}"
         f"<td class=c bgcolor={CARD} style=color:{INK}>{median}"
     )
 
 
-def _short_day(day: date) -> str:
-    return f"{DAY_NAMES[day.weekday()][:3]} {day.day}"
+def day_label(day: date, words: Words) -> str:
+    """A day as an axis has room for it: its name cut short and the day of the month.
+
+    Args:
+        day: The day.
+        words: The language of the name.
+    """
+    return f"{words.say(DAY_NAMES[day.weekday()][:3])} {day.day}"
 
 
 def _axis() -> str:
@@ -229,12 +237,12 @@ def _axis() -> str:
 
 def day_chart(day: DayRow, report: WifiReport, paints: Mapping[Link, Paint]) -> str:
     """One day as 24 columns: the hour's median as a bar, under it its mark and its channel."""
-    cells = by_clock_hour(day.cells)
+    cells, say = by_clock_hour(day.cells), report.words.say
     return (
         f'{_TABLE} cellspacing=0 style="{_TEXT}border-spacing:2px 0;">{_bars(cells, report)}</table>'
         f'{_TABLE} cellspacing=2 class=i style="{_TEXT}color:{INK};white-space:nowrap;">'
-        f"<tr height=16>{_label('events')}{''.join(_event(cell) for cell in cells)}"
-        f"<tr height=16>{_label('channel')}{_channels(cells, report, paints)}{_axis()}</table>"
+        f"<tr height=16>{_label(say('events'))}{''.join(_event(cell) for cell in cells)}"
+        f"<tr height=16>{_label(say('channel'))}{_channels(cells, report, paints)}{_axis()}</table>"
     )
 
 
@@ -254,7 +262,8 @@ def _bars(cells: Sequence[HourCell | None], report: WifiReport) -> str:
     for index, (start, below) in enumerate(pairwise([*starts, 0])):
         parts = "".join(_column_part(steps, fill, starts=starts, index=index) for steps, fill in bars)
         rows.append(f"<tr class=t bgcolor={_TRACK} height={(start - below) * _STEP_PX}>{parts}")
-    label = f"{_NOTE} width=44 valign=top rowspan={len(starts)}>strong<br><br><br><br>weak"
+    strong, weak = report.words.say("strong"), report.words.say("weak")
+    label = f"{_NOTE} width=44 valign=top rowspan={len(starts)}>{strong}<br><br><br><br>{weak}"
     rows[0] = rows[0].replace(">", f">{label}", 1)
     return "".join(rows)
 
@@ -301,7 +310,7 @@ def _stretch(link: Link | None, hours: int, report: WifiReport, paints: Mapping[
     if link is None:
         return f"<td{span}>&#8211;"
     others = link == OTHER_LINKS
-    words = "" if hours < _ROOM_FOR_CHANNEL else "others" if others else str(link.channel)
+    words = "" if hours < _ROOM_FOR_CHANNEL else report.words.say("others") if others else str(link.channel)
     if hours >= _ROOM_FOR_NAME and not others:
         words += f", {escape(clip(report.access_point(link), _NAME_CHARS))}"
     return f"<td{span} bgcolor={paints[link].fill} style=color:{paints[link].text}>{words}"

@@ -102,3 +102,11 @@ def test_a_language_whose_file_cannot_be_used_is_english_and_logged(
     with caplog.at_level(logging.ERROR):
         assert words_or_english(Language.DE) is ENGLISH
     assert "every message is sent in English" in caplog.text
+
+
+@pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)
+def test_no_translation_holds_a_character_a_page_would_read_as_markup(path: Path) -> None:
+    # The pages put these words between their tags as they stand.
+    words = words_of(Language(path.stem))
+    said = [*words.texts.values(), *(form for forms in words.nouns.values() for form in forms.values())]
+    assert not [text for text in said if re.search(r"[<>&]", text)]

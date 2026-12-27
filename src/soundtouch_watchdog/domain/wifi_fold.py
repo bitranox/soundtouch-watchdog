@@ -21,6 +21,7 @@ from .wifi_pace import paced
 from .wifi_report import (
     OTHER_LINKS,
     UNKNOWN_TROUBLE_MIN,
+    UNNAMED_SPEAKER,
     DayRow,
     Failure,
     HourCell,
@@ -62,8 +63,6 @@ RUNS_KEPT = 48
 #: How long a radio still counts as the one in use while no sample tells it.
 _LINK_HELD_S = 600
 _NAME_CHARS = 60
-#: Shown for a speaker whose name and device id are both nothing a reader could see.
-_UNNAMED = "unnamed speaker"
 #: Room for the changed host key's whole fix sentence, which has to stay pasteable.
 _ERROR_CHARS = 400
 
@@ -523,7 +522,7 @@ def _shown_name(name: str, device_id: str) -> str:
         'unnamed speaker'
     """
     lines = (strip_control_characters(said).strip() for said in (name, device_id))
-    return clip(next(filter(None, lines), _UNNAMED), _NAME_CHARS)
+    return clip(next(filter(None, lines), UNNAMED_SPEAKER), _NAME_CHARS)
 
 
 def fold_speaker(

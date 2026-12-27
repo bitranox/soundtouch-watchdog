@@ -29,6 +29,7 @@ from .mail_document import (
 )
 from .mail_text import render_text
 from .spoken import Language
+from .wifi_report import UNNAMED_SPEAKER
 
 if TYPE_CHECKING:
     from .digest import Message
@@ -141,8 +142,14 @@ class _Teller:
             case PresetRepairs():
                 return PresetRepairs(tuple(self._preset_repair(report) for report in block.reports))
             case _:
-                # The Wi-Fi report is figures and names; its renderers word it (Document.words).
-                return block
+                # The Wi-Fi report is figures and names; its renderers put them into words.
+                named = tuple(
+                    replace(speaker, name=self._words.say(UNNAMED_SPEAKER))
+                    if speaker.name == UNNAMED_SPEAKER
+                    else speaker
+                    for speaker in block.speakers
+                )
+                return replace(block, words=self._words, speakers=named)
 
     def _group(self, group: AlertGroup) -> AlertGroup:
         return AlertGroup(

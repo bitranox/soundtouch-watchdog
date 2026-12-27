@@ -7,6 +7,9 @@ Google names no figure, tests found the cut at 99.5 to 100.2 KB
 80 KB. So a report too big for its room says less, step by step: fewer events a day and coarser
 lanes first, then no charts for the healthiest speakers, with a line that says so. The plain text
 beside it always holds every figure.
+
+Every word is said through the report's ``words``, so a page is in one language and its size is that
+language's. Their texts are the package's own and hold no markup; every name is escaped before.
 """
 
 from __future__ import annotations
@@ -16,9 +19,8 @@ from html import escape
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
-from soundtouch_watchdog.domain.text import plural
 from soundtouch_watchdog.domain.wifi_report import OTHER_LINKS, HourState, SignalLevel, coarser_runs, whole_minutes
-from soundtouch_watchdog.domain.wifi_report_text import NOT_MEASURED_WHY
+from soundtouch_watchdog.domain.wifi_report_text import NO_SAMPLE_AT_ALL, NOT_MEASURED_WHY
 
 from .html_wifi_charts import (
     CARD,
@@ -33,6 +35,7 @@ from .html_wifi_charts import (
     Paint,
     chip,
     day_chart,
+    day_label,
     lane_table,
     link_paints,
     window_grid,
@@ -42,6 +45,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import date
 
+    from soundtouch_watchdog.domain.spoken import Words
     from soundtouch_watchdog.domain.wifi_report import (
         DayRow,
         Failure,
@@ -135,9 +139,9 @@ def _fitting_cards(report: WifiReport, *, room: int) -> list[str]:
         cards[index] = _ascii(_short_card(report.speakers[index], report))
         if sum(map(len, cards)) <= room:
             return cards
-    while cards and sum(map(len, cards)) + len(_left_out(1)) > room:
+    while cards and sum(map(len, cards)) + len(_left_out(1, report.words)) > room:
         cards.pop()
-    return [*cards, _left_out(len(report.speakers) - len(cards))]
+    return [*cards, _left_out(len(report.speakers) - len(cards), report.words)]
 
 
 def _ascii(markup: str) -> str:
@@ -145,17 +149,24 @@ def _ascii(markup: str) -> str:
     return markup.encode("ascii", "xmlcharrefreplace").decode("ascii")
 
 
-def _left_out(speakers: int) -> str:
-    words = f"{plural(speakers, 'more speaker')} left out here, to keep this mail small enough for every mail app"
-    return f"{_CARD_OPEN}{words}: the plain text of this mail has their figures.{_CARD_CLOSE}"
+def _left_out(speakers: int, words: Words) -> str:
+    told = words.say(
+        "{speakers} left out here, to keep this mail small enough for every mail app: "
+        "the plain text of this mail has their figures.",
+        speakers=words.count(speakers, "more speaker"),
+    )
+    return _ascii(f"{_CARD_OPEN}{told}{_CARD_CLOSE}")
 
 
 def _short_card(speaker: SpeakerReport, report: WifiReport) -> str:
-    changes = plural(speaker.change_count, "change")
-    words = f"{changes} of channel or access point. No charts here, to keep this mail small enough for every mail app"
+    say = report.words.say
+    changes = say("{changes} of channel or access point.", changes=report.words.count(speaker.change_count, "change"))
+    why = say(
+        "No charts here, to keep this mail small enough for every mail app: "
+        "its hours are in the plain text of this mail."
+    )
     return (
-        f"{_CARD_OPEN}{_title(speaker, report)}{_figures(speaker, report)}<br>"
-        f"{_muted(f'{words}: its hours are in the plain text of this mail.')}{_CARD_CLOSE}"
+        f"{_CARD_OPEN}{_title(speaker, report)}{_figures(speaker, report)}<br>{_muted(f'{changes} {why}')}{_CARD_CLOSE}"
     )
 
 
@@ -173,13 +184,19 @@ def _swatch(day: DayRow, report: WifiReport) -> str:
 
 
 def _signal_words(day: DayRow, report: WifiReport) -> str:
+    known = day.median_dbm is not None and not day.mostly_unknown
+    return f"{day.median_dbm} dBm, {_level_words(day, report)}" if known else _level_words(day, report)
+
+
+def _level_words(day: DayRow, report: WifiReport) -> str:
+    """How good the day's signal was, or why that is not known."""
     if not day.samples:
-        return "no samples"
+        return report.words.say("no samples")
     if day.mostly_unknown:
-        return "mostly unknown"
+        return report.words.say("mostly unknown")
     if day.median_dbm is not None:
-        return f"{day.median_dbm} dBm, {report.limits.level(day.median_dbm)}"
-    return _WITHOUT_SIGNAL.get(_without_signal(day), "signal unknown")
+        return report.words.say(report.limits.level(day.median_dbm).value)
+    return report.words.say(_WITHOUT_SIGNAL.get(_without_signal(day), "signal unknown"))
 
 
 def _without_signal(day: DayRow) -> HourState:
@@ -197,29 +214,35 @@ def _without_signal(day: DayRow) -> HourState:
 
 def _summary_card(report: WifiReport) -> str:
     rows = "".join(_summary_row(speaker, report) for speaker in report.speakers)
-    none = "" if rows else "<br>No sample was recorded in these days: is Wi-Fi sampling running?"
+    none = "" if rows else f"<br>{report.words.say(NO_SAMPLE_AT_ALL)}"
+    title = report.words.say("Wi-Fi report, {site}", site=escape(report.site))
     return (
-        f"{_CARD_OPEN}<strong class=st-title style=font-size:20px>Wi-Fi report, {escape(report.site)}</strong><br>"
-        f"{_muted(_long_day(report.day))}{none}"
+        f"{_CARD_OPEN}<strong class=st-title style=font-size:20px>{title}</strong><br>"
+        f"{_muted(_long_day(report.day, report.words))}{none}"
         f'<table role=presentation class=i width=100% cellpadding=3 cellspacing=0 style="font-family:{FONT};'
         f'font-size:15px;color:{INK};">{rows}</table>{_CARD_CLOSE}'
     )
 
 
 def _summary_row(speaker: SpeakerReport, report: WifiReport) -> str:
-    day = speaker.last_day
+    day, say = speaker.last_day, report.words.say
     if speaker.left is not None:
+        since = say("not measured since {day}", day=_short_day(speaker.left.day, report.words))
         return (
             f"<tr><td>{_mark(HourState.NO_SAMPLES)}&nbsp; <strong>{escape(speaker.name)}</strong></td>"
-            f"<td align=right>not measured since {_short_day(speaker.left.day)}</td></tr>"
+            f"<td align=right>{since}</td></tr>"
         )
-    told = [("", day.time.lost, "lost"), (_mark(HourState.SILENT) + " ", day.time.silent, "no answer")]
-    told.append((_mark(HourState.OFF_WIFI) + " ", day.time.off_wifi, "not on Wi-Fi"))
+    told = [("", day.time.lost, "{minutes:n} min lost")]
+    told.append((_mark(HourState.SILENT) + " ", day.time.silent, "{minutes:n} min no answer"))
+    told.append((_mark(HourState.OFF_WIFI) + " ", day.time.off_wifi, "{minutes:n} min not on Wi-Fi"))
     if day.samples and day.unknown_for_long:
-        told += [("", day.time.no_login, "no login"), ("", day.time.check_failed, "check failed")]
-        told.append(("", day.time.missing, "no samples"))
+        told.append(("", day.time.no_login, "{minutes:n} min no login"))
+        told.append(("", day.time.check_failed, "{minutes:n} min check failed"))
+        told.append(("", day.time.missing, "{minutes:n} min no samples"))
     figures = "".join(
-        f", {mark}<strong>{whole_minutes(seconds)} min {what}</strong>" for mark, seconds, what in told if seconds
+        f", {mark}<strong>{say(what, minutes=whole_minutes(seconds))}</strong>"
+        for mark, seconds, what in told
+        if seconds
     )
     return (
         f"<tr><td>{_swatch(day, report)}&nbsp; <strong>{escape(speaker.name)}</strong></td>"
@@ -228,18 +251,22 @@ def _summary_row(speaker: SpeakerReport, report: WifiReport) -> str:
 
 
 def _legend(report: WifiReport) -> str:
-    levels = [f"{chip('', LEVELS[level])} {level} {_muted(words)}" for level, words in report.limits.ranges()]
+    say, sentence = report.words.say, report.words.sentence
+    levels = [
+        f"{chip('', LEVELS[level])} {say(level.value)} {_muted(sentence(dbm))}" for level, dbm in report.limits.ranges()
+    ]
     marks = [
-        f"{chip(mark.glyph, mark.paint or LEVELS[SignalLevel.FAIR])} {mark.words}"
+        f"{chip(mark.glyph, mark.paint or LEVELS[SignalLevel.FAIR])} {say(mark.words)}"
         for state, mark in MARKS.items()
         if mark.glyph and (state not in _RARE or report.has(state))
     ]
     if _any_signal_unsaid(report):
-        marks.append(f"{chip('', NO_READING)} answered, signal unknown")
+        marks.append(f"{chip('', NO_READING)} {say('answered, signal unknown')}")
     items = ["".join(f'<span style="display:inline-block;margin:0 12px 4px 0;">{i}</span>' for i in part)
              for part in (levels, marks)]  # fmt: skip
     return (
-        f"{_CARD_OPEN}<strong>How to read the colours</strong> (signal in dBm, closer to 0 is stronger)<br>"
+        f"{_CARD_OPEN}<strong>{say('How to read the colours')}</strong> "
+        f"{say('(signal in dBm, closer to 0 is stronger)')}<br>"
         f"{'<br>'.join(items)}{_CARD_CLOSE}"
     )
 
@@ -253,16 +280,18 @@ def _any_signal_unsaid(report: WifiReport) -> bool:
 def _speaker_card(
     speaker: SpeakerReport, report: WifiReport, paints: Mapping[Link, Paint], *, events: int, stretches: int
 ) -> str:
-    day = speaker.last_day
-    days = plural(len(report.windows), "day")
-    changes = plural(speaker.change_count, "change") if speaker.change_count else "no changes"
+    day, say, count = speaker.last_day, report.words.say, report.words.count
+    days = count(len(report.windows), "day")
+    changes = count(speaker.change_count, "change") if speaker.change_count else say("no changes")
+    hours = say("Last {days}, hour by hour", days=days)
+    radios = say("Channel and access point, last {days}: {changes}", days=days, changes=changes)
     runs = coarser_runs(speaker, limit=max(stretches, len(report.windows)))
     return (
         f"{_CARD_OPEN}{_title(speaker, report)}{_figures(speaker, report)}"
-        f"{_heading(_long_day(day.window.day))}{day_chart(day, report, paints)}"
-        f"{_heading(f'Last {days}, hour by hour')}{window_grid(speaker, report)}"
-        f"{_heading(f'Channel and access point, last {days}: {changes}')}{_lanes(speaker, runs, report, paints)}"
-        f"{_heading('What happened')}{_events(speaker, report, told=events)}{_CARD_CLOSE}"
+        f"{_heading(_long_day(day.window.day, report.words))}{day_chart(day, report, paints)}"
+        f"{_heading(hours)}{window_grid(speaker, report)}"
+        f"{_heading(radios)}{_lanes(speaker, runs, report, paints)}"
+        f"{_heading(say('What happened'))}{_events(speaker, report, told=events)}{_CARD_CLOSE}"
     )
 
 
@@ -278,7 +307,7 @@ def _title(speaker: SpeakerReport, report: WifiReport) -> str:
         f'<tr><td style="font-size:19px;"><strong class=st-title>{escape(speaker.name)}</strong></td>'
         f'<td align=right valign=top width=120><span class="st-badge{lost}" style="display:inline-block;'
         f"background:{paint.fill};color:{paint.text};font-size:12px;font-weight:bold;padding:3px 8px;border-radius:4px;"
-        f'white-space:nowrap;">{glyph}{words}</span></td></tr></table>'
+        f'white-space:nowrap;">{glyph}{report.words.say(words)}</span></td></tr></table>'
     )
 
 
@@ -306,19 +335,21 @@ def _signal_badge(day: DayRow, report: WifiReport) -> tuple[str, str, Paint]:
 def _figures(speaker: SpeakerReport, report: WifiReport) -> str:
     if speaker.left is None:
         return _day_figures(speaker, report)
-    note = f"Not measured since {_short_day(speaker.left.day)}: {NOT_MEASURED_WHY}."
+    say = report.words.say
+    left = _short_day(speaker.left.day, report.words)
+    note = say("Not measured since {day}: {why}.", day=left, why=say(NOT_MEASURED_WHY))
     return f"<div><strong>{note}</strong></div>{_day_figures(speaker, report)}"
 
 
 def _day_figures(speaker: SpeakerReport, report: WifiReport) -> str:
-    day = speaker.last_day
+    day, say = speaker.last_day, report.words.say
     usual = weakest = ""
     if day.median_dbm is not None and day.mostly_unknown:
-        weakest = f"Where it is known, {day.median_dbm} dBm, at the weakest {day.weakest_dbm} dBm. "
+        where = "Where it is known, {median} dBm, at the weakest {weakest} dBm."
+        weakest = say(where, median=day.median_dbm, weakest=day.weakest_dbm) + " "
     elif day.median_dbm is not None:
         usual = f"<strong style=font-size:28px>{day.median_dbm} dBm</strong> "
-        weakest = f"Weakest {day.weakest_dbm} dBm. "
-    words = _signal_words(day, report).rpartition(", ")[2]
+        weakest = say("Weakest {weakest} dBm.", weakest=day.weakest_dbm) + " "
     spent = speaker.time
     told = [("No Wi-Fi", day.time.lost, spent.lost, True), ("No answer", day.time.silent, spent.silent, False)]
     told.append(("Not on Wi-Fi", day.time.off_wifi, spent.off_wifi, False))
@@ -331,33 +362,46 @@ def _day_figures(speaker: SpeakerReport, report: WifiReport) -> str:
         # Only what the day had: they are about its badge, not about another day's.
         told += [(what, on_day, whole, False) for what, on_day, whole in unknown if on_day]
     figures = " ".join(
-        f"{what}: {_day_and_window(on_day, whole, report)}" for what, on_day, whole, always in told if whole or always
+        f"{say(what)}: {_day_and_window(on_day, whole, report)}"
+        for what, on_day, whole, always in told
+        if whole or always
     )
-    return f"<div>{usual}{_swatch(day, report)} {words}</div>{_muted(f'{weakest}{figures}')}"
+    return f"<div>{usual}{_swatch(day, report)} {_level_words(day, report)}</div>{_muted(f'{weakest}{figures}')}"
 
 
 def _day_and_window(day_s: int, window_s: int, report: WifiReport) -> str:
     # The day by name: a report sent after midnight but before its time of day is not about yesterday.
-    days = plural(len(report.windows), "day")
-    return f"{whole_minutes(day_s)} min on {_short_day(report.day)}, {whole_minutes(window_s)} min in {days}."
+    return report.words.say(
+        "{minutes:n} min on {day}, {all:n} min in {days}.",
+        minutes=whole_minutes(day_s),
+        day=_short_day(report.day, report.words),
+        all=whole_minutes(window_s),
+        days=report.words.count(len(report.windows), "day"),
+    )
 
 
 def _heading(words: str) -> str:
     return f'<div style="margin:16px 0 4px;font-size:14px;font-weight:bold;">{words}</div>'
 
 
-def _long_day(day: date) -> str:
-    return f"{DAY_NAMES[day.weekday()]} {_short_day(day)}"
+def _long_day(day: date, words: Words) -> str:
+    # Composed in English and then said: a subject names its day by the same texts.
+    return words.sentence(f"{DAY_NAMES[day.weekday()]} {_day_of_month(day)}")
 
 
-def _short_day(day: date) -> str:
+def _short_day(day: date, words: Words) -> str:
+    return words.sentence(_day_of_month(day))
+
+
+def _day_of_month(day: date) -> str:
     return f"{day.day} {_MONTHS[day.month - 1]}"
 
 
 def _radio(link: Link, report: WifiReport) -> str:
     if link == OTHER_LINKS:
-        return "other channels"
-    return f"channel {link.channel} ({link.band}, {escape(report.access_point(link))})"
+        return report.words.say("other channels")
+    name = escape(report.access_point(link))
+    return report.words.say("channel {channel} ({band}, {name})", channel=link.channel, band=link.band, name=name)
 
 
 def _lanes(speaker: SpeakerReport, runs: Sequence[LinkRun], report: WifiReport, paints: Mapping[Link, Paint]) -> str:
@@ -369,39 +413,41 @@ def _lanes(speaker: SpeakerReport, runs: Sequence[LinkRun], report: WifiReport, 
         report: The report.
         paints: A colour per radio.
     """
+    say = report.words.say
     used = {run.link: run.seconds for run in speaker.radio_time if run.link is not None}
     if not used:
-        return _muted("No access point is known for these days.")
+        return _muted(say("No access point is known for these days."))
     if len(used) == 1:
         [link] = used
-        words = _radio(link, report)
-        known = f": {_share(used[link], report)} of {_whole_window(report)}" if _unknown_time(speaker, report) else ""
-        return f"{chip('', paints[link])} {words[0].upper()}{words[1:]}, all the time it is known{known}"
+        name = _radio(link, report)
+        words = say("{radio}, all the time it is known", radio=f"{name[0].upper()}{name[1:]}")
+        known = f": {_of_window(used[link], report)}" if _unknown_time(speaker, report) else ""
+        return f"{chip('', paints[link])} {words}{known}"
     shown = sorted(used, key=lambda link: used[link], reverse=True)[:_LANES]
     drawn: Counter[Link | None] = Counter()
     for run in runs:
         drawn[run.link] += run.seconds
-    words = {link: f"{_share(used[link], report)} of {_whole_window(report)}" for link in used if link in shown}
+    words = {link: _of_window(used[link], report) for link in used if link in shown}
     lanes = "".join(
         _lane_words(link, share, report) + lane_table(link, runs, paints[link])
         for link, share in words.items()
         if drawn[link]
     )
     undrawn = "".join(
-        _lane_words(link, f"{share}{_too_short(link, speaker)}", report)
+        _lane_words(link, _too_short(share, link, speaker, report), report)
         for link, share in words.items()
         if not drawn[link]
     )
     notes: list[str] = []
     if any(drawn[link] != seconds for link, seconds in used.items()):
-        notes.append("The lanes are drawn coarser than the changes came; the shares count every minute.")
+        notes.append(say("The lanes are drawn coarser than the changes came; the shares count every minute."))
     if rest := [f"{_radio(link, report)} {_share(used[link], report)}" for link in used if link not in shown]:
-        notes.append(f"Also used: {', '.join(rest)}.")
+        notes.append(say("Also used: {radios}.", radios=", ".join(rest)))
     if unknown := _unknown_time(speaker, report):
         # Without this, a reader misses what the shares do not add up to.
-        *most, last = [_WITHOUT_CHANNEL[state] for state in speaker.radio_unknown]
-        why = f"{', '.join(most)} or {last}" if most else last
-        notes.append(f"No channel is known for the other {_share(unknown, report)}: {why}.")
+        *most, last = [say(_WITHOUT_CHANNEL[state]) for state in speaker.radio_unknown]
+        why = f"{', '.join(most)}{say(' or ')}{last}" if most else last
+        notes.append(say("No channel is known for the other {share}: {why}.", share=_share(unknown, report), why=why))
     axis = _day_axis(report) if lanes else ""
     return f"{lanes}{axis}{undrawn}{_muted(' '.join(notes)) if notes else ''}"
 
@@ -417,34 +463,46 @@ def _seconds(report: WifiReport) -> int:
     return report.windows[-1].end - report.windows[0].start
 
 
-def _whole_window(report: WifiReport) -> str:
-    return "the day" if len(report.windows) == 1 else f"the {len(report.windows)} days"
+def _of_window(seconds: int, report: WifiReport) -> str:
+    share, say = _share(seconds, report), report.words.say
+    if len(report.windows) == 1:
+        return say("{share} of the day", share=share)
+    return say("{share} of the {days}", share=share, days=report.words.count(len(report.windows), "day"))
 
 
 def _share(seconds: int, report: WifiReport) -> str:
     total = _seconds(report)
     percent = round(_WHOLE * seconds / total)
     if percent == _WHOLE and seconds < total:
-        return "over 99%"
-    return f"{percent or 'under 1'}%"
+        return report.words.say("over 99%")
+    return report.words.say("{percent:n}%", percent=percent) if percent else report.words.say("under 1%")
 
 
-def _too_short(link: Link, speaker: SpeakerReport) -> str:
+def _too_short(share: str, link: Link, speaker: SpeakerReport, report: WifiReport) -> str:
     # A radio that never led for a whole step of the lanes has no colour in them: its days say where.
     days = sum(any(share.link == link for share in day.links) for day in speaker.days)
-    return f", on {days} of {plural(len(speaker.days), 'day')}, each time too short to draw"
+    return report.words.say(
+        "{share}, on {some:n} of {days}, each time too short to draw",
+        share=share,
+        some=days,
+        days=report.words.count(len(speaker.days), "day"),
+    )
 
 
 def _lane_words(link: Link, share: str, report: WifiReport) -> str:
-    name = "Other channels" if link == OTHER_LINKS else f"Channel {link.channel}"
-    where = "" if link == OTHER_LINKS else f"{link.band}, access point {escape(report.access_point(link))}, "
+    say = report.words.say
+    if link == OTHER_LINKS:
+        name, where = say("Other channels"), ""
+    else:
+        name = say("Channel {channel}", channel=link.channel)
+        where = f"{link.band}, {say('access point {name}', name=escape(report.access_point(link)))}, "
     return f'<div style="font-size:13px;margin:6px 0 2px;"><strong>{name}</strong> {_muted(f"{where}{share}")}</div>'
 
 
 def _day_axis(report: WifiReport) -> str:
     # Past a week the names would run into each other: the day of the month alone says enough.
     short = len(report.windows) > len(DAY_NAMES)
-    names = [f"{'' if short else DAY_NAMES[w.day.weekday()][:3] + ' '}{w.day.day}" for w in report.windows]
+    names = [str(w.day.day) if short else day_label(w.day, report.words) for w in report.windows]
     return (
         f'<table role=presentation class=st-muted width=100% cellpadding=0 cellspacing=0 style="'
         f'table-layout:fixed;font-family:{FONT};font-size:11px;color:{MUTED};"><tr><td>{"<td>".join(names)}</table>'
@@ -457,93 +515,116 @@ def _events(speaker: SpeakerReport, report: WifiReport, *, told: int) -> str:
     for day in speaker.days[::-1]:
         lines = _day_lines(day, report, above=above)
         # A line cut off here is not above anything.
-        shown = [failed for failed in day.failures if _failure_line(failed, above=above) in lines[:told]]
+        shown = [f for f in day.failures if _failure_line(f, above=above, words=report.words) in lines[:told]]
         above |= {failed.state: failed.error for failed in shown}
         if lines:
-            days.append(_day_events(day, lines, told=told))
-    blind = _blind_before(speaker)
+            days.append(_day_events(day, lines, told=told, words=report.words))
+    blind = _blind_before(speaker, report.words)
     if not days:
-        return _muted(f"{_nothing_happened(speaker)}{blind}")
+        return _muted(f"{_nothing_happened(speaker, report.words)}{blind}")
     return f"{''.join(days)}{_muted(blind)}" if blind else "".join(days)
 
 
-def _nothing_happened(speaker: SpeakerReport) -> str:
+def _nothing_happened(speaker: SpeakerReport, words: Words) -> str:
     unknown = sum(day.mostly_unknown for day in speaker.days)
     known = len(speaker.days) - unknown
     if not known:
-        return f"Too little is known of {plural(unknown, 'day')} to say whether anything happened."
-    rest = f"; too little is known of the other {plural(unknown, 'day')} to say" if unknown else ""
-    partly = any(day.too_unknown and not day.mostly_unknown for day in speaker.days)
-    limit = ", as far as known" if partly else ""
-    return f"No errors and no change of access point in {plural(known, 'day')}{limit}{rest}."
+        nothing = "Too little is known of {days} to say whether anything happened."
+        return words.say(nothing, days=words.count(unknown, "day"))
+    told = words.say("No errors and no change of access point in {days}", days=words.count(known, "day"))
+    if any(day.too_unknown and not day.mostly_unknown for day in speaker.days):
+        told += f", {words.say('as far as known')}"
+    if unknown:
+        rest = words.say("too little is known of the other {days} to say", days=words.count(unknown, "day"))
+        told += f"; {rest}"
+    return f"{told}."
 
 
-def _blind_before(speaker: SpeakerReport) -> str:
+def _blind_before(speaker: SpeakerReport, words: Words) -> str:
     """The earlier days known only in part, which can be why the report is sent; the last day's figures tell its own."""
     days = [day for day in speaker.days[-2::-1] if day.too_unknown and not day.mostly_unknown]
     if not days:
         return ""
-    told = [f"{whole_minutes(day.time.unknown)} min on {_short_day(day.window.day)}" for day in days[:_BLIND_TOLD]]
-    more = f" and on {plural(len(days) - _BLIND_TOLD, 'more day')}" if len(days) > _BLIND_TOLD else ""
-    return f" Unknown: {', '.join(told)}{more}."
+    named = ", ".join(
+        words.say(
+            "{minutes:n} min on {day}",
+            minutes=whole_minutes(day.time.unknown),
+            day=_short_day(day.window.day, words),
+        )
+        for day in days[:_BLIND_TOLD]
+    )
+    if len(days) > _BLIND_TOLD:
+        named = words.say("{days} and on {more}", days=named, more=words.count(len(days) - _BLIND_TOLD, "more day"))
+    return f" {words.say('Unknown: {days}.', days=named)}"
 
 
-def _day_events(day: DayRow, lines: Sequence[str], *, told: int) -> str:
+def _day_events(day: DayRow, lines: Sequence[str], *, told: int, words: Words) -> str:
     changes = day.change_count if day.change_count < _MANY_CHANGES else 1
     count = day.spell_count + changes + (day.off_wifi > 0) + len(day.failures)
     more = count - min(told, len(lines))
-    counted = f"<br>{_muted(f'+{more} more')}" if more and told else f": {plural(more, 'event')}" if more else ""
+    counted = ""
+    if more:
+        counted = f"<br>{_muted(words.say('+{more:n} more', more=more))}" if told else f": {words.count(more, 'event')}"
     return (
-        f'<div style="margin:6px 0 0;font-size:14px;"><strong>{_long_day(day.window.day)}</strong>'
+        f'<div style="margin:6px 0 0;font-size:14px;"><strong>{_long_day(day.window.day, words)}</strong>'
         f"{''.join(f'<br>{line}' for line in lines[:told])}{counted}</div>"
     )
 
 
 def _day_lines(day: DayRow, report: WifiReport, *, above: Mapping[HourState, str]) -> list[str]:
-    lines = [(spell.ts, _spell(spell)) for spell in day.spells]
+    lines = [(spell.ts, _spell(spell, report.words)) for spell in day.spells]
     if day.change_count >= _MANY_CHANGES:
         lines.append((day.changes[0].ts, _many_changes(day, report)))
     else:
         lines += [(change.ts, _change(change, report)) for change in day.changes]
     if day.off_wifi:
-        minutes = whole_minutes(day.time.off_wifi)
-        words = f"{_mark(HourState.OFF_WIFI)} {day.off_wifi_at}: answered, but not on Wi-Fi, {minutes} min in all"
-        lines.append((day.off_wifi_ts, words))
-    lines += [(failed.ts, _failure_line(failed, above=above)) for failed in day.failures]
+        told = "answered, but not on Wi-Fi, {minutes:n} min in all"
+        what = report.words.say(told, minutes=whole_minutes(day.time.off_wifi))
+        lines.append((day.off_wifi_ts, f"{_mark(HourState.OFF_WIFI)} {day.off_wifi_at}: {what}"))
+    lines += [(failed.ts, _failure_line(failed, above=above, words=report.words)) for failed in day.failures]
     return [words for _, words in sorted(lines)]
 
 
-def _failure_line(failed: Failure, *, above: Mapping[HourState, str]) -> str:
+def _failure_line(failed: Failure, *, above: Mapping[HourState, str], words: Words) -> str:
     """A failed login or check with its error, or a pointer to the last one of its kind above."""
-    why = "as above" if above.get(failed.state) == failed.error else escape(failed.error)
+    same = above.get(failed.state) == failed.error
+    why = words.say("as above") if same else escape(words.sentence(failed.error))
     what = "no ssh login" if failed.state is HourState.NO_LOGIN else "the check failed"
-    return f"{_mark(failed.state)} {failed.at}: {what}, {why}"
+    return f"{_mark(failed.state)} {failed.at}: {words.say(what)}, {why}"
 
 
 def _mark(state: HourState) -> str:
     return chip(MARKS[state].glyph, MARKS[state].paint or CHANGE_CHIP)
 
 
-def _spell(spell: Span) -> str:
-    until = "" if spell.start == spell.end else f" to {spell.end}"
-    what = [f"no Wi-Fi for {whole_minutes(spell.time.lost)} min"] if spell.lost else []
-    what += [f"on Wi-Fi but no answer for {whole_minutes(spell.time.silent)} min"] if spell.silent else []
+def _spell(spell: Span, words: Words) -> str:
+    say = words.say
+    until = "" if spell.start == spell.end else f"{say(' to ')}{spell.end}"
+    lost, silent = whole_minutes(spell.time.lost), whole_minutes(spell.time.silent)
+    what = [say("no Wi-Fi for {minutes:n} min", minutes=lost)] if spell.lost else []
+    what += [say("on Wi-Fi but no answer for {minutes:n} min", minutes=silent)] if spell.silent else []
     return f"{_mark(HourState.LOST if spell.lost else HourState.SILENT)} {spell.start}{until}: {', '.join(what)}"
 
 
 def _change(change: LinkChange, report: WifiReport) -> str:
-    before, after = change.before, change.after
+    before, after, say = change.before, change.after, report.words.say
     if before.freq_mhz == after.freq_mhz:
-        names = f"{escape(report.access_point(before))} to {escape(report.access_point(after))}"
-        words = f"changed access point, {names}; still channel {after.channel}"
+        words = say(
+            "changed access point, {before} to {after}; still channel {channel}",
+            before=escape(report.access_point(before)),
+            after=escape(report.access_point(after)),
+            channel=after.channel,
+        )
     else:
-        words = f"changed from {_radio(before, report)} to {_radio(after, report)}"
+        words = say("changed from {before} to {after}", before=_radio(before, report), after=_radio(after, report))
     return f"{_mark(HourState.CHANGED)} {change.at}: {words}"
 
 
 def _many_changes(day: DayRow, report: WifiReport) -> str:
+    say = report.words.say
     named = [_radio(share.link, report) for share in day.links[:_RADIOS_NAMED]]
     more = len(day.links) - len(named)
-    among = " and ".join([*named, *([f"{more} more"] if more else [])])
-    when = f"{day.changes[0].at} to {day.last_change_at}"
-    return f"{_mark(HourState.CHANGED)} {when}: {day.change_count} changes, between {among}"
+    among = say(" and ").join([*named, *([say("{more:n} more", more=more)] if more else [])])
+    when = f"{day.changes[0].at}{say(' to ')}{day.last_change_at}"
+    told = say("{changes}, between {radios}", changes=report.words.count(day.change_count, "change"), radios=among)
+    return f"{_mark(HourState.CHANGED)} {when}: {told}"
