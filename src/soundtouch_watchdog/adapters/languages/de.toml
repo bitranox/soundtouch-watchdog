@@ -164,6 +164,7 @@ speaker = { one = "Lautsprecher", other = "Lautsprecher" }
 "Next repair of this account: {when:s}" = "Nächste Reparatur dieses Kontos: {when}"
 "Preset repair: {what:s}" = "Tasten-Reparatur: {what}"
 "To stop these parts reaching {notifier}, set them to never in {table}: {keys}." = "Damit diese Teile nicht mehr über {notifier} kommen, setze sie in {table} auf never: {keys}."
+"`soundtouch-watchdog settings list` shows levels changed without a file; they win over the file." = "Sieh mit `soundtouch-watchdog settings list` nach, welche Stufen ohne Datei geändert wurden: Sie gelten vor der Datei."
 "This note is sent whatever {table} switches off; [watchdog.alerts] min_interval_s sets the limit it reports, 0 sends every message at once." = "Dieser Hinweis kommt immer, egal was {table} abschaltet; [watchdog.alerts] min_interval_s bestimmt den genannten Abstand, 0 schickt jede Nachricht sofort."
 "A test message: it is sent whatever {table} switches off." = "Eine Testnachricht: Sie kommt immer, egal was {table} abschaltet."
 "soundtouch-watchdog {version} on {host}." = "soundtouch-watchdog {version} auf {host}."

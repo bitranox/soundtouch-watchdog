@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from soundtouch_watchdog.adapters.languages import words_of
 from soundtouch_watchdog.adapters.notifiers import html_mail
 from soundtouch_watchdog.adapters.notifiers.html_mail import MailFooter, render_html
 from soundtouch_watchdog.domain.account_repair import AccountRepairRecord, AccountRepairs
@@ -45,6 +46,8 @@ from soundtouch_watchdog.domain.observe import Observed
 from soundtouch_watchdog.domain.policy import AlertPolicy, Folded, UnreachableScope, fold, record_delivery
 from soundtouch_watchdog.domain.repair_types import RepairResult
 from soundtouch_watchdog.domain.self_report import CorruptReport, SelfNotes, compose_test_alert, with_self_notes
+from soundtouch_watchdog.domain.spoken import Language
+from soundtouch_watchdog.domain.spoken_message import spoken_document
 from soundtouch_watchdog.domain.watch import AlertKey, KeyState
 
 K = FindingKind
@@ -583,6 +586,43 @@ def test_the_footer_names_the_host_the_version_and_the_switches_of_the_parts_in_
     page = _page(_digest())
     assert "soundtouch-watchdog 9.9.9 on pi." in page.outside
     assert "set them to never in [watchdog.messages.email]: alerts, recoveries." in page.outside
+
+
+@pytest.mark.parametrize(
+    ("language", "sentence"),
+    [
+        ("en", "`soundtouch-watchdog settings list` shows levels changed without a file; they win over the file."),
+        (
+            "de",
+            "Sieh mit `soundtouch-watchdog settings list` nach, welche Stufen ohne Datei geändert wurden: "
+            "Sie gelten vor der Datei.",
+        ),
+        (
+            "es",
+            "Mira con `soundtouch-watchdog settings list` qué niveles se han cambiado sin archivo: "
+            "prevalecen sobre el archivo.",
+        ),
+        (
+            "fr",
+            "Regarde avec `soundtouch-watchdog settings list` quels niveaux ont été modifiés sans fichier : "
+            "ils l'emportent sur le fichier.",
+        ),
+        (
+            "it",
+            "Guarda con `soundtouch-watchdog settings list` quali livelli sono stati modificati senza file: "
+            "prevalgono sul file.",
+        ),
+        (
+            "ru",
+            "`soundtouch-watchdog settings list` покажет уровни, изменённые без файла: они важнее файла.",
+        ),
+    ],
+)
+def test_the_footer_says_where_levels_changed_without_a_file_are_shown(language: str, sentence: str) -> None:
+    document = spoken_document(_document_of(_digest()), words_of(Language(language)))
+    page = _read(render_html(document, footer=FOOTER))
+    # After the advice to edit the file, which such a level would make useless.
+    assert page.outside.rstrip().endswith(f": alerts, recoveries. {sentence}")
 
 
 def test_the_page_fetches_nothing_and_keeps_outlook_on_a_fixed_600_px_column() -> None:
