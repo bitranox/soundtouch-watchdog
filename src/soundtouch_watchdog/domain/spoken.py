@@ -28,8 +28,10 @@ its template is looked for from the text's end, so "2 min not on Wi-Fi on 2026-1
 from __future__ import annotations
 
 import re
+from copy import copy
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import lru_cache
 from string import Formatter
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
@@ -208,6 +210,8 @@ class _Template:
         return "".join(parts)
 
 
+# The renderers name the same hundred templates thousands of times a page.
+@lru_cache(maxsize=512)
 def _parsed(text: str) -> _Template:
     fixed, names, kinds = [""], list[str](), list[str]()
     try:
@@ -238,6 +242,16 @@ def _checked(english: str, said: str) -> tuple[_Template, _Template]:
     return source, target
 
 
+@dataclass(slots=True)
+class _OneMessage:
+    """What the words of one message remember, for as long as that message is held."""
+
+    told: dict[tuple[str, int], tuple[str, bool] | None] = field(
+        default_factory=dict[tuple[str, int], tuple[str, bool] | None]
+    )
+    unsaid: set[str] = field(default_factory=set[str])
+
+
 @dataclass(frozen=True, slots=True)
 class Words:
     """What a message is said with: one language's texts, nouns and decimal sign.
@@ -266,6 +280,7 @@ class Words:
     )
     _open: tuple[tuple[_Template, _Template], ...] = field(init=False, repr=False, compare=False)
     _plain: Mapping[str, str] = field(init=False, repr=False, compare=False)
+    _message: _OneMessage | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         pairs = [_checked(english, said) for english, said in self.texts.items()]
@@ -284,6 +299,25 @@ class Words:
         object.__setattr__(self, "_open", tuple(templates))
         object.__setattr__(self, "_plain", {s.fixed[0]: t.fixed[0] for s, t in pairs if not s.names})
 
+    def for_one_message(self) -> Words:
+        """The same words for one message: they remember what was asked of them.
+
+        A message repeats its texts, so each is recognised once. The memory holds names and errors, so it
+        goes with the message; these words themselves, held as long as the program runs, remember nothing.
+        """
+        own = copy(self)
+        object.__setattr__(own, "_message", _OneMessage())
+        return own
+
+    @property
+    def unsaid(self) -> frozenset[str]:
+        """The templates and nouns asked for in this one message that the language does not have."""
+        return frozenset() if self._message is None else frozenset(self._message.unsaid)
+
+    def _miss(self, english: str) -> None:
+        if self._message is not None and self.language is not Language.EN:
+            self._message.unsaid.add(english)
+
     def say(self, template: str, /, **values: object) -> str:
         """The text of a template the caller names, with its values in it.
 
@@ -298,6 +332,8 @@ class Words:
         asked = _parsed(template)
         pair = self._known.get(asked.shape)
         source = asked if pair is None else pair[0]
+        if pair is None:
+            self._miss(template)
         shown = {
             name: self._figure(str(values[name])) if kind == "d" else str(values[name])
             for name, kind in zip(source.names, source.kinds, strict=True)
@@ -338,7 +374,10 @@ class Words:
             The count and the noun; in English where the language does not have the noun.
         """
         forms = self.nouns.get(noun)
-        return plural(count, noun) if forms is None else f"{count} {forms[_COUNTING[self.language].form(count)]}"
+        if forms is None:
+            self._miss(noun)
+            return plural(count, noun)
+        return f"{count} {forms[_COUNTING[self.language].form(count)]}"
 
     def _said(self, text: str, depth: int) -> tuple[str, bool]:
         # The text said, and whether all of it was known.
@@ -371,6 +410,14 @@ class Words:
         return parts
 
     def _as_one(self, text: str, depth: int) -> tuple[str, bool] | None:
+        if self._message is None:
+            return self._recognised(text, depth)
+        told, asked = self._message.told, (text, depth)
+        if asked not in told:
+            told[asked] = self._recognised(text, depth)
+        return told[asked]
+
+    def _recognised(self, text: str, depth: int) -> tuple[str, bool] | None:
         plain = self._plain.get(text) or self._counted(text)
         if plain is not None:
             return plain, True

@@ -11,9 +11,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   (`"en"` by default, `"de"`, `"es"`, `"fr"`, `"it"`, `"ru"`), one setting for email and ntfy. Another word is
   refused at the start. It can also be changed while `serve` runs, as `messages.language`. Set it after the
   update: 0.10.0 refuses a configuration with that key. What the watchdog logs, stores, answers on the
-  status socket and prints on the command line stays English. A sentence without a translation is sent in
-  English, and the log says so. The Spanish, French, Italian and Russian texts were written and checked by a
-  language model; no native speaker has read them yet, so corrections are welcome.
+  status socket and prints on the command line stays English. A text without a translation is sent in
+  English, and the log says how many there were. The Spanish, French, Italian and Russian texts were written and
+  checked by a language model; no native speaker has read them yet, so corrections are welcome.
 - `mail-preview --language` writes the sample mails in a language without setting it; without the option it uses
   the one that is set.
 - The status socket's `settings` answer has a value of the new type `language`.

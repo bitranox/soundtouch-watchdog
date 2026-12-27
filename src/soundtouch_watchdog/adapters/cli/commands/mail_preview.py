@@ -17,7 +17,7 @@ from click.exceptions import Exit
 from soundtouch_watchdog.adapters.languages import words_of
 from soundtouch_watchdog.adapters.notifiers.email import html_renderer
 from soundtouch_watchdog.application.check import CheckVerdict
-from soundtouch_watchdog.application.delivery import in_language
+from soundtouch_watchdog.application.delivery import send_in_language
 from soundtouch_watchdog.application.mail_preview import PreviewContext, sample_messages, worst_case
 from soundtouch_watchdog.domain.spoken import Language
 from soundtouch_watchdog.domain.spoken_message import spoken_document
@@ -35,6 +35,7 @@ from ..watchdog_settings import SettingsChecks, settings_or_exit
 if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.config.watchdog import WatchdogSettings
     from soundtouch_watchdog.application.ports import Notifier
+    from soundtouch_watchdog.domain.digest import Message
     from soundtouch_watchdog.domain.notify import SendOutcome
     from soundtouch_watchdog.domain.spoken import Words
 
@@ -156,8 +157,10 @@ def _write_pages(ctx: click.Context, preview: PreviewContext, words: Words, *, o
 
 
 def _send_worst_case(preview: PreviewContext, words: Words, email: Notifier) -> SendOutcome:
-    message = in_language(worst_case(preview), words, notifier=email.name)
-    return email.send(dataclasses.replace(message, subject=_PREVIEW_LABEL + message.subject))
+    def send(message: Message) -> SendOutcome:
+        return email.send(dataclasses.replace(message, subject=_PREVIEW_LABEL + message.subject))
+
+    return send_in_language(send, worst_case(preview), words, notifier=email.name)
 
 
 def _crashed(ctx: click.Context, exc: Exception, *, as_json: bool, show_traceback: bool) -> NoReturn:

@@ -781,7 +781,9 @@ file is `64-watchdog-messages.toml`. A level or a muted kind that was
 - The names of speakers, stations and settings, the commands to run, a fault's own word (`unreachable`) and the
   errors of other programs stay as they are. So do the log, the status socket and the command line, which
   are English.
-- A sentence without a translation is sent in English, and the log says so: a message is never held back for it.
+- A text or a label without a translation is sent in English: a message is never held back for it. The log says
+  how many there were. It can miss one: a name can hold anything, so an untranslated sentence in front of a known
+  one ("... button 3") is taken for a long name.
 - A new language changes only how the next message is written. A fault that was already alerted is not alerted again.
 - `mail-preview --out DIR --language de` writes every kind of mail in that language to look at first.
 - A script of your own that mails something, an updater for example, is not translated.

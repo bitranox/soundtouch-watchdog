@@ -28,12 +28,13 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from ..domain.notify import SendOutcome
 from ..domain.spoken import ENGLISH, Words
-from ..domain.spoken_message import spoken
+from ..domain.spoken_message import Spoken, spoken
 from ..domain.text import scrubbed_traceback
 
 if TYPE_CHECKING:
@@ -42,7 +43,7 @@ if TYPE_CHECKING:
     from ..domain.digest import Message
     from .ports import Notifier
 
-__all__ = ["Delivery", "deliver", "deliver_each", "in_language"]
+__all__ = ["Delivery", "deliver", "deliver_each", "send_in_language"]
 
 logger = logging.getLogger(__name__)
 
@@ -126,8 +127,8 @@ def deliver_each(
         if name not in messages:
             continue
         started = monotonic()
-        message = in_language(messages[name], words, notifier=name)
-        outcomes[name] = _sent(notifier, message, within_s=within_s.get(name))
+        send = partial(_sent, notifier, within_s=within_s.get(name))
+        outcomes[name] = send_in_language(send, messages[name], words, notifier=name)
         spent_s[name] = monotonic() - started
     delivery = Delivery(outcomes=outcomes, spent_s=spent_s)
     _log(delivery)
@@ -150,19 +151,32 @@ def deliver(message: Message, notifiers: Sequence[Notifier]) -> Delivery:
     return deliver_each({notifier.name: message for notifier in notifiers}, notifiers)
 
 
-def in_language(message: Message, words: Words, *, notifier: str) -> Message:
-    """``message`` in the owner's language, or in English when that goes wrong: an alert is never lost to it.
+def send_in_language(
+    send: Callable[[Message], SendOutcome], message: Message, words: Words, *, notifier: str
+) -> SendOutcome:
+    """Send ``message`` in the owner's language, and log how much of it no translation was found for.
 
     Args:
+        send: Sends the message it is given.
         message: The message, in English.
         words: What it is said with.
         notifier: The notifier it is for, named in the log.
 
     Returns:
-        The message to send.
+        What ``send`` answers.
     """
+    told = _in_language(message, words, notifier=notifier)
     try:
-        told = spoken(message, words)
+        return send(told.message)
+    finally:
+        # Only now: a page's labels are said while the page is written.
+        _log_left(told, notifier=notifier)
+
+
+def _in_language(message: Message, words: Words, *, notifier: str) -> Spoken:
+    # In English when it goes wrong: an alert is never lost to its language.
+    try:
+        return spoken(message, words)
     except Exception as exc:
         raised = type(exc).__name__
         logger.error(
@@ -172,16 +186,18 @@ def in_language(message: Message, words: Words, *, notifier: str) -> Message:
             raised,
             extra={"delivery_notifier": notifier, "delivery_traceback": scrubbed_traceback(exc)},
         )
-        return message
-    if told.left:
+        return Spoken(message)
+
+
+def _log_left(told: Spoken, *, notifier: str) -> None:
+    if told.words is not None and told.left:
         logger.info(
             "%d text(s) of the message to %s have no translation into %s and are sent in English",
             told.left,
             notifier,
-            words.language.value,
+            told.words.language.value,
             extra={"delivery_notifier": notifier, "delivery_untranslated": told.left},
         )
-    return told.message
 
 
 def _check_unique(notifiers: Sequence[Notifier]) -> None:

@@ -46,11 +46,21 @@ class Spoken:
 
     Attributes:
         message: The message.
-        left: How many of its texts are still English, wholly or in part, because no translation fits them.
+        words: What it was said with; ``None`` for one left as it was.
+        texts_left: How many of its finished texts are still English, wholly or in part.
     """
 
     message: Message
-    left: int = 0
+    words: Words | None = None
+    texts_left: int = 0
+
+    @property
+    def left(self) -> int:
+        """How many texts and labels are still English because no translation fits them.
+
+        A page is written while the message is sent, so its labels count from then on.
+        """
+        return self.texts_left + (0 if self.words is None else len(self.words.unsaid))
 
 
 def spoken(message: Message, words: Words) -> Spoken:
@@ -77,10 +87,10 @@ def spoken(message: Message, words: Words) -> Spoken:
     if message.document is None:
         body = "\n".join(teller.line(line) for line in message.body.split("\n"))
         told = replace(message, subject=teller.text(message.subject), body=body)
-        return Spoken(told, left=teller.left)
+        return Spoken(told, words=teller.words, texts_left=teller.left)
     document = teller.document(message.document)
     told = replace(message, subject=document.title, body=render_text(document), document=document)
-    return Spoken(told, left=teller.left)
+    return Spoken(told, words=teller.words, texts_left=teller.left)
 
 
 def spoken_document(document: Document, words: Words) -> Document:
@@ -100,21 +110,21 @@ class _Teller:
     """Says one message's texts, and counts those it had to leave in English."""
 
     def __init__(self, words: Words) -> None:
-        self._words = words
+        self.words = words.for_one_message()
         self.left = 0
 
     def text(self, english: str) -> str:
         if not english:
             return english
-        said = self._words.recognised(english)
+        said = self.words.recognised(english)
         if said is not None:
             return said
         self.left += 1
-        return self._words.sentence(english)
+        return self.words.sentence(english)
 
     def names(self, english: str) -> str:
         """A text of names or another program's words: what is known of it is said, the rest is no gap."""
-        return self._words.sentence(english)
+        return self.words.sentence(english)
 
     def line(self, english: str) -> str:
         # The plain text sets one line under another by its indent, which no template carries.
@@ -131,7 +141,7 @@ class _Teller:
             title=self.text(document.title),
             summary=replace(summary, notes=tuple(self.text(note) for note in summary.notes)),
             blocks=tuple(self._block(block) for block in document.blocks),
-            words=self._words,
+            words=self.words,
         )
 
     def _block(self, block: Block) -> Block:
@@ -150,12 +160,12 @@ class _Teller:
             case _:
                 # The Wi-Fi report is figures and names; its renderers put them into words.
                 named = tuple(
-                    replace(speaker, name=self._words.say(UNNAMED_SPEAKER))
+                    replace(speaker, name=self.words.say(UNNAMED_SPEAKER))
                     if speaker.name == UNNAMED_SPEAKER
                     else speaker
                     for speaker in block.speakers
                 )
-                return replace(block, words=self._words, speakers=named)
+                return replace(block, words=self.words, speakers=named)
 
     def _group(self, group: AlertGroup) -> AlertGroup:
         return AlertGroup(

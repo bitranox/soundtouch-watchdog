@@ -19,13 +19,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from ..domain.notify import SendOutcome
 from ..domain.self_report import compose_test_alert
 from ..domain.spoken import ENGLISH, Words
-from .delivery import in_language
+from .delivery import send_in_language
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -107,13 +108,11 @@ def run_alert_trial(
         Each notifier's outcome and the ping's.
     """
     outcomes = {
-        notifier.name: _sent(
-            notifier.send,
-            in_language(
-                compose_test_alert(site=trial.site, host=trial.host, notifier=notifier.name, at=now(), tz=trial.tz),
-                words,
-                notifier=notifier.name,
-            ),
+        notifier.name: send_in_language(
+            partial(_sent, notifier.send),
+            compose_test_alert(site=trial.site, host=trial.host, notifier=notifier.name, at=now(), tz=trial.tz),
+            words,
+            notifier=notifier.name,
         )
         for notifier in notifiers
     }

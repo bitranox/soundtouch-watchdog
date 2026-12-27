@@ -41,6 +41,8 @@ from soundtouch_watchdog.domain.wifi_report import WifiReport
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from soundtouch_watchdog.domain.notify import SendOutcome
+
 pytestmark = pytest.mark.os_agnostic
 
 GERMAN = Words(
@@ -187,7 +189,7 @@ def test_another_programs_words_are_no_gap() -> None:
         next_attempt="started",
     )
     told = spoken(_message(Repairs((report,))), GERMAN)
-    assert told.left == 0
+    assert told.texts_left == 0
     [block] = _document(told.message).blocks
     assert cast("Repairs", block).reports[0].tried == "ntpd: no server suitable"
 
@@ -195,14 +197,14 @@ def test_another_programs_words_are_no_gap() -> None:
 def test_the_name_of_what_is_no_speaker_is_no_gap() -> None:
     fault = _fault("https://radio.example/live.mp3", FindingKind.NOTIFIER_FAILING, subject="notifier:email")
     group = AlertGroup(label="Site", faults=(replace(fault, detail="started"),))
-    assert spoken(_message(Alerts((group,))), GERMAN).left == 0
+    assert spoken(_message(Alerts((group,))), GERMAN).texts_left == 0
 
 
 def test_the_wifi_report_is_handed_the_language_its_renderers_write_in() -> None:
     told = [spoken_document(sample.document, GERMAN) for sample in sample_messages(PREVIEW)]
     reports = [block for document in told for block in document.blocks if isinstance(block, WifiReport)]
     assert reports
-    assert all(report.words is GERMAN for report in reports)
+    assert all(report.words == GERMAN for report in reports)
 
 
 @pytest.mark.parametrize(
@@ -310,6 +312,31 @@ def test_how_many_texts_went_out_in_english_is_logged_without_them(caplog: pytes
     deliver_each({"email": _message(Note(("SENTINEL",)))}, (SpyNotifier("email"),), words=GERMAN)
     assert "1 text(s) of the message to email have no translation into de" in caplog.text
     assert "SENTINEL" not in caplog.text
+
+
+def test_a_label_the_language_lacks_is_counted_when_the_page_is_written(caplog: pytest.LogCaptureFixture) -> None:
+    class PageNotifier(SpyNotifier):
+        def send(self, message: Message, *, within_s: float | None = None) -> SendOutcome:
+            html_renderer(host="pi")(_document(message))
+            return super().send(message, within_s=within_s)
+
+    caplog.set_level(logging.INFO)
+    german = words_of(Language.DE)
+    label = "soundtouch-watchdog {version}"
+    damaged = replace(german, texts={text: said for text, said in german.texts.items() if not text.startswith(label)})
+    message = _message(Note(("started",)))
+    deliver_each({"email": message}, (PageNotifier("email"),), words=german)
+    assert "no translation" not in caplog.text
+    deliver_each({"email": message}, (PageNotifier("email"),), words=damaged)
+    assert "1 text(s) of the message to email have no translation into de" in caplog.text
+
+
+def test_what_one_message_remembers_is_not_kept_with_the_words() -> None:
+    german = words_of(Language.DE)
+    told = spoken(_message(Note(("Kitchen: no answer",))), german)
+    assert told.words is not german
+    assert german.unsaid == frozenset()
+    assert spoken(_message(Note(("started",))), german).left == 0
 
 
 def test_a_translation_that_breaks_sends_the_english_message(
