@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Final, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from .clock_repair import ClockRepairResult, report_owed, starts_window
 from .digest import FIELD_LIMIT, Message, clean_field, shown_not_before
@@ -41,7 +41,6 @@ if TYPE_CHECKING:
 __all__ = ["ClockReport", "RepairKey", "mark_reported", "owed_reports", "with_clock_reports"]
 
 _NOT_READ = "not read"
-_WORKED: Final = frozenset({ClockRepairResult.HELD})
 _UNITS = ((86_400, "d"), (3600, "h"), (60, "min"), (1, "s"))
 #: The bound of the ``Fix:`` line in bytes of UTF-8, which is what ntfy counts: room for the two paths
 #: the fix names (the ``ssh-keygen`` beside the configured ssh, and ``known_hosts`` in the state
@@ -83,7 +82,7 @@ class ClockReport:
     @property
     def worked(self) -> bool:
         """Whether the clock was set and held. A dry run left the fault, and its report is its whole point."""
-        return self.record.result in _WORKED
+        return self.record.result is ClockRepairResult.HELD
 
     @property
     def key(self) -> RepairKey:
@@ -180,14 +179,14 @@ def _repair(report: ClockReport, tz: tzinfo | None) -> Repair:
         subject=report.device_id,
         speaker=clean_field(report.speaker),
         result=clean_field(record.result.value),
-        held=record.result is ClockRepairResult.HELD,
+        held=report.worked,
         dry_run=record.result is ClockRepairResult.DRY_RUN,
         clock_before=_before(record),
         tried=clean_field(record.detail),
         fix=None if record.fix is None else clip_bytes(strip_control_characters(record.fix), _FIX_LIMIT),
         source="none" if record.source is None else clean_field(record.source),
         clock_after=_NOT_READ if record.clock_after is None else _utc(record.clock_after),
-        next_attempt=_next_attempt(report.window_ends_at, tz, held=record.result is ClockRepairResult.HELD),
+        next_attempt=_next_attempt(report.window_ends_at, tz, held=report.worked),
     )
 
 

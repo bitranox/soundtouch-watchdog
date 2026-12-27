@@ -61,7 +61,6 @@ __all__ = [
 ]
 
 _RESET = f"`{TOOL} repair-reset`"
-_WORKED: Final = frozenset({RepairResult.HELD})
 #: Refusals no later pass lifts by itself: a person must act, so the alert says why repair waits.
 STANDING_REFUSALS: Final = frozenset(
     {
@@ -141,7 +140,7 @@ class AccountReport:
     @property
     def worked(self) -> bool:
         """Whether the presets were put back and held. A dry run left the fault: its report is its whole point."""
-        return self.record.result in _WORKED
+        return self.record.result is RepairResult.HELD
 
     @property
     def key(self) -> AccountRepairKey:
