@@ -122,6 +122,19 @@ def test_the_default_is_the_report_s_days_up_to_yesterday(cli_runner: CliRunner,
     assert "  2026-12-04  --------.---------------  lost 0  slow 0  links " in result.stdout
 
 
+@pytest.mark.parametrize("days", ["0", "366"])
+def test_days_outside_one_to_a_year_are_refused(cli_runner: CliRunner, tmp_path: Path, days: str) -> None:
+    _database(tmp_path, at("08:00"))
+    result = _run(cli_runner, tmp_path, "--days", days)
+    assert result.exit_code == 2
+    assert "1<=x<=365" in result.output
+
+
+def test_a_year_of_days_is_covered(cli_runner: CliRunner, tmp_path: Path) -> None:
+    _database(tmp_path, at("08:00"))
+    assert ", 2025-12-05 to 2026-12-04." in _run(cli_runner, tmp_path, "--days", "365").stdout
+
+
 def test_days_and_since_choose_the_window(cli_runner: CliRunner, tmp_path: Path) -> None:
     _database(tmp_path, at("08:00"))
     assert ", 2026-12-03 to 2026-12-04." in _run(cli_runner, tmp_path, "--days", "2").stdout

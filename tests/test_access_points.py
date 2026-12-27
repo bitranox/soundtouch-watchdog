@@ -183,11 +183,11 @@ def test_a_name_service_that_hangs_costs_the_budget_and_keeps_what_was_found(tmp
             released.wait()
         return "ap-hall.example"
 
-    names = NetworkNames(budget_s=0.2, neighbours=network.arp, routes=network.route, name_of=name_of, knock=_never)
+    names = NetworkNames(budget_s=1, neighbours=network.arp, routes=network.route, name_of=name_of, knock=_never)
     started = time.monotonic()
     try:
         found = names.look_up(["00:00:5e:00:53:1c", "00:00:5e:00:53:1e"], near=[])
-        assert 0.15 <= time.monotonic() - started < 2
+        assert 0.95 <= time.monotonic() - started < 10
     finally:
         released.set()
     assert found == {"00:00:5e:00:53:1c": "ap-hall"}

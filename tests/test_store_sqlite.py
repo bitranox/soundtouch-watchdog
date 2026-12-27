@@ -885,15 +885,25 @@ def test_a_damaged_value_in_any_column_the_report_reads_is_the_stores_error(tmp_
     assert refused.value.detail == f"a stored sample holds no valid {column}"
 
 
-@pytest.mark.parametrize("column", ["name", "ip", "ssh_outcome", "bssid", "error"])
+#: Per text column the report reads, a write of an "A", a byte that starts no character, an escape
+#: sequence and a line end.
+_NOT_UTF_8 = {
+    "name": "UPDATE sample SET name = CAST(x'41ff1b5b324a0a' AS TEXT)",
+    "ip": "UPDATE sample SET ip = CAST(x'41ff1b5b324a0a' AS TEXT)",
+    "ssh_outcome": "UPDATE sample SET ssh_outcome = CAST(x'41ff1b5b324a0a' AS TEXT)",
+    "bssid": "UPDATE sample SET bssid = CAST(x'41ff1b5b324a0a' AS TEXT)",
+    "error": "UPDATE sample SET error = CAST(x'41ff1b5b324a0a' AS TEXT)",
+}
+
+
+@pytest.mark.parametrize("column", _NOT_UTF_8)
 def test_a_stored_text_that_is_not_utf_8_is_damage_told_without_the_text(tmp_path: Path, column: str) -> None:
     path = _db_path(tmp_path)
     with _open(path) as db:
         db.write_round([_sample()])
     connection = sqlite3.connect(path, autocommit=True)
     connection.execute("PRAGMA ignore_check_constraints=1")
-    # An "A", a byte that starts no character, an escape sequence and a line end.
-    connection.execute(f"UPDATE sample SET {column} = CAST(x'41ff1b5b324a0a' AS TEXT)")
+    connection.execute(_NOT_UTF_8[column])
     connection.close()
     with _open(path, read_only=True) as db, pytest.raises(_REFUSALS) as refused:
         list(db.readings(SPEAKER_1, since=0, until=NOW * 2))

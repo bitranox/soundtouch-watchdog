@@ -526,7 +526,7 @@ def test_a_speaker_the_list_names_only_by_its_address_is_read_once_under_that_en
 
 
 def _away_and_listed_by_address(site: FakeSite, *ips: str) -> None:
-    site.list_devices(dict.fromkeys(ips, {}))
+    site.list_devices({ip: {} for ip in ips})
     for ip in ips:
         site.speakers[ip].reachable = False
 

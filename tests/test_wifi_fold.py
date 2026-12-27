@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tracemalloc
 from datetime import date, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from hypothesis import given
@@ -48,6 +48,24 @@ if TYPE_CHECKING:
 
 SPRING, AUTUMN = date(2026, 3, 29), date(2026, 10, 25)
 DAY_BEFORE = DAY - timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    ("changed", "state", "on_no_network", "signal"),
+    [
+        ({"outcome": SshOutcome.LOST}, HourState.LOST, True, -60),
+        ({"connected": False}, HourState.OFF_WIFI, True, None),
+        ({"reachable": False}, HourState.SILENT, False, -60),
+        ({"outcome": SshOutcome.REFUSED}, HourState.NO_LOGIN, False, -60),
+        ({"outcome": SshOutcome.UNUSABLE}, HourState.CHECK_FAILED, False, -60),
+        ({}, HourState.OK, False, -60),
+    ],
+)
+def test_a_sample_says_whether_its_radio_and_signal_are_in_use(
+    changed: dict[str, Any], state: HourState, *, on_no_network: bool, signal: int | None
+) -> None:
+    seen = reading(at("08:00"), **changed)
+    assert (seen.state, seen.on_no_network, seen.signal_in_use) == (state, on_no_network, signal)
 
 
 # --- one hour, one state ------------------------------------------------------------------------
@@ -174,6 +192,11 @@ def test_every_day_of_the_window_gets_a_row_and_midnight_starts_the_next() -> No
     seen = [reading(at("23:59", DAY_BEFORE)), reading(at("00:00"))]
     days = folded(seen, days=3).days
     assert [(row.window.day.day, row.samples) for row in days] == [(2, 0), (3, 1), (4, 1)]
+
+
+def test_the_time_before_the_first_sample_counts_at_the_interval_that_sample_came_at() -> None:
+    day = folded([reading(at("12:00") + 300 * step) for step in range(144)], interval_s=60).last_day
+    assert (day.samples, day.expected, day.intervals_s) == (144, 288, (300,))
 
 
 def test_samples_outside_the_window_are_not_counted() -> None:
@@ -534,6 +557,11 @@ def test_the_speaker_that_needs_attention_comes_first() -> None:
     assert [report.device_id for report in order] == [
         "lost-2", "lost-1", "silent-20", "silent-15", "gone", "no-login", "weak", "ok",
     ]  # fmt: skip
+
+
+def test_speakers_in_the_same_state_stand_in_the_order_of_their_ids() -> None:
+    alike = [fold_speaker(each, [reading(at("08:00"))], rules=rules()) for each in ("b", "c", "a")]
+    assert [speaker.device_id for speaker in ranked([each for each in alike if each is not None])] == ["a", "b", "c"]
 
 
 def test_a_few_silent_minutes_do_not_move_a_speaker_up() -> None:
