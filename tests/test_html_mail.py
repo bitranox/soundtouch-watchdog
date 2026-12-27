@@ -646,6 +646,19 @@ def test_every_status_badge_reads_white_on_its_colour_and_its_bar_has_the_same_c
     assert ("OK", "#087f08") in colours.badges
 
 
+def test_a_badge_of_two_words_may_break_so_a_long_translation_stays_inside_the_phone_s_width() -> None:
+    # The badge column is 110 px wide on every screen. On one line, "SOTTO CONTROLLO" (Italian for WATCHING)
+    # stood out of it and made the whole mail wider than a phone.
+    alerting, recovered = _digest_findings()
+    message = compose_digest(_folded(*alerting, recovered=recovered), CONTEXT, first_pass={})
+    assert message is not None
+    assert message.document is not None
+    page = render_html(message.document, footer=FOOTER)
+    badges = re.findall(r'<span class="st-badge" style="([^"]*)"', page)
+    assert badges
+    assert not [style for style in badges if "nowrap" in style]
+
+
 def test_the_renderer_s_source_is_ascii_so_every_glyph_is_a_character_reference() -> None:
     source = Path(html_mail.__file__).read_bytes()
     assert source.isascii()

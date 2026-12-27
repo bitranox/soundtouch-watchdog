@@ -355,7 +355,7 @@ def _card_frame(*, title: str, label: str, status: _Status, body: str, words: Wo
     badge = (
         f'<span class="st-badge" style="display:inline-block;background:{status.colour};color:#ffffff;'
         f"font-family:{_FONT};font-size:12px;font-weight:bold;line-height:1.2;padding:3px 8px;"
-        f'border-radius:4px;white-space:nowrap;">{status.icon} {escape(words.say(status.word))}</span>'
+        f'border-radius:4px;text-align:center;">{status.icon} {escape(words.say(status.word))}</span>'
     )
     return (
         f'<table role="presentation" class="st-card" width="100%" cellpadding="0" cellspacing="0" '
