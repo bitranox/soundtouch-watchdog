@@ -163,8 +163,9 @@ class _Teller:
         )
 
     def _name(self, record: Fault | Recovery) -> str:
-        # What is no speaker is named by the watchdog itself, such as the service or a notifier.
-        return record.name if record.names_a_speaker else self.text(record.name)
+        # What is no speaker is named by the watchdog itself, such as the service or a notifier, or it
+        # is a station's own name or address.
+        return record.name if record.names_a_speaker else self.names(record.name)
 
     def _fault(self, fault: Fault) -> Fault:
         return replace(
@@ -180,7 +181,7 @@ class _Teller:
             result=self.text(report.result),
             clock_before=self.text(report.clock_before),
             tried=self.names(report.tried),
-            fix=None if report.fix is None else self.text(report.fix),
+            fix=None if report.fix is None else self.names(report.fix),
             source=self.names(report.source),
             clock_after=self.text(report.clock_after),
             next_attempt=self.text(report.next_attempt),

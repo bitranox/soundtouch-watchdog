@@ -326,7 +326,7 @@ class Words:
         whole = self._as_one(text, depth)
         if _JOINED not in text or (whole is not None and text in self._plain):
             return (text, False) if whole is None else whole
-        raw_parts = _parted(text, _JOINED)
+        raw_parts = self._sentences(text)
         if len(raw_parts) == 1:
             return (text, False) if whole is None else whole
         parts = [self._as_one(part, depth) for part in raw_parts]
@@ -338,6 +338,16 @@ class Words:
             return whole
         said = [(raw, False) if part is None else part for raw, part in zip(raw_parts, parts, strict=True)]
         return _JOINED.join(words for words, _ in said), all(known for _, known in said)
+
+    def _sentences(self, text: str) -> list[str]:
+        # The parts of the text; two that are one fixed sentence with a semicolon of its own stay together.
+        parts = list[str]()
+        for part in _parted(text, _JOINED):
+            if parts and (whole := f"{parts[-1]}{_JOINED}{part}") in self._plain:
+                parts[-1] = whole
+            else:
+                parts.append(part)
+        return parts
 
     def _as_one(self, text: str, depth: int) -> tuple[str, bool] | None:
         plain = self._plain.get(text) or self._counted(text)

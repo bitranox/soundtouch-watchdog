@@ -121,7 +121,7 @@ def test_another_programs_words_are_no_gap() -> None:
         dry_run=False,
         clock_before="started",
         tried="ntpd: no server suitable",
-        fix=None,
+        fix="ssh-keygen -R 192.0.2.7",
         source="192.0.2.1",
         clock_after="started",
         next_attempt="started",
@@ -130,6 +130,12 @@ def test_another_programs_words_are_no_gap() -> None:
     assert told.left == 0
     [block] = _document(told.message).blocks
     assert cast("Repairs", block).reports[0].tried == "ntpd: no server suitable"
+
+
+def test_the_name_of_what_is_no_speaker_is_no_gap() -> None:
+    fault = _fault("https://radio.example/live.mp3", FindingKind.NOTIFIER_FAILING, subject="notifier:email")
+    group = AlertGroup(label="Site", faults=(replace(fault, detail="started"),))
+    assert spoken(_message(Alerts((group,))), GERMAN).left == 0
 
 
 def test_the_wifi_report_is_handed_the_language_its_renderers_write_in() -> None:
