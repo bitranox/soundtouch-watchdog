@@ -30,9 +30,10 @@ def _seconds(run: Callable[[str], str], text: str) -> float:
     """The best of five: load only ever makes a run slower."""
     took: list[float] = []
     for _ in range(5):
-        started = time.perf_counter()
+        # CPU time of this thread: on a busy machine the wall clock counts the pauses too.
+        started = time.thread_time()
         run(text)
-        took.append(time.perf_counter() - started)
+        took.append(time.thread_time() - started)
     return min(took)
 
 

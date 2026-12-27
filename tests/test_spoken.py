@@ -231,9 +231,10 @@ def test_the_time_grows_with_the_length_of_the_text_only(unit: str) -> None:
         text = (unit * size)[:size]
         times: list[float] = []
         for _ in range(5):
-            started = time.perf_counter()
+            # CPU time of this thread: on a busy machine the wall clock counts the pauses too.
+            started = time.thread_time()
             GERMAN.sentence(text)
-            times.append(time.perf_counter() - started)
+            times.append(time.thread_time() - started)
         return min(times)
 
     # 16 times the text: linear stays far below, quadratic would be 256 times.
