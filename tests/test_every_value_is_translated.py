@@ -39,7 +39,12 @@ def _shown() -> Iterator[str]:
         yield from (member.value for member in each)
     yield "on"
     yield from (mode.text for mode in RepairMode if mode is RepairMode.DRY_RUN)
-    yield from (f"{verdict.value} (HTTP {status})" for verdict in StreamVerdict for status in (404, None))
+    yield from (
+        f"{verdict.value} (HTTP {status})"
+        for verdict in StreamVerdict
+        if not verdict.playable
+        for status in (404, None)
+    )
     # A reason keeps its name, by which CONFIG.md explains it; the words behind it say the same.
     yield from (f"not repaired ({reason.value}): the speaker is wedged" for reason in RefusalReason)
 
