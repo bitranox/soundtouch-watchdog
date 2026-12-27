@@ -33,7 +33,6 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from ..domain.notify import SendOutcome
-from ..domain.spoken import ENGLISH, Words
 from ..domain.spoken_message import Spoken, spoken
 from ..domain.text import scrubbed_traceback
 
@@ -41,9 +40,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from ..domain.digest import Message
+    from ..domain.spoken import Words
     from .ports import Notifier
 
-__all__ = ["Delivery", "deliver", "deliver_each", "send_in_language"]
+__all__ = ["Delivery", "deliver_each", "send_in_language"]
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ def deliver_each(
     *,
     within_s: Mapping[str, float] = MappingProxyType({}),
     monotonic: Callable[[], float] = time.monotonic,
-    words: Words = ENGLISH,
+    words: Words,
 ) -> Delivery:
     """Send each notifier named in ``messages`` its own message; the others are not tried.
 
@@ -133,22 +133,6 @@ def deliver_each(
     delivery = Delivery(outcomes=outcomes, spent_s=spent_s)
     _log(delivery)
     return delivery
-
-
-def deliver(message: Message, notifiers: Sequence[Notifier]) -> Delivery:
-    """Send ``message`` through every notifier (:func:`deliver_each` with one message for all).
-
-    Args:
-        message: The message to send.
-        notifiers: The notifiers to send through, each under a name of its own.
-
-    Returns:
-        Each notifier's outcome, and so whether the message was delivered.
-
-    Raises:
-        ValueError: Two notifiers share a name.
-    """
-    return deliver_each({notifier.name: message for notifier in notifiers}, notifiers)
 
 
 def send_in_language(

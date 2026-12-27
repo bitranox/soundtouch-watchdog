@@ -69,7 +69,9 @@ def _clock_line(language: Language, offset: int) -> tuple[str, int]:
         reported=False,
     )
     reports = owed_reports({SPEAKER: record}, names={SPEAKER: "Kitchen"}, window_s=21_600)
-    told = spoken(with_clock_reports(None, reports, site="home", tz=UTC), words_of(language))
+    message = with_clock_reports(None, reports, site="home", tz=UTC)
+    assert message is not None
+    told = spoken(message, words_of(language))
     document = told.message.document
     assert document is not None
     [block] = document.blocks

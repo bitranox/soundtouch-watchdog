@@ -10,7 +10,7 @@ the start of the pass that ran, read from the Clock port, so a pass that overran
 a host that slept, is followed by ONE pass at once and the regular cadence after it, never a burst
 of catch-up passes; a clock set back never pushes a pass further off than one interval.
 
-A pass holds the state lock for its reading and its save (decision 5); :func:`~.delivery.deliver`
+A pass holds the state lock for its reading and its save (decision 5); :func:`~.delivery.deliver_each`
 sends its message outside the lock, and the delivery is recorded under the lock taken again, over
 the state AS IT IS THEN (:func:`recorded_state`): an ``accept`` between the pass and the record
 keeps what it changed. The record is taken at the Clock's reading once the message was delivered,
@@ -215,7 +215,6 @@ from ..domain.routing import (
     with_routed_wifi_report,
 )
 from ..domain.self_report import CorruptReport, SelfNotes, Start, compose_failing
-from ..domain.spoken import ENGLISH, Words
 from ..domain.text import describe_exception, scrubbed_traceback, without_url_secrets
 from ..domain.wedge_report import mark_wedge_reported
 from ..domain.wifi_report_due import ReportDue
@@ -247,6 +246,7 @@ if TYPE_CHECKING:
     from ..domain.notify import Reached
     from ..domain.repair_types import RepairMode
     from ..domain.routing import Settled
+    from ..domain.spoken import Words
     from ..domain.wifi_report import WifiReport
     from ..domain.wifi_report_message import ReportNotMade
     from .delivery import Delivery
@@ -357,10 +357,10 @@ class ServeConfig:
     lock_wait_s: float
     min_interval_s: int
     failing_passes_reported_at: int
+    words: Words
     repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
     repair_warnings: tuple[str, ...] = ()
     wifi_probe_s: float = 0.0
-    words: Words = ENGLISH
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

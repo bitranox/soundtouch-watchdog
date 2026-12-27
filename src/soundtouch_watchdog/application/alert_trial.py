@@ -25,7 +25,6 @@ from typing import TYPE_CHECKING
 
 from ..domain.notify import SendOutcome
 from ..domain.self_report import compose_test_alert
-from ..domain.spoken import ENGLISH, Words
 from .delivery import send_in_language
 
 if TYPE_CHECKING:
@@ -33,6 +32,7 @@ if TYPE_CHECKING:
     from datetime import tzinfo
 
     from ..domain.digest import Message
+    from ..domain.spoken import Words
     from .ports import Heartbeat, Notifier, Now
 
 __all__ = ["AlertTrial", "AlertTrialOutcome", "run_alert_trial"]
@@ -93,7 +93,7 @@ def run_alert_trial(
     trial: AlertTrial,
     now: Now,
     heartbeat: Heartbeat | None,
-    words: Words = ENGLISH,
+    words: Words,
 ) -> AlertTrialOutcome:
     """Send a test message through each notifier, then ping the heartbeat if one is given; log one line.
 

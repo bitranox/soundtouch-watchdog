@@ -25,13 +25,13 @@ from soundtouch_watchdog.adapters.config.watchdog import NtfySettings
 from soundtouch_watchdog.adapters.email import EmailConfig
 from soundtouch_watchdog.adapters.languages import words_of
 from soundtouch_watchdog.adapters.notifiers import EmailNotifier, NtfyNotifier
-from soundtouch_watchdog.application.delivery import deliver
+from soundtouch_watchdog.application.delivery import deliver_each
 from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
 from soundtouch_watchdog.domain.clock_report import owed_reports, with_clock_reports
 from soundtouch_watchdog.domain.digest import Message
 from soundtouch_watchdog.domain.mail_document import Document, Summary
 from soundtouch_watchdog.domain.notify import SendOutcome
-from soundtouch_watchdog.domain.spoken import Language
+from soundtouch_watchdog.domain.spoken import ENGLISH, Language
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -337,7 +337,8 @@ def test_the_email_keeps_the_whole_digest_that_ntfy_cuts(httpserver: HTTPServer)
         budget_s=60,
         transport=mail,
     )
-    delivery = deliver(message, (email, NtfyNotifier(_settings(httpserver))))
+    notifiers = (email, NtfyNotifier(_settings(httpserver)))
+    delivery = deliver_each({each.name: message for each in notifiers}, notifiers, words=ENGLISH)
     assert delivery.all_delivered
     assert mail.bodies == [message.body]
     _assert_cut_at_a_line(lines, _text(pydantic_core.from_json(_published(httpserver).get_data()), "message"))
