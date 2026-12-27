@@ -1,0 +1,168 @@
+"""A finished English text said in another language: what is recognised, what stays as it is."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from soundtouch_watchdog.domain.spoken import ENGLISH, CatalogueError, Language, Words
+
+GERMAN = Words(
+    language=Language.DE,
+    texts={
+        "since": "seit",
+        "speaks HTTP, not HTTPS": "spricht HTTP, nicht HTTPS",
+        "{name} does not answer": "{name} antwortet nicht",
+        "{name} does not answer: {why:s}": "{name} antwortet nicht: {why}",
+        "no login on {name}": "auf {name} keine Anmeldung",
+        "{count:n} of {all:n} buttons are empty": "von {all} Tasten sind {count} leer",
+        "took {seconds:d} s": "hat {seconds} s gedauert",
+        "a reason; with a semicolon": "ein Grund; mit Strichpunkt",
+        "since; since": "seit jeher",
+        "{what:s} on {name}": "{what} bei {name}",
+        "{{braces}} around {name}": "{{Klammern}} um {name}",
+    },
+    nouns={"alert": {"one": "Alarm", "other": "Alarme"}},
+    decimal=",",
+)
+RUSSIAN = Words(language=Language.RU, texts={}, nouns={"alert": {"one": "A1", "few": "A2", "many": "A5"}}, decimal=",")
+FRENCH = Words(language=Language.FR, texts={}, nouns={"alert": {"one": "alerte", "other": "alertes"}}, decimal=",")
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    ("english", "german"),
+    [
+        ("since", "seit"),
+        ("Kitchen does not answer", "Kitchen antwortet nicht"),
+        ("3 of 6 buttons are empty", "von 6 Tasten sind 3 leer"),
+        ("took 1.5 s", "hat 1,5 s gedauert"),
+        ("Kitchen does not answer: speaks HTTP, not HTTPS", "Kitchen antwortet nicht: spricht HTTP, nicht HTTPS"),
+        ("Kitchen does not answer: connection refused", "Kitchen antwortet nicht: connection refused"),
+        ("since; no login on Kitchen", "seit; auf Kitchen keine Anmeldung"),
+        ("a reason; with a semicolon", "ein Grund; mit Strichpunkt"),
+        ("since; since", "seit jeher"),
+        ("since; something nobody wrote down", "seit; something nobody wrote down"),
+        ("{braces} around Kitchen", "{Klammern} um Kitchen"),
+        ("1 alert", "1 Alarm"),
+        ("0 alerts", "0 Alarme"),
+        ("3 alerts on Kitchen", "3 Alarme bei Kitchen"),
+    ],
+)
+def test_a_finished_text_is_said_in_the_language(english: str, german: str) -> None:
+    assert GERMAN.sentence(english) == german
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    "text", ["", "something nobody wrote down", "x of 6 buttons are empty", "took long s", "3 cats"]
+)
+def test_a_text_that_is_not_known_stays_as_it_is(text: str) -> None:
+    assert GERMAN.sentence(text) == text
+    assert GERMAN.recognised(text) is None
+
+
+@pytest.mark.os_agnostic
+def test_a_text_known_only_in_part_is_not_recognised() -> None:
+    assert GERMAN.recognised("since; something nobody wrote down") is None
+    assert GERMAN.recognised("since; 1 alert") == "seit; 1 Alarm"
+    assert GERMAN.recognised("Kitchen does not answer: connection refused") is None
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize("name", ["{name}", "{why}", "since", "no login on", "1 alert", "K{", "}", "\\1", "Küche 🎵"])
+def test_a_speakers_name_is_never_read_as_a_text(name: str) -> None:
+    assert GERMAN.sentence(f"{name} does not answer") == f"{name} antwortet nicht"
+    assert GERMAN.say("{name} does not answer", name=name) == f"{name} antwortet nicht"
+
+
+@pytest.mark.os_agnostic
+def test_the_trailing_name_does_not_swallow_the_next_sentence() -> None:
+    assert (
+        GERMAN.sentence("no login on Kitchen; no login on Bath")
+        == "auf Kitchen keine Anmeldung; auf Bath keine Anmeldung"
+    )
+
+
+@pytest.mark.os_agnostic
+def test_a_name_with_a_semicolon_keeps_its_sentence() -> None:
+    assert GERMAN.sentence("no login on Kitchen; upstairs") == "auf Kitchen; upstairs keine Anmeldung"
+
+
+@pytest.mark.os_agnostic
+def test_a_template_the_caller_knows_takes_its_values() -> None:
+    assert GERMAN.say("{name} does not answer: {why:s}", name="Bath", why="since") == "Bath antwortet nicht: seit"
+    assert GERMAN.say("{count:n} of {all:n} buttons are empty", count=1, all=6) == "von 6 Tasten sind 1 leer"
+    assert GERMAN.say("took {seconds:d} s", seconds=2.5) == "hat 2,5 s gedauert"
+
+
+@pytest.mark.os_agnostic
+def test_a_template_without_a_translation_is_said_in_english() -> None:
+    assert GERMAN.say("not written down: {name}", name="Bath") == "not written down: Bath"
+
+
+@pytest.mark.os_agnostic
+def test_english_says_everything_as_it_was_written() -> None:
+    assert ENGLISH.sentence("Kitchen does not answer") == "Kitchen does not answer"
+    assert ENGLISH.say("{name} does not answer: {why:s}", name="Bath", why="1.5 s") == "Bath does not answer: 1.5 s"
+    assert ENGLISH.say("took {seconds:d} s", seconds=2.5) == "took 2.5 s"
+    assert [ENGLISH.count(n, "alert") for n in (0, 1, 2)] == ["0 alerts", "1 alert", "2 alerts"]
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    ("words", "said"),
+    [
+        (GERMAN, {0: "Alarme", 1: "Alarm", 2: "Alarme", 21: "Alarme"}),
+        (FRENCH, {0: "alerte", 1: "alerte", 2: "alertes"}),
+        (
+            RUSSIAN,
+            {0: "A5", 1: "A1", 2: "A2", 4: "A2", 5: "A5", 11: "A5", 12: "A5", 14: "A5", 21: "A1", 22: "A2", 111: "A5"},
+        ),
+    ],
+)
+def test_each_language_counts_by_its_own_rule(words: Words, said: dict[int, str]) -> None:
+    assert {n: words.count(n, "alert") for n in said} == {n: f"{n} {form}" for n, form in said.items()}
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize(
+    ("texts", "why"),
+    [
+        ({"{name} is off": "ist aus"}, "placeholders"),
+        ({"{name} is off": "{nme} ist aus"}, "placeholders"),
+        ({"is off": "{name} ist aus"}, "placeholders"),
+        ({"{a}{b} is off": "{a}{b} ist aus"}, "side by side"),
+        ({"{a}": "{a}"}, "no words"),
+        ({"{a:x} is off": "{a} ist aus"}, "kind"),
+        ({"{a} and {a}": "{a} und {a}"}, "twice"),
+        ({"{a is off": "{a} ist aus"}, "braces"),
+        ({"is off": ""}, "empty"),
+    ],
+)
+def test_a_damaged_entry_is_refused(texts: dict[str, str], why: str) -> None:
+    with pytest.raises(CatalogueError, match=why):
+        Words(language=Language.DE, texts=texts, nouns={}, decimal=",")
+
+
+@pytest.mark.os_agnostic
+def test_a_noun_without_a_form_its_language_needs_is_refused() -> None:
+    with pytest.raises(CatalogueError, match="many"):
+        Words(language=Language.RU, texts={}, nouns={"alert": {"one": "a", "few": "b"}}, decimal=",")
+
+
+@pytest.mark.os_agnostic
+@pytest.mark.parametrize("unit", ["a", "; ", " on ", "since; ", " does not answer: ", "a does not answer: "])
+def test_the_time_grows_with_the_length_of_the_text_only(unit: str) -> None:
+    def spent(size: int) -> float:
+        text = (unit * size)[:size]
+        times: list[float] = []
+        for _ in range(5):
+            started = time.perf_counter()
+            GERMAN.sentence(text)
+            times.append(time.perf_counter() - started)
+        return min(times)
+
+    # 16 times the text: linear stays far below, quadratic would be 256 times.
+    assert spent(320_000) < 80 * spent(20_000)
