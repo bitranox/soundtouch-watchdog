@@ -281,6 +281,16 @@ class Reading:
             return HourState.OFF_WIFI
         return HourState.OK if self.reachable else HourState.SILENT
 
+    @property
+    def on_no_network(self) -> bool:
+        """Whether the speaker was on no Wi-Fi network: a radio or signal beside that is not in use."""
+        return self.state in (HourState.LOST, HourState.OFF_WIFI)
+
+    @property
+    def signal_in_use(self) -> int | None:
+        """The signal level, but for "on no network": beside that it is one of the connection just lost."""
+        return None if self.state is HourState.OFF_WIFI else self.signal_dbm
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DayWindow:
@@ -456,6 +466,11 @@ class Failure:
     ts: int
     at: str
     error: str
+
+    @property
+    def what(self) -> str:
+        """Which way, in English words a report's own :class:`~.spoken.Words` can say."""
+        return "no ssh login" if self.state is HourState.NO_LOGIN else "the check failed"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -44,7 +44,7 @@ from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.wifi_report import WifiReport
 
 from .html_wifi import wifi_sections
-from .html_wifi_charts import WIFI_STYLE
+from .html_wifi_charts import CARD, FONT, INK, MUTED, WIFI_STYLE
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -64,11 +64,7 @@ __all__ = ["PAGE_BYTES", "MailFooter", "render_html"]
 #: The size a page with a Wi-Fi report keeps under, well below where Gmail cuts one off (:mod:`.html_wifi`).
 PAGE_BYTES = 80_000
 
-_FONT = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
-_INK = "#1f1e1c"
-_MUTED = "#6b6963"
 _PAGE = "#f4f3f0"
-_CARD = "#fbfbfa"
 _CRITICAL = "#d03b3b"
 # White text needs 4.5:1 on a badge (WCAG AA); the palette's #0ca30c gives 3.35:1, this 5.19:1.
 _GOOD = "#087f08"
@@ -225,7 +221,7 @@ def _row(content: str) -> str:
 
 
 def _text_style(size: int = 15) -> str:
-    return f"font-family:{_FONT};font-size:{size}px;line-height:1.45;color:{_INK};{_WRAP}"
+    return f"font-family:{FONT};font-size:{size}px;line-height:1.45;color:{INK};{_WRAP}"
 
 
 def _summary_items(summary: Summary, words: Words) -> list[tuple[str, str, str]]:
@@ -307,7 +303,7 @@ def _preset_repair_card(report: PresetRepair, words: Words) -> _Card:
     entry = (
         f'<div style="margin:8px 0 0 0;"><strong>{result}</strong><br>'
         f"{escape(report.sharing)}"
-        f'<span class="st-muted" style="color:{_MUTED};font-size:13px;">{lines}</span>{hint}</div>'
+        f'<span class="st-muted" style="color:{MUTED};font-size:13px;">{lines}</span>{hint}</div>'
     )
     return _Card(
         title=say("Account {account}", account=report.account),
@@ -346,7 +342,7 @@ def _add_repairs(block: Repairs, *, speakers: dict[str, _Card], words: Words) ->
 
 def _card(entry: tuple[_Card, _Status], words: Words) -> str:
     card, status = entry
-    label = f'<br><span class="st-muted" style="color:{_MUTED};font-size:13px;">{escape(card.label)}</span>'
+    label = f'<br><span class="st-muted" style="color:{MUTED};font-size:13px;">{escape(card.label)}</span>'
     head = label if card.label else ""
     return _card_frame(title=card.title, label=head, status=status, body="".join(card.entries), words=words)
 
@@ -354,12 +350,12 @@ def _card(entry: tuple[_Card, _Status], words: Words) -> str:
 def _card_frame(*, title: str, label: str, status: _Status, body: str, words: Words) -> str:
     badge = (
         f'<span class="st-badge" style="display:inline-block;background:{status.colour};color:#ffffff;'
-        f"font-family:{_FONT};font-size:12px;font-weight:bold;line-height:1.2;padding:3px 8px;"
+        f"font-family:{FONT};font-size:12px;font-weight:bold;line-height:1.2;padding:3px 8px;"
         f'border-radius:4px;text-align:center;">{status.icon} {escape(words.say(status.word))}</span>'
     )
     return (
         f'<table role="presentation" class="st-card" width="100%" cellpadding="0" cellspacing="0" '
-        f'style="width:100%;table-layout:fixed;border-collapse:separate;background:{_CARD};'
+        f'style="width:100%;table-layout:fixed;border-collapse:separate;background:{CARD};'
         f'border-left:4px solid {status.colour};border-radius:6px;">'
         f'<tr><td class="st-body st-ink" style="padding:12px 8px 4px 14px;{_text_style()}">'
         f'<strong class="st-title">{escape(title)}</strong>{label}</td>'
@@ -379,7 +375,7 @@ def _fault_entry(fault: Fault, *, named: bool, words: Words) -> str:
     note = f"{escape(words.say('Repair: {note}', note=fault.repair_note))}<br>" if fault.repair_note else ""
     return (
         f'<div style="margin:8px 0 0 0;"><strong>{escape(what)}</strong><br>'
-        f'<span class="st-muted" style="color:{_MUTED};font-size:13px;">'
+        f'<span class="st-muted" style="color:{MUTED};font-size:13px;">'
         f"{escape(words.say(fault.kind.value))} - {escape(stood)}</span><br>"
         f"{note}{escape(words.say('Fix: {fix}', fix=words.own_text(fault.fix)))}</div>"
     )
@@ -391,7 +387,7 @@ def _recovery_entry(back: Recovery, *, named: bool, words: Words) -> str:
     when = ""
     if back.at is not None:
         at = escape(words.say("at {when}", when=back.at))
-        when = f' <span class="st-muted" style="color:{_MUTED};">{at}</span>'
+        when = f' <span class="st-muted" style="color:{MUTED};">{at}</span>'
     return (
         f'<div style="margin:8px 0 0 0;"><span style="color:{_GOOD};font-weight:bold;">{_CHECK}</span> '
         f"{escape(who)}{escape(what)}{when}</div>"
@@ -411,15 +407,14 @@ def _repair_entry(report: Repair, words: Words) -> str:
     fix = "" if report.fix is None else f"<br>{escape(say('Fix: {fix}', fix=report.fix))}"
     return (
         f'<div style="margin:8px 0 0 0;"><strong>{escape(say("Repair: {note}", note=report.result))}</strong>'
-        f'<span class="st-muted" style="color:{_MUTED};font-size:13px;">{lines}</span>{fix}</div>'
+        f'<span class="st-muted" style="color:{MUTED};font-size:13px;">{lines}</span>{fix}</div>'
     )
 
 
 def _first_pass_card(summary: FirstPassSummary, words: Words) -> str:
     cell = f"padding:4px 6px 4px 0;text-align:left;vertical-align:top;{_WRAP}"
     head = "".join(
-        f'<th class="st-muted" style="{cell}color:{_MUTED};font-size:13px;">{escape(words.say(h))}</th>'
-        for h in _HEADER
+        f'<th class="st-muted" style="{cell}color:{MUTED};font-size:13px;">{escape(words.say(h))}</th>' for h in _HEADER
     )
     rows = "".join(
         f'<tr><td style="{cell}">{escape(group.label)}</td><td style="{cell}">{escape(taken.name)}</td>'
@@ -469,6 +464,6 @@ def _footer(document: Document, footer: MailFooter) -> str:
         switches = say("A test message: it is sent whatever {table} switches off.", table=table)
     origin = say("soundtouch-watchdog {version} on {host}.", version=footer.version, host=footer.host)
     return (
-        f'<div class="st-muted" style="font-family:{_FONT};font-size:12px;line-height:1.5;color:{_MUTED};'
+        f'<div class="st-muted" style="font-family:{FONT};font-size:12px;line-height:1.5;color:{MUTED};'
         f'{_WRAP}padding:4px 4px 0 4px;">{escape(origin)}<br>{escape(switches)}</div>'
     )

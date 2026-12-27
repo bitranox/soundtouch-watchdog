@@ -259,9 +259,7 @@ class _HistoryFold:
         self._see_radio(reading)
 
     def _count(self, reading: Reading) -> None:
-        # A signal beside "on no network" is one of the connection it just lost.
-        dbm = None if reading.state is HourState.OFF_WIFI else reading.signal_dbm
-        self._buckets.add_sample(reading.ts, dbm)
+        self._buckets.add_sample(reading.ts, reading.signal_in_use)
         self._first_sample = reading.ts if self._first_sample is None else self._first_sample
         self._last_sample = reading.ts
 
@@ -286,7 +284,7 @@ class _HistoryFold:
 
     def _see_radio(self, reading: Reading) -> None:
         link = reading.link
-        if link is None or reading.state in (HourState.LOST, HourState.OFF_WIFI):
+        if link is None or reading.on_no_network:
             return
         inside = reading.ts >= self._window.start
         if inside and self._link is not None and link != self._link:
