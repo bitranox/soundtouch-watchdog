@@ -523,3 +523,35 @@ def test_a_speaker_the_list_names_only_by_its_address_is_read_once_under_that_en
     ]
     assert site.read_at_last_known_address == ()
     assert _info_requests(home_site, "192.0.2.12") == 1
+
+
+def _away_and_listed_by_address(site: FakeSite, *ips: str) -> None:
+    site.list_devices({ip: {} for ip in ips})
+    for ip in ips:
+        site.speakers[ip].reachable = False
+
+
+def test_a_silent_address_is_the_one_speaker_last_known_there(home_site: FakeSite) -> None:
+    _away_and_listed_by_address(home_site, "192.0.2.11")
+    site = _read(home_site, fallback=(SPEAKER_ONE,))
+    assert [(r.device, r.reachable) for r in site.speakers] == [(SPEAKER_ONE, False)]
+    assert site.read_at_last_known_address == ()
+
+
+def test_a_silent_address_two_speakers_were_last_known_at_stays_an_address(home_site: FakeSite) -> None:
+    _away_and_listed_by_address(home_site, "192.0.2.11")
+    moved = DeviceRef("192.0.2.11", "F0F000000077", "Speaker 7")
+    site = _read(home_site, fallback=(SPEAKER_ONE, moved))
+    assert [r.device.device_id for r in site.speakers] == ["192.0.2.11", "F0F000000003", "F0F000000077"]
+
+
+def test_a_silent_address_is_not_the_speaker_that_answers_at_another_one(home_site: FakeSite) -> None:
+    # Speaker 1 has a new address, and the list still names its old one as well.
+    home_site.another_box_at("192.0.2.12", device_id="F0F000000003", name="Speaker 1", account="1000001")
+    home_site.list_devices({"192.0.2.11": {}, "192.0.2.12": {}})
+    home_site.speakers["192.0.2.11"].reachable = False
+    site = _read(home_site, fallback=(SPEAKER_ONE,))
+    assert [(r.device.device_id, r.reachable) for r in site.speakers] == [
+        ("192.0.2.11", False),
+        ("F0F000000003", True),
+    ]

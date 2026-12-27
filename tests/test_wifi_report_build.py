@@ -123,6 +123,15 @@ def test_a_name_set_by_hand_wins_and_only_the_other_radios_are_looked_up() -> No
     assert [report.access_point(link) for link in (HALL_5, HALL_2, ATTIC_5)] == ["Hall", "ap-hall", "ap-attic"]
 
 
+def test_a_radio_used_only_before_the_days_is_looked_up_for_the_first_change() -> None:
+    first = at("00:00", date(2026, 12, 3))
+    names = NamedAccessPoints({ATTIC_5.bssid: "ap-attic"})
+    samples = StoredSamples({SPEAKER: [reading(first - 60, link=ATTIC_5), reading(first)]})
+    report = _built(samples, names=names)
+    assert [ask.radios for ask in names.asked] == [(HALL_5.bssid, ATTIC_5.bssid)]
+    assert report.access_point(ATTIC_5) == "ap-attic"
+
+
 def test_nothing_is_looked_up_when_every_radio_has_a_name_by_hand() -> None:
     names = NamedAccessPoints()
     _built(StoredSamples({SPEAKER: [reading(at("08:00"))]}), names=names, access_points={HALL_5.bssid: "Hall"})

@@ -591,8 +591,7 @@ def _failure_line(failed: Failure, *, above: Mapping[HourState, str], words: Wor
     """A failed login or check with its error, or a pointer to the last one of its kind above."""
     same = above.get(failed.state) == failed.error
     why = words.say("as above") if same else escape(words.sentence(failed.error))
-    what = "no ssh login" if failed.state is HourState.NO_LOGIN else "the check failed"
-    return f"{_mark(failed.state)} {failed.at}: {words.say(what)}, {why}"
+    return f"{_mark(failed.state)} {failed.at}: {words.say(failed.what)}, {why}"
 
 
 def _mark(state: HourState) -> str:

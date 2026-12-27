@@ -170,6 +170,12 @@ def test_a_covered_speaker_uses_up_no_threshold_of_another_one() -> None:
     assert (folded.keys[SITE_KEY].streak, folded.keys[SITE_KEY].confirm_at) == (1, None)
 
 
+def test_a_recheck_keeps_the_passes_counted_for_the_site_while_only_a_covered_speaker_is_away() -> None:
+    counted = replace(KeyState.first(_down(TWO), now=NOW - 600), streak=2)
+    folded = _step([_link(ONE), _down(ONE)], {SITE_KEY: counted, **TOLD_LINK}, policy=SLOW, recheck=True)
+    assert folded.keys[SITE_KEY] == counted
+
+
 def test_a_recheck_ends_a_hold_only_a_covered_speaker_kept() -> None:
     held = replace(KeyState.first(_down(ONE), now=NOW - 600), streak=3, confirm_at=NOW - 1)
     folded = _step([_link(ONE), _down(ONE)], {SITE_KEY: held, **TOLD_LINK}, policy=SLOW, recheck=True)

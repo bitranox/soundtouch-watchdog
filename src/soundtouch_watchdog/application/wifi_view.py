@@ -165,20 +165,24 @@ class NameBook:
         due = [radio for radio in radios if self._is_due(radio, now)]
         if not due:
             return
-        for radio in due:
+        asking = threading.Thread(target=self._look_up, args=(self._names, due, near), name="page-names", daemon=True)
+        try:
+            asking.start()
+        except RuntimeError:
+            # A host with no thread left to give: the page shows the radio addresses, and its next question asks again.
+            return
+        self._asking = asking
+        # After the start, and before the thread can store a name: the caller holds the lock it needs for that.
+        self._note_asked(due, now)
+
+    def _note_asked(self, radios: list[str], now: int) -> None:
+        for radio in radios:
             self._asked.pop(radio, None)
             self._asked[radio] = now
         while len(self._asked) > _NAMES_KEPT:
             oldest = next(iter(self._asked))
             del self._asked[oldest]
             self._found.pop(oldest, None)
-        asking = threading.Thread(target=self._look_up, args=(self._names, due, near), name="page-names", daemon=True)
-        try:
-            asking.start()
-        except RuntimeError:
-            # A host with no thread left to give: the page shows the radio addresses.
-            return
-        self._asking = asking
 
     def _is_due(self, radio: str, now: int) -> bool:
         asked = self._asked.get(radio)
@@ -260,8 +264,7 @@ class WifiView:
                 link=None,
             )
         # A signal beside "on no network" is one of the connection it just lost.
-        off = reading.state in (HourState.LOST, HourState.OFF_WIFI)
-        signal = None if off else reading.signal_dbm
+        signal = None if reading.on_no_network else reading.signal_dbm
         return LinkNow(
             device_id=device_id,
             name=reading.name,
@@ -269,7 +272,7 @@ class WifiView:
             state=reading.state,
             signal_dbm=signal,
             level=None if signal is None else self.config.limits.level(signal),
-            link=None if off else reading.link,
+            link=None if reading.on_no_network else reading.link,
         )
 
     def history(self, device_id: str, asked: HistoryRange) -> SpeakerHistory:

@@ -6,6 +6,7 @@ is here alone, for a person who wants the exact figures.
 
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from .wifi_report import OTHER_LINKS, HourState, whole_minutes
@@ -18,34 +19,38 @@ if TYPE_CHECKING:
 
 __all__ = ["NOT_MEASURED_WHY", "NO_SAMPLE_AT_ALL", "wifi_report_lines"]
 
-_LETTERS: Final[Mapping[HourState, str]] = {
-    HourState.LOST: "D",
-    HourState.SILENT: "N",
-    HourState.OFF_WIFI: "W",
-    HourState.CHANGED: "C",
-    HourState.NO_LOGIN: "?",
-    HourState.CHECK_FAILED: "F",
-    HourState.OK: ".",
-    HourState.NO_SAMPLES: "-",
-}
+_LETTERS: Final[Mapping[HourState, str]] = MappingProxyType(
+    {
+        HourState.LOST: "D",
+        HourState.SILENT: "N",
+        HourState.OFF_WIFI: "W",
+        HourState.CHANGED: "C",
+        HourState.NO_LOGIN: "?",
+        HourState.CHECK_FAILED: "F",
+        HourState.OK: ".",
+        HourState.NO_SAMPLES: "-",
+    }
+)
 _LEGEND = (
     "Legend: D dropout (Wi-Fi link gone)  N not reachable (port 8090 silent)",
     "        C link change (access point or channel)  ? no ssh login",
     "        . ok  - no samples",
 )
 #: Only in a report that has them, for both are rare: the letter's line, the table's line, the column.
-_RARE: Final[Mapping[HourState, tuple[str, str, str]]] = {
-    HourState.OFF_WIFI: (
-        "        W not on Wi-Fi (it answered, and its radio is on no network)",
-        "        offwifi = answered while on no Wi-Fi",
-        "offwifi",
-    ),
-    HourState.CHECK_FAILED: (
-        "        F check failed (it brought no usable answer, for another reason than a login)",
-        "        nocheck = the check itself failed",
-        "nocheck",
-    ),
-}
+_RARE: Final[Mapping[HourState, tuple[str, str, str]]] = MappingProxyType(
+    {
+        HourState.OFF_WIFI: (
+            "        W not on Wi-Fi (it answered, and its radio is on no network)",
+            "        offwifi = answered while on no Wi-Fi",
+            "offwifi",
+        ),
+        HourState.CHECK_FAILED: (
+            "        F check failed (it brought no usable answer, for another reason than a login)",
+            "        nocheck = the check itself failed",
+            "nocheck",
+        ),
+    }
+)
 _LOST_LEGEND = ("        lost = checks without Wi-Fi, slow = on Wi-Fi but no answer, nologin = no ssh login",)
 _SENDS_LEGEND = (
     "        tx_failed+ = failed sends the speaker counted, resets = times that count began anew",
@@ -180,8 +185,7 @@ def _event_lines(day: DayRow, words: Words) -> list[str]:
         off = say("answered while on no Wi-Fi, {minutes} minutes in all", minutes=minutes)
         events.append((day.off_wifi_ts, f"{day.off_wifi_at} {off}"))
     for failed in day.failures:
-        what = "no ssh login" if failed.state is HourState.NO_LOGIN else "the check failed"
-        events.append((failed.ts, f"{failed.at} {say(what)}: {words.sentence(failed.error)}"))
+        events.append((failed.ts, f"{failed.at} {say(failed.what)}: {words.sentence(failed.error)}"))
     if not events:
         return []
     total = day.lost_span_count + day.silent_span_count + day.change_count

@@ -23,12 +23,13 @@ from wifi_samples import (
     silent,
 )
 
+from soundtouch_watchdog.adapters.notifiers.html_wifi_charts import MARKS
 from soundtouch_watchdog.domain.digest import Message
 from soundtouch_watchdog.domain.mail_document import Document, Note, Summary
 from soundtouch_watchdog.domain.mail_text import render_text
 from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.wifi import SshOutcome
-from soundtouch_watchdog.domain.wifi_report import SignalLimits
+from soundtouch_watchdog.domain.wifi_report import HourState, SignalLimits
 from soundtouch_watchdog.domain.wifi_report_message import with_wifi_report
 from soundtouch_watchdog.domain.wifi_report_text import wifi_report_lines
 
@@ -298,3 +299,13 @@ def test_the_minutes_on_no_network_count_among_the_events_left_out() -> None:
     drops = [lost(at(f"{hour:02d}:{hour:02d}")) for hour in range(10)]
     lines = wifi_report_lines(report_of({A: [*drops, off_wifi(at("23:00"))]}))
     assert "    +3 more events" in lines
+
+
+def test_every_state_of_an_hour_has_a_letter_of_its_own_and_a_mark_in_the_mail() -> None:
+    seen = [
+        lost(at("01:00")), silent(at("02:00")), off_wifi(at("03:00")), reading(at("04:00")),
+        reading(at("05:00"), link=ATTIC_5), refused(at("06:00")), check_failed(at("07:00")),
+    ]  # fmt: skip
+    report = report_of({A: seen})
+    assert {cell.state for cell in report.speakers[0].days[0].cells} == set(HourState) == set(MARKS)
+    assert "  2026-12-04  -DNW.C?F---" in "\n".join(wifi_report_lines(report))

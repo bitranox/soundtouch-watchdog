@@ -161,6 +161,22 @@ def test_a_name_given_by_hand_wins_and_is_not_asked_for() -> None:
     assert names.asked == []
 
 
+def test_a_lookup_that_could_not_start_is_tried_again_by_the_next_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = _Names({HALL_5.bssid: "hall"})
+    names.gate.set()
+    book = NameBook(names, by_hand={}, clock=_Clock())
+
+    def no_thread_left(_thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(threading.Thread, "start", no_thread_left)
+        assert book.known({HALL_5.bssid}, near=()) == {}
+    book.known({HALL_5.bssid}, near=())
+    book.join(10)
+    assert book.known({HALL_5.bssid}, near=()) == {HALL_5.bssid: "hall"}
+
+
 def test_only_one_lookup_runs_at_a_time() -> None:
     names = _Names()
     book = NameBook(names, by_hand={}, clock=_Clock())

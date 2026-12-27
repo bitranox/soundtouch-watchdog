@@ -90,7 +90,8 @@ def read_site(
     (:meth:`~soundtouch_watchdog.domain.readings.SpeakerReading.resolved`), so a speaker whose
     address another box answers at did not answer, with nothing of that box kept (decision 15).
     A speaker the list names only by its address and that answers as a fallback speaker is read
-    once, under the list's entry.
+    once, under the list's entry. When nobody answers at such an address, it is the one fallback
+    speaker last known there, so one silent speaker is not two faults.
 
     Args:
         access: Open connections for this pass.
@@ -118,7 +119,7 @@ def read_site(
         read = dict(
             zip(chain.from_iterable(addresses), chain.from_iterable(pool.map(read_one, addresses)), strict=True)
         )
-    listed = tuple(read[device] for device in devices)
+    listed = _recognised(tuple(read[each] for each in devices), last_known=tuple(read[each] for each in fallbacks))
     identified = {reading.device.device_id for reading in listed}
     kept = tuple(ref for ref in fallbacks if read[ref].device.device_id not in identified)
     speakers = (*listed, *(read[ref] for ref in kept))
@@ -133,6 +134,24 @@ def read_site(
         listed=devices,
         read_at_last_known_address=tuple(ref.device_id for ref in kept),
     )
+
+
+def _recognised(
+    listed: tuple[SpeakerReading, ...], *, last_known: tuple[SpeakerReading, ...]
+) -> tuple[SpeakerReading, ...]:
+    """``listed``, a reading still named by its address taken as the one speaker last known at it."""
+    named = {reading.device.device_id for reading in listed}
+    there: dict[str, list[SpeakerReading]] = {}
+    for reading in last_known:
+        if reading.device.device_id not in named:
+            there.setdefault(reading.device.ip, []).append(reading)
+
+    def recognised(reading: SpeakerReading) -> SpeakerReading:
+        # Two speakers last known at one address leave open which of them the entry means.
+        known = there.get(reading.device.ip, [])
+        return known[0] if reading.device.device_id == reading.device.ip and len(known) == 1 else reading
+
+    return tuple(recognised(reading) for reading in listed)
 
 
 def waves(count: int, *, max_parallel: int) -> int:

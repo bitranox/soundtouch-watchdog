@@ -129,14 +129,13 @@ class _Spans:
         self.count = 0
         self.kept: list[_Run] = []
 
-    def add(self, ts: int, stands_s: int, *, lost: bool) -> None:
+    def add(self, ts: int, stands_s: int, state: HourState) -> None:
         run = self._open
         if run is None or ts - run.last > max(self._gap_s, run.last_stands_s):
             self.close()
             self.count += 1
             run = self._open = _Run(ts)
         run.last, run.last_stands_s = ts, stands_s
-        state = HourState.LOST if lost else HourState.SILENT
         run.samples[state] += 1
         run.seconds[state] += stands_s
 
@@ -206,22 +205,20 @@ class _Day:
         self._seconds[state] += sample.stands_s
         self._intervals.add(sample.interval_s)
         self._hour.states.add(state)
-        # A signal beside "on no network" is one of the connection it just lost.
-        if reading.signal_dbm is not None and state is not HourState.OFF_WIFI:
-            self._hour.signal.add(reading.signal_dbm)
-            self._signal.add(reading.signal_dbm)
+        signal_dbm = reading.signal_in_use
+        if signal_dbm is not None:
+            self._hour.signal.add(signal_dbm)
+            self._signal.add(signal_dbm)
         if link is not None:
             self._hour.links[link] += 1
             self._links[link] += 1
         self._note_trouble(reading, state, sample.stands_s)
 
     def _note_trouble(self, reading: Reading, state: HourState, stands_s: int) -> None:
-        if state is HourState.LOST:
-            self._lost.add(reading.ts, stands_s, lost=True)
-            self._spells.add(reading.ts, stands_s, lost=True)
-        elif state is HourState.SILENT:
-            self._silent.add(reading.ts, stands_s, lost=False)
-            self._spells.add(reading.ts, stands_s, lost=False)
+        if state in (HourState.LOST, HourState.SILENT):
+            spans = self._lost if state is HourState.LOST else self._silent
+            spans.add(reading.ts, stands_s, state)
+            self._spells.add(reading.ts, stands_s, state)
         elif state is HourState.OFF_WIFI and self._off_wifi_ts is None:
             self._off_wifi_ts = reading.ts
         elif state in (HourState.NO_LOGIN, HourState.CHECK_FAILED) and state not in self._failures:
@@ -444,7 +441,7 @@ class _SpeakerFold:
             self.latest = reading
         self._covered = max(self._covered, reading.ts + sample.stands_s)
         self._interval_s = sample.interval_s
-        offline = reading.state in (HourState.LOST, HourState.OFF_WIFI)
+        offline = reading.on_no_network
         link = None if offline else self._told_apart(reading.link)
         if link is not None or offline:
             self._runs.tell(sample, link)

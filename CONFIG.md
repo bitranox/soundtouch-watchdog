@@ -1628,7 +1628,9 @@ lost too many even if every minute without a usable sample was lost, or when the
 its network cable. While the samples cannot be read, or say too little, an open alert stays as it is;
 samples that cannot be read are a warning in the log, once an hour. Switching sampling off, or
 excluding the speaker, drops its alert without a message. So does taking the speaker out of the service
-and accepting that: its alert ends about an hour later.
+and accepting that: its alert ends about an hour later, and it raises no new one, whether AfterTouch
+answers or not. A speaker AfterTouch lists but the watchdog never saw healthy raises a new one only while
+AfterTouch answers.
 
 **It holds the same speaker's `unreachable` alert back.** A speaker with a bad link also fails to
 answer passes, and one fault should be one alert. So while the `wifi-link` alert stands and each pass
