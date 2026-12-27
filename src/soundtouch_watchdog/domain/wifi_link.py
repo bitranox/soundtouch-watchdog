@@ -92,8 +92,12 @@ class LinkPolicy:
         return -(-self.back_minutes * 60 // self.interval_s)
 
     def too_many(self, samples: int) -> bool:
-        """Whether ``samples`` lost ones are more than an hour may lose."""
-        return samples * self.interval_s > self.lost_minutes * 60
+        """Whether ``samples`` lost ones are more than an hour may lose.
+
+        One sample never is: at a long interval it alone would pass the limit, and a recheck would
+        confirm the alert from that same sample.
+        """
+        return samples > 1 and samples * self.interval_s > self.lost_minutes * 60
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -154,10 +158,19 @@ class LinkView:
         windows = self.windows or {}
         return frozenset(device_id for device_id, window in windows.items() if window.good(policy))
 
-    @property
-    def seen(self) -> frozenset[str]:
-        """The speakers with at least one sample in the hour that says anything about the link."""
-        return frozenset(device_id for device_id, window in (self.windows or {}).items() if window.informative)
+    def bad(self, policy: LinkPolicy) -> frozenset[str]:
+        """The speakers whose link this pass finds bad."""
+        return frozenset(device_id for device_id, window in (self.windows or {}).items() if window.bad(policy))
+
+    def of(self, expected: Collection[str]) -> LinkView:
+        """This view of the ``expected`` speakers alone.
+
+        The Wi-Fi set keeps a speaker for about an hour after it was retired, and its samples are all
+        lost by then: judged, it would raise an alert for a speaker nobody expects any more.
+        """
+        if self.windows is None:
+            return self
+        return LinkView(windows={each: window for each, window in self.windows.items() if each in expected})
 
 
 #: The view of a pass that read no samples: it says nothing about any link.
@@ -218,9 +231,10 @@ def judged_links(
     """``keys`` without the ``wifi-link`` ones nothing judges any more.
 
     A key that no later pass could clear would stay for ever and hold the speaker's ``unreachable``
-    alert back with it: sampling is off, the speaker is excluded, or it is no longer in the Wi-Fi set.
-    A wired speaker's key stays, since the fold ends it with its recovery, and so does one whose
-    recovery is still owed.
+    alert back with it: sampling is off, the speaker is excluded, it is no longer in the Wi-Fi set, or
+    nobody expects it any more. The first two drop the key whatever it still owes. In the other two a
+    wired speaker's key stays, since the fold ends it with its recovery, and so does one whose recovery
+    is still owed.
 
     Args:
         keys: The keys as the previous pass left them.

@@ -18,13 +18,16 @@ from soundtouch_watchdog.adapters.config.watchdog import (
     Thresholds,
     WatchdogSettings,
     WifiSettings,
+    link_policy,
     pass_config,
 )
-from soundtouch_watchdog.adapters.memory.serve import ClockedStop, ServeDoubles, SpyNotifier
+from soundtouch_watchdog.adapters.memory.serve import ServeDoubles, SpyNotifier
 from soundtouch_watchdog.adapters.memory.site import FakeClock, FixedClock
+from soundtouch_watchdog.adapters.memory.wifi import SharedStop
 from soundtouch_watchdog.adapters.site_access import site_opener
 from soundtouch_watchdog.adapters.state import state_store_opener
 from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
+from soundtouch_watchdog.application.live_status import Standing, live_status
 from soundtouch_watchdog.application.watch_pass import PassKind, PassPorts, run_pass
 from soundtouch_watchdog.application.wifi_link import LinkWatch
 from soundtouch_watchdog.composition import build_testing
@@ -33,6 +36,7 @@ from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.policy import record_delivery
 from soundtouch_watchdog.domain.watch import AlertKey
 from soundtouch_watchdog.domain.wifi import SshOutcome
+from soundtouch_watchdog.domain.wifi_link import LinkPolicy
 
 if TYPE_CHECKING:
     from soundtouch_watchdog.adapters.memory.site import FakeSite
@@ -93,6 +97,23 @@ class _World:
             store.save(replace(state, watch=replace(state.watch, keys=keys)))
         return outcome
 
+    def standing(self, outcome: PassOutcome, key: AlertKey) -> Standing:
+        """What the status page is told of one fault after that pass."""
+        store = state_store_opener(clock=FixedClock(outcome.now))(self.settings, create=True)
+        with store.lock():
+            state = store.load()
+        config = pass_config(self.settings, notifiers=self.notifiers)
+        shown = live_status(outcome, state, passes=config, site_pass_s=STEP)
+        return next(each.standing for each in shown.findings if (each.kind, each.subject) == (key.kind, key.subject))
+
+    def forget(self, device: str) -> None:
+        """Drop what the watchdog knows of a speaker, as ``accept`` does for a retired one."""
+        store = state_store_opener(clock=FixedClock(NOW))(self.settings, create=True)
+        with store.lock():
+            state = store.load()
+            kept = {each: known for each, known in state.watch.baselines.items() if each != device}
+            store.save(replace(state, watch=replace(state.watch, baselines=kept)))
+
     def body(self, outcome: PassOutcome) -> str:
         message = outcome.routed["email"].message
         return "" if message is None else message.body
@@ -142,6 +163,83 @@ def test_when_the_samples_stop_the_unreachable_alert_no_longer_waits(world: _Wor
         world.hour(NOW + n * STEP, lost_minutes=30)
         assert DOWN not in world.run(NOW + n * STEP).folded.alerts
     assert world.run(NOW + 3 * STEP + 3600).folded.alerts == (DOWN,)
+
+
+def test_an_hour_with_too_many_gaps_no_longer_holds_the_unreachable_alert_back(world: _World) -> None:
+    world.site.speakers[FIRST_IP].reachable = False
+    for n in (1, 2, 3):
+        world.hour(NOW + n * STEP, lost_minutes=30)
+        assert DOWN not in world.run(NOW + n * STEP).folded.alerts
+    # The sampler stored only a few minutes of this hour: enough to see it, too few to judge it.
+    now = NOW + 4 * STEP
+    world.hours[ONE] = [lost(ts) for ts in range(now - 900, now + 60, 60)]
+    assert DOWN in world.run(now).folded.alerts
+
+
+def test_a_retired_speaker_raises_no_alert_from_the_samples_it_left(world: _World) -> None:
+    del world.site.speakers[FIRST_IP]
+    world.forget(ONE)
+    for n in range(1, 9):
+        world.hour(NOW + n * STEP, lost_minutes=60)
+        folded = world.run(NOW + n * STEP).folded
+        assert ONE not in {key.subject for key in folded.keys if key.kind is K.WIFI_LINK}
+
+
+def test_without_the_device_list_every_sampled_speaker_is_judged(world: _World) -> None:
+    world.forget(ONE)
+    world.site.service_up = False
+    world.hour(NOW + STEP, lost_minutes=30)
+    assert LINK in world.run(NOW + STEP).folded.keys
+
+
+def test_a_new_speaker_listed_by_its_address_alone_is_judged(world: _World) -> None:
+    world.forget(ONE)
+    world.site.list_devices({FIRST_IP: {}, SECOND_IP: {"info": {"device_id": TWO, "name": "Speaker 2"}}})
+    world.hour(NOW + STEP, lost_minutes=30)
+    assert LINK in world.run(NOW + STEP).folded.keys
+
+
+def test_an_alert_calls_the_speaker_by_its_name(world: _World) -> None:
+    world.hour(NOW + STEP, lost_minutes=30)
+    outcome = world.run(NOW + STEP)
+    assert outcome.folded.keys[LINK].subject_name not in {"", ONE}
+
+
+def test_a_speaker_excluded_by_name_is_not_judged(world: _World) -> None:
+    world.hour(NOW + STEP, lost_minutes=30)
+    name = world.run(NOW + STEP).folded.keys[LINK].subject_name
+    wifi = world.settings.wifi.model_copy(update={"exclude": (name,)})
+    world.settings = world.settings.model_copy(update={"wifi": wifi})
+    assert LINK not in world.run(NOW + 2 * STEP).folded.keys
+
+
+def test_a_pass_warns_of_a_notifier_that_hears_of_no_link(world: _World, caplog: pytest.LogCaptureFixture) -> None:
+    world.settings = world.settings.model_copy(
+        update={"messages": every_message({"email": {"muted_kinds": ["wifi-link"]}})}
+    )
+    world.run(NOW + STEP)
+    assert "wifi-link is switched off for email" in caplog.text
+
+
+def test_each_setting_reaches_the_rule() -> None:
+    wifi = WifiSettings(enabled=True, link_back_minutes=7, sample_interval_s=300, exclude=("Kitchen",))
+    rule = link_policy(WatchdogSettings(thresholds=Thresholds(wifi_link=33), wifi=wifi))
+    assert rule == LinkPolicy(lost_minutes=33, back_minutes=7, interval_s=300, exclude=frozenset({"Kitchen"}))
+
+
+def test_the_status_calls_a_put_off_alert_watched_and_not_confirming(home_site: FakeSite, tmp_path: Path) -> None:
+    home_site.speakers[FIRST_IP].network_info = (FIXTURES / "network_info_wifi.xml").read_bytes()
+    alerts = AlertSettings(site="home", confirm_hold_s=120, timezone="UTC", min_interval_s=0)
+    world = _World(home_site, _settings(tmp_path, alerts=alerts))
+    world.hour(NOW, lost_minutes=0)
+    world.run(NOW)
+    home_site.speakers[FIRST_IP].reachable = False
+    standings: list[Standing] = []
+    for n in range(1, 5):
+        world.hour(NOW + n * STEP, lost_minutes=30)
+        standings.append(world.standing(world.run(NOW + n * STEP), DOWN))
+    # Seen once; then its hold runs; then the link alert, told by now, puts it off.
+    assert standings == [Standing.WATCHED, Standing.CONFIRMING, Standing.WATCHED, Standing.WATCHED]
 
 
 def test_samples_that_cannot_be_read_hold_a_link_alert_as_it_was(world: _World) -> None:
@@ -219,7 +317,8 @@ def test_serve_tells_of_a_link_from_the_real_database(
             db.write_round([_lost_sample(sample) if ts > NOW - lost_minutes * 60 else sample])
     ntfy = SpyNotifier("ntfy")
     services = build_testing(site=home_site, now=NOW, doubles=ServeDoubles())
-    services.serve_loop(settings, notifiers=(ntfy,)).run(ClockedStop(FakeClock(NOW), waits=1))
+    # The sampler runs on its own thread: on a plain ClockedStop it would use up the loop's waits.
+    services.serve_loop(settings, notifiers=(ntfy,)).run(SharedStop(FakeClock(NOW), waits=1))
     said = "\n".join(message.body for message in ntfy.sent)
     assert (f"{lost_minutes} of 60 Wi-Fi checks failed in the last hour" in said) is told
 

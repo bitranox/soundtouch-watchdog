@@ -10,7 +10,7 @@ import pytest
 from soundtouch_watchdog.domain.findings import SITE_SUBJECT, Finding, FindingKind
 from soundtouch_watchdog.domain.message_part import MessagePart
 from soundtouch_watchdog.domain.observe import Observed
-from soundtouch_watchdog.domain.policy import AlertPolicy, Folded, UnreachableScope, confirm, fold, masked
+from soundtouch_watchdog.domain.policy import AlertPolicy, Folded, UnreachableScope, confirm, fold
 from soundtouch_watchdog.domain.routing import MessageRouting, NotifierSwitches
 from soundtouch_watchdog.domain.watch import AlertKey, KeyState
 
@@ -41,7 +41,7 @@ def _key(kind: FindingKind, subject: str) -> AlertKey:
     return AlertKey(kind, subject)
 
 
-def _all_seen() -> Observed:
+def _seen(bad: frozenset[str]) -> Observed:
     return Observed(
         speakers=dict.fromkeys(BOTH, frozenset(FindingKind)),
         device_list=True,
@@ -50,6 +50,7 @@ def _all_seen() -> Observed:
         stations=frozenset(),
         pinned=None,
         all_speakers_read=True,
+        bad_links=bad,
     )
 
 
@@ -58,13 +59,13 @@ def _step(
     prior: dict[AlertKey, KeyState] | None = None,
     *,
     policy: AlertPolicy = SPEAKER,
-    seen: frozenset[str] = BOTH,
+    bad: frozenset[str] | None = None,
     recheck: bool = False,
 ) -> Folded:
-    known = prior or {}
+    # A pass finds the link bad exactly when it has the finding, unless a test says otherwise.
+    links = frozenset(each.subject for each in findings if each.kind is K.WIFI_LINK) if bad is None else bad
     step = confirm if recheck else fold
-    folded = step(known, findings, _all_seen(), now=NOW, policy=policy)
-    return masked(folded, findings, prior=known, seen=seen, policy=policy)
+    return step(prior or {}, findings, _seen(links), now=NOW, policy=policy)
 
 
 def _standing(finding: Finding, **changed: Any) -> KeyState:
@@ -103,9 +104,12 @@ def test_once_the_link_is_back_and_the_speaker_is_not_it_is_told_at_once() -> No
     assert _step([_down(ONE)], keys).alerts == (_key(K.UNREACHABLE, ONE),)
 
 
-def test_a_link_nothing_is_seen_of_any_more_holds_nothing_back() -> None:
+@pytest.mark.parametrize("policy", [SPEAKER, SITE], ids=["speaker", "site"])
+def test_a_link_this_pass_does_not_find_bad_holds_nothing_back(policy: AlertPolicy) -> None:
     prior = {_key(K.WIFI_LINK, ONE): _standing(_link(ONE))}
-    assert _step([_down(ONE)], prior, seen=frozenset()).alerts == (_key(K.UNREACHABLE, ONE),)
+    folded = _step([_down(ONE)], prior, policy=policy)
+    assert [key.kind for key in folded.alerts] == [K.UNREACHABLE]
+    assert _key(K.WIFI_LINK, ONE) in folded.keys
 
 
 @pytest.mark.parametrize(
@@ -114,10 +118,8 @@ def test_a_link_nothing_is_seen_of_any_more_holds_nothing_back() -> None:
     ids=["over", "not yet told"],
 )
 def test_a_link_alert_that_does_not_stand_holds_nothing_back(changed: dict[str, object]) -> None:
-    link = {_key(K.WIFI_LINK, ONE): _standing(_link(ONE), **changed)}
-    down = _step([_down(ONE)])
-    folded = replace(down, keys={**down.keys, **link})
-    assert masked(folded, [_down(ONE)], prior={}, seen=BOTH, policy=SPEAKER) == folded
+    prior = {_key(K.WIFI_LINK, ONE): _standing(_link(ONE), **changed)}
+    assert _key(K.UNREACHABLE, ONE) in _step([_down(ONE)], prior, bad=BOTH).alerts
 
 
 def test_switched_off_nothing_is_held_back() -> None:
@@ -131,7 +133,7 @@ def test_switched_off_nothing_is_held_back() -> None:
 def test_the_sites_alert_waits_when_the_links_say_it_all() -> None:
     folded = _step([_link(ONE), _down(ONE)], policy=SITE)
     assert folded.alerts == (_key(K.WIFI_LINK, ONE),)
-    assert folded.keys[SITE_KEY].due_at is None
+    assert SITE_KEY not in folded.keys
 
 
 def test_the_sites_alert_names_only_the_speakers_no_link_explains() -> None:
@@ -153,6 +155,45 @@ def test_a_recheck_leaves_a_site_key_it_does_not_judge_as_it_was() -> None:
     prior = {SITE_KEY: told, _key(K.WIFI_LINK, ONE): _standing(_link(ONE))}
     folded = _step([_link(ONE), _down(ONE), _down(TWO)], prior, policy=SITE, recheck=True)
     assert folded.keys[SITE_KEY] == told
+
+
+SLOW = replace(SITE, thresholds={**dict.fromkeys(FindingKind, 1), K.UNREACHABLE: 3}, confirm_hold_s=300)
+TOLD_LINK = {_key(K.WIFI_LINK, ONE): _standing(_link(ONE))}
+
+
+def test_a_covered_speaker_uses_up_no_threshold_of_another_one() -> None:
+    counted = replace(KeyState.first(_down(ONE), now=NOW - 600), streak=9, confirm_at=NOW - 300)
+    alone = _step([_link(ONE), _down(ONE)], {SITE_KEY: counted, **TOLD_LINK}, policy=SLOW)
+    assert SITE_KEY not in alone.keys
+    folded = _step([_link(ONE), _down(ONE), _down(TWO)], dict(alone.keys), policy=SLOW)
+    assert folded.alerts == ()
+    assert (folded.keys[SITE_KEY].streak, folded.keys[SITE_KEY].confirm_at) == (1, None)
+
+
+def test_a_recheck_ends_a_hold_only_a_covered_speaker_kept() -> None:
+    held = replace(KeyState.first(_down(ONE), now=NOW - 600), streak=3, confirm_at=NOW - 1)
+    folded = _step([_link(ONE), _down(ONE)], {SITE_KEY: held, **TOLD_LINK}, policy=SLOW, recheck=True)
+    assert (folded.alerts, SITE_KEY in folded.keys) == ((), False)
+
+
+def test_a_site_alert_told_before_stands_while_only_covered_speakers_are_away() -> None:
+    told = _standing(_down(TWO), detail="Bath (no answer)")
+    folded = _step([_link(ONE), _down(ONE)], {SITE_KEY: told, **TOLD_LINK}, policy=SITE)
+    assert folded.keys[SITE_KEY] == told
+    assert folded.recoveries == ()
+
+
+def test_a_site_alert_owed_from_before_keeps_the_name_it_is_owed_for() -> None:
+    owed = _standing(_down(TWO), alerted=False, last_alert_at=None, due_at=NOW - 600, detail="Bath (no answer)")
+    folded = _step([_link(ONE), _down(ONE)], {SITE_KEY: owed, **TOLD_LINK}, policy=SITE)
+    assert SITE_KEY in folded.alerts
+    assert folded.keys[SITE_KEY] == owed
+
+
+def test_a_site_alert_owed_from_before_names_the_covered_speaker_beside_a_new_one() -> None:
+    owed = _standing(_down(ONE), alerted=False, last_alert_at=None, due_at=NOW - 600, detail="Kitchen (no answer)")
+    folded = _step([_link(ONE), _down(ONE), _down(TWO)], {SITE_KEY: owed, **TOLD_LINK}, policy=SITE)
+    assert folded.keys[SITE_KEY].detail.startswith("Bath, Kitchen (")
 
 
 # --- who would hear of neither ------------------------------------------------------------------

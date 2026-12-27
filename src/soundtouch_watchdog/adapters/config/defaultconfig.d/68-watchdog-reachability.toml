@@ -87,8 +87,8 @@ weak_dbm = -76
 # Type: integer, 15..720
 report_unknown_minutes = 120
 
-# Purpose: Minutes in a row whose samples must all get in before a wifi-link fault counts as over (how
-#          many lost minutes make one: [watchdog.thresholds] wifi_link)
+# Purpose: Minutes in a row whose samples must all get in before a wifi-link fault counts as over. An
+#          hour that lost no more than [watchdog.thresholds] wifi_link minutes ends it as well
 # Type: integer, 1..59
 link_back_minutes = 10
 

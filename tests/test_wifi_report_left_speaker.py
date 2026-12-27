@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import time, timedelta
 from typing import TYPE_CHECKING, Any
@@ -14,6 +16,7 @@ from soundtouch_watchdog.adapters.cli.wifi_report_json import wifi_report_json
 from soundtouch_watchdog.adapters.notifiers.html_mail import MailFooter, render_html
 from soundtouch_watchdog.adapters.store.sqlite import DB_FILE_NAME, WatchdogDb
 from soundtouch_watchdog.application.wifi_report import WifiReportConfig, WifiReportPorts, build_report
+from soundtouch_watchdog.domain.errors import StoreFault, WifiStoreError
 from soundtouch_watchdog.domain.shell import SpeakerAddress
 from soundtouch_watchdog.domain.wifi import Interface, NetworkState, WifiSetEntry
 from soundtouch_watchdog.domain.wifi_report import LeftSet, SignalLimits, day_windows
@@ -157,3 +160,17 @@ def test_the_store_names_the_speakers_in_the_set(tmp_path: Path) -> None:
         assert db.wifi_set_ids() == {SPEAKER, GONE}
         db.record_wifi_set([entries[0], entry(GONE, 22, NetworkState.WIRED)], read_at=1300)
         assert db.wifi_set_ids() == {SPEAKER}
+
+
+def test_an_id_that_is_no_text_is_a_damaged_store(tmp_path: Path) -> None:
+    path = tmp_path / DB_FILE_NAME
+    WatchdogDb.open(path).close()
+    with closing(sqlite3.connect(path)) as raw, raw:
+        raw.execute(
+            "INSERT INTO wifi_speaker (device_id, name, ip, wifi, read_at, seen_at) "
+            "VALUES (?, 'S', '192.0.2.21', 1, 1, 1)",
+            (b"\x01",),
+        )
+    with WatchdogDb.open(path) as db, pytest.raises(WifiStoreError, match="no valid device_id") as refused:
+        db.wifi_set_ids()
+    assert refused.value.fault is StoreFault.DAMAGED

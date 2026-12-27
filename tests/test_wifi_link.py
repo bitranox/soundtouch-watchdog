@@ -100,6 +100,17 @@ def test_the_limit_is_in_minutes_at_every_interval(count: int, bad: bool) -> Non
     assert (window.lost, window.bad(rule)) == (count, bad)
 
 
+@pytest.mark.parametrize(("step", "count", "bad"), [(1800, 1, False), (1800, 2, True), (3600, 1, False)])
+def test_one_lost_sample_is_never_a_bad_link(step: int, count: int, bad: bool) -> None:
+    rule = replace(RULE, interval_s=step)
+    window = _window(_hour(*range(count), step=step), rule=rule)
+    assert (window.lost, window.bad(rule), window.good(rule)) == (count, bad, not bad)
+
+
+def test_the_minutes_back_are_rounded_up_to_whole_samples() -> None:
+    assert replace(RULE, interval_s=300, back_minutes=11).back_samples == 3
+
+
 def test_the_newest_radio_a_sample_named_is_the_one_shown() -> None:
     hour = [reading(NOON - 120, link=HALL_5), reading(NOON - 60, link=HALL_2), lost(NOON)]
     window = _window(hour)
@@ -147,11 +158,11 @@ def test_each_bad_link_is_one_finding_under_the_speakers_name() -> None:
 
 def test_samples_that_could_not_be_read_say_nothing() -> None:
     assert link_findings(NO_LINKS, {}, policy=RULE) == ()
-    assert (NO_LINKS.good(RULE), NO_LINKS.seen) == (frozenset(), frozenset())
+    assert (NO_LINKS.good(RULE), NO_LINKS.bad(RULE), NO_LINKS.of({ONE})) == (frozenset(), frozenset(), NO_LINKS)
 
 
-def test_a_speaker_is_seen_only_by_samples_that_say_something() -> None:
-    assert LinkView(windows={ONE: BAD, TWO: BLIND}).seen == {ONE}
+def test_only_a_link_past_the_limit_is_bad() -> None:
+    assert LinkView(windows={ONE: BAD, TWO: BLIND}).bad(RULE) == {ONE}
 
 
 # --- which keys are still judged ----------------------------------------------------------------

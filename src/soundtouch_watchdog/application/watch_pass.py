@@ -74,7 +74,7 @@ from ..domain.digest import DigestContext, VersionChange
 from ..domain.findings import FindingKind
 from ..domain.notify import notifier_findings
 from ..domain.observe import last_seen_presets, observe
-from ..domain.policy import confirm, fold, masked, withheld
+from ..domain.policy import confirm, fold, withheld
 from ..domain.presence import observed_presence
 from ..domain.readings import DeviceListing, ServiceStatus
 from ..domain.repair_choice import choose_repair, judged_in_order, refusal_of
@@ -472,7 +472,12 @@ def _links(watch: LinkWatch | None, site: SiteReading, known: WatchState, this: 
     if watch is None or this.config.link is None:
         return this.links
     watch.tell_deaf(this.config.routing.deaf_to_links())
-    return watch.read(_speaker_names(site, known.baselines), policy=this.config.link, now=this.now)
+    view = watch.read(_speaker_names(site, known.baselines), policy=this.config.link, now=this.now)
+    if site.service.status is not ServiceStatus.UP:
+        # Without the device list nobody can say which speaker was retired.
+        return view
+    answered = {reading.resolved().device.device_id for reading in site.speakers}
+    return view.of(_expected(site, known) | answered)
 
 
 def _clock_repair_run(
@@ -900,15 +905,16 @@ def _judge(repaired: _Repaired, findings: tuple[Finding, ...], this: _Pass) -> _
     last_seen = last_seen_presets(watch.last_seen, site)
     observed = observe(site, expected=expected, last_seen=last_seen, stations_probed=this.probe_stations)
     link, wired = this.config.link, _wired(site)
-    good = frozenset[str]() if link is None else this.links.good(link)
-    observed = dataclasses.replace(observed, good_links=good | wired)
+    if link is not None:
+        observed = dataclasses.replace(
+            observed, good_links=this.links.good(link) | wired, bad_links=this.links.bad(link)
+        )
     names = _speaker_names(site, watch.baselines)
     keys = judged_links(watch.keys, this.links, names, policy=link, wired=wired)
     step = confirm if this.kind is PassKind.RECHECK else fold
     folded = step(keys, findings, observed, now=this.now, policy=this.config.policy)
     # A repair that may have written holds its account's alert until a regular pass can judge it.
     folded = withheld(folded, prior.account_repairs.held_keys(), prior=watch.keys)
-    folded = masked(folded, findings, prior=watch.keys, seen=this.links.seen, policy=this.config.policy)
     baselines = promote(watch.baselines, site, findings, now=this.now)
     service_version, version_change = _version(prior, site, now=this.now)
     state = dataclasses.replace(

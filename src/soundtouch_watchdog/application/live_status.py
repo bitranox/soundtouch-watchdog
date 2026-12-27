@@ -395,7 +395,9 @@ def _standing(kind: FindingKind, held: KeyState, unrouted: frozenset[FindingKind
         return Standing.NOT_SENT
     if held.due_at is not None:
         return Standing.OWED
-    return Standing.WATCHED if held.confirm_at is None else Standing.CONFIRMING
+    # A fault found again once its hold was over, and still not due, is put off by something else.
+    waits = held.confirm_at is not None and held.confirm_at > held.last_seen_at
+    return Standing.CONFIRMING if waits else Standing.WATCHED
 
 
 def _service(site: SiteReading, state: StoredState) -> LiveService:

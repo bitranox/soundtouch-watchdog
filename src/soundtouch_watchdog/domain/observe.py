@@ -97,6 +97,8 @@ class Observed:
             (``SITE_SUBJECT``) is known. A pass with nothing expected knows nothing about it.
         good_links: The speakers whose Wi-Fi link is certainly not bad, from the stored samples or
             because the speaker was read as wired: a ``wifi-link`` key of any other speaker is held.
+        bad_links: The speakers whose Wi-Fi link this pass found bad. Only these can hold their
+            ``unreachable`` alert back.
     """
 
     speakers: Mapping[str, frozenset[FindingKind]]
@@ -107,6 +109,7 @@ class Observed:
     pinned: frozenset[str] | None
     all_speakers_read: bool
     good_links: frozenset[str] = frozenset()
+    bad_links: frozenset[str] = frozenset()
 
     def covers(self, key: AlertKey) -> bool:
         """Whether the ABSENCE of a finding for ``key`` in this pass clears it.

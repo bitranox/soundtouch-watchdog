@@ -785,10 +785,14 @@ class WatchdogDb:
         """Read which speakers the set marks Wi-Fi, a row that does not parse included.
 
         Raises:
-            WifiStoreError: The read was refused.
+            WifiStoreError: The read was refused, or an id is no text.
         """
         with _translated():
-            return frozenset(row[0] for row in self._connection.execute(_SELECT_WIFI_IDS))
+            ids: list[object] = [row[0] for row in self._connection.execute(_SELECT_WIFI_IDS)]
+        texts = frozenset(each for each in ids if isinstance(each, str))
+        if len(texts) != len(ids):
+            raise WifiStoreError("a stored speaker holds no valid device_id", fault=StoreFault.DAMAGED)
+        return texts
 
     def record_wifi_set(self, entries: Sequence[WifiSetEntry], *, read_at: int) -> None:
         """Write a site pass's view of the set in one transaction.

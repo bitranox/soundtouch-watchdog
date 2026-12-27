@@ -48,8 +48,10 @@ registry_unreadable = 3
 # pass, which must not alert. A stored fact's 1 does not fit a list that refills on its own.
 no_speakers = 3
 # wifi_link counts lost MINUTES of the last hour, not passes, 1..59: more than this many, and the
-# speaker's Wi-Fi link is reported. Judged only while [watchdog.wifi] enabled is on. While that alert
-# stands, the same speaker's unreachable alert is held back: one fault, one alert.
+# speaker's Wi-Fi link is reported. Judged only while [watchdog.wifi] enabled is on. One lost
+# sample alone is never enough, so with one sample an hour (sample_interval_s = 3600) it never alerts.
+# While that alert stands and the link is still bad, the same speaker's unreachable alert is held
+# back: one fault, one alert.
 wifi_link = 20
 
 [watchdog.alerts]
