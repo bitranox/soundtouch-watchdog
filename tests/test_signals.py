@@ -30,6 +30,28 @@ def test_a_stop_from_another_thread_wakes_a_long_wait_at_once() -> None:
         assert time.monotonic() - started < AT_ONCE_S
 
 
+def test_one_stop_wakes_everyone_who_waits_for_it() -> None:
+    # serve's loop and the Wi-Fi sampler's thread wait on the same signal: whichever woke first must
+    # not take the wake-up from the other, or serve sleeps on until its next pass is due.
+    for _ in range(200):
+        with SignalStop() as stop:
+            ready = threading.Barrier(3)
+
+            def wait(stop: SignalStop = stop, ready: threading.Barrier = ready) -> None:
+                ready.wait()
+                stop.wait(600)
+
+            waiters = [threading.Thread(target=wait, daemon=True) for _ in range(2)]
+            for waiter in waiters:
+                waiter.start()
+            ready.wait()
+            time.sleep(0.002)
+            stop.set()
+            for waiter in waiters:
+                waiter.join(JOIN_S)
+            assert [waiter.is_alive() for waiter in waiters] == [False, False]
+
+
 def test_a_wait_nobody_stops_ends_at_its_timeout_unset() -> None:
     with SignalStop() as stop:
         assert stop.wait(0.05) is False

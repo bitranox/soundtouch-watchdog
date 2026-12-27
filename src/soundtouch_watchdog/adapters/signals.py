@@ -5,7 +5,7 @@ A Python signal handler runs in the main thread between two bytecodes of whateve
 very moment (inside ``Event.wait``), so setting an event from a handler can deadlock the process
 that was asked to stop. :class:`SignalStop` needs no lock: the handler sets a flag and writes one
 byte to a socket pair, and the loop's wait is a ``select`` on the other end, which that byte wakes
-at once.
+at once. The byte stays there, so it wakes every thread that waits.
 """
 
 from __future__ import annotations
@@ -39,8 +39,7 @@ class SignalStop:
         """Open the socket pair; unset."""
         self._stopped = False
         self._reader, self._writer = socket.socketpair()
-        # A timeout of 0 is non-blocking: the handler's send and the drain never wait.
-        self._reader.settimeout(0.0)
+        # A timeout of 0 is non-blocking: the handler's send never waits.
         self._writer.settimeout(0.0)
 
     def __enter__(self) -> SignalStop:
@@ -73,15 +72,10 @@ class SignalStop:
             left = None if deadline is None else deadline - time.monotonic()
             if left is not None and left <= 0:
                 break
-            ready, _, _ = select.select([self._reader], [], [], left)
-            if ready:
-                self._drain()
+            # Nobody reads the byte: several threads wait on one signal, and the first to wake would
+            # take the wake-up from the others. It cannot spin, for ``set`` raises the flag first.
+            select.select([self._reader], [], [], left)
         return self._stopped
-
-    def _drain(self) -> None:
-        with contextlib.suppress(BlockingIOError):
-            while self._reader.recv(64):
-                pass
 
 
 @contextmanager
