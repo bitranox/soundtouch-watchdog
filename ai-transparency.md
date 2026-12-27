@@ -23,6 +23,7 @@ call.
   the owner switches it on. The design was settled with the human section by section,
   and where a later choice came up, the options went to the human and the human picked.
 - The human reviewed and corrected the work at each step; what ships is what they signed off on.
+  One exception: the message texts in four languages, named in the next section.
 - Every commit went out under the human's name and authority, with no AI co-author line. The
   human is responsible for what is published.
 
@@ -34,6 +35,9 @@ the human to choose from; reviewing the work in separate passes and fixing what 
 found; and checking the prose against the code so the docs describe what the code does now.
 None of the decisions, and none of the accountability, were the AI's. The human directed and
 approved every action and owns the result.
+
+The Spanish, French, Italian and Russian texts of the emails and ntfy messages were written by
+the AI, and no person has checked them yet. Corrections are welcome as an issue or a pull request.
 
 ## What's been checked
 
