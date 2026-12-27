@@ -524,6 +524,10 @@ speaker = { one = "колонка", few = "колонки", many = "колоно
 "channel" = "Канал"
 "+{more:n} more" = "ещё {more}"
 "+{more:n} more events" = "ещё событий: {more}"
+
+# What an ntfy message that was too long ends with.
+"{lines:n} more line(s) not shown (ntfy size limit)" = "не показано строк: {lines} (ограничение размера в ntfy)"
+"cut to fit (ntfy size limit)" = "сообщение сокращено (ограничение размера в ntfy)"
 "link {before} -> {after}" = "связь {before}, затем {after}"
 "answered while on no Wi-Fi, {minutes:n} minutes in all" = "отвечала, но была вне Wi-Fi, всего {minutes} мин"
 "dropout, {lost:n} of {minutes:n} minutes lost" = "обрыв, потеряно {lost} из {minutes} мин"

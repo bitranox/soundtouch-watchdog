@@ -524,6 +524,10 @@ speaker = { one = "enceinte", other = "enceintes" }
 "channel" = "canal"
 "+{more:n} more" = "+{more} de plus"
 "+{more:n} more events" = "autres incidents : {more}"
+
+# What an ntfy message that was too long ends with.
+"{lines:n} more line(s) not shown (ntfy size limit)" = "lignes non affichées : {lines} (limite de taille de ntfy)"
+"cut to fit (ntfy size limit)" = "message raccourci (limite de taille de ntfy)"
 "link {before} -> {after}" = "liaison {before}, puis {after}"
 "answered while on no Wi-Fi, {minutes:n} minutes in all" = "a répondu sans être sur le Wi-Fi, {minutes} minutes en tout"
 "dropout, {lost:n} of {minutes:n} minutes lost" = "coupure, {lost} minutes perdues sur {minutes}"

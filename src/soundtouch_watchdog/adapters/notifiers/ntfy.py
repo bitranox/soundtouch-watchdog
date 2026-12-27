@@ -33,6 +33,7 @@ import httpx2
 import pydantic_core
 
 from soundtouch_watchdog.domain.notify import SendOutcome
+from soundtouch_watchdog.domain.spoken import ENGLISH
 from soundtouch_watchdog.domain.text import clip_bytes, exception_text, strip_control_characters
 
 from ..deadline_transport import DeadlineTransport, bounded_by
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from soundtouch_watchdog.domain.digest import Message
+    from soundtouch_watchdog.domain.spoken import Words
 
     from ..config.watchdog import NtfySettings
 
@@ -144,7 +146,8 @@ def _payload(message: Message, settings: NtfySettings) -> bytes:
     }
     # What the request leaves for the message once escaped: everything else is already in it.
     escaped_room = _MAX_REQUEST_BYTES - len(pydantic_core.to_json(document, inf_nan_mode="null"))
-    document["message"] = _bounded_message(lines, room=_Room(raw=_MAX_MESSAGE_BYTES, escaped=escaped_room))
+    words = ENGLISH if message.document is None else message.document.words
+    document["message"] = _bounded_message(lines, words=words, room=_Room(raw=_MAX_MESSAGE_BYTES, escaped=escaped_room))
     return pydantic_core.to_json(document, inf_nan_mode="null")
 
 
@@ -169,28 +172,29 @@ def _escaped_len(text: str) -> int:
 _INLINE = _Room(raw=_MAX_MESSAGE_BYTES, escaped=_MAX_REQUEST_BYTES)
 
 
-def _bounded_message(lines: list[str], *, room: _Room = _INLINE) -> str:
+def _bounded_message(lines: list[str], *, words: Words, room: _Room = _INLINE) -> str:
     """The lines as one message within ``room``, cut after a whole line when too long.
 
     Examples:
-        >>> _bounded_message(["one", "two"])
+        >>> _bounded_message(["one", "two"], words=ENGLISH)
         'one\\ntwo'
-        >>> lines = _bounded_message(["x" * 100] * 100).split("\\n")
+        >>> lines = _bounded_message(["x" * 100] * 100, words=ENGLISH).split("\\n")
         >>> len(lines), lines[-1]
         (38, '... 63 more line(s) not shown (ntfy size limit)')
-        >>> quoted = _bounded_message(['"' * 100] * 100, room=_Room(raw=3840, escaped=3840))
+        >>> small = _Room(raw=3840, escaped=3840)
+        >>> quoted = _bounded_message(['"' * 100] * 100, words=ENGLISH, room=small)
         >>> len(quoted.split("\\n")), len(pydantic_core.to_json(quoted)) - 2 <= 3840
         (19, True)
     """
     whole = "\n".join(lines)
     if room.holds(whole):
         return whole
-    # Room for the longest note this message can need, and the line break before it.
-    left = room.less("\n" + _cut_note(len(lines)))
+    # Room for the longer of the notes this message can need, and the line break before it.
+    left = min(room.less(f"\n{_cut_note(missing, words)}") for missing in (0, len(lines)))
     kept = _whole_lines_within(lines, left)
     if not kept:
         kept = [_cut_to_fit(lines[0], left)]
-    return "\n".join([*kept, _cut_note(len(lines) - len(kept))])
+    return "\n".join([*kept, _cut_note(len(lines) - len(kept), words)])
 
 
 def _whole_lines_within(lines: list[str], room: _Room) -> list[str]:
@@ -217,10 +221,10 @@ def _cut_to_fit(text: str, room: _Room) -> str:
     return text[:end] + _CUT
 
 
-def _cut_note(missing: int) -> str:
+def _cut_note(missing: int, words: Words) -> str:
     if missing:
-        return f"{_CUT} {missing} more line(s) not shown (ntfy size limit)"
-    return f"{_CUT} cut to fit (ntfy size limit)"
+        return f"{_CUT} {words.say('{lines} more line(s) not shown (ntfy size limit)', lines=missing)}"
+    return f"{_CUT} {words.say('cut to fit (ntfy size limit)')}"
 
 
 def _headers(settings: NtfySettings) -> dict[str, str]:

@@ -7,6 +7,7 @@ text: nothing the server said, and neither the token nor the topic.
 
 from __future__ import annotations
 
+import re
 import socket
 import time
 from datetime import UTC
@@ -22,12 +23,15 @@ from werkzeug import Request, Response
 
 from soundtouch_watchdog.adapters.config.watchdog import NtfySettings
 from soundtouch_watchdog.adapters.email import EmailConfig
+from soundtouch_watchdog.adapters.languages import words_of
 from soundtouch_watchdog.adapters.notifiers import EmailNotifier, NtfyNotifier
 from soundtouch_watchdog.application.delivery import deliver
 from soundtouch_watchdog.domain.clock_repair import ClockRepairRecord, ClockRepairResult
 from soundtouch_watchdog.domain.clock_report import owed_reports, with_clock_reports
 from soundtouch_watchdog.domain.digest import Message
+from soundtouch_watchdog.domain.mail_document import Document, Summary
 from soundtouch_watchdog.domain.notify import SendOutcome
+from soundtouch_watchdog.domain.spoken import Language
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -204,6 +208,36 @@ def test_an_overlong_fix_of_a_clock_repair_leaves_room_for_the_lines_after_it(
     [fix_line] = [line for line in shown if line.startswith("    Fix: ")]
     assert fix_line.endswith(f"{letter}...")
     assert shown[-1] == "    Next attempt: on the next pass"
+
+
+@pytest.mark.parametrize("language", list(Language))
+@pytest.mark.parametrize("filling", ["x", "\u20ac", '"'], ids=["ascii", "3-bytes", "escaped"])
+def test_a_cut_message_says_so_in_its_language_and_still_fits(
+    httpserver: HTTPServer, language: Language, filling: str
+) -> None:
+    words = words_of(language).for_one_message()
+    document = Document(title="[home] alerts", summary=Summary(site="home"), blocks=(), words=words)
+    httpserver.expect_request("/", method="POST").respond_with_json({"id": "x1"})
+    notifier = NtfyNotifier(_settings(httpserver))
+    told = {
+        "lines": "\n".join([filling * 100] * 200),
+        "one line": filling * 9000,
+        # One byte more or less at the edge of the room: the note's own length decides.
+        **{f"edge {size}": f"{'x' * size}\nlast" for size in range(3700, 3850, 3)},
+    }
+    for body in told.values():
+        assert notifier.send(Message(subject=document.title, body=body, urgent=True, document=document)).ok
+    ends: set[str] = set()
+    for request, _ in httpserver.log:
+        published = pydantic_core.from_json(request.get_data())
+        message = _text(published, "message")
+        assert len(request.get_data()) <= NTFY_REQUEST_LIMIT
+        assert len(message.encode()) + 256 <= NTFY_LIMIT
+        ends.add(re.sub("[0-9]+", "N", message.rpartition("\n")[2]))
+    ends = {end for end in ends if end.startswith("... ")}
+    texts = ("{lines} more line(s) not shown (ntfy size limit)", "cut to fit (ntfy size limit)")
+    assert ends == {f"... {words.say(text, lines='N')}" for text in texts}
+    assert words.unsaid == frozenset()
 
 
 def test_multi_byte_characters_at_the_cut_are_counted_in_bytes_and_never_split(httpserver: HTTPServer) -> None:
