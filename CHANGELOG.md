@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-27
+
 ### Added
 - **A speaker whose Wi-Fi keeps dropping is alerted as `wifi-link`**, with how many of the last hour's checks
   failed and the access point it was on. It needs Wi-Fi sampling (`[watchdog.wifi] enabled`, off by
