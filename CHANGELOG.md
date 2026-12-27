@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-27
+
 ### Fixed
 - **Stopping `serve` no longer waits for the next check when Wi-Fi sampling is on.** The part that measures the
   Wi-Fi could take the stop signal from the main loop, so a stop, a restart or an update sometimes hung for
