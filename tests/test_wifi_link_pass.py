@@ -71,6 +71,7 @@ class _World:
         self.hours: dict[str, list[Reading]] = {}
         self.samples = StoredSamples(self.hours)
         self.watch = LinkWatch(self.samples)
+        self.notifiers: tuple[str, ...] = ("email",)
 
     def hour(self, now: int, *, lost_minutes: int, device: str = ONE) -> None:
         """The hour before ``now`` with its latest minutes lost."""
@@ -80,7 +81,7 @@ class _World:
     def run(self, now: int, *, kind: PassKind = PassKind.SITE) -> PassOutcome:
         store = state_store_opener(clock=FixedClock(now))(self.settings, create=True)
         opener = site_opener(transport=self.site.transport(), clock=FixedClock(now))
-        config = pass_config(self.settings, notifiers=("email",))
+        config = pass_config(self.settings, notifiers=self.notifiers)
         with opener(self.settings) as access:
             outcome = run_pass(access, store, kind=kind, config=config, ports=PassPorts(links=self.watch))
         folded = outcome.folded
@@ -152,6 +153,15 @@ def test_samples_that_cannot_be_read_hold_a_link_alert_as_it_was(world: _World) 
     assert blind.folded.keys[LINK].alerted
 
 
+def test_a_dropping_link_keeps_no_speaker_from_renewing_what_it_should_hold(world: _World) -> None:
+    world.hour(NOW + STEP, lost_minutes=30)
+    world.run(NOW + STEP)
+    store = state_store_opener(clock=FixedClock(NOW))(world.settings, create=True)
+    with store.lock():
+        baselines = store.load().watch.baselines
+    assert baselines[ONE].taken_at == NOW + STEP
+
+
 def test_a_speaker_put_on_a_cable_is_fine_again(world: _World) -> None:
     world.hour(NOW + STEP, lost_minutes=30)
     world.run(NOW + STEP)
@@ -161,6 +171,8 @@ def test_a_speaker_put_on_a_cable_is_fine_again(world: _World) -> None:
 
 
 def test_a_notifier_that_gets_no_link_alert_is_told_of_unreachable_at_once(world: _World) -> None:
+    # The other notifier takes the link alert, so without the check that one would hold this one back.
+    world.notifiers = ("email", "ntfy")
     world.settings = world.settings.model_copy(
         update={"messages": every_message({"email": {"muted_kinds": ["wifi-link"]}})}
     )
@@ -169,7 +181,7 @@ def test_a_notifier_that_gets_no_link_alert_is_told_of_unreachable_at_once(world
     for n in (1, 2):
         world.hour(NOW + n * STEP, lost_minutes=30)
         alerts += world.run(NOW + n * STEP).folded.alerts
-    assert DOWN in alerts
+    assert alerts == [LINK, DOWN]
 
 
 def test_with_sampling_off_the_stored_samples_are_not_looked_at(world: _World) -> None:

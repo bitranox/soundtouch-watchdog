@@ -108,6 +108,11 @@ def test_the_newest_radio_a_sample_named_is_the_one_shown() -> None:
     assert _window([lost(NOON)]).detail == "1 of 1 Wi-Fi checks failed in the last hour"
 
 
+@pytest.mark.parametrize("ts", [NOON - 3660, NOON - 53, NOON + 60], ids=["too old", "off the grid", "to come"])
+def test_a_radio_named_outside_the_judged_minutes_is_not_shown(ts: int) -> None:
+    assert _window([reading(ts), lost(NOON)]).link is None
+
+
 @pytest.mark.parametrize(
     "changed",
     [
