@@ -1,6 +1,6 @@
 ---
 name: soundtouch-watchdog
-description: Use when Bose SoundTouch speakers already run on a self-hosted AfterTouch service and need watching - installing or configuring soundtouch-watchdog (systemd install-service or Docker Compose), email or ntfy alerts and a dead-man heartbeat, reading an alert such as short, account-short, disagrees, wedged, unreachable, fell-off, clock-reset or station-dead, accepting a deliberate preset change, switching on the preset, wedge or clock repair, a speaker listed under "repair held", repair latched off, a status page or other program that needs the speakers' state, or a watchdog command that exits 75 or 78.
+description: Use when Bose SoundTouch speakers already run on a self-hosted AfterTouch service and need watching - installing or configuring soundtouch-watchdog (systemd install-service or Docker Compose), email or ntfy alerts and a dead-man heartbeat, reading an alert such as short, account-short, disagrees, wedged, unreachable, wifi-link, fell-off, clock-reset or station-dead, the daily Wi-Fi report (signal, dropouts, `wifi report`), accepting a deliberate preset change, switching on the preset, wedge or clock repair, a speaker listed under "repair held", repair latched off, a status page or other program that needs the speakers' state, or a watchdog command that exits 75 or 78.
 ---
 
 # Watching de-clouded SoundTouch speakers with soundtouch-watchdog
@@ -68,8 +68,10 @@ Windows"). Offer it only when there is no Linux host, and with the heartbeat set
 | Linux without systemd, a NAS, a Docker host         | B: the Docker Compose example, `docs/examples/compose.yaml` |
 | Windows or macOS (for example AfterTouch in Docker) | A on a small Linux box, or B on a Linux Docker host         |
 
-Route B needs Docker Compose v2.23.1 or newer. The clock repair is supported on route A only:
-the container has no ssh client and no `ip`.
+Route B needs Docker Compose v2.23.1 or newer. Use route A for the clock repair and for Wi-Fi
+sampling (`[watchdog.wifi] enabled`): both run ssh, and the container has no ssh client, so
+`self-check` reports `ssh-missing` and every Wi-Fi check fails. The clock repair also needs `ip`,
+which the container lacks too.
 
 **Route A (systemd), in order.** The full walk-through is INSTALL.md, "Route A".
 
@@ -502,14 +504,14 @@ repair_budget_s = 160
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                                                                                                                      |
-|------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 0    | done, or nothing wrong: no findings (`check`), nothing to repair (`repair`), every notifier took it (`test-alert`)                                                                                                           |
-| 1    | it ran and the answer is no: findings (`check`), problems listed (`self-check`, `install-service`), a delivery failed (`test-alert`), not repaired (`repair`), latched again (`repair-reset`), not held (`release-speaker`)  |
-| 2    | could not tell: no speaker list, a corrupt or locked state file, or the command itself failed; also a mistyped option                                                                                                        |
-| 70   | a pass ran past its deadline; the service manager restarts `serve`                                                                                                                                                           |
-| 75   | try again later: the name in `repair.speaker_service_url` did not resolve now, or `serve` sent a start message no notifier took                                                                                              |
-| 78   | configuration, or run as the wrong user: no notifier, an unknown key, a state or lock file another user owns (a `serve` once run as root), a preset repair that a changed setting pauses (`repair`). Read the line it prints |
+| Code | Meaning                                                                                                                                                                                                                                                                      |
+|------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 0    | done, or nothing wrong: no findings (`check`), nothing to repair (`repair`), every notifier took it (`test-alert`)                                                                                                                                                           |
+| 1    | it ran and the answer is no: findings (`check`), problems listed (`self-check`, `install-service`), a delivery failed (`test-alert`), not repaired (`repair`), latched again (`repair-reset`), not held (`release-speaker`), no sample in the days asked for (`wifi report`) |
+| 2    | could not tell: no speaker list, a corrupt or locked state file, no sample database yet (`wifi report`), or the command itself failed; also a mistyped or refused option, such as `wifi report --days` above 365                                                             |
+| 70   | a pass ran past its deadline; the service manager restarts `serve`                                                                                                                                                                                                           |
+| 75   | try again later: the name in `repair.speaker_service_url` did not resolve now, or `serve` sent a start message no notifier took                                                                                                                                              |
+| 78   | configuration, or run as the wrong user: no notifier, an unknown key, a state or lock file another user owns (a `serve` once run as root), a preset repair that a changed setting pauses (`repair`). Read the line it prints                                                 |
 
 ## Common mistakes
 

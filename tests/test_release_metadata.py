@@ -636,6 +636,20 @@ def test_plugin_manifest_carries_the_package_version() -> None:
 
 
 @pytest.mark.os_agnostic
+def test_readme_codecov_badge_and_its_link_name_the_main_branch() -> None:
+    """Without a branch Codecov shows the one it holds as the default, which need not be the repository's."""
+    names = _published_names()
+    repository = f"{names.owner}/{names.repo_slug}"
+    badges = re.findall(r"\[!\[codecov\]\(([^)]+)\)\]\(([^)]+)\)", _read_text(_ROOT / "README.md"))
+    assert badges == [
+        (
+            f"https://codecov.io/gh/{repository}/branch/main/graph/badge.svg",
+            f"https://app.codecov.io/gh/{repository}/tree/main",
+        )
+    ]
+
+
+@pytest.mark.os_agnostic
 def test_marketplace_lists_this_repo_as_its_one_plugin() -> None:
     names = _published_names()
     marketplace = _Marketplace.model_validate_json(_read_text(_PLUGIN_DIR / "marketplace.json"))

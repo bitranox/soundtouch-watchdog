@@ -457,7 +457,11 @@ def _footer(document: Document, footer: MailFooter) -> str:
     if document.parts:
         keys = ", ".join(part.value for part in MessagePart if part in document.parts)
         stop = "To stop these parts reaching {notifier}, set them to never in {table}: {keys}."
-        switches = say(stop, notifier=footer.notifier, table=table, keys=keys)
+        # A level changed without a file wins, so the advice to edit the file alone could do nothing.
+        changed = say(
+            "`soundtouch-watchdog settings list` shows levels changed without a file; they win over the file."
+        )
+        switches = f"{say(stop, notifier=footer.notifier, table=table, keys=keys)} {changed}"
     elif any(isinstance(block, HeldNote) for block in document.blocks):
         # A held-back note alone: no switch governs it, the limit it reports does.
         switches = say(

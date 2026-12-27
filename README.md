@@ -8,7 +8,7 @@
 [![PyPI](https://img.shields.io/pypi/v/soundtouch-watchdog.svg)](https://pypi.org/project/soundtouch-watchdog/)
 [![PyPI - Downloads](https://img.shields.io/pypi/dm/soundtouch-watchdog.svg)](https://pypi.org/project/soundtouch-watchdog/)
 [![Code Style: Ruff](https://img.shields.io/badge/Code%20Style-Ruff-46A3FF?logo=ruff&labelColor=000)](https://docs.astral.sh/ruff/)
-[![codecov](https://codecov.io/gh/bitranox/soundtouch-watchdog/graph/badge.svg?token=UFBaUDIgRk)](https://codecov.io/gh/bitranox/soundtouch-watchdog)
+[![codecov](https://codecov.io/gh/bitranox/soundtouch-watchdog/branch/main/graph/badge.svg)](https://app.codecov.io/gh/bitranox/soundtouch-watchdog/tree/main)
 [![Maintainability](https://qlty.sh/badges/041ba2c1-37d6-40bb-85a0-ec5a8a0aca0c/maintainability.svg)](https://qlty.sh/gh/bitranox/projects/soundtouch-watchdog)
 [![security: bandit](https://img.shields.io/badge/security-bandit-yellow.svg)](https://github.com/PyCQA/bandit)
 

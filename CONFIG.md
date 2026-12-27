@@ -1788,15 +1788,21 @@ up with `wifi report --json` and name it by hand:
 "00:00:5e:00:53:1e" = "hall"
 ```
 
+A container on Docker's own network, as in the Compose example, is not in the speakers' network and
+finds no names there: name the access points by hand.
+
 `soundtouch-watchdog wifi report` prints the plain text at any time, run as the user `serve` runs
 as: the last `report_days` days, `--days N` days, or everything from `--since 2026-12-01` or
-`--since 2026-12-01T14:00` on, always up to today's midnight. `--json` prints every hour and the
-first events of each day; a key ending in `_samples` counts samples, and `minutes` is a time. An
-hour's `state` is `ok`, `changed`, or the word its time goes by in `minutes`, such as `not_reachable`.
+`--since 2026-12-01T14:00` on, always up to today's midnight. `--days` takes 1 to 365, and `--since`
+a day before today, at most 365 days back; give one of the two, not both. `--json` prints every hour
+and the first events of each day; a key ending in `_samples` counts samples, and `minutes` is a time.
+An hour's `state` is `ok`, `changed`, or the word its time goes by in `minutes`, such as `not_reachable`.
 `sample_interval_s` is today's setting, and `sample_intervals_s` of a day names those it was sampled
 at. A link with `others` true stands for all the radios a speaker used past the twelfth and names
 neither address nor channel. It exits 0 when there are samples in these days, 1 when there are none, 2
-when it could not tell (no database yet, or one it cannot read), 78 for a configuration to fix.
+when it could not tell (no database yet, or one it cannot read) or refused `--days` or `--since`, 75
+when the name in `repair.speaker_service_url` did not resolve now (try again later), and 78 for a
+configuration to fix, no state file or one of another user included.
 
 ---
 

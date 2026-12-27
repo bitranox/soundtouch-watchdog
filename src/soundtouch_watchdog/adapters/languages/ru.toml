@@ -164,6 +164,7 @@ speaker = { one = "колонка", few = "колонки", many = "колоно
 "Next repair of this account: {when:s}" = "Следующая починка этого аккаунта: {when}"
 "Preset repair: {what:s}" = "Починка кнопок: {what}"
 "To stop these parts reaching {notifier}, set them to never in {table}: {keys}." = "Чтобы эти части не приходили через {notifier}, поставь им never в {table}: {keys}."
+"`soundtouch-watchdog settings list` shows levels changed without a file; they win over the file." = "`soundtouch-watchdog settings list` покажет уровни, изменённые без файла: они важнее файла."
 "This note is sent whatever {table} switches off; [watchdog.alerts] min_interval_s sets the limit it reports, 0 sends every message at once." = "Это сообщение приходит всегда, что бы ни было отключено в {table}. Указанный в нём лимит задаёт [watchdog.alerts] min_interval_s; при 0 каждое сообщение уходит сразу."
 "A test message: it is sent whatever {table} switches off." = "Тестовое сообщение: оно приходит всегда, что бы ни было отключено в {table}."
 "soundtouch-watchdog {version} on {host}." = "soundtouch-watchdog {version} на {host}."

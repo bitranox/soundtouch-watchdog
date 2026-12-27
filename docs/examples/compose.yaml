@@ -33,9 +33,11 @@
 # The ssh clock repair ([watchdog.repair] kinds listing "clock-reset" with dry_run = false, see
 # CONFIG.md, "Repair: the speaker clock") is supported on the systemd route in this release, not
 # on this image: it has no ssh client and no `ip`, and its bare UID 10001 has no passwd entry,
-# without which ssh refuses to run. `self-check` reports `ssh-missing` (exit 1) for a live clock
-# repair here. To run it under Compose anyway, build a derived image and name it in `image:`
-# below. A recipe (a Dockerfile in the deployment directory; this project ships no image):
+# without which ssh refuses to run. Wi-Fi sampling ([watchdog.wifi] enabled = true, see CONFIG.md,
+# "Wi-Fi sampling") runs ssh too, so every check of it fails here. `self-check` reports
+# `ssh-missing` (exit 1) for a live clock repair and for Wi-Fi sampling. To run either under
+# Compose anyway, build a derived image and name it in `image:` below. A recipe (a Dockerfile in
+# the deployment directory; this project ships no image):
 #
 #   FROM ghcr.io/astral-sh/uv:0.13.15-python3.15-trixie-slim@sha256:13f26d88c3acd9b155db42e52d4d6e5620d94f5f6617dee5461dfdf550fb4df6
 #   RUN apt-get update \
@@ -46,9 +48,9 @@
 #         --home-dir /var/lib/soundtouch-watchdog --shell /usr/sbin/nologin soundtouch-watchdog
 #
 # then `docker build -t soundtouch-watchdog-ssh:local .` and `image: soundtouch-watchdog-ssh:local`.
-# openssh-client is the ssh the repair runs, iproute2 the `ip` it asks for this host's default
-# gateway (a time source); the home is the state volume, which that UID already owns. A local
-# tag has no digest: rebuild it whenever the FROM line's tag and digest are raised.
+# openssh-client is the ssh both run, iproute2 the `ip` the clock repair asks for this host's
+# default gateway (a time source); the home is the state volume, which that UID already owns. A
+# local tag has no digest: rebuild it whenever the FROM line's tag and digest are raised.
 
 services:
   soundtouch-watchdog:
