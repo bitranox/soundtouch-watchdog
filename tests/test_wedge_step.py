@@ -128,6 +128,25 @@ def test_a_wedge_that_may_not_be_pressed_is_refused(
     assert [(r.reason, r.subject) for r in choice.refused] == [(reason, TARGET.device_id)]
 
 
+def test_a_stuck_speaker_is_planned_without_its_alert_confirmed_and_no_other_is() -> None:
+    inputs = replace(_inputs(TARGET, PEER, confirmed=False), stuck=frozenset({PEER.device_id}))
+    choice = choose_press(inputs, policy=LIVE, alerts=ALERTS)
+    assert choice.plan is not None
+    assert choice.plan.device == PEER
+    assert [(r.reason, r.subject) for r in choice.refused] == [(RefusalReason.NOT_CONFIRMED, TARGET.device_id)]
+
+
+def test_the_alert_cooldown_holds_a_stuck_speaker_back_too() -> None:
+    inputs = replace(_inputs(TARGET), stuck=frozenset({TARGET.device_id}))
+    alerted = {
+        key: replace(state, streak=0, confirm_at=None, last_alert_at=NOW - 599)
+        for key, state in inputs.watch.keys.items()
+    }
+    choice = choose_press(replace(inputs, watch=replace(inputs.watch, keys=alerted)), policy=LIVE, alerts=ALERTS)
+    assert choice.plan is None
+    assert [r.reason for r in choice.refused] == [RefusalReason.IN_COOLDOWN]
+
+
 def test_one_speaker_is_pressed_per_pass_in_subject_order() -> None:
     choice = choose_press(_inputs(PEER, TARGET), policy=LIVE, alerts=ALERTS)
     assert choice.plan is not None

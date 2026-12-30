@@ -74,7 +74,7 @@ class Rig:
     def store(self) -> StateStore:
         return state_store_opener(clock=FixedClock(NOW))(self.settings, create=True)
 
-    def run(self, *, at: int, kind: PassKind = PassKind.SITE) -> PassOutcome:
+    def run(self, *, at: int, kind: PassKind = PassKind.SITE, stuck: bool = False) -> PassOutcome:
         opener = site_opener(transport=self.site.transport(), clock=FixedClock(at))
         presser = HttpKeyPresser(timeout_s=8.0, budget_s=30.0, transport=self.site.transport())
         ports = WedgePorts(presser=presser, wait=self.waited.append, monotonic=ManualMonotonic())
@@ -82,7 +82,9 @@ class Rig:
         words = latch_words({*self.settings.repair.kinds, FindingKind.WEDGED})
         config = replace(pass_config(self.settings, notifiers=("email",)), wedge_repair=self.policy, latch_words=words)
         with opener(self.settings) as access:
-            return run_pass(access, self.store(), kind=kind, config=config, ports=PassPorts(wedge_repair=ports))
+            found = frozenset({TARGET.device_id}) if stuck else frozenset[str]()
+            chosen = PassPorts(wedge_repair=ports, stuck=found)
+            return run_pass(access, self.store(), kind=kind, config=config, ports=chosen)
 
     def repairs(self) -> AccountRepairs:
         store = self.store()
@@ -140,6 +142,40 @@ def test_a_confirmed_wedge_is_pressed_once_and_judged_by_a_later_pass(tmp_path: 
     assert message is not None
     assert f"{TARGET.name} ({TARGET.device_id}): POWER press at " in message.body
     assert judged.routed["email"].wedge_repairs == (judged.wedge_reports[0].key,)
+
+
+def test_a_speaker_the_looks_found_stuck_is_pressed_before_its_alert_is_confirmed(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    assert rig.run(at=NOW).wedge_tried == {}
+    outcome = rig.run(at=NOW + 180, kind=PassKind.RECHECK, stuck=True)
+    assert rig.site.keys == PRESS
+    assert outcome.wedge_tried == {TARGET.device_id: _wedge(rig)}
+    assert _wedge(rig).after is AfterPress.STANDBY
+    # A later regular pass judges it, and the owner hears of the repair but never of an alert.
+    judged = rig.run(at=NOW + STEP_S)
+    assert _wedge(rig).result is WedgeResult.HELD
+    assert KEY not in judged.folded.alerts
+
+
+def test_a_stuck_speaker_that_a_read_before_the_key_finds_free_is_not_pressed(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.run(at=NOW)
+    # The pass itself still reads it wedged; the step's own first read no longer does.
+    speaker = rig.site.speakers[TARGET.ip]
+    speaker.now_playing_next = [(200, SETUP)]
+    speaker.now_playing = STANDBY
+    rig.run(at=NOW + 180, kind=PassKind.RECHECK, stuck=True)
+    assert _wedge(rig).result is WedgeResult.CLEARED
+    assert rig.site.keys == []
+
+
+def test_a_stuck_speaker_inside_its_window_is_not_pressed_again(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.run(at=NOW)
+    rig.run(at=NOW + 180, kind=PassKind.RECHECK, stuck=True)
+    rig.site.speakers[TARGET.ip].now_playing = SETUP
+    rig.run(at=NOW + 480, kind=PassKind.RECHECK, stuck=True)
+    assert rig.site.keys == PRESS
 
 
 def test_a_press_still_awaiting_its_verdict_is_not_reported(tmp_path: Path) -> None:

@@ -10,6 +10,12 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - `docs/mail-previews.md` shows pictures of the mails, also on a phone and in dark mode.
 
 ### Changed
+- **A speaker stuck in setup is freed within minutes, not after two passes.** While the `wedged` repair is on, `serve`
+  looks at every speaker once a minute between its passes and presses POWER on one that was stuck for 3 minutes without
+  a break. It used to wait for the confirmed alert, up to two site passes and the confirm hold. A quick repair raises no
+  alert; every other check before a press stays as it was. New settings in `[watchdog.repair.wedged]`:
+  `look_every_s` (60) and `press_after_s` (180). If you put a speaker into setup on purpose, for pairing, POWER ends
+  that after `press_after_s`: raise it, or switch the repair off meanwhile.
 - The README is short now: what the watchdog is for, one quick start, and links. What it checks, alerts and repairs
   is in `docs/alerts.md`, the commands, options and exit codes are in `docs/usage.md`, the Python API is in
   `docs/library.md`, and setting up mail is in CONFIG.md. INSTALL.md describes the installation with uv only.

@@ -67,6 +67,7 @@ from soundtouch_watchdog.domain.routing import MessageRouting, NotifierSwitches
 from soundtouch_watchdog.domain.spoken import Language
 from soundtouch_watchdog.domain.text import exception_text, is_control_character, strip_control_characters
 from soundtouch_watchdog.domain.wedge_repair import WedgePolicy
+from soundtouch_watchdog.domain.wedge_watch import WedgeWatchPolicy
 from soundtouch_watchdog.domain.wifi import HOUR_S
 from soundtouch_watchdog.domain.wifi_link import LinkPolicy
 from soundtouch_watchdog.domain.wifi_report import LONG_UNKNOWN_MIN, UNKNOWN_TROUBLE_MIN, SignalLimits
@@ -129,6 +130,7 @@ __all__ = [
     "state_file",
     "state_lock_wait_s",
     "wedge_repair_policy",
+    "wedge_watch_policy",
     "wifi_report_config",
 ]
 
@@ -896,10 +898,28 @@ class WedgedRepairSettings(BaseModel, frozen=True, extra="forbid"):
     runs the wedge repair dry: POWER is a toggle, and going live is said for it on its own. A key
     is pressed only when neither ``dry_run`` says dry run. ``settle_s`` is waited between the two
     reads before the press and again between the press and the read after it.
+
+    ``serve`` looks at every speaker each ``look_every_s`` between its passes, and presses one that
+    read wedged for ``press_after_s`` without a break. The wait covers at least one interval, so
+    no speaker is pressed on a single look.
+
+    Raises:
+        ValidationError: ``press_after_s`` is below ``look_every_s``.
     """
 
     dry_run: bool = True
     settle_s: int = Field(default=5, ge=1, le=60)
+    look_every_s: int = Field(default=60, ge=30, le=300)
+    press_after_s: int = Field(default=180, ge=60, le=3600)
+
+    @model_validator(mode="after")
+    def _waits_for_a_second_look(self) -> WedgedRepairSettings:
+        if self.press_after_s < self.look_every_s:
+            raise ValueError(
+                f"repair.wedged.press_after_s ({self.press_after_s} s) must be at least "
+                f"repair.wedged.look_every_s ({self.look_every_s} s): one look alone never presses a speaker"
+            )
+        return self
 
 
 class ShortRepairSettings(BaseModel, frozen=True, extra="forbid"):
@@ -2180,7 +2200,27 @@ def serve_config(settings: WatchdogSettings, *, notifiers: Collection[str]) -> S
         repair_warnings=repair_warnings(settings),
         wifi_probe_s=settings.wifi.probe_s,
         words=words_or_english(settings.messages.language),
+        wedge_watch=wedge_watch_policy(settings),
     )
+
+
+def wedge_watch_policy(settings: WatchdogSettings) -> WedgeWatchPolicy | None:
+    """How ``serve`` looks for stuck speakers between its passes; ``None`` while the wedge repair is off.
+
+    Args:
+        settings: The checked settings.
+
+    Returns:
+        The interval and the wait, a dry run's included.
+
+    Examples:
+        >>> wedge_watch_policy(WatchdogSettings()) is None
+        True
+    """
+    if not settings.repair.repairs_wedges:
+        return None
+    wedged = settings.repair.wedged
+    return WedgeWatchPolicy(look_every_s=wedged.look_every_s, press_after_s=wedged.press_after_s)
 
 
 def serve_stop_latency_s(settings: WatchdogSettings, *, site: SiteWaves) -> float:

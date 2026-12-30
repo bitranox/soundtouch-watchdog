@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from ..domain.wedge_repair import PressAttempt, WedgePolicy
     from .ports import Clock, KeyPresser, SpeakerReader
 
-__all__ = ["WedgePorts", "WedgeRepairResult", "WedgeRepairRun", "press_reserve_s", "run_press"]
+__all__ = ["WedgePorts", "WedgeRepairResult", "WedgeRepairRun", "press_reserve_s", "reads_wedged", "run_press"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -148,7 +148,7 @@ def _pressed(plan: PressPlan, repairs: AccountRepairs, *, run: WedgeRepairRun) -
     for read in (1, 2):
         if read == 2:  # noqa: PLR2004 - the second of the two reads
             wait(run.policy.settle_s)
-        if not _wedged(run.reader.read_now_playing(plan.device)):
+        if not reads_wedged(run.reader.read_now_playing(plan.device)):
             detail = f"read {read} before the press did not read wedged"
             # A dry run's cleared step must never hold back the first live press: the record says so.
             return _record(plan, at, WedgeResult.CLEARED, detail, dry_reads=presser is None)
@@ -162,7 +162,8 @@ def _pressed(plan: PressPlan, repairs: AccountRepairs, *, run: WedgeRepairRun) -
     return _after(plan, at, attempt, run.reader.read_now_playing(plan.device), settle_s=run.policy.settle_s)
 
 
-def _wedged(reading: SpeakerReading) -> bool:
+def reads_wedged(reading: SpeakerReading) -> bool:
+    """The speaker answered with its id and is in the fault POWER clears."""
     resolved = reading.resolved()
     return resolved.reachable and resolved.info is not None and resolved.wedged
 

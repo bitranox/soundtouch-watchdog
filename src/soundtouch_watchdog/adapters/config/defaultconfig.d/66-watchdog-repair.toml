@@ -155,8 +155,13 @@ dry_run = true
 
 [watchdog.repair.wedged]
 # A wedged speaker (it answers, but /now_playing reports SETUP or EVENT_IN_WRONG_STATE) is pressed
-# POWER once: only for a confirmed wedged alert, at most one speaker per pass and none on a pass
-# that repairs an account, and only after two reads settle_s apart both read wedged. settle_s later
+# POWER once: when it read wedged for press_after_s without a break, or its wedged alert is
+# confirmed, at most one speaker per pass and none on a pass that repairs an account, and only
+# after two reads settle_s apart both read wedged. While this repair is on, serve looks at every
+# speaker each look_every_s between its passes (two small requests: its id and what it plays), so
+# a speaker that comes back stuck from a power cut is seen within one look. Somebody who puts a
+# speaker into setup on purpose (pairing it) has press_after_s before POWER ends that: raise it, or
+# switch this repair off for that time. settle_s later
 # the speaker is read again: a speaker that woke into playback latches automatic repair off until
 # `soundtouch-watchdog repair-reset` and is reported urgently, naming the zone it joined; any other
 # press is judged by a later regular pass. A speaker is pressed at most once per
@@ -179,6 +184,15 @@ dry_run = true
 #          after it
 # Type: integer, 1..60
 settle_s = 5
+
+# Purpose: Seconds between two looks at the speakers
+# Type: integer, 30..300
+look_every_s = 60
+
+# Purpose: Seconds a speaker must read wedged without a break before it is pressed; one that gives
+#          no answer in between starts anew. At least look_every_s
+# Type: integer, 60..3600
+press_after_s = 180
 
 [watchdog.repair.clock]
 # A clock-reset repair: the watchdog logs in to the speaker over ssh and has its ntpd set the clock

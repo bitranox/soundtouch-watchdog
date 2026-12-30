@@ -48,6 +48,7 @@ from soundtouch_watchdog.composition import AppServices, build_testing, key_pres
 from soundtouch_watchdog.domain.findings import FindingKind
 from soundtouch_watchdog.domain.repair_types import RepairMode
 from soundtouch_watchdog.domain.wedge_repair import WedgePolicy, WedgeResult
+from soundtouch_watchdog.domain.wedge_watch import WedgeWatchPolicy
 
 if TYPE_CHECKING:
     from click.testing import CliRunner
@@ -112,8 +113,28 @@ def test_nothing_but_all_three_switches_presses(repair: dict[str, Any]) -> None:
     assert key_presser_for(settings) is None
 
 
-def test_the_shipped_wedged_table_is_a_dry_run_with_a_five_second_settle() -> None:
-    assert WatchdogSettings().repair.wedged == WedgedRepairSettings(dry_run=True, settle_s=5)
+def test_the_shipped_wedged_table_is_a_dry_run_with_a_five_second_settle_and_a_three_minute_wait() -> None:
+    shipped = WedgedRepairSettings(dry_run=True, settle_s=5, look_every_s=60, press_after_s=180)
+    assert WatchdogSettings().repair.wedged == shipped
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_serve_looks_between_its_passes_as_the_settings_say(*, dry_run: bool) -> None:
+    settings = _load(_repair(wedged={"dry_run": dry_run, "look_every_s": 90, "press_after_s": 240}))
+    expected = WedgeWatchPolicy(look_every_s=90, press_after_s=240)
+    assert serve_config(settings, notifiers=["email"]).wedge_watch == expected
+
+
+@pytest.mark.parametrize("repair", [_repair(enabled=False), _repair(kinds=["clock-reset"])], ids=["off", "not-listed"])
+def test_serve_never_looks_while_the_wedge_repair_is_off(repair: dict[str, Any]) -> None:
+    assert serve_config(_load(repair), notifiers=["email"]).wedge_watch is None
+
+
+def test_a_wait_shorter_than_one_look_interval_is_refused() -> None:
+    problems = _problems(_repair(wedged={"look_every_s": 120, "press_after_s": 119}))
+    assert "repair.wedged.press_after_s (119 s) must be at least repair.wedged.look_every_s (120 s)" in problems
+    equal = _load(_repair(wedged={"look_every_s": 120, "press_after_s": 120}))
+    assert equal.repair.wedged.press_after_s == 120
 
 
 def test_the_pass_reads_the_wedge_policy_from_the_settings() -> None:
@@ -247,7 +268,8 @@ class Rig:
     clock: FakeClock = field(default_factory=lambda: FakeClock(T0))
     waited: list[float] = field(default_factory=list[float])
 
-    def run(self, *, passes: int) -> SpyNotifier:
+    def run(self, *, minutes: int) -> SpyNotifier:
+        """Run for about that long: the loop looks once a minute, so it waits once a minute."""
         notifier = SpyNotifier("ntfy")
         store = FileStateStore(state_file(self.settings.state), clock=self.clock, create=True)
         ports = ServePorts(
@@ -260,7 +282,7 @@ class Rig:
         deadline = ProcessDeadline(timers=RecordingTimers(), exit_process=_no_exit, monotonic=self.clock.monotonic)
         seams = ServeSeams(deadline=deadline, repair_wait=self.waited.append)
         loop = ServeLoop(ports, serve_config(self.settings, notifiers=["ntfy"]), seams=seams)
-        loop.run(ClockedStop(self.clock, waits=passes - 1))
+        loop.run(ClockedStop(self.clock, waits=minutes))
         return notifier
 
     def repairs(self) -> AccountRepairs:
@@ -283,7 +305,7 @@ def _rig(tmp_path: Path, *, live: bool) -> Rig:
 
 def test_serve_presses_a_confirmed_wedge_once_and_reports_its_verdict(tmp_path: Path) -> None:
     rig = _rig(tmp_path, live=True)
-    notifier = rig.run(passes=5)
+    notifier = rig.run(minutes=22)
     assert rig.site.keys == [(TARGET.ip, "press", "POWER"), (TARGET.ip, "release", "POWER")]
     assert rig.waited == [5, 5]
     record = rig.repairs().wedges[TARGET.device_id]
@@ -293,7 +315,7 @@ def test_serve_presses_a_confirmed_wedge_once_and_reports_its_verdict(tmp_path: 
 
 def test_serve_without_a_live_presser_reads_twice_and_presses_nothing(tmp_path: Path) -> None:
     rig = _rig(tmp_path, live=False)
-    rig.run(passes=5)
+    rig.run(minutes=22)
     assert rig.site.keys == []
     assert rig.waited == [5]
     assert rig.repairs().wedges[TARGET.device_id].result is WedgeResult.DRY_RUN

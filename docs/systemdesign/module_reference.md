@@ -40,6 +40,7 @@ then application, then domain, which imports no other layer and writes no markup
 | `domain/{clock_repair,clock_report}`                                           | Plan and judge the clock repair over ssh, and its report                                         |
 | `domain/ahead_note.py`                                                         | How long a repair, a press or a view has held something while the host's clock was wrong         |
 | `domain/{wedge_choice,wedge_repair,wedge_notes,wedge_report}`                  | Choose, judge, note and report the POWER press of a speaker stuck in setup                       |
+| `domain/wedge_watch.py`, `application/wedge_look.py`                           | Look at the speakers between the passes, and ask for a press once one was stuck long enough      |
 | `domain/wifi.py`                                                               | Pure Wi-Fi rules: the probe command, reading `iw` output, one sample, the set of Wi-Fi speakers  |
 | `domain/{wifi_report,wifi_fold,wifi_report_due,wifi_report_window}.py`         | The daily Wi-Fi report: its records, the fold of samples into them, when it is owed, which days  |
 | `domain/wifi_pace.py`                                                          | How long each stored sample stands for, read off the gaps; how far around the days to read       |

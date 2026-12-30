@@ -2,8 +2,10 @@
 
 Pure. A pass presses at most one speaker, and only for a ``wedged`` fault the alert policy
 confirms on this pass (:func:`~.repair_choice.confirmed_problem`, the fold's own decision: the
-streak threshold and the confirm hold), outside the site latch, its account's preset repair and its
-own window (:meth:`~.account_repair.AccountRepairs.press_problem`), on a speaker this pass read.
+streak threshold and the confirm hold) or the looks between the passes found stuck
+(:mod:`.wedge_watch`; the alert's cooldown still holds such a press back), outside the site
+latch, its account's preset repair and its own window
+(:meth:`~.account_repair.AccountRepairs.press_problem`), on a speaker this pass read.
 Whether it is pressed is decided later, by two reads right before the key
 (:mod:`~soundtouch_watchdog.application.wedge_repair`).
 """
@@ -61,9 +63,9 @@ def choose_press(inputs: RepairInputs, *, policy: WedgePolicy, alerts: AlertPoli
     Each ``wedged`` finding is judged in subject order, the checks refusing in this order: the
     wedge repair switched off (``DISABLED``); the site latch, the account's preset repair and the
     speaker's own hold and window (``LATCHED``, ``IN_WINDOW``, ``HELD_UNTIL_RELEASED``,
-    ``REPORT_OWED``); a key the fold does not confirm on this pass (``IN_COOLDOWN``,
-    ``NOT_CONFIRMED``); the speaker not answering this pass (``NOT_ANSWERING``). Once one is
-    planned, every later one is refused ``ONE_PER_PASS``.
+    ``REPORT_OWED``); a key the fold does not confirm on this pass (``IN_COOLDOWN``, and for a
+    speaker not in ``inputs.stuck`` ``NOT_CONFIRMED``); the speaker not answering
+    this pass (``NOT_ANSWERING``). Once one is planned, every later one is refused ``ONE_PER_PASS``.
 
     Args:
         inputs: What the pass knows.
@@ -100,7 +102,9 @@ def _choose(finding: Finding, inputs: RepairInputs, *, policy: WedgePolicy, aler
     if held is not None:
         return held
     unconfirmed = confirmed_problem(finding, inputs, alerts=alerts)
-    if unconfirmed is not None:
+    if unconfirmed is not None and not (
+        unconfirmed.reason is RefusalReason.NOT_CONFIRMED and finding.subject in inputs.stuck
+    ):
         return unconfirmed
     reading = account_readings(inputs.site).get(finding.subject)
     if reading is None or not reading.reachable:

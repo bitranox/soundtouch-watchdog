@@ -187,6 +187,15 @@ on), and every stop latency is at least the pass deadline plus the margin. So
 :func:`stop_latency_s` stays the stop's bound. A write that a busy database holds past the join's
 bound is left to the process exit, which ends the daemon thread; SQLite rolls that one round back
 on the next open.
+
+While the wedge repair is on (:attr:`ServeConfig.wedge_watch`, a dry run included), the loop also
+LOOKS at every speaker the last completed pass knew, once per ``look_every_s`` while no pass is due
+(:mod:`.wedge_look`): two GETs each, no state lock, nothing stored. Looking at all of them, not only
+at one already seen wedged, is what notices a speaker that comes back stuck from an outage between
+two passes. A speaker that read wedged for ``press_after_s`` without a break gets a recheck pass at
+once (:mod:`~..domain.wedge_watch`), and that pass presses it with every check a press ever has; a
+recheck moves no other alert. A look that raises is a warning, never a failing pass, and it runs
+under a deadline no longer than a pass's, so :func:`stop_latency_s` covers it.
 """
 
 from __future__ import annotations
@@ -194,6 +203,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import logging
+import math
 import time
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
@@ -217,6 +227,7 @@ from ..domain.routing import (
 from ..domain.self_report import CorruptReport, SelfNotes, Start, compose_failing
 from ..domain.text import describe_exception, scrubbed_traceback, without_url_secrets
 from ..domain.wedge_report import mark_wedge_reported
+from ..domain.wedge_watch import WedgeWatch
 from ..domain.wifi_report_due import ReportDue
 from .account_repair import AccountRepairPorts
 from .clock_repair import ClockRepairPorts
@@ -228,6 +239,7 @@ from .pass_guard import LOCK_WAIT_SLICE_S, LockWait, PassGuard, ProcessDeadline,
 from .site import speaker_waves
 from .state import CorruptNotice, CorruptNotices, FailingPasses
 from .watch_pass import PassKind, PassPorts, fallback_devices, log_pass, run_pass
+from .wedge_look import read_wedged
 from .wedge_repair import WedgePorts
 from .wifi_link import LinkWatch
 from .wifi_report import WifiOwed
@@ -245,9 +257,11 @@ if TYPE_CHECKING:
     from ..domain.digest import Message
     from ..domain.findings import FindingKind
     from ..domain.notify import Reached
+    from ..domain.readings import DeviceRef
     from ..domain.repair_types import RepairMode
     from ..domain.routing import Settled
     from ..domain.spoken import Words
+    from ..domain.wedge_watch import WedgeWatchPolicy
     from ..domain.wifi_report import WifiReport
     from ..domain.wifi_report_message import ReportNotMade
     from .delivery import Delivery
@@ -350,6 +364,7 @@ class ServeConfig:
         wifi_probe_s: One Wi-Fi speaker's worst case, ``tcp_timeout_s + ssh_timeout_s``: what the
             join of the sampler after a stop waits, plus :data:`SAMPLER_JOIN_MARGIN_S`.
         words: What every message is said with, on its way to the notifiers.
+        wedge_watch: How the loop looks for stuck speakers between its passes; ``None`` never looks.
     """
 
     passes: PassConfig
@@ -363,6 +378,7 @@ class ServeConfig:
     repair_modes: tuple[tuple[FindingKind, RepairMode], ...] = ()
     repair_warnings: tuple[str, ...] = ()
     wifi_probe_s: float = 0.0
+    wedge_watch: WedgeWatchPolicy | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -865,6 +881,11 @@ class ServeLoop:
         self._wifi_retry = ReportRetry(interval_s=config.min_interval_s)
         self._links = None if ports.open_samples is None else LinkWatch(ports.open_samples)
         self._wifi_set = None if ports.wifi_set is None else WifiSetRecorder(ports.wifi_set, tz=config.passes.tz)
+        self._wedges = WedgeWatch()
+        # Every speaker the last completed pass read or missed: what a look looks at.
+        self._known: tuple[DeviceRef, ...] = ()
+        # The last look's error, so one that stays is said once and not every minute.
+        self._look_error: str | None = None
 
     @property
     def ports(self) -> ServePorts:
@@ -948,7 +969,8 @@ class ServeLoop:
             now = self._ports.clock.now()
             kind = self._schedule.due(now)
             if kind is None:
-                stop.wait(self._schedule.wait_s(now))
+                if not self._look_if_due(now):
+                    stop.wait(min(self._schedule.wait_s(now), self._look_wait_s()))
                 continue
             if kind is PassKind.SITE:
                 self._revive_sampler(stop)
@@ -956,6 +978,68 @@ class ServeLoop:
             # After the pass, so that a slow answer about the group's name delays no pass that is due.
             if not stop.is_set():
                 self._open_status()
+
+    def _look_wait_s(self) -> float:
+        policy = self._config.wedge_watch
+        if policy is None or not self._known:
+            return math.inf
+        return self._wedges.wait_s(self._deadline.monotonic(), policy=policy)
+
+    def _look_if_due(self, now: int) -> bool:
+        policy = self._config.wedge_watch
+        if policy is None or self._look_wait_s() > 0:
+            return False
+        self._look(policy)
+        stuck = self._wedges.ask(self._deadline.monotonic(), policy=policy)
+        stop = self._stop
+        if stuck and not (stop is not None and stop.is_set()):
+            logger.info(
+                "stuck for %d s or longer: %s; a recheck decides on the POWER press now",
+                policy.press_after_s,
+                self._named(stuck),
+            )
+            self._tick(PassKind.RECHECK, started=now)
+        return True
+
+    def _look(self, policy: WedgeWatchPolicy) -> None:
+        monotonic = self._deadline.monotonic
+        self._wedges.tried(monotonic())
+        guard, close = self._guard(self._config.budget.base_s)
+        try:
+            # A read that hangs would otherwise stop serve for good, with nothing to restart it.
+            guard.working()
+            with self._ports.open_site() as access:
+                parallel = self._config.passes.max_parallel
+                wedged = read_wedged(access.speakers, self._known, max_parallel=parallel, progress=guard)
+        except Exception as exc:
+            # No reading either way: the counts stand, and a gap that grows too long ends them.
+            error = _describe(exc)
+            if error != self._look_error:
+                logger.warning("the look for stuck speakers failed: %s", error)
+            self._look_error = error
+            return
+        finally:
+            close()
+        self._look_error = None
+        looked = self._wedges.looked(wedged, monotonic(), policy=policy)
+        if looked.began:
+            logger.info(
+                "reads wedged: %s; POWER is considered after %d s", self._named(looked.began), policy.press_after_s
+            )
+        if looked.ended:
+            logger.info("no longer reads wedged, or gave no answer: %s", self._named(looked.ended))
+
+    def _named(self, device_ids: Collection[str]) -> str:
+        names = {ref.device_id: ref.name for ref in self._known}
+        return ", ".join(f"{names.get(device_id, device_id)} ({device_id})" for device_id in sorted(device_ids))
+
+    def _stuck(self) -> frozenset[str]:
+        policy = self._config.wedge_watch
+        return frozenset() if policy is None else self._wedges.stuck(self._deadline.monotonic(), policy=policy)
+
+    def _watch_after(self, outcome: PassOutcome) -> None:
+        self._known = tuple(reading.device for reading in outcome.site.speakers)
+        self._wedges.passed(outcome.wedge_tried, regular=outcome.kind is not PassKind.RECHECK)
 
     @contextlib.contextmanager
     def _listening(self) -> Generator[None]:
@@ -1299,6 +1383,7 @@ class ServeLoop:
         else:
             self._failing = self._failing.ended()
             self._schedule.ran(kind, started=started, recheck_at=outcome.folded.recheck_at)
+            self._watch_after(outcome)
             self._show(outcome)
         finally:
             # However the pass ended, no deadline outlives it; what its read learned of the site
@@ -1351,6 +1436,7 @@ class ServeLoop:
                     wifi_set=self._wifi_set,
                     links=self._links,
                     confirm_clock=self._confirm_clock,
+                    stuck=self._stuck(),
                 ),
             )
 

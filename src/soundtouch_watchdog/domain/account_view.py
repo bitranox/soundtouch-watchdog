@@ -61,6 +61,8 @@ class RepairInputs:
         watch: The streaks and every last-known-good, as the previous pass left them.
         repairs: The account repairs, the latch and the account views, as loaded.
         now: Epoch seconds of the pass.
+        stuck: Speakers the looks between the passes read wedged long enough to press without the
+            alert's own confirmation (:mod:`.wedge_watch`); only the wedge step reads it.
     """
 
     findings: tuple[Finding, ...]
@@ -68,6 +70,7 @@ class RepairInputs:
     watch: WatchState
     repairs: AccountRepairs
     now: int
+    stuck: frozenset[str] = frozenset()
 
 
 def account_readings(site: SiteReading) -> dict[str, SpeakerReading]:

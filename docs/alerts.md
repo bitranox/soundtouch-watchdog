@@ -99,8 +99,13 @@ Every attempt is logged. Settings:
 
 ### A stuck speaker
 
-A speaker that answers but is stuck in setup is pressed POWER once, only after two reads 5 s apart
-both find it stuck, and at most one speaker per pass.
+A speaker that answers but is stuck in setup is pressed POWER once. While this repair is on, the
+watchdog looks at every speaker once a minute and presses one that was stuck for 3 minutes without a
+break, after two more reads 5 s apart both find it stuck. Several stuck speakers are pressed one
+after the other.
+
+- If you put a speaker into setup on purpose, to pair it, you have these 3 minutes. Raise
+  `press_after_s` if you need longer.
 
 - A speaker that wakes into playback switches the preset and POWER-press repairs off until you run
   `repair-reset`. The clock repair keeps running.

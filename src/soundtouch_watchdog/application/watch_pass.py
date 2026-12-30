@@ -60,7 +60,7 @@ import logging
 import re
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -83,7 +83,7 @@ from ..domain.routing import RepairReports, route_digest, with_routed_repairs
 from ..domain.watch import AlertKey, WatchState
 from ..domain.wedge_choice import choose_press
 from ..domain.wedge_notes import wedge_notes
-from ..domain.wedge_repair import WedgePolicy
+from ..domain.wedge_repair import WedgePolicy, WedgeRecord
 from ..domain.wedge_report import owed_wedge_reports
 from ..domain.wifi import NetworkState, judge_network
 from ..domain.wifi_link import NO_LINKS, judged_links, link_findings
@@ -254,6 +254,8 @@ class PassOutcome:
             those no notifier carries.
         account_reports: Every account repair report owed after the pass, settled the same way.
         wedge_reports: Every wedge repair report owed after the pass, settled the same way.
+        wedge_tried: The speaker this pass's wedge step tried, by device id, with its record; empty
+            when it tried none. A step that sent no key is among them.
     """
 
     kind: PassKind
@@ -268,6 +270,7 @@ class PassOutcome:
     clock_reports: tuple[ClockReport, ...] = ()
     account_reports: tuple[AccountReport, ...] = ()
     wedge_reports: tuple[WedgeReport, ...] = ()
+    wedge_tried: Mapping[str, WedgeRecord] = field(default_factory=dict[str, WedgeRecord])
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +284,8 @@ class _Pass:
     ending_width: int
     #: What this pass read of the Wi-Fi links; without windows it judges none.
     links: LinkView = NO_LINKS
+    #: The speakers ``serve``'s looks found stuck: pressed without waiting for their alert.
+    stuck: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,6 +325,8 @@ class PassPorts:
         links: What reads each Wi-Fi speaker's last hour of samples; ``None`` while sampling is off.
         confirm_clock: What ``serve`` remembers of each alert's confirm hold from pass to pass, so a
             host clock set in between neither ends nor stretches it; ``None`` takes a hold as stored.
+        stuck: The speakers ``serve``'s looks between the passes found stuck
+            (:mod:`~..domain.wedge_watch`): the wedge step need not wait for their alert.
     """
 
     guard: PassGuard | None = None
@@ -329,6 +336,7 @@ class PassPorts:
     wifi_set: WifiSetRecorder | None = None
     links: LinkWatch | None = None
     confirm_clock: ConfirmClock | None = None
+    stuck: frozenset[str] = frozenset()
 
 
 def run_pass(
@@ -398,7 +406,7 @@ def run_pass(
             progress=guard,
         )
         width = pass_ending_width(prior, shortest=config.account_ending_chars, site=site)
-        this = _Pass(kind, now, probe_stations, config, width)
+        this = _Pass(kind, now, probe_stations, config, width, stuck=ports.stuck)
         _record_wifi_set(ports.wifi_set, site, this)
         this = dataclasses.replace(this, links=_links(ports.links, site, prior.watch, this))
         prior = _interrupted(prior, site, this)
@@ -453,6 +461,7 @@ def run_pass(
         clock_reports=judged.reports.clock,
         account_reports=judged.reports.account,
         wedge_reports=judged.reports.wedge,
+        wedge_tried=pressed.tried,
     )
 
 
@@ -591,6 +600,8 @@ class _Pressed:
     #: the step planned none, the budget refused it, or it sent no key (cleared, a press never
     #: sent, a dry run): no key, nothing an account repair's verdict could be confused with.
     name: str | None = None
+    #: The speaker the step tried, by device id, with its record, whether or not a key was sent.
+    tried: Mapping[str, WedgeRecord] = field(default_factory=dict[str, WedgeRecord])
 
 
 def _wedge_run(
@@ -616,7 +627,9 @@ def _wedge_step(clocked: _Clocked, findings: tuple[Finding, ...], *, this: _Pass
     # Refusals are logged only: an alert's repair notes name the account repair's refusals.
     prior = clocked.state
     repairs = prior.account_repairs
-    inputs = RepairInputs(findings=findings, site=clocked.site, watch=prior.watch, repairs=repairs, now=this.now)
+    inputs = RepairInputs(
+        findings=findings, site=clocked.site, watch=prior.watch, repairs=repairs, now=this.now, stuck=this.stuck
+    )
     choice = choose_press(inputs, policy=this.config.wedge_repair, alerts=this.config.policy)
     for refusal in choice.refused:
         if refusal.reason is not RefusalReason.DISABLED:
@@ -634,7 +647,8 @@ def _wedge_step(clocked: _Clocked, findings: tuple[Finding, ...], *, this: _Pass
         return _Pressed(state, result.left_s)
     record = result.record
     logger.info("wedge repair of %s: %s, %s", record.name, record.result.value, record.detail)
-    return _Pressed(state, result.left_s, record.name if record.may_have_pressed else None)
+    name = record.name if record.may_have_pressed else None
+    return _Pressed(state, result.left_s, name, tried={choice.plan.device.device_id: record})
 
 
 def account_repair_run(

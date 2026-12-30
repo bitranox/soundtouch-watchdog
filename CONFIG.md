@@ -1109,7 +1109,7 @@ behind when the repair was made, passed the repair's own time while it was behin
 and still reads before that time: the next repair can then come too early, by at most the size of the
 jump.
 
-An alert's confirm hold (`alerts.confirm_hold_s`), which a first repair or POWER press waits for too,
+An alert's confirm hold (`alerts.confirm_hold_s`), which a first repair waits for too,
 is measured by `serve` in the time that passed, so a host clock set forward or back meanwhile
 neither ends it early nor stretches it by more than the time to the next pass. What `serve` measured
 ends with its process: a hold that began before a restart is taken as the state file has it, so a
@@ -1234,14 +1234,27 @@ moved-aside file may have held.
 ## Repair: a wedged speaker (POWER)
 
 A wedged speaker answers, but its `/now_playing` reports `SETUP` or `EVENT_IN_WRONG_STATE`, and
-it plays nothing until POWER is pressed. With `wedged` in `[watchdog.repair] kinds` and repair
-enabled, a pass may press POWER once on one such speaker:
+it plays nothing until POWER is pressed or its own timer ends that state. With `wedged` in
+`[watchdog.repair] kinds` and repair enabled, `serve` looks at every speaker once a minute between
+its passes (`[watchdog.repair.wedged] look_every_s`, 60 s): two small requests each, for its id and
+for what it plays. A speaker that read wedged for `press_after_s` (180 s) without a break gets a
+pass of its own at once, so one that comes back stuck from a power cut is pressed about four minutes
+later. A look that finds it free, or gets no answer, starts the wait anew, and so does a restart of
+`serve`. `soundtouch-watchdog check` does not look and does not wait.
 
-- only for a `wedged` alert the alert policy confirms on that pass (threshold 2 and the confirm
-  hold), on a speaker the pass read, outside the repair latch, outside the window of the
+If you put a speaker into setup on purpose, to pair it or to join it to a Wi-Fi, you have
+`press_after_s` before POWER ends that. Raise `press_after_s`, or switch this repair off meanwhile.
+
+A pass may press POWER once on one wedged speaker:
+
+- only when the looks found it stuck, or for a `wedged` alert the alert policy confirms on that pass
+  (threshold 2 and the confirm hold); an alert still in its cooldown holds both back. Only on a
+  speaker the pass read, outside the repair latch, outside the window of the
   speaker's own last repair step and of its account's preset repair; at most one speaker per pass.
   A press that may have reached the speaker is the pass's one repair (one repair per pass,
-  site-wide): no account is repaired on that pass;
+  site-wide): no account is repaired on that pass. Several stuck speakers are pressed one look
+  apart; when the read after a press could not tell what it did, the others wait until a site or
+  station pass has judged it;
 - only after two reads `[watchdog.repair.wedged] settle_s` (5 s) apart both read wedged: a read
   that does not, or gets no answer, ends the repair "cleared" and sends no key, since POWER is a
   toggle and a speaker that left setup by itself must not be switched. A cleared step, or a press
