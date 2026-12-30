@@ -208,17 +208,17 @@ def test_the_documents_say_the_reset_name_is_no_proof_and_a_repair_in_progress_n
     assert "then run repair-reset again" in text
 
 
-def test_the_readme_commands_table_lines_up() -> None:
+def test_the_usage_page_commands_table_lines_up() -> None:
     # Every row of the commands table as wide as its header: a row one column narrower renders
     # the same but reads ragged in the source.
-    lines = (_ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+    lines = (_ROOT / "docs" / "usage.md").read_text(encoding="utf-8").splitlines()
     start = next(i for i, line in enumerate(lines) if line.startswith("| Command "))
     end = next(i for i in range(start, len(lines)) if not lines[i].startswith("|"))
     assert {len(line) for line in lines[start:end]} == {len(lines[start])}
 
 
-def test_the_readme_commands_table_lists_every_command_the_help_lists() -> None:
-    lines = (_ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+def test_the_usage_page_commands_table_lists_every_command_the_help_lists() -> None:
+    lines = (_ROOT / "docs" / "usage.md").read_text(encoding="utf-8").splitlines()
     start = next(i for i, line in enumerate(lines) if line.startswith("| Command "))
     rows = itertools.takewhile(lambda line: line.startswith("|"), lines[start + 2 :])
     documented = [row.split("|")[1].strip().strip("`") for row in rows]
@@ -264,8 +264,8 @@ def test_config_md_quotes_the_notifier_refusal_as_the_code_says_it() -> None:
 
 @pytest.mark.parametrize(
     "document",
-    [_ROOT / "CONFIG.md", _ROOT / "README.md", _DEFAULTS / "66-watchdog-repair.toml"],
-    ids=["CONFIG.md", "README.md", "66-watchdog-repair.toml"],
+    [_ROOT / "CONFIG.md", _ROOT / "docs" / "alerts.md", _DEFAULTS / "66-watchdog-repair.toml"],
+    ids=["CONFIG.md", "docs/alerts.md", "66-watchdog-repair.toml"],
 )
 def test_no_document_says_the_preset_repair_does_not_run(document: Path) -> None:
     text = _flat(document.read_text(encoding="utf-8")).lower()

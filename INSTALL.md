@@ -1,98 +1,123 @@
-# Installation Guide
+# Installation
 
-> The CLI stack uses `rich-click`, which bundles `rich` styling on top of click-style ergonomics.
+`soundtouch-watchdog` runs on Linux. There are two ways to install it:
 
-This guide collects every supported method to install `soundtouch_watchdog`, including
-isolated environments and system package managers. Pick the option that matches your workflow.
+- for yourself, to try it or to run single commands: the next two sections;
+- for a machine that watches your speakers day and night: [Running as a service](#running-as-a-service),
+  which has its own install steps.
 
-> `soundtouch-watchdog` runs on Linux only and needs Python 3.15. The uv lines below pass
-> `--python 3.15`: uv downloads that interpreter when the machine has none (`uv help python`: "By
-> default, uv will download Python if a version cannot be found"). The pip and pipx routes need a
-> Python 3.15 that is already installed.
-
-> Every form below installs a release from PyPI. To run an unreleased checkout instead (`main`
-> between releases), build a wheel from it, as "Running as a service", "Running an unreleased
-> checkout: build the wheel" describes.
-
-
-## We recommend `uv` to install the package
-
-### `uv` = Ultra-fast Python package manager
-
-> lightning-fast replacement for `pip`, `venv`, `pip-tools`, and `poetry`
-written in Rust, compatible with PEP 621 (`pyproject.toml`)
-
-### `uvx` = On-demand tool runner
-
-> runs tools temporarily in isolated environments without installing them globally
-
-
-## Install uv (if not already installed)
-
-Install uv first, as [uv's own install page](https://docs.astral.sh/uv/getting-started/installation/)
-describes for your system, then check that it runs:
+## Install or update uv
 
 ```bash
-uv --version
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-## One-shot run via uvx (no install needed)
+You already have uv? Update it:
 
 ```bash
-uvx --python 3.15 soundtouch-watchdog@latest --help
+uv self update
 ```
 
-## Persistent install as CLI tool
+If that answers "Self-update is only available for uv binaries installed via the standalone
+installation scripts", a package manager installed uv: update it there, for example with
+`brew upgrade uv`.
+
+## Install soundtouch-watchdog
+
+It runs on Python 3.15. You do not need to install Python yourself, uv brings it along:
 
 ```bash
-# install the CLI tool (isolated environment, added to PATH) on Python 3.15
-uv tool install --python 3.15 soundtouch-watchdog
-
-# upgrade to latest
-uv tool upgrade soundtouch-watchdog
+uv tool install --managed-python --python 3.15 --exclude-newer "7 days" --exclude-newer-package "soundtouch-watchdog=false" --exclude-newer-package "btx-lib-mail=false" --exclude-newer-package "lib-cli-exit-tools=false" --exclude-newer-package "lib-layered-config=false" --exclude-newer-package "lib-log-rich=false" soundtouch-watchdog
 ```
 
-## Install as project dependency
+- `--managed-python --python 3.15`: uv downloads its own Python 3.15. The Python of your system is
+  not used or changed.
+- `--exclude-newer "7 days"`: a cooldown. Packages released in the last seven days are skipped, so a
+  hijacked release that is pulled within that time never reaches you. Without it you get the newest
+  release of every dependency, also one that was hijacked an hour ago.
+- `--exclude-newer-package "soundtouch-watchdog=false"`: the cooldown applies to the dependencies, not
+  to the watchdog itself. The other four packages named this way come from the same author. A new
+  release of the watchdog often needs a new release of one of them, and without these options uv
+  installs an old version of the watchdog instead, without an error.
+
+The command is there under two names, `soundtouch-watchdog` and `soundtouch_watchdog`. Check it:
 
 ```bash
-uv venv --python 3.15 && source .venv/bin/activate
-uv pip install soundtouch-watchdog
+soundtouch-watchdog --version
 ```
 
-## Install with a supply-chain cooldown
+If the shell does not find the command, run `uv tool update-shell` and open a new shell.
 
-A plain install takes the newest release of every dependency at the moment you run it, including
-one that was hijacked an hour earlier. With a cooldown uv skips any release younger than 7 days,
-transitive ones included:
+Try it without installing:
 
 ```bash
-cat > cooldown.toml <<'EOF'
+uvx --managed-python --python 3.15 --exclude-newer "7 days" --exclude-newer-package "soundtouch-watchdog=false" --exclude-newer-package "btx-lib-mail=false" --exclude-newer-package "lib-cli-exit-tools=false" --exclude-newer-package "lib-layered-config=false" --exclude-newer-package "lib-log-rich=false" soundtouch-watchdog --help
+```
+
+## Use as a library
+
+What the package offers for import is in [docs/library.md](docs/library.md). A new project with uv's
+own Python 3.15:
+
+```bash
+uv init --managed-python --python 3.15 myproject
+```
+
+Add the cooldown to its `pyproject.toml`:
+
+```toml
+[tool.uv]
 exclude-newer = "7 days"
+python-preference = "only-managed"
 
-[exclude-newer-package]
+[tool.uv.exclude-newer-package]
 soundtouch-watchdog = false
 btx-lib-mail = false
 lib-cli-exit-tools = false
 lib-layered-config = false
 lib-log-rich = false
-EOF
-uv tool install --python 3.15 --config-file cooldown.toml soundtouch-watchdog
 ```
 
-The `[exclude-newer-package]` table exempts this tool and the four libraries of ours it is built on
-from the cooldown. A new release of the watchdog often needs a new release of one of them, so without
-that table uv quietly installs an old version of the watchdog instead. uv stores these settings with
-the installed tool, so `uv tool upgrade soundtouch-watchdog` keeps them and `cooldown.toml` can be
-deleted afterwards. Why this matters is in the README, section "Why we recommend uv: supply-chain
-protection".
-
-## Verify installation
-
-After any install method, confirm the CLI is available:
+Then, in the project folder:
 
 ```bash
-soundtouch-watchdog --version
+uv add soundtouch-watchdog
 ```
+
+Commit the `uv.lock` this writes: it pins every package, transitive ones included, to one version and
+to the hashes of its files. Update with `uv lock --upgrade-package soundtouch-watchdog` and `uv sync`,
+remove with `uv remove soundtouch-watchdog`.
+
+## Update
+
+```bash
+uv tool upgrade soundtouch-watchdog
+```
+
+uv keeps the options of the install line, the cooldown included. A service is updated as its section
+below describes.
+
+## Uninstall
+
+```bash
+uv tool uninstall soundtouch-watchdog
+```
+
+Configuration files stay. Delete them when you no longer need them: `~/.config/soundtouch-watchdog` and,
+if you wrote files for the whole machine, `/etc/xdg/soundtouch-watchdog`. A service also leaves its state
+in `/var/lib/soundtouch-watchdog`.
+
+## Run the code of this repository
+
+To run exactly the packages our CI tests, from the committed `uv.lock`:
+
+```bash
+git clone https://github.com/bitranox/soundtouch-watchdog.git && cd soundtouch-watchdog && uv sync --locked && uv run soundtouch-watchdog --help
+```
+
+The lock has the same cooldown, and uv refuses a file whose hash does not match. To install an
+unreleased state of `main` as a program, build a wheel from it, as
+[Running an unreleased checkout](#running-an-unreleased-checkout-build-the-wheel) describes.
 
 ---
 
@@ -761,87 +786,3 @@ Then run the `docker` commands above without `sudo`, the `docker run ... chown` 
 (PowerShell does not continue a line at `\`). Windows line endings in the three files do no harm. The
 file modes above do not apply: the container sees every mounted file as readable, and what keeps the
 env file from other users of the computer is the folder it is in.
-
----
-
-## Installation via pip
-
-```bash
-# optional, install in a venv (recommended), made by a Python 3.15
-python3.15 -m venv .venv
-source .venv/bin/activate
-# install from PyPI
-pip install soundtouch-watchdog
-# optional install from GitHub
-pip install "git+https://github.com/bitranox/soundtouch-watchdog"
-# optional development install from local
-pip install -e ".[dev]"
-# optional install from local runtime only:
-pip install .
-```
-
-## Per-User Installation (No Virtualenv) - from local
-
-```bash
-# install from PyPI
-pip install --user soundtouch-watchdog
-# optional install from GitHub
-pip install --user "git+https://github.com/bitranox/soundtouch-watchdog"
-# optional install from local
-pip install --user .
-```
-
-> Note: This respects PEP 668. Avoid using it on system Python builds marked as
-> "externally managed". Ensure `~/.local/bin` is on your PATH so the CLI is available. `pip` here
-> must be the one of a Python 3.15 (`python3.15 -m pip install --user ...`).
-
-## pipx (Isolated CLI-Friendly Environment)
-
-```bash
-# install pipx via pip
-python -m pip install pipx
-# optional install pipx via apt
-sudo apt install pipx
-# install via pipx from PyPI, on a Python 3.15 already installed
-pipx install --python python3.15 soundtouch-watchdog
-# optional install via pipx from GitHub
-pipx install "git+https://github.com/bitranox/soundtouch-watchdog"
-# optional install from local
-pipx install .
-pipx upgrade soundtouch-watchdog
-# install from Git tag
-pipx install "git+https://github.com/bitranox/soundtouch-watchdog@v<version>"
-```
-
-## From Build Artifacts
-
-```bash
-python -m build
-pip install dist/soundtouch_watchdog-*.whl
-pip install dist/soundtouch_watchdog-*.tar.gz   # sdist
-```
-
-## Poetry or PDM Managed Environments
-
-```bash
-# Poetry
-poetry add soundtouch-watchdog     # as dependency
-poetry install                          # for local dev
-
-# PDM
-pdm add soundtouch-watchdog
-pdm install
-```
-
-## Install Directly from Git
-
-```bash
-pip install "git+https://github.com/bitranox/soundtouch-watchdog"
-```
-
-## System Package Managers (Optional Distribution Channels)
-
-- Use [fpm](https://fpm.readthedocs.io/) to repackage the Python wheel into `.deb` or `.rpm` for distribution via `apt` or `yum`/`dnf`.
-
-All methods register both the `soundtouch_watchdog` and
-`soundtouch-watchdog` commands on your PATH.

@@ -20,12 +20,14 @@ call.
   (the service's own copy of its presets and a last-known-good state), email and ntfy push as
   the alert channels, read-only by default, and the four repairs it can make (an account's presets,
   a speaker's own presets, the speaker clock, a POWER press for a stuck speaker), each off unless
-  the owner switches it on. The design was settled with the human section by section,
-  and where a later choice came up, the options went to the human and the human picked.
-- The human reviewed and corrected the work at each step; what ships is what they signed off on.
-  One exception: the message texts in four languages, named in the next section.
-- Every commit went out under the human's name and authority, with no AI co-author line. The
-  human is responsible for what is published.
+  the owner switches it on. Later ones are theirs too: which mails come always, only when
+  something is wrong or never, the languages, the daily Wi-Fi report and the alert for a poor
+  Wi-Fi link, and the status socket other programs may ask. The design was settled with the human
+  section by section, and where a later choice came up, the options went to the human and the human picked.
+- All code is always reviewed by hand. The human corrected the work at each step, and what ships is
+  what they signed off on. One exception: the message texts in four languages, named in the next section.
+- Every commit went out under the human's name and authority, and the human is responsible for what
+  is published.
 
 ## Where the AI was used
 
@@ -43,8 +45,20 @@ the AI, and no person has checked them yet. Corrections are welcome as an issue 
 
 The project's gate is `make test`: Ruff (lint and format), Pyright in strict mode, the
 import-linter layer contracts, Bandit, pip-audit, and Pytest with coverage, including the
-doctests in the source modules, on Linux with Python 3.15. The repository also holds
-GitHub workflows for CI and for the release; [DEVELOPMENT.md](DEVELOPMENT.md) says what they do.
+doctests in the source modules, on Linux with Python 3.15.
+
+Many of those tests run a whole command from start to end, for example `tests/test_cli_check.py`,
+`tests/test_serve_loop.py` and `tests/test_cli_accept.py`. They talk to a simulated site with made-up
+speakers, not to real ones. Two groups of tests use something real and run only on request, neither in
+the gate nor in CI: those in `tests/test_mail.py` marked `integration` send through a real mail server,
+and one in `tests/test_compose_example.py` asks PyPI whether the versions the Docker Compose example
+needs can be installed.
+
+On GitHub, three workflows run. CI repeats the checks every night and builds, installs and starts the
+package (`default_cicd_public.yml`). CodeQL scans the code once a week (`codeql.yml`). The release
+workflow only builds a tagged version and publishes it to PyPI (`default_release_public.yml`); it runs
+no tests of its own.
+
 Beyond the tests, the watchdog runs as a service against the author's own speakers.
 
 ## Checking it yourself

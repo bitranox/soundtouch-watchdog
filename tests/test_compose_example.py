@@ -792,6 +792,24 @@ _OLD_BARE_EXCLUDE_NEWER_ENV_VAR = re.compile("UV_EXCLUDE" + "_NEWER" + r"(?!_PAC
 #: which must not come back either; spelled from fragments for the same reason.
 _STALE_EXCLUDE_NEWER_PACKAGE_FLAG = re.compile("--exclude" + "-newer-package")
 
+#: Where INSTALL.md stops describing a plain ``uv tool install``, whose cooldown needs the
+#: per-package flag, and starts describing the service and container setups, where it is stale.
+_SERVICE_HEADING = "\n## Running as a service\n"
+
+
+def _text_where_the_package_flag_is_stale(relative: str, text: str) -> str:
+    """The part of a tracked file in which the per-package flag is the removed mechanism.
+
+    README.md and docs/usage.md show only the plain install and ``uvx`` lines, and INSTALL.md opens
+    with them; every other file is scanned whole.
+    """
+    if relative in {"README.md", "docs/usage.md"}:
+        return ""
+    if relative == "INSTALL.md":
+        assert text.count(_SERVICE_HEADING) == 1, "INSTALL.md lost the heading this scan starts at"
+        return text.partition(_SERVICE_HEADING)[2]
+    return text
+
 
 @pytest.mark.os_agnostic
 def test_no_tracked_file_mentions_the_removed_uv_exclude_newer_mechanism() -> None:
@@ -817,7 +835,8 @@ def test_no_tracked_file_mentions_the_removed_uv_exclude_newer_mechanism() -> No
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError, OSError:
             continue
-        if _OLD_BARE_EXCLUDE_NEWER_ENV_VAR.search(text) or _STALE_EXCLUDE_NEWER_PACKAGE_FLAG.search(text):
+        flag_text = _text_where_the_package_flag_is_stale(relative, text)
+        if _OLD_BARE_EXCLUDE_NEWER_ENV_VAR.search(text) or _STALE_EXCLUDE_NEWER_PACKAGE_FLAG.search(flag_text):
             offenders.append(relative)
 
     assert offenders == []

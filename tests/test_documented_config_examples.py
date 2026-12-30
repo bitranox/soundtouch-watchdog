@@ -5,7 +5,7 @@ refusing a comma-separated ``smtp_hosts``) or a form the loader silently files s
 ``SOUNDTOUCH_WATCHDOG___`` name inside a ``.env`` file) must fail the suite, not the owner's
 install. Each example is taken from the file as written:
 
-* Markdown (README.md, CONFIG.md, INSTALL.md): a ```` ```toml ```` block is an app-layer file, a
+* Markdown (CONFIG.md, INSTALL.md): a ```` ```toml ```` block is an app-layer file, a
   ```` ```dotenv ```` block is a ``.env`` file, and every ``SOUNDTOUCH_WATCHDOG___<NAME>=value``
   assignment in a ```` ```bash ```` block is an environment variable.
 * ``.env.example``: each ``# Environment Variable:``, ``# .env:``, ``# .env, one key per ...:``
@@ -43,7 +43,8 @@ from soundtouch_watchdog.composition import build_production
 
 _ROOT = Path(__file__).resolve().parent.parent
 _PREFIX = "SOUNDTOUCH_WATCHDOG___"
-_MARKDOWN_SOURCES = ("README.md", "CONFIG.md", "INSTALL.md")
+_MARKDOWN_SOURCES = ("CONFIG.md", "INSTALL.md")
+_SET_SOURCES = ("README.md", "CONFIG.md", "docs/usage.md")
 _DOTENV_EXAMPLE = ".env.example"
 _COMPOSE_ENV_EXAMPLE = "docs/examples/soundtouch-watchdog.env.example"
 _COMPOSE_YAML = "docs/examples/compose.yaml"
@@ -196,7 +197,7 @@ def _set_options() -> Iterator[tuple[str, str]]:
     Returns ``(where, raw_option)`` pairs; ``raw_option`` is what ``--set`` itself takes, shell
     quoting resolved the way the shell would hand it to the process.
     """
-    for name in ("README.md", "CONFIG.md"):
+    for name in _SET_SOURCES:
         text = (_ROOT / name).read_text(encoding="utf-8")
         for fence in _FENCE.finditer(text):
             if fence["info"] not in {"bash", "sh", "shell"}:
@@ -321,7 +322,7 @@ def test_the_docs_show_examples_of_every_form() -> None:
     by_form = {form: [example.where for example in _EXAMPLES if example.form is form] for form in Form}
 
     assert all(by_form.values()), by_form
-    assert any(example.where.startswith("README.md") and example.form is Form.ENV for example in _EXAMPLES)
+    assert any(example.where.startswith("CONFIG.md") and example.form is Form.ENV for example in _EXAMPLES)
     assert any(example.where == _COMPOSE_ENV_EXAMPLE for example in _EXAMPLES)
 
 
@@ -373,7 +374,7 @@ def test_the_set_option_extraction_finds_something() -> None:
 def test_a_documented_set_override_applies_through_the_real_loader(
     where_option: tuple[str, str], scratch_layers: Path, monkeypatch: pytest.MonkeyPatch, clear_config_cache: None
 ) -> None:
-    """``--set SECTION.KEY=VALUE`` (CONFIG.md, README.md) parses, applies through
+    """``--set SECTION.KEY=VALUE`` (``_SET_SOURCES``) parses, applies through
     :func:`apply_overrides` (``Config.with_overrides``) and lands at the dotted key it names; a
     renamed setting in any section fails here, since the override itself would be the only thing
     creating that key.

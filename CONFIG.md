@@ -724,6 +724,92 @@ never with the refused value.
 | `ATTACHMENT_KEYS`   | Every key `[email.attachments]` accepts; each names field `attachment_<key>` |
 | `FILE_KEY_TO_FIELD` | File key -> `EmailConfig` field, for the six keys whose names differ         |
 
+### Setting up mail
+
+Configure email settings via environment variables, `.env` file, or configuration files:
+
+**Environment Variables:**
+
+Environment variables use the format: `<PREFIX>___<SECTION>__<KEY>=value`
+- Triple underscore (`___`) separates PREFIX from SECTION
+- Double underscore (`__`) separates SECTION from KEY
+
+```bash
+# A list is a JSON array; a comma-separated value would be ONE host string
+export SOUNDTOUCH_WATCHDOG___EMAIL__SMTP_HOSTS='["smtp.gmail.com:587","smtp.backup.com:587"]'
+export SOUNDTOUCH_WATCHDOG___EMAIL__FROM_ADDRESS="alerts@myapp.com"
+export SOUNDTOUCH_WATCHDOG___EMAIL__SMTP_USERNAME="your-email@gmail.com"
+export SOUNDTOUCH_WATCHDOG___EMAIL__SMTP_PASSWORD="your-app-password"
+export SOUNDTOUCH_WATCHDOG___EMAIL__USE_STARTTLS="true"
+export SOUNDTOUCH_WATCHDOG___EMAIL__TIMEOUT="60.0"
+```
+
+**Configuration File**:
+```toml
+[email]
+smtp_hosts = ["smtp.gmail.com:587", "smtp.backup.com:587"]  # Fallback to backup if primary fails
+from_address = "alerts@myapp.com"
+smtp_username = "myuser@gmail.com"
+smtp_password = "secret_password"  # Consider using environment variables for sensitive data
+use_starttls = true
+starttls_verify = true   # false accepts any certificate: only for a known internal relay
+timeout = 60.0
+# local_hostname = "mail.example.com"   # EHLO name; set it where reverse DNS is slow
+# delivery_deadline = 300               # upper bound in seconds for one SMTP session; 0 = none
+```
+
+A key `[email]` or `[email.attachments]` does not know is refused (exit 78,
+`email.<key>: unknown key`), whichever layer it comes from, so a typo cannot leave a setting at
+its default.
+
+**`.env` File:** the short `<SECTION>__<KEY>` names, without the `SOUNDTOUCH_WATCHDOG___` prefix
+(a prefixed name in a `.env` file is not an error, it is filed under a section nobody reads):
+```dotenv
+# Email configuration for local testing
+EMAIL__SMTP_HOSTS=["smtp.gmail.com:587"]
+EMAIL__FROM_ADDRESS=noreply@example.com
+```
+
+### Gmail
+
+For Gmail, create an [App Password](https://support.google.com/accounts/answer/185833) instead of using your account password.
+In a `.env` file (no prefix in .env; a prefixed key is not recognised):
+
+```bash
+EMAIL__SMTP_HOSTS=["smtp.gmail.com:587"]
+EMAIL__FROM_ADDRESS=your-email@gmail.com
+EMAIL__SMTP_USERNAME=your-email@gmail.com
+EMAIL__SMTP_PASSWORD=your-16-char-app-password
+```
+
+or as environment variables (these need the prefix):
+
+```bash
+export SOUNDTOUCH_WATCHDOG___EMAIL__SMTP_HOSTS='["smtp.gmail.com:587"]'
+export SOUNDTOUCH_WATCHDOG___EMAIL__FROM_ADDRESS=your-email@gmail.com
+export SOUNDTOUCH_WATCHDOG___EMAIL__SMTP_USERNAME=your-email@gmail.com
+export SOUNDTOUCH_WATCHDOG___EMAIL__SMTP_PASSWORD=your-16-char-app-password
+```
+
+Try it with `soundtouch-watchdog test-alert --notifier email`.
+
+### When no mail arrives
+
+**Connection Failures:**
+- Verify SMTP hostname and port are correct
+- Check firewall allows outbound connections on SMTP port
+- Test connectivity: `telnet smtp.gmail.com 587`
+
+**Authentication Errors:**
+- For Gmail: Use App Password, not account password
+- Ensure username/password are correct
+- Check for 2FA requirements
+
+**Emails Not Arriving:**
+- Check recipient's spam folder
+- Verify `from_address` is valid and not blacklisted
+- Review SMTP server logs for delivery status
+
 ## Alerting through a proxy: ntfy and the heartbeat ignore it
 
 Neither the ntfy notifier nor the dead-man heartbeat GET honours `HTTPS_PROXY`/`HTTP_PROXY` (or
@@ -1939,16 +2025,4 @@ This approach keeps your customizations separate and safe from updates while sti
 
 ## Library Use
 
-You can import the configuration system directly in Python:
-
-```python
-import soundtouch_watchdog as btcli
-
-# Get the merged configuration object
-config = btcli.get_config()
-print(config.as_dict())
-
-# Access specific sections
-log_config = config.get("lib_log_rich", default={})
-email_config = config.get("email", default={})
-```
+Reading the configuration from Python is described in [docs/library.md](docs/library.md).

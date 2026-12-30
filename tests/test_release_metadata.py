@@ -40,7 +40,7 @@ from soundtouch_watchdog import __init__conf__
 from soundtouch_watchdog.adapters.systemd import run_command
 
 _ROOT = Path(__file__).parent.parent
-_DOCS = ("README.md", "INSTALL.md", "SECURITY.md", "notebooks/Quickstart.ipynb")
+_DOCS = ("README.md", "INSTALL.md", "docs/usage.md", "docs/library.md", "SECURITY.md", "notebooks/Quickstart.ipynb")
 
 
 class Comparison(Enum):

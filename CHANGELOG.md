@@ -6,6 +6,11 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Changed
+- The README is short now: what the watchdog is for, one quick start, and links. What it checks, alerts and repairs
+  is in `docs/alerts.md`, the commands, options and exit codes are in `docs/usage.md`, the Python API is in
+  `docs/library.md`, and setting up mail is in CONFIG.md. INSTALL.md describes the installation with uv only.
+
 ## [0.12.1] - 2026-12-27
 
 ### Fixed

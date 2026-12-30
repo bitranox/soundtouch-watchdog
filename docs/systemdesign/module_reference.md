@@ -1,7 +1,7 @@
 # soundtouch-watchdog: architecture
 
 > Architecture level only: why, and how the parts fit. The code owns how each part works; the
-> commands are in README.md, the settings in CONFIG.md, the install in INSTALL.md.
+> commands are in docs/usage.md, the settings in CONFIG.md, the install in INSTALL.md.
 
 ## Context
 
