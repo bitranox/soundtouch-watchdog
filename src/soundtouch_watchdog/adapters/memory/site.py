@@ -436,9 +436,9 @@ class FakeSite:
         if status is None:
             raise httpx2.ConnectError("connection refused", request=request)
         self.keys.append((ip, state, key))
-        # The firmware acts on the pair: a release wakes the box only after a press it took.
-        taken = script.press == 200 and status == 200  # noqa: PLR2004 - HTTP OK
-        if state == "release" and taken and speaker.after_press is not None:
+        # The firmware acts on the press: the box wakes whether or not a release follows.
+        taken = state == "press" and status == 200  # noqa: PLR2004 - HTTP OK
+        if taken and speaker.after_press is not None:
             speaker.now_playing_status, speaker.now_playing = speaker.after_press
         return httpx2.Response(status)
 

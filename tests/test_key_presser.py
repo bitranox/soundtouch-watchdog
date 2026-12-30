@@ -84,8 +84,8 @@ def test_each_answer_names_what_the_speaker_can_have_done(
     attempt = _presser(site.transport()).press_power(DEVICE)
     assert attempt.failure is failure
     assert site.keys == keys
-    # The fake wakes only on a pair it took whole, as the firmware does.
-    assert site.speakers[DEVICE.ip].now_playing == SETUP
+    # The fake wakes on the press alone, as the firmware does, whatever became of the release.
+    assert (site.speakers[DEVICE.ip].now_playing != SETUP) is (press == 200)
 
 
 @pytest.mark.parametrize("status", [102, 303, 307], ids=["informational", "see-other", "temporary-redirect"])

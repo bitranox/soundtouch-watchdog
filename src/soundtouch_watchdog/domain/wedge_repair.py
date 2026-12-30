@@ -3,8 +3,8 @@
 A wedged speaker answers ``/now_playing`` with ``SETUP`` or ``EVENT_IN_WRONG_STATE`` and plays
 nothing until its state machine is moved on. The front-panel POWER key moves it on; it is a
 toggle, so the repair presses only a speaker that read wedged twice, never a second time in one
-window. The key is sent as the button sends it, a press and then its release: a press whose release
-was never taken leaves the key held down, and the firmware acts on neither.
+window. The key is sent as the button sends it, a press and then its release. The firmware acts on
+the press, so one whose release was never taken counts as a press.
 
 What the speaker does with the key is read right after it (:func:`after_press`) and judged again by
 the next regular pass old enough (:func:`judge_wedge`). A speaker the read right after the press
@@ -62,7 +62,7 @@ class PressFailure(StrEnum):
     REFUSED = "refused"
     """The speaker answered the press with a client error (4xx) and took no key."""
     NO_RELEASE = "no-release"
-    """The press was taken but its release was not: the key may be held down."""
+    """The press was taken but its release was not: the speaker acts on the press alone."""
     UNKNOWN = "unknown"
     """The press was sent, but no answer said it was taken: a timeout, a cut answer, a server error,
     or an answer neither 2xx nor 4xx."""

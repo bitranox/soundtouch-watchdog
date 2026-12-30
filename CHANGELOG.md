@@ -13,6 +13,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 - The README is short now: what the watchdog is for, one quick start, and links. What it checks, alerts and repairs
   is in `docs/alerts.md`, the commands, options and exit codes are in `docs/usage.md`, the Python API is in
   `docs/library.md`, and setting up mail is in CONFIG.md. INSTALL.md describes the installation with uv only.
+- ssh calls to a speaker no longer pass `PubkeyAcceptedAlgorithms`: the login works without it on SoundTouch 20, 30 and
+  Lifestyle speakers. `HostKeyAlgorithms=+ssh-rsa` stays, since they refuse the connection without it.
 
 ## [0.12.1] - 2026-12-27
 

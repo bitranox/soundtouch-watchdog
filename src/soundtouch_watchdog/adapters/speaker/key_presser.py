@@ -1,15 +1,16 @@
 """Press a speaker's POWER key over its local HTTP API, exactly as the front-panel button does.
 
 The key is two requests to ``POST :8090/key``: ``<key state="press" ...>POWER</key>`` and then the
-same with ``state="release"``. The firmware acts on the pair; a press whose release never arrives
-leaves the key held. ``sender`` is a free label the firmware echoes back. Built only for a live
-wedge repair (:func:`~soundtouch_watchdog.composition.key_presser_for`); no read path holds one.
+same with ``state="release"``. The firmware acts on the press alone (measured on firmware 27, from
+standby): a release that never arrives leaves the speaker awake and working. ``sender`` is a free
+label the firmware echoes back. Built only for a live wedge repair
+(:func:`~soundtouch_watchdog.composition.key_presser_for`); no read path holds one.
 
 A failed press says whether the speaker can have taken it
 (:class:`~soundtouch_watchdog.domain.wedge_repair.PressFailure`), by the one rule of
 :mod:`soundtouch_watchdog.adapters.http_post`: a connect that failed sent nothing and a client
 error is the speaker refusing the key, so the release is not sent after either. After any other
-press the release is sent, since the key may be down.
+press the release is sent, as the button does it.
 """
 
 from __future__ import annotations

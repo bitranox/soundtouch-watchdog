@@ -290,6 +290,17 @@ def test_a_press_whose_answer_was_lost_is_read_after_as_any_press() -> None:
     assert result.repairs.wedges[TARGET.device_id].result is WedgeResult.PRESSED
 
 
+@pytest.mark.parametrize("release", [500, None], ids=["release-refused", "release-not-sent"])
+def test_a_press_whose_release_was_lost_is_judged_by_what_the_speaker_does(release: int | None) -> None:
+    # A speaker acts on the press alone, so one woken into playback counts as woken.
+    step = _Step(reads=[SETUP, SETUP], after=_now_playing(TARGET.device_id, "AUX"))
+    step.site.key_answers(TARGET.ip, release=release)
+    run, repairs = step.run()
+    result = run_press(PLAN, repairs, run=run)
+    record = result.repairs.wedges[TARGET.device_id]
+    assert (record.result, record.after) == (WedgeResult.WOKE, AfterPress.PLAYING)
+
+
 @pytest.mark.parametrize(
     ("after", "result", "seen", "device"),
     [

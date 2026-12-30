@@ -74,8 +74,6 @@ def test_the_ssh_command_line_is_exactly_the_hardened_one(tmp_path: Path) -> Non
             "-o",
             "HostKeyAlgorithms=+ssh-rsa",
             "-o",
-            "PubkeyAcceptedAlgorithms=+ssh-rsa",
-            "-o",
             "BatchMode=yes",
             "-o",
             "ConnectTimeout=8",

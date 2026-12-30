@@ -110,7 +110,6 @@ _SSH_READS_IN_A_PATH = (
 )
 _SSH_OPTIONS = (
     "HostKeyAlgorithms=+ssh-rsa",
-    "PubkeyAcceptedAlgorithms=+ssh-rsa",
     "BatchMode=yes",
     "ConnectTimeout=8",
     "ServerAliveInterval=5",

@@ -62,8 +62,6 @@ def test_the_command_line_is_the_hardened_one_with_the_callers_command_last(tmp_
         "-o",
         "HostKeyAlgorithms=+ssh-rsa",
         "-o",
-        "PubkeyAcceptedAlgorithms=+ssh-rsa",
-        "-o",
         "BatchMode=yes",
         "-o",
         "ConnectTimeout=8",
