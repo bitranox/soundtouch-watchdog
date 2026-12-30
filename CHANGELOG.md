@@ -6,6 +6,9 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+- `docs/mail-previews.md` shows pictures of the mails, also on a phone and in dark mode.
+
 ### Changed
 - The README is short now: what the watchdog is for, one quick start, and links. What it checks, alerts and repairs
   is in `docs/alerts.md`, the commands, options and exit codes are in `docs/usage.md`, the Python API is in

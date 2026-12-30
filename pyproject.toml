@@ -116,6 +116,7 @@ exclude = [
     "/.bitranox/**",
     "/.claude/**",
     "/.remember/**",
+    "/docs/images/**",
     "/USER-DECISIONS.jsonl",
     "/handover.prev.md",
 ]

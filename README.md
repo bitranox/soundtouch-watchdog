@@ -70,7 +70,8 @@ preview/first-pass-summary.html
 preview/start.html
 ```
 
-(and 16 more). Then look at your own speakers, with the address of your AfterTouch service. This only
+(and 16 more). [Pictures of these mails](https://github.com/bitranox/soundtouch-watchdog/blob/main/docs/mail-previews.md) show them without
+installing anything. Then look at your own speakers, with the address of your AfterTouch service. This only
 reads:
 
 ```bash
@@ -96,6 +97,7 @@ read its alerts and switch its repairs on:
 
 - [Installation, and running it as a service](https://github.com/bitranox/soundtouch-watchdog/blob/main/INSTALL.md)
 - [What it checks, how it alerts, what it repairs](https://github.com/bitranox/soundtouch-watchdog/blob/main/docs/alerts.md)
+- [What the mails look like](https://github.com/bitranox/soundtouch-watchdog/blob/main/docs/mail-previews.md)
 - [Command line: commands, options, exit codes](https://github.com/bitranox/soundtouch-watchdog/blob/main/docs/usage.md)
 - [Configuration](https://github.com/bitranox/soundtouch-watchdog/blob/main/CONFIG.md), with the pages people look for most:
   [which mails you get](https://github.com/bitranox/soundtouch-watchdog/blob/main/CONFIG.md#messages-which-notifier-is-sent-what),

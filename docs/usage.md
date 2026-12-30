@@ -99,7 +99,8 @@ It needs [Wi-Fi sampling](../CONFIG.md#wi-fi-sampling) switched on.
 | `--language LANG` | the configured one | `en`, `de`, `es`, `fr`, `it` or `ru`                        |
 | `--json`          | off                | JSON output                                                 |
 
-Exactly one of `--out` and `--send` is needed.
+Exactly one of `--out` and `--send` is needed. [What the mails look like](mail-previews.md) shows the pages as
+pictures.
 
 ### `settings`
 

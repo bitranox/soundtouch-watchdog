@@ -140,6 +140,17 @@ To publish a release:
 2. `make release` tags the current version and creates the GitHub release; the tag starts
    `default_release_public.yml`.
 
+## Mail Screenshots
+
+`docs/images/mail/` holds the pages of `mail-preview` as pictures, and `docs/mail-previews.md` shows them. Take them
+again when the look of the mails changes:
+
+- Write the pages with `mail-preview --out DIR`. Replace the host name in them with `home`, and the sample speaker
+  whose name is a long row of `x` with `Office`: the samples use it to test wrapping.
+- Photograph each page in headless Chrome over its full height: 680 px wide at scale 1.5, for the phone 390 px wide
+  at scale 2, and once with the dark colour scheme.
+- Reduce the PNG files to 128 colours. The two `-top` pictures are the upper part of the Wi-Fi report.
+
 ## Codecov
 
 - `make test` writes `coverage.xml`; `make codecov` uploads it.
