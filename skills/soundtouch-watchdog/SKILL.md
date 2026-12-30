@@ -467,9 +467,16 @@ repair_budget_s = 160
 |-----------------|------------------------------------------------------------------------------------|--------------------------------------------------------------------------------|
 | `account-short` | copies the speakers' own preset back into the account's copy, one account per pass | `dry_run = false`, `[watchdog.repair.account] dry_run = false`                 |
 | `short`         | stores a lost button back on the speaker (listed only beside `account-short`)      | `dry_run = false`, `[watchdog.repair.short] dry_run = false`                   |
-| `wedged`        | presses POWER once on a confirmed wedged speaker, one speaker per pass             | `dry_run = false`, `[watchdog.repair.wedged] dry_run = false`                  |
+| `wedged`        | presses POWER once on a speaker stuck in setup for 3 minutes, one speaker per pass | `dry_run = false`, `[watchdog.repair.wedged] dry_run = false`                  |
 | `clock-reset`   | sets the clock over ssh through the speaker's own ntpd (route A only)              | `dry_run = false` (its own `[watchdog.repair.clock] dry_run` is false already) |
 
+- With `wedged` enabled, `serve` looks at every speaker once a minute between its passes
+  (`[watchdog.repair.wedged] look_every_s`, 60) and presses one that was stuck for `press_after_s`
+  (180) without a break, before its alert is confirmed. A speaker that comes back stuck from a power
+  cut is pressed about four minutes later. POWER also ends a setup somebody started on purpose, to
+  pair a speaker or join it to a Wi-Fi: before that, in `[watchdog.repair.wedged]`, raise
+  `press_after_s` above the time needed (at most 3600) or set `dry_run = true`. Restart `serve` after
+  the change, and again after you put it back.
 - `disagrees` is never repaired: which station is right is the owner's choice.
 - Enabling repair at all, a dry run included, is refused (exit 78) until
   `[watchdog.intervals] pass_deadline_s` (default 300) is longer than one slow pass plus
