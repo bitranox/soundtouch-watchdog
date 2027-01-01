@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.13.0] - 2027-01-01
+
 ### Added
 - `docs/mail-previews.md` shows pictures of the mails, also on a phone and in dark mode.
 
@@ -17,6 +19,7 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
   is pressed. New settings in `[watchdog.repair.wedged]`:
   `look_every_s` (60) and `press_after_s` (180). If you put a speaker into setup on purpose, for pairing, POWER ends
   that after `press_after_s`: raise it, or switch the repair off meanwhile.
+  A speaker that comes back from an outage is looked at within a minute, too.
 - The README is short now: what the watchdog is for, one quick start, and links. What it checks, alerts and repairs
   is in `docs/alerts.md`, the commands, options and exit codes are in `docs/usage.md`, the Python API is in
   `docs/library.md`, and setting up mail is in CONFIG.md. INSTALL.md describes the installation with uv only.
