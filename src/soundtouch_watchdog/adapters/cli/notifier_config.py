@@ -76,7 +76,7 @@ SHORT_UNROUTED = (
 WEDGED_UNROUTED = (
     "repair.enabled with wedged in repair.kinds needs one configured notifier that carries both the wedged "
     "alert and the repair reports ([watchdog.messages.<notifier>]: alerts on, wedged not in muted_kinds, and "
-    "repairs on): no speaker is pressed without an alert, and whoever gets that alert must also be told of a "
+    "repairs on): whoever is told that a speaker is stuck must also be told of a "
     "press that failed, so without both on one notifier a failed POWER press could go unreported"
 )
 

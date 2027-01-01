@@ -7,22 +7,24 @@ pass decides as ever (:mod:`.wedge_choice`: latch, windows, holds, cooldown), so
 not asked for again until the speaker was seen free, or until a press of another speaker in the same
 pass was what it waited for.
 
-Every time here is a monotonic one, so a host clock set in between moves no count.
+Every time here is a monotonic one, so a host clock set in between moves no count. On Linux it
+stands still while the host is suspended, so a stretch can span a suspend; the two reads right
+before the key are what guards a press after one.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
-
-from .wedge_repair import AfterPress
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Collection
 
-    from .wedge_repair import WedgeRecord
+__all__ = ["LOOKS_BRIDGED", "Looked", "WedgeWatch", "WedgeWatchPolicy"]
 
-__all__ = ["Looked", "WedgeWatch", "WedgeWatchPolicy", "lets_next_press_follow"]
+#: How many look intervals two wedged readings may lie apart and still be one stretch: a pass
+#: between two looks delays the second.
+LOOKS_BRIDGED: Final = 3
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -42,10 +44,11 @@ class WedgeWatchPolicy:
     def longest_gap_s(self) -> int:
         """The most seconds between two wedged readings that still count as one stretch.
 
-        Two intervals leave room for a pass between two looks; past it nobody knows what the
-        speaker did in between.
+        It leaves room for a pass between two looks; past it nobody knows what the speaker did in
+        between. It does not grow with ``press_after_s``: a long wait is no reason to trust a long
+        silence.
         """
-        return max(self.press_after_s, 2 * self.look_every_s)
+        return LOOKS_BRIDGED * self.look_every_s
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +79,10 @@ class WedgeWatch:
 
     _stretches: dict[str, _Stretch] = field(default_factory=dict[str, _Stretch])
     _asked: frozenset[str] = frozenset()
-    _waits_for_regular_pass: bool = False
+    #: The asked ones a pass already tried to press: another speaker's press never makes them new.
+    _tried: frozenset[str] = frozenset()
+    _press_unjudged: bool = False
+    _asked_again: bool = False
     _looked_at: float | None = None
 
     def wait_s(self, now: float, *, policy: WedgeWatchPolicy) -> float:
@@ -97,7 +103,7 @@ class WedgeWatch:
 
         Args:
             wedged: The ids, as each speaker gave its own.
-            now: Monotonic seconds of the look.
+            now: Monotonic seconds the look BEGAN: looks begin an interval apart, however long one takes.
             policy: How far two readings may lie apart.
 
         Returns:
@@ -107,6 +113,7 @@ class WedgeWatch:
         bridged = {d for d in wedged if d in before and now - before[d].last <= policy.longest_gap_s}
         self._stretches = {d: replace(before[d], last=now) if d in bridged else _Stretch(now, now) for d in wedged}
         self._asked &= bridged
+        self._tried &= bridged
         return Looked(began=frozenset(wedged) - bridged, ended=frozenset(before) - frozenset(wedged))
 
     def stuck(self, now: float, *, policy: WedgeWatchPolicy) -> frozenset[str]:
@@ -123,39 +130,34 @@ class WedgeWatch:
         All that are stuck count as asked for, since the one pass judges them all.
         """
         stuck = self.stuck(now, policy=policy)
-        new = frozenset[str]() if self._waits_for_regular_pass else stuck - self._asked
+        new = frozenset[str]() if self._press_unjudged else stuck - self._asked
         if new:
             self._asked |= stuck
         return new
 
-    def passed(self, attempts: Mapping[str, WedgeRecord], *, regular: bool) -> None:
+    def pass_failed(self) -> None:
+        """The pass that was asked for did not complete: ask once more at the next look.
+
+        Only once: a pass that keeps failing is tried again by the regular cadence, not every look.
+        """
+        if not self._asked_again:
+            self._asked = self._tried
+            self._asked_again = True
+
+    def passed(self, tried: Collection[str], *, press_unjudged: bool) -> None:
         """Take in a completed pass.
 
         A pass presses at most one speaker, so once it tried one the others are asked for again:
         a house stuck after a power cut is freed one speaker per look. After a press whose read
-        decided nothing, they wait until a regular pass has judged it: a press that wakes a speaker
-        into playback stops further presses, and nobody knows yet whether this one did.
+        decided nothing, they wait until a pass has judged it: the pass would refuse them
+        (:meth:`~.account_repair.AccountRepairs.press_problem`), so none is asked for.
 
         Args:
-            attempts: Each speaker the pass's wedge step tried, with what came of it.
-            regular: The pass was a site or station pass, which judges earlier presses.
+            tried: The speaker the pass's wedge step tried, if any.
+            press_unjudged: The state the pass left holds such a press.
         """
-        if regular:
-            self._waits_for_regular_pass = False
-        if not attempts:
-            return
-        self._asked = frozenset(attempts)
-        if not all(lets_next_press_follow(record) for record in attempts.values()):
-            self._waits_for_regular_pass = True
-
-
-def lets_next_press_follow(record: WedgeRecord) -> bool:
-    """Another speaker may be pressed before a regular pass judged ``record``.
-
-    Args:
-        record: What came of the last wedge step.
-
-    Returns:
-        ``True`` when no key was sent, or the speaker read standby right after it.
-    """
-    return not record.may_have_pressed or record.after is AfterPress.STANDBY
+        self._press_unjudged = press_unjudged
+        self._asked_again = False
+        if tried:
+            self._tried |= frozenset(tried)
+            self._asked = self._tried

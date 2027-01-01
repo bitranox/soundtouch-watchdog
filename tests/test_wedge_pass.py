@@ -82,7 +82,7 @@ class Rig:
         words = latch_words({*self.settings.repair.kinds, FindingKind.WEDGED})
         config = replace(pass_config(self.settings, notifiers=("email",)), wedge_repair=self.policy, latch_words=words)
         with opener(self.settings) as access:
-            found = frozenset({TARGET.device_id}) if stuck else frozenset[str]()
+            found = frozenset({TARGET.device_id}) if stuck else None
             chosen = PassPorts(wedge_repair=ports, stuck=found)
             return run_pass(access, self.store(), kind=kind, config=config, ports=chosen)
 

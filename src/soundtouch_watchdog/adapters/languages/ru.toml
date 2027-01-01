@@ -449,6 +449,7 @@ speaker = { one = "колонка", few = "колонки", many = "колоно
 "plays another speaker's stream: the house zone" = "воспроизводит станцию другой колонки: общая зона дома"
 "the press {when:s} has not ended" = "нажатие {when} не завершено"
 "the press {when:s} is not judged yet" = "нажатие {when} ещё не оценено"
+"the POWER press of {name} is not judged yet ({when:s})" = "нажатие POWER ещё не оценено: {name} ({when})"
 "the {result:s} press {when:s} did not clear it" = "нажатие {when} не сняло зависание ({result})"
 "release-speaker releases it" = "release-speaker снимает блокировку"
 "the {result:s} wedge repair {when:s}" = "перезапуск через POWER ({result}) {when}"

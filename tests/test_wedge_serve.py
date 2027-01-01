@@ -78,11 +78,29 @@ class Rig:
     script: dict[int, Callable[[], None]] = field(default_factory=dict[int, "Callable[[], None]"])
     #: When each pass or look opened the site, in seconds after ``T0``.
     opened: list[int] = field(default_factory=list[int])
+    stop: ClockedStop | None = None
 
     def wedge(self, device: DeviceRef) -> None:
         speaker = self.site.speakers[device.ip]
         speaker.now_playing = _plays(device, "SETUP")
         speaker.after_press = (200, _plays(device, "STANDBY"))
+
+    def wedge_all(self, *, target_wakes_late: bool = False) -> None:
+        self.wedge(TARGET)
+        self.wedge(PEER)
+        if target_wakes_late:
+            # The read right after the press still says SETUP, so nobody knows yet what it did.
+            self.site.speakers[TARGET.ip].after_press = (200, _plays(TARGET, "SETUP"))
+
+    def free(self, device: DeviceRef) -> None:
+        self.site.speakers[device.ip].now_playing = _plays(device, "STANDBY")
+
+    def at_the_recheck(self, second: int, happens: Callable[[], None]) -> None:
+        """Let it happen when the pass beside the look at ``second`` opens the site, not at the look."""
+        self.script[second] = lambda: self.script.update({second: happens})
+
+    def pressed_at(self) -> dict[str, int]:
+        return {device_id: record.at - T0 for device_id, record in self.wedges().items()}
 
     def run(self, *, waits: int) -> SpyNotifier:
         opener = site_opener(transport=self.site.transport(), clock=self.clock)
@@ -105,7 +123,8 @@ class Rig:
         deadline = ProcessDeadline(timers=self.timers, exit_process=_no_exit, monotonic=self.clock.monotonic)
         seams = ServeSeams(deadline=deadline, repair_wait=_no_wait)
         loop = ServeLoop(ports, serve_config(self.settings, notifiers=["ntfy"]), seams=seams)
-        loop.run(ClockedStop(self.clock, waits=waits))
+        self.stop = ClockedStop(self.clock, waits=waits)
+        loop.run(self.stop)
         return notifier
 
     def store(self) -> FileStateStore:
@@ -125,10 +144,17 @@ def _no_wait(_seconds: float) -> None:
     return None
 
 
-def _rig(tmp_path: Path, *, enabled: bool = True, live: bool = True) -> Rig:
+def _broken() -> None:
+    raise OSError("no more sockets")
+
+
+def _rig(
+    tmp_path: Path, *, enabled: bool = True, live: bool = True, press_after_s: int = 180, other_alert: bool = False
+) -> Rig:
     site = account_site()
-    # Nothing else is wrong, so no other alert's recheck runs between the passes.
-    site.stored.update(dict.fromkeys(site.stored, stored_body(orion_rows())))
+    if not other_alert:
+        # Nothing else is wrong, so no other alert's recheck runs between the passes.
+        site.stored.update(dict.fromkeys(site.stored, stored_body(orion_rows())))
     for device in (TARGET, PEER):
         site.speakers[device.ip].now_playing = _plays(device, "STANDBY")
     settings = WatchdogSettings(
@@ -143,7 +169,7 @@ def _rig(tmp_path: Path, *, enabled: bool = True, live: bool = True) -> Rig:
             dry_run=False,
             kinds=(FindingKind.WEDGED,),
             speaker_service_url=SERVICE,
-            wedged=WedgedRepairSettings(dry_run=not live),
+            wedged=WedgedRepairSettings(dry_run=not live, press_after_s=press_after_s),
         ),
     )
     return Rig(site=site, settings=settings)
@@ -258,11 +284,7 @@ def test_a_look_asks_each_speaker_for_its_id_and_what_it_plays_and_nothing_else(
 
 def test_a_look_that_fails_is_said_once_and_the_passes_go_on(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     rig = _rig(tmp_path)
-
-    def broken() -> None:
-        raise OSError("no more sockets")
-
-    rig.script = {60: broken, 120: broken, 180: broken}
+    rig.script = {60: _broken, 120: _broken, 180: _broken}
     with caplog.at_level(logging.WARNING, logger=LOOP_LOGGER):
         rig.run(waits=11)
     said = [record.getMessage() for record in caplog.records if "look for stuck speakers failed" in record.getMessage()]
@@ -271,6 +293,117 @@ def test_a_look_that_fails_is_said_once_and_the_passes_go_on(tmp_path: Path, cap
     store = rig.store()
     with store.lock():
         assert store.load().watch.last_pass_at == T0 + SITE_S
+
+
+def test_a_look_that_fails_again_after_a_good_one_is_said_again(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rig = _rig(tmp_path)
+    rig.script = {60: _broken, 180: _broken}
+    with caplog.at_level(logging.WARNING, logger=LOOP_LOGGER):
+        rig.run(waits=5)
+    assert sum("look for stuck speakers failed" in record.getMessage() for record in caplog.records) == 2
+
+
+def test_a_long_press_after_s_holds_a_confirmed_alert_back_too(tmp_path: Path) -> None:
+    rig = _rig(tmp_path, press_after_s=3600)
+    # Stuck just before the site pass at 600, whose alert is confirmed by the passes at 1200 and 1500.
+    rig.script[590] = lambda: rig.wedge(TARGET)
+    bodies = "\n".join(message.body for message in rig.run(waits=69).sent)
+    assert "reports SETUP" in bodies
+    assert rig.site.keys == []
+
+
+def test_a_long_press_after_s_presses_once_it_is_over(tmp_path: Path) -> None:
+    rig = _rig(tmp_path, press_after_s=900)
+    rig.script[50] = lambda: rig.wedge(TARGET)
+    rig.run(waits=18)
+    assert rig.pressed_at() == {TARGET.device_id: 960}
+
+
+def test_a_young_site_pass_does_not_press_the_next_speaker_after_an_undecided_press(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    # TARGET is pressed at 540; the site pass at 600 is too early to judge that, the one at 1200 is not.
+    rig.script = {350: lambda: rig.wedge_all(target_wakes_late=True), 560: lambda: rig.free(TARGET)}
+    rig.run(waits=12)
+    assert rig.pressed_at() == {TARGET.device_id: 540}
+    again = _rig(tmp_path / "again")
+    again.script = {350: lambda: again.wedge_all(target_wakes_late=True), 560: lambda: again.free(TARGET)}
+    again.run(waits=22)
+    assert again.pressed_at() == {TARGET.device_id: 540, PEER.device_id: 1200}
+
+
+def test_another_alerts_recheck_does_not_press_the_next_speaker_after_an_undecided_press(tmp_path: Path) -> None:
+    rig = _rig(tmp_path, other_alert=True)
+    rig.script = {50: lambda: rig.wedge_all(target_wakes_late=True), 250: lambda: rig.free(TARGET)}
+    rig.run(waits=8)
+    assert rig.pressed_at() == {TARGET.device_id: 240}
+    # The pass at the start, TARGET's at 240 and the other alert's at 300: none is asked for in vain.
+    passes = sorted(rig.opened)
+    for look in {*rig.opened}:
+        passes.remove(look)
+    assert passes == [0, 240, 300]
+
+
+def test_a_slow_first_look_does_not_put_the_press_off(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.script = {50: lambda: rig.wedge(TARGET), 60: lambda: rig.clock.advance(8)}
+    rig.run(waits=5)
+    assert rig.pressed_at() == {TARGET.device_id: 240}
+
+
+def test_looks_that_fail_break_the_stretch(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.script = {50: lambda: rig.wedge(TARGET), 120: _broken, 180: _broken}
+    rig.run(waits=8)
+    assert rig.pressed_at() == {TARGET.device_id: 240 + 180}
+
+
+def test_a_recheck_that_fails_is_tried_once_more_at_the_next_look(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+    rig.script[50] = lambda: rig.wedge(TARGET)
+    rig.at_the_recheck(240, _broken)
+    rig.run(waits=6)
+    assert rig.pressed_at() == {TARGET.device_id: 300}
+
+
+def test_a_recheck_that_fails_keeps_another_alerts_recheck(tmp_path: Path) -> None:
+    rig = _rig(tmp_path, other_alert=True)
+
+    def free_and_break() -> None:
+        # Free again, so no second try of the failed recheck does the other alert's work.
+        rig.free(TARGET)
+        _broken()
+
+    rig.script[50] = lambda: rig.wedge(TARGET)
+    rig.at_the_recheck(240, free_and_break)
+    sent = rig.run(waits=5).sent
+    assert any("button" in message.body for message in sent)
+
+
+def test_a_recheck_that_no_longer_finds_it_stuck_says_so(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    rig = _rig(tmp_path)
+    rig.script[50] = lambda: rig.wedge(TARGET)
+    rig.at_the_recheck(240, lambda: rig.free(TARGET))
+    with caplog.at_level(logging.INFO, logger=LOOP_LOGGER):
+        rig.run(waits=5)
+    assert rig.site.keys == []
+    said = [record.getMessage() for record in caplog.records if "did not find it stuck" in record.getMessage()]
+    assert said == [f"the recheck did not find it stuck, so no POWER press: {TARGET.name} ({TARGET.device_id})"]
+
+
+def test_a_stop_during_a_look_starts_no_pass_that_presses(tmp_path: Path) -> None:
+    rig = _rig(tmp_path)
+
+    def stop() -> None:
+        assert rig.stop is not None
+        rig.stop.set()
+
+    rig.script = {50: lambda: rig.wedge(TARGET), 240: stop}
+    rig.run(waits=9)
+    assert rig.site.keys == []
+    assert rig.opened[-1] == 240
+    assert rig.opened.count(240) == 1
 
 
 def test_a_look_that_hangs_is_ended_by_the_pass_deadline(tmp_path: Path) -> None:

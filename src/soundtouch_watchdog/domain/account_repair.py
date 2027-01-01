@@ -20,7 +20,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from .account_view import seen_unchanged
-from .ahead_note import AheadNote, ahead_note, counted_from, note_needed, said_since
+from .ahead_note import AheadNote, ahead_note, counted_from, note_needed, said_since, said_when
 from .baseline import shortened_account
 from .findings import FindingKind
 from .presence import Presence, without_times_ahead
@@ -779,6 +779,8 @@ class AccountRepairs:
         of it is in progress, waits for its verdict or is younger than ``window_s``, a press could
         change what that repair's verdict reads (a dry run's window counts only for a dry run).
         A press never opens the account's window: an account repair may follow it on the next pass.
+        Then a press of ANOTHER speaker nobody could judge yet (:attr:`.WedgeRecord.unjudged`): it
+        may have woken that speaker, which would stop this press.
         Last the speaker's own wedge record (:meth:`.WedgeRecord.window_problem`).
 
         Args:
@@ -800,6 +802,10 @@ class AccountRepairs:
         if record is not None and hold is not None:
             detail = f"its account's {record.result.value} preset repair {said_since(record.at, now=now)}"
             return Refusal(RefusalReason.IN_WINDOW, subject, detail)
+        for device_id, other in self.wedges.items():
+            if other.unjudged and device_id != subject:
+                detail = f"the POWER press of {other.name} is not judged yet ({said_when(other.at, now=now)})"
+                return Refusal(RefusalReason.IN_WINDOW, subject, detail)
         wedge = self.wedges.get(subject)
         return None if wedge is None else wedge.window_problem(subject, now=now, policy=policy)
 

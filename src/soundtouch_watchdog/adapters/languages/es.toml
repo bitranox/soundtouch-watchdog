@@ -449,6 +449,7 @@ speaker = { one = "altavoz", other = "altavoces" }
 "plays another speaker's stream: the house zone" = "reproduce la emisora de otro altavoz: la zona de la casa"
 "the press {when:s} has not ended" = "la pulsación ({when}) no ha terminado"
 "the press {when:s} is not judged yet" = "la pulsación ({when}) aún no se ha valorado"
+"the POWER press of {name} is not judged yet ({when:s})" = "la pulsación de POWER en {name} aún no se ha valorado ({when})"
 "the {result:s} press {when:s} did not clear it" = "la pulsación ({when}, {result}) no sirvió"
 "release-speaker releases it" = "release-speaker lo libera"
 "the {result:s} wedge repair {when:s}" = "el reinicio con POWER ({result}) {when}"

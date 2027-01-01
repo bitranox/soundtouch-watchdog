@@ -449,6 +449,7 @@ speaker = { one = "enceinte", other = "enceintes" }
 "plays another speaker's stream: the house zone" = "joue la station d'une autre enceinte : la zone de la maison"
 "the press {when:s} has not ended" = "l'appui n'est pas terminé ({when})"
 "the press {when:s} is not judged yet" = "l'appui n'est pas encore évalué ({when})"
+"the POWER press of {name} is not judged yet ({when:s})" = "l'appui sur POWER n'est pas encore évalué : {name} ({when})"
 "the {result:s} press {when:s} did not clear it" = "l'appui n'a pas aidé ({result}, {when})"
 "release-speaker releases it" = "release-speaker la libère"
 "the {result:s} wedge repair {when:s}" = "le redémarrage par POWER ({result}) {when}"

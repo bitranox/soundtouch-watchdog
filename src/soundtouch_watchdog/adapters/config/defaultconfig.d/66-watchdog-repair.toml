@@ -155,9 +155,10 @@ dry_run = true
 
 [watchdog.repair.wedged]
 # A wedged speaker (it answers, but /now_playing reports SETUP or EVENT_IN_WRONG_STATE) is pressed
-# POWER once: when it read wedged for press_after_s without a break, or its wedged alert is
-# confirmed, at most one speaker per pass and none on a pass that repairs an account, and only
-# after two reads settle_s apart both read wedged. While this repair is on, serve looks at every
+# POWER once: when it read wedged for press_after_s without a break, at most one speaker per pass
+# and none on a pass that repairs an account, and only after two reads settle_s apart both read
+# wedged (check, which does not look between passes, waits for the confirmed wedged alert
+# instead). While this repair is on, serve looks at every
 # speaker each look_every_s between its passes (two small requests: its id and what it plays), so
 # a speaker that comes back stuck from a power cut is seen within one look. Somebody who puts a
 # speaker into setup on purpose (pairing it) has press_after_s before POWER ends that: raise it, or

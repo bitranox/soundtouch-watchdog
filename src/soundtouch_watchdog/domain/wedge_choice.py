@@ -1,10 +1,11 @@
 """Choosing the one speaker a pass may press POWER on, or why it presses none.
 
-Pure. A pass presses at most one speaker, and only for a ``wedged`` fault the alert policy
-confirms on this pass (:func:`~.repair_choice.confirmed_problem`, the fold's own decision: the
-streak threshold and the confirm hold) or the looks between the passes found stuck
-(:mod:`.wedge_watch`; the alert's cooldown still holds such a press back), outside the site
-latch, its account's preset repair and its own window
+Pure. A pass presses at most one speaker. Where ``serve`` looks at the speakers between its passes
+(:mod:`.wedge_watch`), only one the looks found stuck, confirmed alert or not: the wait the owner set
+holds on every route, and the alert's cooldown still holds such a press back. Where nobody looks,
+only for a ``wedged`` fault the alert policy confirms on this pass
+(:func:`~.repair_choice.confirmed_problem`, the fold's own decision: the streak threshold and the
+confirm hold). Always outside the site latch, its account's preset repair and its own window
 (:meth:`~.account_repair.AccountRepairs.press_problem`), on a speaker this pass read.
 Whether it is pressed is decided later, by two reads right before the key
 (:mod:`~soundtouch_watchdog.application.wedge_repair`).
@@ -63,8 +64,8 @@ def choose_press(inputs: RepairInputs, *, policy: WedgePolicy, alerts: AlertPoli
     Each ``wedged`` finding is judged in subject order, the checks refusing in this order: the
     wedge repair switched off (``DISABLED``); the site latch, the account's preset repair and the
     speaker's own hold and window (``LATCHED``, ``IN_WINDOW``, ``HELD_UNTIL_RELEASED``,
-    ``REPORT_OWED``); a key the fold does not confirm on this pass (``IN_COOLDOWN``, and for a
-    speaker not in ``inputs.stuck`` ``NOT_CONFIRMED``); the speaker not answering
+    ``REPORT_OWED``); a key in its cooldown (``IN_COOLDOWN``); a speaker the looks did not find stuck,
+    or without looks a key the fold does not confirm (``NOT_CONFIRMED``); the speaker not answering
     this pass (``NOT_ANSWERING``). Once one is planned, every later one is refused ``ONE_PER_PASS``.
 
     Args:
@@ -101,12 +102,19 @@ def _choose(finding: Finding, inputs: RepairInputs, *, policy: WedgePolicy, aler
     held = inputs.repairs.press_problem(finding.subject, account, now=inputs.now, policy=policy)
     if held is not None:
         return held
-    unconfirmed = confirmed_problem(finding, inputs, alerts=alerts)
-    if unconfirmed is not None and not (
-        unconfirmed.reason is RefusalReason.NOT_CONFIRMED and finding.subject in inputs.stuck
-    ):
-        return unconfirmed
+    too_early = _too_early(finding, inputs, alerts=alerts)
+    if too_early is not None:
+        return too_early
     reading = account_readings(inputs.site).get(finding.subject)
     if reading is None or not reading.reachable:
         return Refusal(RefusalReason.NOT_ANSWERING, finding.subject, "the speaker was not read this pass")
     return PressPlan(device=reading.device, account=account)
+
+
+def _too_early(finding: Finding, inputs: RepairInputs, *, alerts: AlertPolicy) -> Refusal | None:
+    unconfirmed = confirmed_problem(finding, inputs, alerts=alerts)
+    if inputs.stuck is None or (unconfirmed is not None and unconfirmed.reason is RefusalReason.IN_COOLDOWN):
+        return unconfirmed
+    if finding.subject in inputs.stuck:
+        return None
+    return Refusal(RefusalReason.NOT_CONFIRMED, finding.subject, "the looks have not seen it stuck for the whole wait")

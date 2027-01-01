@@ -284,8 +284,8 @@ class _Pass:
     ending_width: int
     #: What this pass read of the Wi-Fi links; without windows it judges none.
     links: LinkView = NO_LINKS
-    #: The speakers ``serve``'s looks found stuck: pressed without waiting for their alert.
-    stuck: frozenset[str] = frozenset()
+    #: The speakers ``serve``'s looks found stuck; ``None`` when nobody looks.
+    stuck: frozenset[str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,7 +326,8 @@ class PassPorts:
         confirm_clock: What ``serve`` remembers of each alert's confirm hold from pass to pass, so a
             host clock set in between neither ends nor stretches it; ``None`` takes a hold as stored.
         stuck: The speakers ``serve``'s looks between the passes found stuck
-            (:mod:`~..domain.wedge_watch`): the wedge step need not wait for their alert.
+            (:mod:`~..domain.wedge_watch`): the wedge step may press these alone, and need not
+            wait for their alert. ``None`` when nobody looks.
     """
 
     guard: PassGuard | None = None
@@ -336,7 +337,7 @@ class PassPorts:
     wifi_set: WifiSetRecorder | None = None
     links: LinkWatch | None = None
     confirm_clock: ConfirmClock | None = None
-    stuck: frozenset[str] = frozenset()
+    stuck: frozenset[str] | None = None
 
 
 def run_pass(

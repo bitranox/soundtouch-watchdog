@@ -104,9 +104,8 @@ watchdog looks at every speaker once a minute and presses one that was stuck for
 break, after two more reads 5 s apart both find it stuck. Several stuck speakers are pressed one
 after the other.
 
-- If you put a speaker into setup on purpose, to pair it, you have these 3 minutes. Raise
-  `press_after_s` if you need longer.
-
+- If you put a speaker into setup yourself, to pair it, you have these 3 minutes. Raise
+  `press_after_s` first if you need longer.
 - A speaker that wakes into playback switches the preset and POWER-press repairs off until you run
   `repair-reset`. The clock repair keeps running.
 - A speaker the press did not clear is not pressed again until you restart it and run

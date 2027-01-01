@@ -193,9 +193,11 @@ LOOKS at every speaker the last completed pass knew, once per ``look_every_s`` w
 (:mod:`.wedge_look`): two GETs each, no state lock, nothing stored. Looking at all of them, not only
 at one already seen wedged, is what notices a speaker that comes back stuck from an outage between
 two passes. A speaker that read wedged for ``press_after_s`` without a break gets a recheck pass at
-once (:mod:`~..domain.wedge_watch`), and that pass presses it with every check a press ever has; a
-recheck moves no other alert. A look that raises is a warning, never a failing pass, and it runs
-under a deadline no longer than a pass's, so :func:`stop_latency_s` covers it.
+once (:mod:`~..domain.wedge_watch`), and that pass presses it with every check a press ever has. No
+pass presses a speaker the looks did not find stuck. That recheck is a recheck like any other: it
+hastens no alert's threshold or hold, and drops a held alert whose fault it finds gone. A look that
+raises is a warning, never a failing pass, and it runs under a deadline no longer than a pass's, so
+:func:`stop_latency_s` covers it.
 """
 
 from __future__ import annotations
@@ -212,6 +214,7 @@ from typing import TYPE_CHECKING, Protocol
 from ..domain.account_report import latch_line, mark_account_reported
 from ..domain.clock_report import mark_reported
 from ..domain.errors import StartMessageUndeliveredError, StateLockBusyError, StateLockWaitStoppedError
+from ..domain.findings import FindingKind
 from ..domain.message_part import MessagePart
 from ..domain.policy import record_delivery
 from ..domain.repair_types import repair_modes_text
@@ -255,7 +258,6 @@ if TYPE_CHECKING:
 
     from ..domain.account_repair import RepairLatch
     from ..domain.digest import Message
-    from ..domain.findings import FindingKind
     from ..domain.notify import Reached
     from ..domain.readings import DeviceRef
     from ..domain.repair_types import RepairMode
@@ -747,7 +749,10 @@ class _Schedule:
         # A failed pass is tried again on the next tick, never at once; a failed station pass is
         # still owed, so that tick is a station pass. A recheck is dropped and moves nothing else:
         # the next regular pass folds its held keys anyway, and a failing recheck must not repeat
-        # without a pause.
+        # without a pause. One that ran before its time (a look asked for it) leaves the recheck
+        # that is still to come.
+        if kind is PassKind.RECHECK and self.recheck_at is not None and self.recheck_at > started:
+            return
         if kind is not PassKind.RECHECK:
             self.next_site_at = started + self.site_pass_s
         if kind is PassKind.STATION:
@@ -998,12 +1003,22 @@ class ServeLoop:
                 policy.press_after_s,
                 self._named(stuck),
             )
-            self._tick(PassKind.RECHECK, started=now)
+            outcome = self._tick(PassKind.RECHECK, started=now)
+            if outcome is None:
+                self._wedges.pass_failed()
+            else:
+                self._log_not_found(stuck, outcome)
         return True
 
+    def _log_not_found(self, stuck: frozenset[str], outcome: PassOutcome) -> None:
+        # The log said a decision comes: a speaker the pass read too badly to call wedged gets none.
+        found = {finding.subject for finding in outcome.findings if finding.kind is FindingKind.WEDGED}
+        if stuck - found:
+            logger.info("the recheck did not find it stuck, so no POWER press: %s", self._named(stuck - found))
+
     def _look(self, policy: WedgeWatchPolicy) -> None:
-        monotonic = self._deadline.monotonic
-        self._wedges.tried(monotonic())
+        began = self._deadline.monotonic()
+        self._wedges.tried(began)
         guard, close = self._guard(self._config.budget.base_s)
         try:
             # A read that hangs would otherwise stop serve for good, with nothing to restart it.
@@ -1012,7 +1027,8 @@ class ServeLoop:
                 parallel = self._config.passes.max_parallel
                 wedged = read_wedged(access.speakers, self._known, max_parallel=parallel, progress=guard)
         except Exception as exc:
-            # No reading either way: the counts stand, and a gap that grows too long ends them.
+            # No reading is no wedged reading: "without a break" must hold for a look that failed too.
+            self._wedges.looked((), began, policy=policy)
             error = _describe(exc)
             if error != self._look_error:
                 logger.warning("the look for stuck speakers failed: %s", error)
@@ -1021,7 +1037,7 @@ class ServeLoop:
         finally:
             close()
         self._look_error = None
-        looked = self._wedges.looked(wedged, monotonic(), policy=policy)
+        looked = self._wedges.looked(wedged, began, policy=policy)
         if looked.began:
             logger.info(
                 "reads wedged: %s; POWER is considered after %d s", self._named(looked.began), policy.press_after_s
@@ -1033,13 +1049,14 @@ class ServeLoop:
         names = {ref.device_id: ref.name for ref in self._known}
         return ", ".join(f"{names.get(device_id, device_id)} ({device_id})" for device_id in sorted(device_ids))
 
-    def _stuck(self) -> frozenset[str]:
+    def _stuck(self) -> frozenset[str] | None:
         policy = self._config.wedge_watch
-        return frozenset() if policy is None else self._wedges.stuck(self._deadline.monotonic(), policy=policy)
+        return None if policy is None else self._wedges.stuck(self._deadline.monotonic(), policy=policy)
 
     def _watch_after(self, outcome: PassOutcome) -> None:
         self._known = tuple(reading.device for reading in outcome.site.speakers)
-        self._wedges.passed(outcome.wedge_tried, regular=outcome.kind is not PassKind.RECHECK)
+        unjudged = any(record.unjudged for record in outcome.state.account_repairs.wedges.values())
+        self._wedges.passed(outcome.wedge_tried, press_unjudged=unjudged)
 
     @contextlib.contextmanager
     def _listening(self) -> Generator[None]:
@@ -1362,7 +1379,8 @@ class ServeLoop:
             guard.extend(self._delivery_s)
         guard.working()
 
-    def _tick(self, kind: PassKind, *, started: int) -> None:
+    def _tick(self, kind: PassKind, *, started: int) -> PassOutcome | None:
+        # The pass's outcome, or None when none completed.
         if self._take_up_settings():
             self._settings_to_record = True
         guard, close = self._guard(self._config.budget.base_s)
@@ -1374,17 +1392,19 @@ class ServeLoop:
             self._deliver(outcome, guard)
         except StateLockWaitStoppedError:
             # Stopped before the pass held the lock: nothing ran, so nothing is counted.
-            return
+            return None
         except Exception as exc:
             self._failed(kind, exc, guard, at=started)
             self._schedule.failed(kind, started=started)
             if self._ports.board is not None:
                 self._ports.board.failed(self._failing)
+            return None
         else:
             self._failing = self._failing.ended()
             self._schedule.ran(kind, started=started, recheck_at=outcome.folded.recheck_at)
             self._watch_after(outcome)
             self._show(outcome)
+            return outcome
         finally:
             # However the pass ended, no deadline outlives it; what its read learned of the site
             # sizes every later wait.

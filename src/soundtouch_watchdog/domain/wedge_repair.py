@@ -362,6 +362,22 @@ class WedgeRecord:
         return self.result is WedgeResult.PRESSED
 
     @property
+    def unjudged(self) -> bool:
+        """Nobody knows yet whether this press woke its speaker: the read after it did not decide it.
+
+        Until a pass judged it, no other speaker is pressed: a press that wakes one into playback
+        stops them all.
+
+        Examples:
+            >>> pressed = WedgeRecord(
+            ...     at=0, name="Speaker 1", account=None, result=WedgeResult.PRESSED, after=AfterPress.UNREAD
+            ... )
+            >>> pressed.unjudged, replace(pressed, after=AfterPress.STANDBY).unjudged
+            (True, False)
+        """
+        return self.result is WedgeResult.PRESSED and self.after in _UNDECIDED_AFTER
+
+    @property
     def may_have_pressed(self) -> bool:
         """A key may have reached the speaker: the one repair a pass makes was made.
 

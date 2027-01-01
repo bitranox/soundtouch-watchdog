@@ -35,7 +35,7 @@ from soundtouch_watchdog.domain.readings import (
 from soundtouch_watchdog.domain.repair_types import RefusalReason
 from soundtouch_watchdog.domain.watch import AlertKey, KeyState, WatchState
 from soundtouch_watchdog.domain.wedge_choice import PressPlan, choose_press
-from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgePolicy, WedgeResult
+from soundtouch_watchdog.domain.wedge_repair import AfterPress, WedgePolicy, WedgeRecord, WedgeResult
 
 HOLD_S = 300
 ALERTS = AlertPolicy(
@@ -134,6 +134,27 @@ def test_a_stuck_speaker_is_planned_without_its_alert_confirmed_and_no_other_is(
     assert choice.plan is not None
     assert choice.plan.device == PEER
     assert [(r.reason, r.subject) for r in choice.refused] == [(RefusalReason.NOT_CONFIRMED, TARGET.device_id)]
+
+
+def test_where_serve_looks_a_confirmed_alert_alone_presses_nobody() -> None:
+    choice = choose_press(replace(_inputs(TARGET), stuck=frozenset()), policy=LIVE, alerts=ALERTS)
+    assert choice.plan is None
+    assert [r.reason for r in choice.refused] == [RefusalReason.NOT_CONFIRMED]
+    assert "the looks have not seen it stuck" in choice.refused[0].detail
+
+
+@pytest.mark.parametrize(
+    ("after", "planned"),
+    [(AfterPress.UNREAD, False), (AfterPress.STILL_WEDGED, False), (AfterPress.STANDBY, True)],
+    ids=lambda value: value.value if isinstance(value, AfterPress) else "",
+)
+def test_no_other_speaker_is_pressed_until_an_undecided_press_was_judged(after: AfterPress, *, planned: bool) -> None:
+    pressed = WedgeRecord(at=NOW - 60, name="Peer", account=None, result=WedgeResult.PRESSED, after=after)
+    repairs = AccountRepairs.empty().wedge_recorded(PEER.device_id, pressed)
+    inputs = replace(_inputs(TARGET, repairs=repairs), stuck=frozenset({TARGET.device_id}))
+    choice = choose_press(inputs, policy=LIVE, alerts=ALERTS)
+    assert (choice.plan is not None) is planned
+    assert [r.reason for r in choice.refused] == ([] if planned else [RefusalReason.IN_WINDOW])
 
 
 def test_the_alert_cooldown_holds_a_stuck_speaker_back_too() -> None:
