@@ -54,6 +54,12 @@ def test_two_speakers_listed_at_one_address_are_read_once() -> None:
     assert len(site.requests) == len(set(site.requests))
 
 
+def test_the_second_speaker_listed_at_an_address_is_found_when_it_is_the_box_there() -> None:
+    ghost = DeviceRef(ip=TARGET.ip, device_id="F0F0000000AA", name="Ghost")
+    wedged, _ = _look(_site(), ghost, TARGET)
+    assert wedged == {TARGET.device_id: TARGET.name}
+
+
 def test_a_speaker_listed_by_its_address_is_named_by_the_id_it_gives_itself() -> None:
     wedged, _ = _look(_site(), DeviceRef(ip=TARGET.ip, device_id=TARGET.ip, name=TARGET.ip))
     assert set(wedged) == {TARGET.device_id}

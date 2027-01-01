@@ -61,7 +61,7 @@ def test_a_look_names_whose_stretch_began_and_whose_ended() -> None:
     assert _look(watch, 120, B) == Looked(began=frozenset(), ended=frozenset({A}))
 
 
-@pytest.mark.parametrize(("gap", "stuck"), [(180, True), (181, False)])
+@pytest.mark.parametrize(("gap", "stuck"), [(360, True), (361, False)])
 def test_two_readings_too_far_apart_are_no_stretch(gap: int, *, stuck: bool) -> None:
     watch = WedgeWatch()
     _look(watch, 0, A)
@@ -71,13 +71,18 @@ def test_two_readings_too_far_apart_are_no_stretch(gap: int, *, stuck: bool) -> 
 
 @pytest.mark.parametrize("press_after_s", [60, 180, 3600])
 def test_the_gap_two_readings_may_have_does_not_grow_with_the_wait(press_after_s: int) -> None:
-    assert WedgeWatchPolicy(look_every_s=60, press_after_s=press_after_s).longest_gap_s == 180
+    assert WedgeWatchPolicy(look_every_s=60, press_after_s=press_after_s).longest_gap_s == 360
+
+
+@pytest.mark.parametrize(("look_every_s", "gap"), [(10, 310), (150, 450), (600, 1800)])
+def test_the_longest_gap_leaves_room_for_a_slow_pass_at_every_look_interval(look_every_s: int, gap: int) -> None:
+    assert WedgeWatchPolicy(look_every_s=look_every_s, press_after_s=900).longest_gap_s == gap
 
 
 def test_a_stretch_nobody_looked_at_for_long_is_no_longer_stuck() -> None:
     watch = _stuck(A)
-    assert watch.stuck(180 + 180, policy=POLICY) == {A}
-    assert watch.stuck(180 + 181, policy=POLICY) == frozenset()
+    assert watch.stuck(180 + 360, policy=POLICY) == {A}
+    assert watch.stuck(180 + 361, policy=POLICY) == frozenset()
 
 
 def test_a_press_the_pass_refused_is_not_asked_for_again_until_the_speaker_was_free() -> None:

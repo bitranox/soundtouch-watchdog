@@ -20,11 +20,13 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Collection
 
-__all__ = ["LOOKS_BRIDGED", "Looked", "WedgeWatch", "WedgeWatchPolicy"]
+__all__ = ["LOOKS_BRIDGED", "PASS_BRIDGED_S", "Looked", "WedgeWatch", "WedgeWatchPolicy"]
 
-#: How many look intervals two wedged readings may lie apart and still be one stretch: a pass
-#: between two looks delays the second.
+#: How many look intervals two wedged readings may lie apart at least and still be one stretch.
 LOOKS_BRIDGED: Final = 3
+#: The longest pass between two looks that does not end a stretch: with a long ``press_after_s`` a
+#: slow pass every few minutes would otherwise start the wait anew each time, for ever.
+PASS_BRIDGED_S: Final = 300
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -44,11 +46,11 @@ class WedgeWatchPolicy:
     def longest_gap_s(self) -> int:
         """The most seconds between two wedged readings that still count as one stretch.
 
-        It leaves room for a pass between two looks; past it nobody knows what the speaker did in
-        between. It does not grow with ``press_after_s``: a long wait is no reason to trust a long
+        It leaves room for a slow pass between two looks; past it nobody knows what the speaker did
+        in between. It does not grow with ``press_after_s``: a long wait is no reason to trust a long
         silence.
         """
-        return LOOKS_BRIDGED * self.look_every_s
+        return max(LOOKS_BRIDGED * self.look_every_s, self.look_every_s + PASS_BRIDGED_S)
 
 
 @dataclass(frozen=True, slots=True)

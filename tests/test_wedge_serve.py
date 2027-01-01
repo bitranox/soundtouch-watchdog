@@ -321,6 +321,15 @@ def test_a_long_press_after_s_presses_once_it_is_over(tmp_path: Path) -> None:
     assert rig.pressed_at() == {TARGET.device_id: 960}
 
 
+def test_slow_passes_do_not_put_a_long_wait_off_for_ever(tmp_path: Path) -> None:
+    rig = _rig(tmp_path, press_after_s=900)
+    rig.script[50] = lambda: rig.wedge(TARGET)
+    # The site pass at 600 takes 190 s, so the looks at 540 and 790 lie 250 s apart.
+    rig.at_the_recheck(600, lambda: rig.clock.advance(190))
+    rig.run(waits=18)
+    assert [960 <= at < 1100 for at in rig.pressed_at().values()] == [True]
+
+
 def test_a_young_site_pass_does_not_press_the_next_speaker_after_an_undecided_press(tmp_path: Path) -> None:
     rig = _rig(tmp_path)
     # TARGET is pressed at 540; the site pass at 600 is too early to judge that, the one at 1200 is not.
@@ -388,6 +397,17 @@ def test_a_recheck_that_no_longer_finds_it_stuck_says_so(tmp_path: Path, caplog:
     with caplog.at_level(logging.INFO, logger=LOOP_LOGGER):
         rig.run(waits=5)
     assert rig.site.keys == []
+    said = [record.getMessage() for record in caplog.records if "did not find it stuck" in record.getMessage()]
+    assert said == [f"the recheck did not find it stuck, so no POWER press: {TARGET.name} ({TARGET.device_id})"]
+
+
+def test_a_recheck_that_finds_one_of_two_names_only_the_other(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    rig = _rig(tmp_path)
+    rig.script[50] = rig.wedge_all
+    rig.at_the_recheck(240, lambda: rig.free(TARGET))
+    with caplog.at_level(logging.INFO, logger=LOOP_LOGGER):
+        rig.run(waits=5)
+    assert rig.site.keys == _press(PEER)
     said = [record.getMessage() for record in caplog.records if "did not find it stuck" in record.getMessage()]
     assert said == [f"the recheck did not find it stuck, so no POWER press: {TARGET.name} ({TARGET.device_id})"]
 

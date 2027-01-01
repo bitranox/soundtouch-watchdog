@@ -1240,7 +1240,9 @@ its passes (`[watchdog.repair.wedged] look_every_s`, 60 s): two small requests e
 for what it plays. Once a speaker has read wedged for `press_after_s` (180 s) without a break, a
 pass runs at once to press it. One that comes back stuck from a power cut is pressed about four
 minutes later, if it kept its address; with a new one, the looks find it after the next pass. The
-wait starts again when a look finds the speaker free or gets no answer, and when `serve` restarts.
+wait starts again when a look finds the speaker free or gets no answer, when a pass between two
+looks took longer than about five minutes, and when `serve` restarts. So with a value far above
+180 s, a speaker that misses a look now and then may never be pressed.
 `soundtouch-watchdog check` does not do any of this.
 
 Putting a speaker into setup yourself, to pair it or to join it to a Wi-Fi, looks the same to the
@@ -1257,7 +1259,8 @@ A pass may press POWER once on one wedged speaker:
   A press that may have reached the speaker is the pass's one repair (one repair per pass,
   site-wide): no account is repaired on that pass. Several stuck speakers are pressed one look
   apart; when the read after a press could not tell what it did, the others wait until a later site
-  or station pass has judged it;
+  or station pass has judged it: up to an hour when that speaker no longer answers, or answers
+  without its radio source ready;
 - only after two reads `[watchdog.repair.wedged] settle_s` (5 s) apart both read wedged: a read
   that does not, or gets no answer, ends the repair "cleared" and sends no key, since POWER is a
   toggle and a speaker that left setup by itself must not be switched. A cleared step, or a press
@@ -1265,10 +1268,10 @@ A pass may press POWER once on one wedged speaker:
   speaker back for one judging age, the last `verify_after_s` of `[watchdog.repair]`, not for
   `window_s`. A pass inside that age (a recheck) does not read the speaker for a press; the next
   regular pass does, since that age is shorter than a pass. So a read that missed a really wedged
-  speaker costs it one regular pass, and a speaker flapping in and out of setup is read again on
-  every regular pass that confirms its alert: the budget carries those reads beside the account
-  repair (below), so the account repair keeps its pass. A cleared step of a dry run never
-  holds back the first live press. Until the speaker may be read again, its `wedged` alert carries
+  speaker costs it one regular pass, and a speaker flapping in and out of setup can be read again on
+  every regular pass (under `serve` only once the looks found it stuck for the whole wait): the
+  budget carries those reads beside the account repair (below), so the account repair keeps its
+  pass. A cleared step of a dry run never holds back the first live press. Until the speaker may be read again, its `wedged` alert carries
   a note saying why it was not pressed and when it may be tried again. A dry run's report line
   says it would have pressed POWER, and a press never sent says so;
 - a press is a press and a release; `settle_s` later the speaker is read once more. A speaker that
