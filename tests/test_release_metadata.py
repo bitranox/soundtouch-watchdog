@@ -625,6 +625,19 @@ def test_skill_gives_the_state_back_and_links_the_manuals_where_an_installed_plu
 
 
 @pytest.mark.os_agnostic
+def test_skill_page_names_every_reference_page_and_each_links_back() -> None:
+    """A page the table does not name is never opened, and one opened alone needs the way back."""
+    name = _plugin_manifest().name
+    body = _skill_text(name).body
+    pages = sorted((_ROOT / "skills" / name / "references").glob("*.md"))
+
+    assert pages
+    assert [page.name for page in pages if f"`references/{page.name}` " not in body] == []
+    assert sorted(set(re.findall(r"references/([a-z-]+\.md)", body))) == [page.name for page in pages]
+    assert [page.name for page in pages if "(../SKILL.md)" not in _read_text(page)] == []
+
+
+@pytest.mark.os_agnostic
 def test_plugin_manifest_carries_the_package_version() -> None:
     project = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     versions = {

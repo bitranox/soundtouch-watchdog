@@ -6,6 +6,15 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Added
+
+- The Claude Code skill now covers the whole life of an installation: installing uv, what has to be on
+  the host, updating by hand and every day, going back, and uninstalling. It has every mail setting in
+  one place, a checklist for "no mail arrives", and says how the watchdog fits with SoundTouch Zone
+  Master. It is split into a short page and five reference pages, so a question loads a third of the
+  text it did.
+- INSTALL.md: how to update a systemd service, go back to an earlier release, and uninstall it.
+
 ## [0.13.0] - 2027-01-01
 
 ### Added

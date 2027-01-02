@@ -111,7 +111,7 @@ def test_the_documents_state_the_longer_site_pass_sampling_needs(document: str, 
         ("CONFIG.md", "then sets TimeoutStopSec={unit}"),
         ("INSTALL.md", "enabled on it is {more:g} s longer ({unit} s)"),
         ("docs/examples/compose.yaml", "switched on ({more:g} s to build the daily Wi-Fi report: {unit} s)"),
-        ("skills/soundtouch-watchdog/SKILL.md", "[watchdog.wifi] enabled (on, a stop may take {more:g} s longer)"),
+        ("skills/soundtouch-watchdog/references/install.md", "[watchdog.wifi] enabled (on, a stop may take {more:g} s longer)"),
     ],
 )
 def test_the_documents_state_the_longer_stop_sampling_brings(document: str, said: str) -> None:

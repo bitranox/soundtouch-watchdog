@@ -94,8 +94,8 @@ remove with `uv remove soundtouch-watchdog`.
 uv tool upgrade soundtouch-watchdog
 ```
 
-uv keeps the options of the install line, the cooldown included. A service is updated as its section
-below describes.
+uv keeps the options of the install line, the cooldown included. A service is updated as "Update,
+go back to an earlier release, uninstall" under route A describes.
 
 ## Uninstall
 
@@ -600,6 +600,39 @@ open. To switch the socket off, set `enabled = false` in the same table.
 Whoever may ask may also change the level of each message, their language, the muted alert kinds and
 the time of the Wi-Fi report. To let them only look, set `change_settings = false` there. `settings list` shows what
 was changed (CONFIG.md, "Changing settings without a file").
+
+#### 9. Update, go back to an earlier release, uninstall
+
+To update, install the newest release over the old one and run `install-service` again with the
+options of the first install. It rewrites the unit for the new release, checks it and restarts the
+service; the configuration and the state stay:
+
+```bash
+sudo env UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools \
+  UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_MANAGED_PYTHON=1 \
+  "$(command -v uv)" tool install --python 3.15 soundtouch-watchdog@latest
+sudo soundtouch-watchdog install-service
+sudo -u soundtouch-watchdog soundtouch-watchdog self-check
+```
+
+To go back, run the same lines with `soundtouch-watchdog==<version>` in place of
+`soundtouch-watchdog@latest`. A script and a timer that update every day, and go back when
+`install-service` fails, are in the
+[skill's install page](skills/soundtouch-watchdog/references/install.md#update).
+
+To uninstall, with the configuration, the state and the run user (leave out the last two lines to
+keep them):
+
+```bash
+sudo systemctl disable --now soundtouch-watchdog.service
+sudo rm /etc/systemd/system/soundtouch-watchdog.service
+sudo systemctl daemon-reload
+sudo env UV_TOOL_BIN_DIR=/usr/local/bin UV_TOOL_DIR=/opt/uv-tools \
+  UV_PYTHON_INSTALL_DIR=/opt/uv-python UV_MANAGED_PYTHON=1 \
+  "$(command -v uv)" tool uninstall soundtouch-watchdog
+sudo rm -r /etc/xdg/soundtouch-watchdog /var/lib/soundtouch-watchdog
+sudo userdel soundtouch-watchdog
+```
 
 ### Route B: Docker Compose
 
