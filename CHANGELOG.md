@@ -6,6 +6,8 @@ the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+## [0.13.1] - 2027-01-02
+
 ### Added
 
 - The Claude Code skill now covers the whole life of an installation: installing uv, what has to be on
