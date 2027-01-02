@@ -615,8 +615,8 @@ sudo soundtouch-watchdog install-service
 sudo -u soundtouch-watchdog soundtouch-watchdog self-check
 ```
 
-To go back, run the same lines with `soundtouch-watchdog==<version>` in place of
-`soundtouch-watchdog@latest`. A script and a timer that update every day, and go back when
+To go back, run the same lines with `==` and the number of the release you had in place of
+`@latest`. A script and a timer that update every day, and go back when
 `install-service` fails, are in the
 [skill's install page](skills/soundtouch-watchdog/references/install.md#update).
 
